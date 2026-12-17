@@ -1,0 +1,34 @@
+// Spike 1 M3 (plan G-0024 B2; outside review PH-02): a ship lifts a player standing on it.
+// FAIL-FIRST: before slice B a walking player's box in the physics was an immovable wall, so a ship couldn't lift
+// anyone standing on it (the review's probe: 0.34 px instead of 134). Run with `--floating-model spike0` to see the
+// old way: ShipMovedY fails (the ship stays pinned). Since slice B the box ignores what it stands on and weighs on it.
+// 60 ticks = 1 second. `clients: 2`: you (the host, player 0) stand on the roof; client 1 gets in and flies.
+#![enable(implicit_some)]
+(
+    title: "A ship lifts a player standing on its roof (PH-02)",
+    description: "Spike 1 M3 slice B: you stand on the tiny ship's roof while a guest walks to it, gets in and thrusts up for a second. The ship must rise (at least 50 px) with you on it: you stay on the roof (feet slip under 1 px/s, on the ground 95%+), never inside it. Before slice B the ship stayed pinned under you.",
+    scenario: "ship-pad",
+    clients: 2,
+    steps: [
+        Debug(GuestSpawn(ScenarioStart)),
+        Wait(1),
+        Join(1),
+        Wait(120),
+        Check(Players(min: 2, max: 2)),
+        Debug(Floating(PutOnDeck(ship: 0, u: 10.0))),      // you, on the roof right of its middle
+        Wait(30),
+        As(1),
+        Hold(Right), Wait(60), Release(Right),            // the guest walks to the ship…
+        Hold(Interact), Wait(1), Release(Interact), Wait(1),
+        Mark("lift"),
+        Hold(Thrust), Wait(60), Release(Thrust),          // …and lifts off for a second at 1.3 g
+        As(0),
+        Check(ShipMovedY(min: -9999, max: -50)),          // rose 50 px or more (before slice B: under 1 px)
+        Check(FeetSlip(max_px_s: 1.0)),                   // you stayed where you stood on the roof
+        Check(OnGroundShare(min_pct: 95.0)),
+        Check(InsideSolid(false)),
+        Wait(400),                                        // it falls back and lands with you on it
+        Check(InsideSolid(false)),
+        Check(MaterialTotal),
+    ],
+)

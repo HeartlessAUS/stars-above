@@ -183,13 +183,13 @@ impl Session {
         Ok(SaveReport {
             name,
             bytes: bytes.len() as u64,
-            chunks: file.chunks.len(),
+            // Spike 1 bridge K3: sky chunks (section `!sky`) count as chunks too.
+            chunks: file.chunks.len() + file.sky.chunks.len(),
             pieces: file.pieces.pieces.len(),
             ms: started.elapsed().as_secs_f64() * 1000.0,
-            chunk_list: file
-                .chunks
-                .iter()
+            chunk_list: (file.chunks.iter())
                 .map(|c| (c.cx as i64, c.cy as i64))
+                .chain(file.sky.chunks.iter().map(|c| (c.cx as i64, c.cy as i64)))
                 .collect(),
         })
     }
@@ -282,7 +282,7 @@ impl Session {
         Ok(LoadReport {
             name: name.to_string(),
             bytes: bytes.len() as u64,
-            chunks: file.chunks.len(),
+            chunks: file.chunks.len() + file.sky.chunks.len(), // the sky's too (Spike 1 bridge K3)
             pieces: file.pieces.pieces.len(),
             ms: started.elapsed().as_secs_f64() * 1000.0,
             warnings,

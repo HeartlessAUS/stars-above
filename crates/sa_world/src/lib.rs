@@ -9,8 +9,10 @@
 //!   Chunks are the unit for "what changed", saving and sending over the network.
 //! - **Wrap maths** (coords.rs): planets are flat strips that join up at the ends. Any x, however large or
 //!   negative, maps into the strip with [`wrap_x`]. There's no wall at the seam, only maths.
-//! - [`Chunk`] (chunk.rs) and [`World`] (world.rs): the storage. `y = 0` is the TOP of the world (sky) and y grows
-//!   downward to the unbreakable bedrock at the bottom, the same as rows in a picture.
+//! - [`Chunk`] (chunk.rs) and [`World`] (world.rs): the storage. `y = 0` is the TOP of the planet strip and y grows
+//!   downward to the unbreakable bedrock at the bottom, the same as rows in a picture. Above y = 0 is the **sky**
+//!   ([`Sky`], sky.rs; Spike 1 bridge): ordinary chunks too, stored only once something is written up there, up to a
+//!   ceiling ([`SKY_ROWS`]).
 //! - [`generate`] (generate.rs): builds a planet strip from a seed (hills, dirt, stone, caves, sand pockets,
 //!   bedrock). Same seed → same planet, always. [`generate_with`] takes a [`PlanetRecipe`] too (Spike 1 M2, sea.rs:
 //!   a sea at a chosen level; the default recipe is today's planet).
@@ -27,6 +29,7 @@ mod material;
 mod materials;
 pub mod noise;
 mod sea; // Spike 1 M2 (G-0023): a sea at generation
+mod sky; // Spike 1 bridge K1 (G-0025): the sky as stored world, sparse
 mod world;
 
 pub use chunk::{CHUNK, Chunk};
@@ -37,4 +40,5 @@ pub use generate::{
 pub use material::{FIXED, HELD, ID_MASK, LOOSE, Material, is_fixed, is_held, is_loose};
 pub use materials::{Behaviour, MaterialProps, MaterialTable};
 pub use sea::{PlanetRecipe, add_sea, sea_top_y};
+pub use sky::{SKY_ROWS, Sky};
 pub use world::{MATERIAL_IDS, World, WorldSize};

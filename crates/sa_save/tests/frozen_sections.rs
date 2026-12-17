@@ -11,6 +11,7 @@
 //! sample. And the list of sections a save holds (tags and versions) must equal [`WRITTEN`]. So:
 //! - change a save struct without a new version: the bytes differ, this test fails and says what to do;
 //! - bump a version or add a section: [`WRITTEN`] differs: add a sample and a fixture for it here (run the writer).
+//!   A section written only when it holds something (the bridge's `!sky`) goes in [`WRITTEN_WHEN_USED`].
 //!
 //! `BodySave` is shared by `pieces` versions 1 to 3: changing it breaks all three at once. Freeze a copy per version
 //! (as `v1::PieceSave` is) before changing it.
@@ -20,7 +21,7 @@
 
 use sa_save::{
     BodySave, ChunkSave, CrateSave, MotionSave, PieceSave, PiecesSection, PlayerSave, SaveFile,
-    SaveInfo, ShipSave, ShipsSection, SimSection, WorldSection,
+    SaveInfo, ShipSave, ShipsSection, SimSection, SkyChunkSave, SkySection, WorldSection,
 };
 use std::path::PathBuf;
 
@@ -37,11 +38,15 @@ const WRITTEN: [(&str, u16); 8] = [
     ("ships", 1),
 ];
 
-/// Where the committed section bytes live.
+/// Sections written only when they hold something, after [`WRITTEN`]'s (Spike 1 bridge K3: `!sky`, only when the
+/// sky holds something; an empty sky writes exactly [`WRITTEN`]).
+const WRITTEN_WHEN_USED: [(&str, u16); 1] = [("!sky", 1)];
+
+/// Where the committed section bytes live. A critical tag's `!` is left out of the file name (`sky-v1.bin`).
 fn fixture_path(tag: &str, version: u16) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/sections")
-        .join(format!("{tag}-v{version}.bin"))
+        .join(format!("{}-v{version}.bin", tag.trim_start_matches('!')))
 }
 
 /// A sample of every section, encoded as this game encodes it: (tag, version, bytes). Every field has a value that
@@ -57,6 +62,7 @@ fn samples() -> Vec<(&'static str, u16, Vec<u8>)> {
         ("sim", 2, enc(&sim())),
         ("tuning", 1, enc(&"(planet_g: 0.38)".to_string())),
         ("ships", 1, enc(&ships())),
+        ("!sky", 1, enc(&sky())),
     ]
 }
 
@@ -201,6 +207,19 @@ fn ships() -> ShipsSection {
     }
 }
 
+fn sky() -> SkySection {
+    SkySection {
+        chunks: vec![SkyChunkSave {
+            cx: 7,
+            cy: -28,
+            cells: vec![3, 4, 0, 0x84],
+        }],
+        awake: vec![(7, -28)],
+        crumb_chunks: vec![(8, -2)],
+        held_by_player: vec![(1, vec![(7, -27)])],
+    }
+}
+
 /// What to do when a section's bytes changed (printed by the failing test).
 const HOW_TO_FIX: &str = "a save struct changed without a new section version: every save written since can't be read. \
 Undo the change, or write the section at a new version with a new struct and keep reading this one (src/format.rs \
@@ -271,6 +290,12 @@ fn the_frozen_bytes_decode_into_the_samples() {
         "{}",
         take("ships", 1)
     );
+    assert_eq!(
+        postcard::from_bytes::<SkySection>(&read("!sky", 1)).ok(),
+        Some(sky()),
+        "{}",
+        take("!sky", 1)
+    );
 }
 
 #[test]
@@ -284,7 +309,26 @@ fn a_save_holds_exactly_the_frozen_sections() {
          reading the old version in src/format.rs"
     );
     let tags: Vec<&str> = samples().iter().map(|s| s.0).collect();
-    assert_eq!(tags, WRITTEN.map(|w| w.0), "a sample for every section");
+    let every: Vec<&str> = WRITTEN
+        .iter()
+        .chain(&WRITTEN_WHEN_USED)
+        .map(|w| w.0)
+        .collect();
+    assert_eq!(tags, every, "a sample for every section");
+}
+
+/// Spike 1 bridge K3: a save whose sky holds something has exactly the frozen sections plus `!sky` at the end.
+#[test]
+fn a_save_with_a_sky_holds_the_sky_section_last() {
+    let file = SaveFile {
+        sky: sky(),
+        ..SaveFile::default()
+    };
+    let now = sa_save::sections_in(&file.to_bytes().unwrap()).unwrap();
+    let frozen: Vec<(String, u16)> = (WRITTEN.iter().chain(&WRITTEN_WHEN_USED))
+        .map(|&(t, v)| (t.to_string(), v))
+        .collect();
+    assert_eq!(now, frozen);
 }
 
 /// Not a check: writes any missing fixture (never overwrites one: a fixture rewritten by a changed struct proves

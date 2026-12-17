@@ -7,9 +7,9 @@
 //!        piece moving ──► slow for rest_ticks? (moving < rest_speed AND turning < rest_spin, or Rapier asleep)
 //!                        │ no: keep counting          │ yes
 //!                        ▼                            ▼
-//!                                      any of it above the world's top edge (y < 0)? ── yes ──► stays a piece
-//!                                                     │ no                      (Spike 1 M0: nowhere to write it)
-//!                                                     ▼
+//!                                      any of it above the sky's ceiling? ── yes ──► stays a piece
+//!                                                     │ no                      (Spike 1 bridge K5: the sky is world,
+//!                                                     ▼                          so up there it settles into sky cells)
 //!                                      a kind that can't settle (`crumble/kind.rs`: M5 ship or crate, lost
 //!                                      above the world)? ── yes ──► stays a body
 //!                                                     │ no
@@ -25,7 +25,7 @@
 //!                          rock, another piece, a player, or no room ──► CLASH: the pixel flies as a particle
 //!                                                     ▼
 //!        hold check, same tick (support search on the blocks it touched):
-//!            block strong AND grounded ──► stays ground
+//!            block strong AND grounded ──► stays ground (a sky block holds itself until bridge run 3, `sky.rs`)
 //!            otherwise ──► its settled pixels become RUBBLE: loose pixels that fall like sand, pack by the crumbs
 //!                          rule and never fade (`sa_sim/src/crumbs.rs`, only mining crumbs fade)
 //! ```
@@ -228,9 +228,10 @@ impl Crumble {
             .pieces
             .values()
             .filter(|pc| pc.kind.can_settle(false) && pc.motion.slow_ticks >= p.rest_ticks)
-            // Spike 1 M0 (C2): a piece reaching above the top edge never settles: there are no cells up there to
-            // write those pixels into (it would all turn to clash particles). It stays a piece until it comes down.
-            .filter(|pc| pc.bounds().1 >= 0)
+            // Spike 1 bridge K5: the sky is world, so a piece resting up there settles into sky cells (M0's "never
+            // above the top edge" filter is gone). Only a piece poking above the sky's ceiling stays a piece (it can
+            // only get there past the lost-above line, which freezes it anyway).
+            .filter(|pc| pc.bounds().1 >= crate::sky::CEILING_Y)
             .map(|pc| {
                 let near = nearest_player(&centres, (pc.pose.x, pc.pose.y), width);
                 (std::cmp::Reverse(pc.bounds().3), near, pc.id)
@@ -330,7 +331,7 @@ impl Crumble {
         (x, y, cell): (i64, i64, u8),
         dirty: &mut BTreeSet<(i64, i64)>,
     ) -> Placed {
-        let in_world = (0..world.size().height_px()).contains(&y);
+        let in_world = world.holds_row(y); // the sky included (Spike 1 bridge K5)
         if !in_world || self.mask.contains(x, y) || in_a_box(world, boxes, x, y) {
             return Placed::Clash;
         }
@@ -420,12 +421,11 @@ impl Crumble {
             .collect();
         one_way.sort_by_key(near);
         slides.extend(one_way);
-        let height = world.size().height_px();
         slides.into_iter().find(|&(sx, sy)| {
             turned.iter().all(|&tp| {
                 let (x, y) = shear::world_pixel(tp, (centre.0 + sx as f64, centre.1 + sy as f64));
                 let here = world.get_cell(x, y);
-                (0..height).contains(&y)
+                world.holds_row(y) // the sky included (Spike 1 bridge K5)
                     && !self.mask.contains(x, y)
                     && !in_a_box(world, boxes, x, y)
                     && (here == 0 || movable(table, here))
@@ -461,10 +461,12 @@ impl Crumble {
         }
         let mut rubble = 0;
         for ((bx, by), pixels) in by_block {
-            let held = matches!(
-                support.kind(bx, by),
-                SupportKind::Strong | SupportKind::Anchor
-            ) && support.is_grounded(bx, by);
+            // A sky block holds itself until bridge run 3's support band (Spike 1 bridge K5, `sky.rs`).
+            let held = crate::sky::holds_itself(by)
+                || matches!(
+                    support.kind(bx, by),
+                    SupportKind::Strong | SupportKind::Anchor
+                ) && support.is_grounded(bx, by);
             if held {
                 continue;
             }
@@ -548,11 +550,12 @@ mod tests {
     use crate::tests::flat_world;
     use sa_world::Material;
 
-    /// Spike 1 M0 (C2, V-0012 #7): a rock piece held still 300 px ABOVE the world's top edge (gravity off) for 60
-    /// ticks, twice the rest time, stays a piece: there's nothing up there to write its pixels into, so it never
-    /// settles. Before M0 it settled and every pixel became a clash particle. Nothing is made or lost either way.
+    /// Spike 1 bridge K5 (rewrites M0's `a_piece_above_the_top_edge_never_settles`): a rock piece held still 300 px
+    /// ABOVE y = 0 (gravity off) settles once it has rested: the sky is world now, so its pixels are written into sky
+    /// cells and stay rock (a sky block holds itself until bridge run 3). M0 kept it a piece for ever, because the
+    /// sky had no cells. Nothing is made or lost.
     #[test]
-    fn a_piece_above_the_top_edge_never_settles() {
+    fn a_piece_resting_in_the_sky_settles_into_sky_cells() {
         let mut s = crate::Server::new(flat_world());
         s.tuning.gravity = 0.0;
         let mut rock = crate::piece::Bitmap::new(16, 16);
@@ -574,10 +577,21 @@ mod tests {
         for _ in 0..60 {
             s.tick();
         }
-        let piece = s.crumble.pieces().get(&id).expect("still a piece");
-        assert!(piece.motion.slow_ticks >= 60, "it was still the whole time");
-        assert!(piece.bounds().3 < 0, "and still above the top edge");
-        assert_eq!(s.material_totals(), before, "nothing made or lost");
+        assert!(s.crumble.pieces().get(&id).is_none(), "it settled");
+        // Within 4 px of where it rested (settling slides it onto the 8 px block grid: y −300 isn't on it).
+        let stone = (-308..-276)
+            .flat_map(|y| (196..220).map(move |x| (x, y)))
+            .filter(|&(x, y)| s.world().get_cell(x, y) == Material::Stone as u8)
+            .count();
+        assert_eq!(
+            stone, 256,
+            "every pixel is rock in the sky, where it rested"
+        );
+        assert_eq!(
+            s.material_totals()[1..],
+            before[1..],
+            "nothing made or lost"
+        );
     }
 
     /// The spec's rest-check test (G-0015): a piece must be slow for `rest_ticks` in a row; one fast tick (moving or

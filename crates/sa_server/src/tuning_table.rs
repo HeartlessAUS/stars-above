@@ -38,6 +38,7 @@ mod lenient;
 // The rows, one file per F5 tab.
 mod crumble;
 mod crumbs;
+mod floating; // Spike 1 M3: shown on the Water tab (water.rs adds them) until slice F's Floating tab
 mod groundwork;
 mod in_sand;
 mod mining;

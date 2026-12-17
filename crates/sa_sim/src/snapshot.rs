@@ -69,9 +69,11 @@ impl Sim {
                 (*id, set)
             })
             .collect();
-        // Pixels outside the world vertically are ignored by the mask itself (a damaged save can't crash it).
+        // Pixels below the world are ignored by the mask itself, and ones above the sky's ceiling here (Spike 1 bridge
+        // K5: crumbs in the sky are kept now), so a damaged save can't crash the game or grow the mask without limit.
         self.fades.clear();
-        for &(x, y) in &state.fades {
+        let ceiling = -sa_world::SKY_ROWS * sa_world::CHUNK_PX;
+        for &(x, y) in state.fades.iter().filter(|&&(_, y)| y >= ceiling) {
             self.fades.insert(x, y);
         }
     }
@@ -121,6 +123,9 @@ mod tests {
         assert_eq!(a.state(), b.state());
     }
 
+    /// Indexes outside the world are dropped. Spike 1 bridge K5: a fading crumb in the sky (y < 0, under the
+    /// ceiling) is kept now, since the sky is world (it comes first: the mask lists top row first); one above the
+    /// ceiling or below the floor is dropped.
     #[test]
     fn indexes_outside_the_world_are_ignored() {
         let w = floor_world();
@@ -129,7 +134,7 @@ mod tests {
             awake: vec![1, 99_999],
             crumb_chunks: vec![u32::MAX],
             held_by_player: vec![(3, vec![2, 70_000])],
-            fades: vec![(5, 6), (7, -1), (7, 1 << 40)],
+            fades: vec![(5, 6), (7, -1), (7, 1 << 40), (7, -(1 << 40))],
         });
         assert_eq!(
             s.state(),
@@ -137,7 +142,7 @@ mod tests {
                 awake: vec![1],
                 crumb_chunks: vec![],
                 held_by_player: vec![(3, vec![2])],
-                fades: vec![(5, 6)],
+                fades: vec![(7, -1), (5, 6)],
             }
         );
     }

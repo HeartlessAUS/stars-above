@@ -177,6 +177,8 @@ struct RoomFinder<'a> {
     body: &'a Body<'a>,
     width: i64,
     height: i64,
+    /// The sky's ceiling, y (Spike 1 bridge K5: the sky is world, so water can be pushed up into it).
+    top: i64,
     /// Lines with no room, per direction (up, down, left, right) and per column (up, down) or row (left, right).
     full: [[bool; PLAYER_H as usize]; 4],
 }
@@ -187,6 +189,7 @@ impl<'a> RoomFinder<'a> {
             body,
             width: world.size().width_px(),
             height: world.size().height_px(),
+            top: world.top_px(),
             full: [[false; PLAYER_H as usize]; 4],
         }
     }
@@ -239,9 +242,9 @@ impl<'a> RoomFinder<'a> {
                 }
                 let (px, py) = (sx + dx * k, sy + dy * k);
                 let in_piece = self.body.pieces.is_some_and(|m| m.contains(px, py));
-                if py < 0 || py >= self.height || self.in_other_box(px, py) || in_piece {
-                    break; // never off the top or bottom of the world (the pixel would be lost); a player or a
-                    // piece is a wall
+                if py < self.top || py >= self.height || self.in_other_box(px, py) || in_piece {
+                    break; // never past the sky's ceiling or the bottom of the world (the pixel would be lost); a
+                    // player or a piece is a wall
                 }
                 let c = world.get_cell(px, py);
                 if c == 0 {
@@ -406,15 +409,41 @@ mod tests {
     #[test]
     fn water_with_nowhere_close_enough_stays() {
         let table = MaterialTable::builtin();
-        let mut w = pool(0); // full to the top of the world: no air anywhere near
+        let mut w = pool(0); // full to the top of the strip: no air anywhere near…
+        lid(&mut w); // …once the sky above is closed (Spike 1 bridge K5: the sky is open air, so water can go up)
         let mut touched = Vec::new();
         assert_eq!(push(&mut w, &table, (50, 60), (0, 0), &mut touched), 0);
         assert!(touched.is_empty());
         assert_eq!(
             water_in_box(&w, 50, 60),
             220,
-            "never pushed off the top of the world"
+            "never pushed through the lid"
         );
+    }
+
+    /// A stone row just above y = 0, right round the planet (since the bridge the sky is world: open air unless
+    /// something closes it).
+    fn lid(w: &mut World) {
+        for x in 0..w.size().width_px() {
+            w.set(x, -1, Material::Stone);
+        }
+    }
+
+    /// Spike 1 bridge K5: with the sky open (no lid), water in a box full to the top of the strip is pushed up into
+    /// the sky's air (before the bridge the top of the world was a wall). Nothing is made or lost.
+    #[test]
+    fn water_full_to_the_top_of_the_strip_goes_up_into_the_sky() {
+        let table = MaterialTable::builtin();
+        let mut w = pool(0);
+        let before = water_count(&w);
+        let mut touched = Vec::new();
+        assert!(push(&mut w, &table, (50, 60), (0, 0), &mut touched) > 0);
+        let in_sky = (-64..0)
+            .flat_map(|y| (0..128).map(move |x| (x, y)))
+            .filter(|&(x, y)| w.get_cell(x, y) == WATER)
+            .count();
+        assert!(in_sky > 0, "some went up into the sky");
+        assert_eq!(water_count(&w) + in_sky, before, "nothing made or lost");
     }
 
     #[test]
@@ -598,6 +627,7 @@ mod tests {
         }
         let (x0, y0) = (20, 40);
         dry_box(&mut w, x0, y0);
+        lid(&mut w); // the sky closed (Spike 1 bridge K5), so this stays a sideways test
         for x in x0..x0 + 5 {
             w.set_cell(x, 50, WATER);
         }

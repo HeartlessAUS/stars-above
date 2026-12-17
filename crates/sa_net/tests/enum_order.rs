@@ -74,6 +74,8 @@ fn list() -> Vec<(&'static str, VariantFinder)> {
         ("TestPath", variants::<TestPath>),
         ("FloatingModel", variants::<FloatingModel>),
         ("TuneValue", variants::<TuneValue>), // Spike 1 bridge run 1
+        ("AboardFrame", variants::<AboardFrame>), // Spike 1 M3 slice B
+        ("JumpOff", variants::<JumpOff>),     // Spike 1 M3 slice B
     ]
 }
 

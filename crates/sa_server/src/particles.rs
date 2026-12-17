@@ -177,28 +177,25 @@ impl Ground<'_> {
             .any(|&(bx, by)| (x - bx).rem_euclid(width) < PLAYER_W && y >= by && y < by + PLAYER_H)
     }
 
-    /// Can a particle LAND in (x, y): air, inside the world, no piece, no player?
+    /// Can a particle LAND in (x, y): air, inside the world (the sky included, up to its ceiling: Spike 1 bridge K5),
+    /// no piece, no player?
     fn free(&self, x: i64, y: i64) -> bool {
-        y >= 0
-            && y < self.height()
+        self.world.holds_row(y)
             && self.world.get_cell(x, y) == 0
             && !self.pieces.contains(x, y)
             && !self.in_box(x, y)
     }
 
-    /// Can a particle FLY into (x, y)? Air (above the world counts as air); water too for a heavy particle. Never a
-    /// piece, a player, the floor of the world. Pieces and players are checked FIRST (Spike 1 M0, C3): a ship above
-    /// the top edge is in the pieces' sky band, and before M0 the "above the world" shortcut came first and let
-    /// particles through it.
+    /// Can a particle FLY into (x, y)? Air (an unstored sky chunk, or above the sky's ceiling, reads as air); water
+    /// too for a heavy particle. Never a piece, a player, the floor of the world. Pieces and players are checked
+    /// first (Spike 1 M0, C3). Since the bridge (K5) the sky is real cells, so a platform up there stops a particle
+    /// like the ground does.
     fn passable(&self, x: i64, y: i64, liquid: bool) -> bool {
         if y >= self.height() {
             return false;
         }
         if self.pieces.contains(x, y) || self.in_box(x, y) {
             return false;
-        }
-        if y < 0 {
-            return true;
         }
         let c = self.world.get_cell(x, y);
         c == 0 || (!liquid && self.table.kind(c) == Behaviour::Liquid)
@@ -222,7 +219,7 @@ impl Ground<'_> {
         let mut queue = VecDeque::from([(x, y)]);
         while let Some((cx, cy)) = queue.pop_front() {
             for (nx, ny) in [(cx, cy - 1), (cx - 1, cy), (cx + 1, cy), (cx, cy + 1)] {
-                if ny < 0 || ny >= self.height() || seen.contains(nx, ny) {
+                if !self.world.holds_row(ny) || seen.contains(nx, ny) {
                     continue;
                 }
                 if seen.len() >= cap {
@@ -242,27 +239,15 @@ impl Ground<'_> {
         None
     }
 
-    /// Spike 1 M0 (C1, V-0012 #6): where a particle above the top edge (y < 0) lands: straight down its column, on top
-    /// of whatever is there (ground, sand, water's surface, a piece). WHY: the grid starts at row 0, so a pixel up
-    /// in the sky has nowhere to be written; before M0 the landing search looked only inside the world and gave up,
-    /// so the particle flew for ever, and a save (which lands every particle) quietly dropped it. A cell inside the
-    /// world is returned unchanged. If row 0 itself isn't free, the usual nearest-free search starts from there.
-    fn drop_from_sky(&self, x: i64, y: i64) -> (i64, i64) {
-        if y >= 0 {
-            return (x, y);
-        }
-        let mut row = 0;
-        while row + 1 < self.height() && self.free(x, row) && self.free(x, row + 1) {
-            row += 1;
-        }
-        (x, row)
-    }
-
     /// Write particle `p` into the world at (x, y), or at the nearest free cell if (x, y) isn't free. Returns false
-    /// (it keeps flying) only if no free cell exists anywhere the search looked. Above the top edge (y < 0) there are
-    /// no cells to write into, so it drops down its column first ([`Ground::drop_from_sky`]).
+    /// (it keeps flying) only if no free cell exists anywhere the search looked.
+    ///
+    /// Spike 1 bridge K5 (replaces M0's drop down the column): the sky is real cells now, so a particle lands where it
+    /// is, up there too (before, it was dropped down its column to the ground first). One above the sky's ceiling
+    /// (102,400 px up: it can only get there by flying) starts its search from the ceiling's top row, so nothing is
+    /// lost. WHY not the lost-above line: that's bridge run 3's rule (L3) for particles.
     fn land(&mut self, p: &Particle, (x, y): (i64, i64)) -> bool {
-        let (x, y) = self.drop_from_sky(x, y);
+        let y = y.max(self.world.top_px());
         let spot = self
             .nearest_free(x, y, NEAR_SEARCH_CELLS, false)
             .or_else(|| self.nearest_free(x, y, FAR_SEARCH_CELLS, true));
@@ -468,7 +453,8 @@ fn fly(p: &mut Particle, gravity_px: f64, water_drag: f64, ground: &Ground) -> O
         // landing finds the nearest free cell).
         return Some((x, y));
     }
-    let in_water = !liquid && y >= 0 && ground.wet(x, y);
+    // Sky water counts as water too (Spike 1 bridge K5: the sky is real cells; unstored sky reads as air).
+    let in_water = !liquid && ground.wet(x, y);
     let keep = if in_water {
         1.0 - water_drag.clamp(0.0, 1.0)
     } else {
@@ -756,32 +742,78 @@ mod tests {
         Material::Stone as u8 | LOOSE
     }
 
-    /// Spike 1 M0 (C1, V-0012 #6): a particle 500 px ABOVE the world's top edge can land: it drops down its column
-    /// onto whatever is below (the ground at row 200 here) instead of staying in the air for ever. Before M0 the
-    /// landing search refused everything above row 0, so it never landed.
+    /// Spike 1 bridge K5 (replaces M0's `a_particle_above_the_top_edge_lands_in_its_column`): the sky is real cells,
+    /// so a particle 500 px above y = 0 lands WHERE IT IS, in a sky chunk stored for it (before the bridge it dropped
+    /// down its column to the ground, M0's patch). One above the sky's ceiling lands in the ceiling's top row.
     #[test]
-    fn a_particle_above_the_top_edge_lands_in_its_column() {
+    fn a_particle_in_the_sky_lands_where_it_is() {
         let mut b = Bench::new();
         let mut parts = Particles::new();
         parts
             .list
             .push(Particle::new(stone_dust(), 120.5, -500.5, 0.0, 0.0));
+        let top = b.world.top_px();
+        parts.list.push(Particle::new(
+            stone_dust(),
+            300.5,
+            (top - 50) as f64,
+            0.0,
+            0.0,
+        ));
         let before = b.world.material_counts()[Material::Stone as usize];
         let landed = parts.land_all(&mut b.ground(&[]));
-        assert_eq!((landed, parts.len()), (1, 0), "it landed");
+        assert_eq!((landed, parts.len()), (2, 0), "both landed");
+        assert_eq!(b.world.get_cell(120, -501), stone_dust(), "where it was");
+        assert_eq!(b.world.get_cell(120, 199), 0, "not on the ground below");
         assert_eq!(
-            b.world.get_cell(120, 199),
+            b.world.get_cell(300, top),
             stone_dust(),
-            "on the ground below it"
+            "the ceiling's top row"
         );
+        assert_eq!(b.world.sky().len(), 2, "a sky chunk stored for each");
         assert_eq!(
             b.world.material_counts()[Material::Stone as usize],
-            before + 1
+            before + 2
+        );
+    }
+
+    /// Spike 1 bridge K5: a particle fired straight up into a stone platform 3,000 px above y = 0 lands ON the
+    /// platform's underside, where it hit (before the bridge the platform couldn't exist, and a particle up there was
+    /// dropped down its column to the ground). Nothing made or lost.
+    #[test]
+    fn a_particle_fired_up_into_a_sky_platform_lands_on_it() {
+        let mut w = flat_world();
+        for x in 200..300 {
+            for y in -3016..-3000 {
+                w.set(x, y, Material::Stone);
+            }
+        }
+        let mut s = Server::new(w);
+        s.tuning.gravity = 0.0;
+        s.particles
+            .list
+            .push(Particle::new(stone_dust(), 250.5, -2900.5, 0.0, -600.0));
+        let before = s.material_totals();
+        for _ in 0..30 {
+            s.tick();
+        }
+        assert!(s.particles.is_empty(), "it hit the platform and landed");
+        assert_eq!(
+            s.world().get_cell(250, -3000),
+            stone_dust(),
+            "just under it"
+        );
+        assert_eq!(s.world().get_cell(250, 199), 0, "not on the ground");
+        assert_eq!(
+            s.material_totals()[1..],
+            before[1..],
+            "nothing made or lost"
         );
     }
 
     /// Spike 1 M0 (C1): saving lands every particle first, so one flying above the top edge must survive a save →
-    /// load: every material's total is the same afterwards (before M0 the save quietly dropped it).
+    /// load: every material's total is the same afterwards (before M0 the save quietly dropped it). Since the bridge
+    /// (K3, K5) it lands in the sky and comes back through the save's `!sky` section.
     #[test]
     fn a_save_keeps_a_particle_flying_above_the_top_edge() {
         let base = flat_world();
@@ -791,19 +823,22 @@ mod tests {
             .push(Particle::new(stone_dust(), 300.5, -500.5, 0.0, 0.0));
         let before = s.material_totals();
         let file = s.snapshot(false);
+        assert_eq!(file.sky.chunks.len(), 1, "it landed in the sky");
         let (loaded, _) = Server::restore(base, MaterialTable::builtin(), &file).unwrap();
-        // Air (index 0) aside: the landed pixel fills one air cell.
+        // Air (index 0) aside: the landed pixel fills one air cell (and its sky chunk adds air).
         assert_eq!(
             loaded.material_totals()[1..],
             before[1..],
             "nothing lost across save and load"
         );
         assert!(loaded.particles().is_empty());
+        assert_eq!(loaded.world().get_cell(300, -501), stone_dust());
     }
 
-    /// Spike 1 M0 (C3, V-0012 #3): a particle fired straight up into a ship 200 px ABOVE the world's top edge hits it
-    /// (with gravity off, it would otherwise fly up for ever). Up there it has no cell to land in, so it drops down
-    /// its column to the ground. Before M0 the sky had no piece mask: it flew straight through the ship.
+    /// Spike 1 M0 (C3, V-0012 #3): a particle fired straight up into a ship 200 px ABOVE y = 0 hits it (with gravity
+    /// off, it would otherwise fly up for ever). Before M0 the sky had no piece mask: it flew straight through the
+    /// ship. Since the bridge (K5) the sky is real cells, so it lands where it hit, just under the hull (before, M0's
+    /// patch dropped it down its column to the ground).
     #[test]
     fn a_particle_fired_into_a_ship_above_the_top_edge_hits_it() {
         let mut s = Server::new(flat_world());
@@ -835,11 +870,12 @@ mod tests {
             );
         }
         assert!(s.particles.is_empty(), "it hit the hull and landed");
-        assert_eq!(
-            s.world().get_cell(232, 199),
-            stone_dust(),
-            "on the ground under it"
-        );
+        assert_eq!(s.world().get_cell(232, 199), 0, "not dropped to the ground");
+        let under_hull: Vec<(i64, i64)> = (-200..-180)
+            .flat_map(|y| (220..245).map(move |x| (x, y)))
+            .filter(|&(x, y)| s.world().get_cell(x, y) == stone_dust())
+            .collect();
+        assert_eq!(under_hull.len(), 1, "landed just under the hull");
         assert_eq!(
             s.material_totals()[1..],
             before[1..],

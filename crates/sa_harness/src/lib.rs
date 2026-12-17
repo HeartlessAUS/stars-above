@@ -57,6 +57,8 @@ mod water_checks;
 mod space_checks;
 // Spike 1 M3: the walking-aboard checks (`FeetSlip`, `OnGroundShare`, `FeetMoved`…).
 mod floating_checks;
+// Spike 1 bridge: the sky checks (`SkyChunks`; run 3 adds `OrbitingPieces`, `SupportBand`).
+mod sky_checks;
 
 // ------------------------------------------------------------------------------------------------------------
 // The script file
@@ -544,6 +546,10 @@ pub enum Check {
     OnGroundShare { min_pct: f64 },
     /// How far the feet moved along the deck, px (right +): 12 ticks of walking cover 15–19 px (spike 004: 16.3–17.6).
     FeetMoved { min: f64, max: f64 },
+    // ---- Spike 1 bridge: the sky as stored world (`sky_checks.rs`) ----
+    /// How many sky chunks (above y = 0) are stored now: the server's world (a guest: its own copy). An untouched sky
+    /// stores none; a chunk is stored once something is written into it.
+    SkyChunks { min: usize, max: usize },
 }
 
 /// Which pixels a count looks for.
@@ -1745,6 +1751,8 @@ impl Runner {
             @ (Check::FeetSlip { .. } | Check::OnGroundShare { .. } | Check::FeetMoved { .. }) => {
                 floating_checks::check(c, s, &mark, &since)
             }
+            // Spike 1 bridge: the sky as stored world (`sky_checks.rs`).
+            c @ Check::SkyChunks { .. } => sky_checks::check(c, s),
             // Spike 1 M1 run 3 (E2, P2): the average bytes a second to one client since the mark.
             Check::BytesAverage { client, max } => {
                 let avg = net::average_per_second(self.bytes_since_mark(*client));

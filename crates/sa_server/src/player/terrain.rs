@@ -21,6 +21,7 @@
 //! ```
 
 use crate::player::{PLAYER_H, box_blocked, box_in_piece};
+use crate::tuning::Tuning;
 use crate::{sand, water};
 use sa_sim::PixelMask;
 use sa_world::{MaterialTable, World};
@@ -56,6 +57,12 @@ pub(crate) trait Terrain {
     fn world(&self) -> Option<&World>;
     /// The planet to change (sand pushed, water pushed aside, splashes), or None: only [`WorldTerrain`] gives one.
     fn world_mut(&mut self) -> Option<WorldTerrain<'_>>;
+    /// The pull "down" (px/s², along +y of THIS terrain's frame) on a box whose top is at `y` (Spike 1 M3 B3). On the
+    /// planet: the one gravity function, `Tuning::gravity_px_at` (exactly the old read). In a ship's frame: the part
+    /// of the felt acceleration that points into the deck (`player/aboard.rs`).
+    fn gravity_px(&self, t: &Tuning, y: f64) -> f64 {
+        t.gravity_px_at(y)
+    }
 }
 
 /// The planet as a terrain: its pixels and (M4 slice 2) the falling pieces, which are solid to the body so you can

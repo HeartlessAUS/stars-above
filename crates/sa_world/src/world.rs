@@ -1,7 +1,15 @@
-//! The whole planet strip: a grid of chunks, read and written by world-pixel position.
+//! The whole world: the planet strip (a grid of chunks) and the sky above it, read and written by world-pixel
+//! position.
 //!
 //! [`World::get`] / [`World::set`] work with plain materials. [`World::get_cell`] / [`World::set_cell`] see the whole
 //! pixel byte, including the loose/fixed flags the sand simulation uses (M3).
+//!
+//! **The sky is world too (Spike 1 bridge K1, G-0025).** Above y = 0 (the old top edge) there are ordinary chunks,
+//! stored only when something is in them, up to a ceiling ([`SKY_ROWS`] chunk rows): see `sky.rs`. Every read and
+//! write below sees them, so digging, placing, saving and sending work up there as on the ground. The planet strip is
+//! stored exactly as before, and a pixel read at y ≥ 0 takes exactly the same path as before (the sky is only looked
+//! at on the y < 0 branch, which already existed). An untouched sky changes nothing: no chunk stored, the same
+//! fingerprint, the same counts.
 //!
 //! **Nothing made or lost (Spike 1 M0, P-0016).** Two guards live here because every pixel write in the game ends up
 //! here:
@@ -10,11 +18,12 @@
 //!   source" lost the pixel when the target was outside, because [`World::set_cell`] quietly ignores such writes.
 //! - A **running count of every material** ([`World::material_counts`]), updated on every write, so the exact totals
 //!   are free to ask for every tick instead of a 16.8 MB scan. [`World::count_materials`] is the slow full scan that
-//!   checks it (tests, and the harness every few ticks).
+//!   checks it (tests, and the harness every few ticks). Stored sky chunks are counted too.
 
-use crate::chunk::Chunk;
+use crate::chunk::{CHUNK, Chunk};
 use crate::coords::{BLOCK_PX, BLOCKS_PER_CHUNK, CHUNK_PX, wrap_x};
 use crate::material::{ID_MASK, Material};
+use crate::sky::{AIR_CHUNK, SKY_ROWS, Sky, all_air};
 
 /// How many material ids a pixel byte can hold (6 id bits; see `material.rs`): the length of a per-material count.
 pub const MATERIAL_IDS: usize = 64;
@@ -47,21 +56,27 @@ impl WorldSize {
     }
 }
 
-/// A planet strip. x wraps round; y = 0 is the top. Above the top is air, below the bottom is bedrock, so code
-/// that looks just outside the world never crashes.
+/// A planet strip and the sky above it. x wraps round; y = 0 is the top of the planet strip (the old top edge) and
+/// y grows downwards. Above y = 0 is the sky (`sky.rs`): stored world up to the ceiling, air where nothing is stored
+/// and above the ceiling. Below the bottom is bedrock, so code that looks just outside the world never crashes.
 #[derive(Clone, Debug)]
 pub struct World {
     size: WorldSize,
     seed: u64,
-    /// Row by row from the top-left: index = chunk_y * chunks_x + chunk_x.
+    /// The planet strip, row by row from the top-left: index = chunk_y * chunks_x + chunk_x.
     chunks: Vec<Chunk>,
-    /// How many pixels of each material id the grid holds right now (flags ignored; index = material id). Kept up
-    /// to date by every write ([`World::set_cell`], [`World::set_chunk_cells`]); see the file header.
+    /// The sky's stored chunks (Spike 1 bridge K1; empty until something is written above y = 0).
+    sky: Sky,
+    /// Chunk rows of sky that can be stored ([`SKY_ROWS`]; tests use a lower ceiling so a dense copy stays small).
+    sky_rows: i64,
+    /// How many pixels of each material id the grid holds right now (flags ignored; index = material id), stored sky
+    /// chunks included. Kept up to date by every write ([`World::set_cell`], [`World::set_chunk_cells`]); see the file
+    /// header.
     counts: [u64; MATERIAL_IDS],
 }
 
 impl World {
-    /// A world filled with one material (generation starts from all-air).
+    /// A world filled with one material (generation starts from all-air). The sky starts empty.
     pub fn new_filled(size: WorldSize, seed: u64, m: Material) -> World {
         assert!(
             size.chunks_x > 0 && size.chunks_y > 0,
@@ -76,8 +91,19 @@ impl World {
             size,
             seed,
             chunks,
+            sky: Sky::default(),
+            sky_rows: SKY_ROWS,
             counts,
         }
+    }
+
+    /// This world with a lower sky ceiling (`rows` chunk rows above y = 0). For tests only: a dense copy of a world
+    /// with the real ceiling would be 1,600 rows tall.
+    #[cfg(test)]
+    pub(crate) fn with_sky_rows(mut self, rows: i64) -> World {
+        assert!(self.sky.is_empty(), "set the ceiling before writing");
+        self.sky_rows = rows;
+        self
     }
 
     pub fn size(&self) -> WorldSize {
@@ -89,7 +115,62 @@ impl World {
         self.seed
     }
 
-    /// Find which chunk holds pixel (x, y), and where inside it. `None` above or below the world.
+    /// The highest pixel row that can hold anything (the ceiling's top row, negative: above y = 0).
+    pub fn top_px(&self) -> i64 {
+        -self.sky_rows * CHUNK_PX
+    }
+
+    /// Can pixel row `y` hold anything: from the sky's ceiling down to the planet's bottom row (−SKY_ROWS × 64 ≤ y <
+    /// height)? Edits, landing particles and searches use this instead of "y ≥ 0" (Spike 1 bridge K5).
+    pub fn holds_row(&self, y: i64) -> bool {
+        y >= self.top_px() && y < self.size.height_px()
+    }
+
+    /// The stored sky chunks (see `sky.rs`): how many, and each one top row first, then left to right.
+    pub fn sky(&self) -> &Sky {
+        &self.sky
+    }
+
+    /// Every stored sky chunk as (cx, cy, its bytes), top row first, then left to right (the order rule: never by
+    /// slot). All-air chunks included; [`World::sky_chunks_with_matter`] skips them.
+    pub fn sky_chunks(&self) -> impl Iterator<Item = (i64, i64, &[u8])> + '_ {
+        self.sky.iter().map(|(cx, cy, c)| (cx, cy, c.cells()))
+    }
+
+    /// The stored sky chunks that hold anything but plain air, in the same order: what a save writes (all-air sky
+    /// chunks are the same world as no chunk at all).
+    pub fn sky_chunks_with_matter(&self) -> impl Iterator<Item = (i64, i64, &[u8])> + '_ {
+        self.sky_chunks().filter(|(_, _, cells)| !all_air(cells))
+    }
+
+    /// The slot of chunk (cx, cy) (cx wraps) for per-chunk side lists: planet chunks cy × chunks_x + cx, stored sky
+    /// chunks the planet's count + the order they were first stored in. None for an unstored sky chunk and outside
+    /// the world. Slots are renumbered by a load: never loop in slot order (see `sky.rs`).
+    pub fn slot(&self, cx: i64, cy: i64) -> Option<usize> {
+        if cy >= 0 {
+            return self.chunk_index(cx, cy);
+        }
+        let cx = wrap_x(cx, self.size.chunks_x as i64);
+        self.sky.position(cx, cy).map(|k| self.chunks.len() + k)
+    }
+
+    /// How many slots there are now: planet chunks plus stored sky chunks (grows when a sky chunk is first stored).
+    pub fn slot_count(&self) -> usize {
+        self.chunks.len() + self.sky.len()
+    }
+
+    /// The (cx, cy) of `slot` (see [`World::slot`]).
+    pub fn slot_coords(&self, slot: usize) -> (i64, i64) {
+        let cxs = self.size.chunks_x as usize;
+        if slot < self.chunks.len() {
+            ((slot % cxs) as i64, (slot / cxs) as i64)
+        } else {
+            self.sky.coords_of(slot - self.chunks.len())
+        }
+    }
+
+    /// Find which chunk holds pixel (x, y), and where inside it. `None` above or below the planet strip (the sky is
+    /// looked up on its own branch, so this, the hot path, is exactly as it was before the sky).
     fn locate(&self, x: i64, y: i64) -> Option<(usize, usize, usize)> {
         if y < 0 || y >= self.size.height_px() {
             return None;
@@ -107,11 +188,56 @@ impl World {
         Some((index, (x % CHUNK_PX) as usize, (y % CHUNK_PX) as usize))
     }
 
-    /// The material at world pixel (x, y). Any x works (it wraps).
+    /// The sky chunk (cx wrapped, cy) holding pixel (x, y) and the pixel inside it, or None if (x, y) isn't a sky row
+    /// below the ceiling.
+    fn sky_spot(&self, x: i64, y: i64) -> Option<((i64, i64), usize, usize)> {
+        if y >= 0 || y < self.top_px() {
+            return None;
+        }
+        let x = wrap_x(x, self.size.width_px());
+        let key = (x / CHUNK_PX, y.div_euclid(CHUNK_PX));
+        Some((
+            key,
+            (x % CHUNK_PX) as usize,
+            y.rem_euclid(CHUNK_PX) as usize,
+        ))
+    }
+
+    /// The byte at sky pixel (x, y): what's stored there, or air (an unstored chunk, or above the ceiling).
+    fn sky_cell(&self, x: i64, y: i64) -> u8 {
+        match self.sky_spot(x, y) {
+            Some(((cx, cy), lx, ly)) => self.sky.get(cx, cy).map_or(0, |c| c.get_cell(lx, ly)),
+            None => Material::Air as u8,
+        }
+    }
+
+    /// Write `cell` at sky pixel (x, y), storing its chunk first if this is the first byte other than plain air
+    /// written into it. Returns the byte that was there, or None above the ceiling (nothing written).
+    fn swap_sky_cell(&mut self, x: i64, y: i64, cell: u8) -> Option<u8> {
+        let ((cx, cy), lx, ly) = self.sky_spot(x, y)?;
+        let k = match self.sky.position(cx, cy) {
+            Some(k) => k,
+            // Writing plain air into an unstored chunk changes nothing: it reads as air already.
+            None if cell == Material::Air as u8 => return Some(cell),
+            None => self.store_sky_chunk(cx, cy),
+        };
+        Some(self.sky.at_mut(k).swap_cell(lx, ly, cell))
+    }
+
+    /// Store an all-air sky chunk at (cx wrapped, cy) and count its 4,096 air pixels; its position.
+    fn store_sky_chunk(&mut self, cx: i64, cy: i64) -> usize {
+        let (k, new) = self.sky.store(cx, cy);
+        if new {
+            self.counts[Material::Air as usize] += (CHUNK * CHUNK) as u64;
+        }
+        k
+    }
+
+    /// The material at world pixel (x, y). Any x works (it wraps). Sky pixels included.
     pub fn get(&self, x: i64, y: i64) -> Material {
         match self.locate(x, y) {
             Some((i, lx, ly)) => self.chunks[i].get(lx, ly),
-            None if y < 0 => Material::Air,
+            None if y < 0 => Material::from_u8(self.sky_cell(x, y)),
             None => Material::Bedrock,
         }
     }
@@ -121,24 +247,31 @@ impl World {
         self.set_cell(x, y, m as u8)
     }
 
-    /// The whole pixel byte at (x, y): material id plus flags. Above the world: air (0); below: bedrock.
+    /// The whole pixel byte at (x, y): material id plus flags. In the sky: what's stored there, else air (0, also
+    /// above the ceiling); below the world: bedrock.
     pub fn get_cell(&self, x: i64, y: i64) -> u8 {
         match self.locate(x, y) {
             Some((i, lx, ly)) => self.chunks[i].get_cell(lx, ly),
-            None if y < 0 => Material::Air as u8,
+            None if y < 0 => self.sky_cell(x, y),
             None => Material::Bedrock as u8,
         }
     }
 
-    /// Change one pixel's whole byte (material id plus flags). Returns true if something changed.
+    /// Change one pixel's whole byte (material id plus flags). Returns true if something changed. A write into the
+    /// sky stores its chunk the first time (see `sky.rs`).
     ///
-    /// Outside the world nothing is written (false). Writing AIR there is harmless (nothing is lost), but writing a
-    /// material there would silently delete it, so debug builds (tests, the harness) stop with a message: that's a
-    /// "nothing made or lost" bug in the caller. Use [`World::move_cell`] to move a pixel safely.
+    /// Outside the world (above the sky's ceiling, below the bottom) nothing is written (false). Writing AIR there is
+    /// harmless (nothing is lost), but writing a material there would silently delete it, so debug builds (tests, the
+    /// harness) stop with a message: that's a "nothing made or lost" bug in the caller. Use [`World::move_cell`] to
+    /// move a pixel safely.
     pub fn set_cell(&mut self, x: i64, y: i64, cell: u8) -> bool {
-        match self.locate(x, y) {
-            Some((i, lx, ly)) => {
-                let old = self.chunks[i].swap_cell(lx, ly, cell);
+        let old = match self.locate(x, y) {
+            Some((i, lx, ly)) => Some(self.chunks[i].swap_cell(lx, ly, cell)),
+            None if y < 0 => self.swap_sky_cell(x, y, cell),
+            None => None,
+        };
+        match old {
+            Some(old) => {
                 self.count_change(old, cell);
                 old != cell
             }
@@ -154,11 +287,13 @@ impl World {
     }
 
     /// Move the pixel at `from` to `to` (the source becomes air). Returns true if it moved. Refuses, changing
-    /// nothing, if either end is outside the world, both ends are the same pixel, or `to` already holds a material:
-    /// a move never deletes anything (see the file header). Flags travel with the pixel.
+    /// nothing, if either end is outside the world (above the sky's ceiling or below the bottom), both ends are the
+    /// same pixel, or `to` already holds a material: a move never deletes anything (see the file header). Flags
+    /// travel with the pixel. Moves into, out of and within the sky work like any other.
     pub fn move_cell(&mut self, from: (i64, i64), to: (i64, i64)) -> bool {
         let (Some(src), Some(dst)) = (self.locate(from.0, from.1), self.locate(to.0, to.1)) else {
-            return false;
+            // At least one end isn't in the planet strip: the general path (the sky, or outside the world).
+            return self.move_cell_outside_strip(from, to);
         };
         if src == dst
             || Material::from_u8(self.chunks[dst.0].get_cell(dst.1, dst.2)) != Material::Air
@@ -166,6 +301,24 @@ impl World {
             return false;
         }
         let cell = self.chunks[src.0].get_cell(src.1, src.2);
+        self.set_cell(to.0, to.1, cell);
+        self.set_cell(from.0, from.1, 0);
+        true
+    }
+
+    /// [`World::move_cell`] when an end is in the sky or outside the world: the same rules, through
+    /// [`World::get_cell`] and [`World::set_cell`] (slower, but only the sky takes this path).
+    fn move_cell_outside_strip(&mut self, from: (i64, i64), to: (i64, i64)) -> bool {
+        if !self.holds_row(from.1) || !self.holds_row(to.1) {
+            return false;
+        }
+        let width = self.size.width_px();
+        if (wrap_x(from.0, width), from.1) == (wrap_x(to.0, width), to.1)
+            || Material::from_u8(self.get_cell(to.0, to.1)) != Material::Air
+        {
+            return false;
+        }
+        let cell = self.get_cell(from.0, from.1);
         self.set_cell(to.0, to.1, cell);
         self.set_cell(from.0, from.1, 0);
         true
@@ -187,11 +340,12 @@ impl World {
     }
 
     /// The same numbers as [`World::material_counts`], found the slow way: by reading every pixel (16.8 MB on the
-    /// Spike 0 planet). The reference the running counts are checked against.
+    /// Spike 0 planet, plus every stored sky chunk). The reference the running counts are checked against.
     pub fn count_materials(&self) -> [u64; MATERIAL_IDS] {
         let mut out = [0; MATERIAL_IDS];
-        for chunk in &self.chunks {
-            for &c in chunk.cells() {
+        let planet = self.chunks.iter().map(Chunk::cells);
+        for cells in planet.chain(self.sky.iter().map(|(_, _, c)| c.cells())) {
+            for &c in cells {
                 out[(c & ID_MASK) as usize] += 1;
             }
         }
@@ -212,22 +366,28 @@ impl World {
         }
     }
 
-    /// How many chunks there are in total. The sand simulation keeps per-chunk flags in plain lists of this length,
-    /// indexed by [`World::chunk_index`].
+    /// How many chunks the PLANET STRIP has (the sky not included; see [`World::slot_count`]). The sand simulation
+    /// keeps per-chunk flags in plain lists of this length, indexed by [`World::chunk_index`].
     pub fn chunk_count(&self) -> usize {
         self.chunks.len()
     }
 
-    /// The change counter of a chunk (chunk coordinates; x wraps; outside vertically → 0).
+    /// The change counter of a chunk (chunk coordinates; x wraps). An unstored sky chunk, and anything outside the
+    /// world vertically, → 0.
     pub fn chunk_version(&self, cx: i64, cy: i64) -> u32 {
-        if cy < 0 || cy >= self.size.chunks_y as i64 {
+        if cy < 0 {
+            let cx = wrap_x(cx, self.size.chunks_x as i64);
+            return self.sky.get(cx, cy).map_or(0, Chunk::version);
+        }
+        if cy >= self.size.chunks_y as i64 {
             return 0;
         }
         let cx = wrap_x(cx, self.size.chunks_x as i64);
         self.chunks[(cy * self.size.chunks_x as i64 + cx) as usize].version()
     }
 
-    /// Index of chunk (cx, cy) in the list (cx wraps), or None outside vertically.
+    /// Index of PLANET chunk (cx, cy) in the planet's list (cx wraps), or None outside the strip vertically (the sky
+    /// included: sky chunks have slots, [`World::slot`]).
     pub fn chunk_index(&self, cx: i64, cy: i64) -> Option<usize> {
         if cy < 0 || cy >= self.size.chunks_y as i64 {
             return None;
@@ -235,34 +395,58 @@ impl World {
         Some((cy * self.size.chunks_x as i64 + wrap_x(cx, self.size.chunks_x as i64)) as usize)
     }
 
-    /// A chunk's raw bytes (to send to clients). Empty outside the world vertically.
+    /// Is chunk row `cy` a sky row under the ceiling (−SKY_ROWS ≤ cy < 0)?
+    fn is_sky_row(&self, cy: i64) -> bool {
+        (-self.sky_rows..0).contains(&cy)
+    }
+
+    /// A chunk's raw bytes (to send to clients, to save). An unstored sky chunk reads as all air (4,096 zero bytes);
+    /// empty above the sky's ceiling and below the world.
     pub fn chunk_cells(&self, cx: i64, cy: i64) -> &[u8] {
+        if self.is_sky_row(cy) {
+            let cx = wrap_x(cx, self.size.chunks_x as i64);
+            return self.sky.get(cx, cy).map_or(&AIR_CHUNK[..], Chunk::cells);
+        }
         match self.chunk_index(cx, cy) {
             Some(i) => self.chunks[i].cells(),
             None => &[],
         }
     }
 
-    /// Replace a chunk's bytes (received from the server). False if outside the world or the wrong size.
+    /// Replace a chunk's bytes (received from the server, or laid from a save). False if outside the world (above the
+    /// sky's ceiling, below the bottom) or the wrong size. A sky chunk is stored the first time it's given anything
+    /// but plain air; giving an unstored one all air changes nothing (true).
     pub fn set_chunk_cells(&mut self, cx: i64, cy: i64, cells: &[u8]) -> bool {
-        let Some(i) = self.chunk_index(cx, cy) else {
-            return false;
-        };
-        if cells.len() != self.chunks[i].cells().len() {
+        if cells.len() != CHUNK * CHUNK {
             return false;
         }
+        let chunk = if self.is_sky_row(cy) {
+            let cx = wrap_x(cx, self.size.chunks_x as i64);
+            match self.sky.position(cx, cy) {
+                Some(k) => self.sky.at_mut(k),
+                None if all_air(cells) => return true,
+                None => {
+                    let k = self.store_sky_chunk(cx, cy);
+                    self.sky.at_mut(k)
+                }
+            }
+        } else {
+            let Some(i) = self.chunk_index(cx, cy) else {
+                return false;
+            };
+            &mut self.chunks[i]
+        };
         // Count out what's there now and count in what replaces it (4 KB each: cheap next to sending a chunk).
-        // WHY the counts are borrowed on their own: `self.chunks[i]` is being read, so `self.count_change` (which
-        // borrows all of `self`) can't be called inside this loop.
-        let counts = &mut self.counts;
-        for (&old, &new) in self.chunks[i].cells().iter().zip(cells) {
+        // WHY the counts are changed here and not through `self.count_change`: `chunk` borrows part of `self`, so a
+        // method that borrows all of `self` can't be called while it's held.
+        for (&old, &new) in chunk.cells().iter().zip(cells) {
             let (a, b) = ((old & ID_MASK) as usize, (new & ID_MASK) as usize);
             if a != b {
-                counts[a] -= 1;
-                counts[b] += 1;
+                self.counts[a] -= 1;
+                self.counts[b] += 1;
             }
         }
-        self.chunks[i].replace_cells(cells)
+        chunk.replace_cells(cells)
     }
 
     /// Which chunk holds pixel (x, y): (chunk x wrapped, chunk y).
@@ -278,7 +462,8 @@ impl World {
         (y0..y1).any(|y| (x0..x1).any(|x| self.get(x, y).is_solid()))
     }
 
-    /// The y of the first solid pixel from the top in column x (the ground surface). Height if none.
+    /// The y of the first solid pixel from the top of the planet strip in column x (the ground surface). Height if
+    /// none. Starts at y = 0 on purpose: a platform built in the sky (Spike 1 bridge) isn't the ground.
     pub fn surface_y(&self, x: i64) -> i64 {
         (0..self.size.height_px())
             .find(|&y| self.get(x, y).is_solid())
@@ -287,14 +472,27 @@ impl World {
 
     /// A short number that summarises every pixel. Two worlds with the same fingerprint are (practically
     /// certainly) identical. Used by tests now, and by the save → load check in M6.
+    ///
+    /// The planet strip is hashed exactly as before the sky existed; then each sky chunk that holds anything but plain
+    /// air, top row first, then left to right, with its coordinates (Spike 1 bridge K1). So an untouched sky hashes
+    /// exactly as before, and a dug-out sky chunk (stored but all air) hashes the same as no chunk: the fingerprint
+    /// depends only on what's where, never on what happens to be stored.
     pub fn fingerprint(&self) -> u64 {
         // FNV-1a: a simple, well-known hash. Fine for comparisons, not for security.
         let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-        for chunk in &self.chunks {
-            for &b in chunk.cells() {
+        let mut add = |bytes: &[u8]| {
+            for &b in bytes {
                 h ^= b as u64;
                 h = h.wrapping_mul(0x0000_0100_0000_01b3);
             }
+        };
+        for chunk in &self.chunks {
+            add(chunk.cells());
+        }
+        for (cx, cy, cells) in self.sky_chunks_with_matter() {
+            add(&cx.to_le_bytes());
+            add(&cy.to_le_bytes());
+            add(cells);
         }
         h
     }
@@ -327,21 +525,52 @@ mod tests {
         assert_eq!(w.get(-1, 10), w.get(width - 1, 10));
     }
 
+    /// Spike 1 bridge K1 (rewrites `outside_the_world_is_air_above_and_bedrock_below`): the sky above y = 0 holds
+    /// pixels like the ground, up to the ceiling; above the ceiling is air and writes are refused; below the planet is
+    /// bedrock. An untouched sky stores nothing.
     #[test]
-    fn outside_the_world_is_air_above_and_bedrock_below() {
+    fn the_sky_holds_pixels_up_to_the_ceiling() {
         let mut w = World::new_filled(SMALL, 1, Material::Dirt);
-        assert_eq!(w.get(0, -5), Material::Air);
+        assert_eq!(w.get(0, -5), Material::Air, "an unstored sky chunk is air");
+        assert_eq!(w.sky().len(), 0);
+        assert!(
+            !w.set(0, -5, Material::Air),
+            "air into the empty sky: nothing to do"
+        );
+        assert_eq!(w.sky().len(), 0, "and nothing stored");
+        assert!(
+            w.set(0, -5, Material::Stone),
+            "stone 5 px above the old top edge"
+        );
+        assert_eq!(w.get(0, -5), Material::Stone);
+        assert_eq!(w.sky().len(), 1);
+        let top = -SKY_ROWS * CHUNK_PX;
+        assert_eq!(
+            (w.top_px(), w.holds_row(top), w.holds_row(top - 1)),
+            (top, true, false)
+        );
+        assert!(
+            w.set(3, top, Material::Stone),
+            "the ceiling's top row holds pixels"
+        );
+        assert_eq!(w.get(3, top), Material::Stone);
+        assert!(
+            !w.set(0, top - 1, Material::Air),
+            "above the ceiling: refused"
+        );
+        assert_eq!(w.get(0, top - 1), Material::Air);
         assert_eq!(w.get(0, SMALL.height_px()), Material::Bedrock);
-        assert!(!w.set(0, -5, Material::Air)); // writing air outside is ignored, not a crash
+        assert_eq!(w.material_counts(), w.count_materials());
     }
 
-    /// Spike 1 M0 (A1): writing a MATERIAL outside the world would delete it, so debug builds stop right there.
+    /// Spike 1 M0 (A1): writing a MATERIAL outside the world would delete it, so debug builds stop right there. Since
+    /// the bridge (K1) the sky holds pixels, so "outside" is above the ceiling.
     #[test]
     #[cfg(debug_assertions)]
     #[should_panic(expected = "outside the world")]
     fn writing_a_material_outside_the_world_stops_a_debug_build() {
         let mut w = World::new_filled(SMALL, 1, Material::Air);
-        w.set(0, -5, Material::Stone);
+        w.set(0, -SKY_ROWS * CHUNK_PX - 1, Material::Stone);
     }
 
     #[test]
@@ -351,7 +580,11 @@ mod tests {
         w.set_cell(10, 10, loose);
         assert!(w.move_cell((10, 10), (11, 12)), "into air inside the world");
         assert_eq!((w.get_cell(10, 10), w.get_cell(11, 12)), (0, loose));
-        assert!(!w.move_cell((11, 12), (11, -1)), "above the world: refused");
+        let above = -SKY_ROWS * CHUNK_PX - 1;
+        assert!(
+            !w.move_cell((11, 12), (11, above)),
+            "above the ceiling: refused"
+        );
         assert!(
             !w.move_cell((11, 12), (11, SMALL.height_px())),
             "below: refused"
@@ -367,6 +600,16 @@ mod tests {
         assert_eq!(w.get_cell(11, 12), loose);
         assert!(w.move_cell((11, 12), (-1, 12)), "across the seam");
         assert_eq!(w.get_cell(SMALL.width_px() - 1, 12), loose);
+        // Spike 1 bridge K1: into the sky and back (before the bridge, a move above y = 0 was refused).
+        assert!(w.move_cell((-1, 12), (5, -1)), "up into the sky");
+        assert_eq!((w.get_cell(5, -1), w.get_cell(-1, 12)), (loose, 0));
+        assert!(
+            w.move_cell((5, -1), (5, -70)),
+            "within the sky, across a chunk row"
+        );
+        assert!(w.move_cell((5, -70), (5, 0)), "back down onto the planet");
+        assert_eq!(w.get_cell(5, 0), loose);
+        assert_eq!(w.material_counts(), w.count_materials());
     }
 
     #[test]
@@ -429,8 +672,10 @@ mod tests {
     }
 
     proptest! {
-        /// A1's proof: any number of moves, anywhere (outside the world, onto rock, across the seam), never changes
-        /// how much of any material there is.
+        /// A1's proof: any number of moves, anywhere (outside the world, onto rock, across the seam, into the sky),
+        /// never changes how much of any material there is. Air (index 0) aside since the bridge (K1): a move into
+        /// the sky stores that chunk, which adds its 4,096 air cells to the store (air isn't matter; the server's
+        /// conservation check leaves it out too).
         #[test]
         fn random_moves_keep_every_material_total(
             seed_ops in prop::collection::vec(any_op(), 0..40),
@@ -443,7 +688,7 @@ mod tests {
             let before = w.count_materials();
             for (a, b) in moves {
                 w.move_cell(a, b);
-                prop_assert_eq!(w.count_materials(), before);
+                prop_assert_eq!(&w.count_materials()[1..], &before[1..]);
             }
         }
 

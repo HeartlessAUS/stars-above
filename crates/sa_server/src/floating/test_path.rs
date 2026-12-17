@@ -152,6 +152,9 @@ impl Server {
         let feet = to_world(pose, (u, roof));
         let width = self.world.size().width_px() as f64;
         if let Some(p) = self.players.iter_mut().find(|p| p.id == LOCAL_PLAYER) {
+            // Slice B: put on the deck from the planet's side (the next handover takes them aboard as they land).
+            p.place = crate::place::Place::Planet;
+            p.extra_accel = (0.0, 0.0);
             p.x = (feet.0 - PLAYER_W as f64 / 2.0).rem_euclid(width);
             p.y = feet.1 - PLAYER_H as f64;
             (p.vx, p.vy) = (0.0, 0.0);

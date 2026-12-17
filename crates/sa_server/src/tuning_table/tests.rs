@@ -23,6 +23,18 @@ fn ron_text_of(v: &TuneValue) -> String {
     }
 }
 
+/// The rows added after the bridge with no legacy command (set only by `Set`, saves and presets), exactly: Spike 1
+/// M3 slice B's walking-aboard settings.
+const SET_ONLY: [&str; 7] = [
+    "floating.aboard.frame",
+    "floating.aboard.feel",
+    "floating.aboard.feel_smoothing_s",
+    "floating.aboard.jump_off",
+    "floating.aboard.player_weight",
+    "floating.aboard.air_reach_px",
+    "floating.aboard.leave_margin_px",
+];
+
 /// T1: about 143 rows, every key unique and found at its path in `Tuning::default()`'s RON with the same value.
 #[test]
 fn every_key_is_unique_and_found_at_its_path_with_the_default() {
@@ -34,7 +46,16 @@ fn every_key_is_unique_and_found_at_its_path_with_the_default() {
             ron_value_at(&text, r.key).unwrap_or_else(|| panic!("{} not in the RON", r.key));
         assert_eq!(found, ron_text_of(&r.default_value()), "{}", r.key);
     }
-    assert_eq!(rows().len(), 143, "one row per legacy setting command");
+    let legacy = rows().iter().filter(|r| !r.legacy.is_empty()).count();
+    assert_eq!(legacy, 143, "one row per legacy setting command");
+    let set_only: Vec<&str> = (rows().iter())
+        .filter(|r| r.legacy.is_empty())
+        .map(|r| r.key)
+        .collect();
+    assert_eq!(
+        set_only, SET_ONLY,
+        "the rows without a legacy command, exactly"
+    );
 }
 
 /// T1: every row has help (at least 20 characters), a label, a legacy command, an F5 tab, and its default inside its
@@ -48,7 +69,11 @@ fn every_row_is_complete_and_its_default_is_in_range() {
             "{}: label",
             r.key
         );
-        assert!(!r.legacy.is_empty(), "{}: legacy command", r.key);
+        assert!(
+            !r.legacy.is_empty() || SET_ONLY.contains(&r.key),
+            "{}: legacy command",
+            r.key
+        );
         assert!(
             F5_TABS.contains(&r.tab) && r.tab != "World",
             "{}: tab {}",

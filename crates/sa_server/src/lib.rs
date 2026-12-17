@@ -80,6 +80,8 @@ mod scale_review_tests;
 #[cfg(test)]
 mod settle_tests;
 mod shear;
+// Spike 1 bridge K2–K4 (G-0025): which sky chunks changed, for saves (`!sky`) and joining guests (`sky.rs`).
+mod sky;
 // Spike 1 M1 (G-0022): flying to space: the ring maths, fading gravity, the F5 Space tab (`space.rs`).
 pub mod space;
 mod zone;
@@ -111,7 +113,9 @@ pub use particles::{Burst, BurstKind, Particle, ParticleStats, Particles};
 pub use player::snapshot::saved_choices;
 pub use player::{PLAYER_H, PLAYER_W, Player};
 pub use sa_sim::{SimStats, SimTuning, Support, SupportKind, SupportStats, SupportTuning};
-pub use ship::{Crate, Ship, ShipPlan, ShipStats, ShipTuning, TINY_SHIP, in_hollow, to_local};
+pub use ship::{
+    Crate, Ship, ShipPlan, ShipStats, ShipTuning, TINY_SHIP, in_hollow, to_local, to_world,
+};
 pub use tuning::{
     DISPLACE_LIFT_MAX_PX, NET_BUDGET_MAX_KB, NET_BUDGET_MIN_KB, NetTuning, PLANET_G_MAX,
     PLANET_G_MIN, SUPPORT_BUDGET_MAX, Tuning, ZoneTuning,
@@ -177,8 +181,8 @@ pub struct Server {
     /// Each chunk's change counter when the world was generated (or, after a load, when the untouched world was
     /// generated again): a chunk whose counter has moved since has changed. The ONE record of "changed since the
     /// start" (`save.rs` [`Server::changed_chunks`]): M6 saves exactly these chunks, and M7 sends exactly these to a
-    /// guest that joins late (it rebuilds the rest from the scenario).
-    base_versions: Vec<u32>,
+    /// guest that joins late (it rebuilds the rest from the scenario). The sky's are a map (Spike 1 bridge K2).
+    base_versions: sky::ChunkVersions,
     // ---- M7: outboxes and joining (G-0017) ----
     /// Every player's outbox (see `clients.rs`).
     clients: Clients,
@@ -474,11 +478,18 @@ impl Server {
         had
     }
 
-    /// A guest's copy can't be trusted (`ResyncAll`, M7): send it every chunk, whole.
+    /// A guest's copy can't be trusted (`ResyncAll`, M7): send it every chunk, whole (every stored sky chunk too,
+    /// Spike 1 bridge K4).
     pub fn resync_all(&mut self, id: PlayerId) {
         let size = self.world.size();
+        let sky: Vec<(i64, i64)> = self
+            .world
+            .sky_chunks()
+            .map(|(cx, cy, _)| (cx, cy))
+            .collect();
         if let Some(v) = self.clients.get_mut(id) {
             v.resync(self.tick, size);
+            v.catch_up(sky, Vec::new(), self.tick, size);
         }
     }
 
@@ -497,12 +508,14 @@ impl Server {
         self.start_fingerprint
     }
 
-    /// Every chunk of the world, row by row.
+    /// Every chunk of the world, row by row, then every sky chunk that matters (Spike 1 bridge K4, `sky.rs`).
     fn all_chunks(&self) -> Vec<(i64, i64)> {
         let size = self.world.size();
-        (0..size.chunks_y as i64)
+        let mut all: Vec<(i64, i64)> = (0..size.chunks_y as i64)
             .flat_map(|cy| (0..size.chunks_x as i64).map(move |cx| (cx, cy)))
-            .collect()
+            .collect();
+        all.extend(self.sky_chunks_since_start(true));
+        all
     }
 
     /// Player `id`'s outbox numbers (bytes per second, waiting chunks…), if it has one.
@@ -670,6 +683,7 @@ impl Server {
             &mut self.dirty,
         );
         self.crumble.update_places(TICK_DT); // Spike 1 M3 (A3): every ship's frame after the step (`place.rs`)
+        self.floating_after_physics(); // Spike 1 M3 (B3): felt accelerations; handovers planet ⇄ ship (`floating/`)
         self.ships_after_physics(); // M5: riders move with their ships; a crate thrown out of its hold goes back
         self.space_after_physics(); // Spike 1 M1: the flown ship's laps (`space/flight.rs`)
         self.step_particles(); // chips, splashes and crumbs join the flying particles; they all fly a tick
@@ -801,12 +815,16 @@ impl Server {
             p.pieces = pieces.clone();
             let input = self.inputs.get(&p.id).copied().unwrap_or_default();
             let was = obstacle_of(p, self.crumble.places());
-            p.step_with(
+            // Spike 1 M3 (B3): aboard a ship the player walks on its own cells; on the planet, `step_with` as before
+            // (`floating/aboard_tick.rs`).
+            floating::step_player(
+                p,
                 &mut self.world,
+                &self.crumble,
+                &self.floating,
                 &self.materials,
                 &input,
                 &self.tuning,
-                TICK_DT,
                 &others,
             );
             let now = obstacle_of(p, self.crumble.places());
@@ -826,15 +844,18 @@ impl Server {
                 .map(|q| q.world_pos(self.crumble.places()))
                 .collect();
             let p = &mut self.players[i];
-            let e = edit::act_with(
-                &mut self.world,
-                &self.materials,
-                p,
-                &input,
-                &boxes,
-                &self.tuning,
-                self.tick,
-            );
+            // Spike 1 M3 (B3): edits measure a player aboard at their world spot (`floating/aboard_tick.rs`).
+            let e = floating::with_world_view(p, self.crumble.places(), |p| {
+                edit::act_with(
+                    &mut self.world,
+                    &self.materials,
+                    p,
+                    &input,
+                    &boxes,
+                    &self.tuning,
+                    self.tick,
+                )
+            });
             for &(x, y) in &e.removed {
                 self.sim.wake_around(x, y);
             }

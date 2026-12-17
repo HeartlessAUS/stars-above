@@ -1,0 +1,29 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. `clients: 2` = this session hosts and client 1 joins it over renet's in-memory link (M7).
+// Run it:  cargo run -p sa_harness -- net-sky            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "Two players on a platform in the sky: the host digs and builds, the guest sees it",
+    description: "Spike 1 bridge K4 (G-0025): on sky-lab, the guest joins next to the host on the platform 1,800 px above the ground (it builds the untouched platform itself from the scenario). The host digs into the platform and places a stone block on it; those sky chunks travel as ordinary chunk messages (no message changed), so the guest's copy equals the host's, inside the guest's byte budget.",
+    scenario: "sky-lab",
+    clients: 2,
+    steps: [
+        Wait(120),                      // both land on the platform; the guest is welcomed and caught up
+        WaitUntilAgree(120),
+        Check(Players(min: 2, max: 2)),
+        Check(ClientsAgree),
+        Check(SkyChunks(min: 4, max: 4)),
+        Mark("host works"),
+        Aim(-32, 14), Hold(Dig), Wait(30), Release(Dig),
+        Select("stone"),
+        Aim(-20, 4), Hold(Place), Wait(2), Release(Place),
+        Wait(30),
+        Check(WorldChanged),
+        WaitUntilAgree(120),
+        Check(ClientsAgree),            // the guest's world (sky chunks included in its fingerprint) = the server's
+        Check(ClientMatchesServer),
+        Check(SkyChunks(min: 4, max: 4)),
+        Check(BytesPerSecond(client: 1, max: 90000)),
+        Screenshot("the guest sees the dent and the block"),
+    ],
+)

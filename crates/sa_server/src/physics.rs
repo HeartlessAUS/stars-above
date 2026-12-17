@@ -54,6 +54,12 @@ mod reach;
 // fix-crate-jam: a crate in a ship's hold is carried back with its hull when Rapier's CCD holds the hull back:
 // `physics/cargo.rs`.
 mod cargo;
+// Spike 1 bridge K6 (G-0025): the sky's terrain blocks and colliders, sparse, beside the planet's: `physics/sky.rs`.
+mod sky;
+// Spike 1 M3 (B1, B2; outside review PH-02): player boxes that glide every substep, never pin what they stand on,
+// and weigh on it instead: `physics/players.rs`.
+mod players;
+pub use players::{PLAYER_MASS_KG, PlayerBox};
 
 /// World pixels per metre: a block (8 px) is 0.5 m, as in the physics bench.
 pub const PX_PER_M: f64 = 16.0;
@@ -104,6 +110,8 @@ pub struct Physics {
     solid: Vec<bool>,
     /// Each chunk's terrain collider (index cy × chunks_x + cx); None = no solid block in it.
     chunks: Vec<Option<ColliderHandle>>,
+    /// Spike 1 bridge K6: the sky's blocks and colliders (sparse; empty while the sky holds nothing solid).
+    sky: sky::SkyTerrain,
     /// For every pixel byte: does it count towards a solid block (rock, sand, gravel, crumbs)?
     counts: [bool; 256],
     /// The support rule's hold line: a block is solid with at least this many counting pixels.
@@ -140,6 +148,9 @@ pub struct Physics {
     /// fix-crate-jam: true (the default) = a ship that Rapier's CCD holds back carries the crates in its hold back
     /// with it (`physics/cargo.rs`); false only in tests (the mutation check).
     carry_cargo: bool,
+    /// Spike 1 M3 (B1, B2): each player box's target for the coming step (`physics/players.rs`); empty when the
+    /// Spike 0 way (`set_players`) told the boxes.
+    box_plans: players::BoxPlans,
     pub stats: PhysicsStats,
 }
 
@@ -159,6 +170,7 @@ impl Physics {
             size,
             solid: vec![false; (size.width_blocks() * size.height_blocks()) as usize],
             chunks: vec![None; n_chunks],
+            sky: sky::SkyTerrain::default(),
             counts: counting_pixels(table),
             hold_px,
             seam_col: 0,
@@ -175,6 +187,7 @@ impl Physics {
             ring: ring::RingPass::default(),
             substeps_by_reach: true,
             carry_cargo: true,
+            box_plans: players::BoxPlans::new(),
             stats: PhysicsStats::default(),
         };
         p.build_terrain(world);
@@ -271,7 +284,7 @@ impl Physics {
         for ly in 0..BLOCKS_PER_CHUNK {
             for lx in 0..BLOCKS_PER_CHUNK {
                 let (bx, by) = (cx * BLOCKS_PER_CHUNK + lx, cy * BLOCKS_PER_CHUNK + ly);
-                if self.solid[self.block_index(bx, by)] {
+                if self.solid_at(bx, by) {
                     keys.push(Self::key(bx, by));
                 }
             }
@@ -298,6 +311,7 @@ impl Physics {
                 }
             }
         }
+        self.count_sky(world, &mut shapes); // Spike 1 bridge K6: the sky's chunks too (none while it's untouched)
         // Link each chunk with the one to its right (round the seam) and the one below.
         let keys: Vec<(i64, i64)> = shapes.keys().copied().collect();
         for (cx, cy) in keys {
@@ -320,9 +334,10 @@ impl Physics {
                 .translation(self.chunk_shift(cx))
                 .build();
             let h = self.world.insert_collider(c, None);
-            self.chunks[(cy * cxs + cx) as usize] = Some(h);
+            self.set_chunk_collider(cx, cy, Some(h));
         }
-        self.stats.chunk_colliders = self.chunks.iter().filter(|c| c.is_some()).count();
+        self.stats.chunk_colliders =
+            self.chunks.iter().filter(|c| c.is_some()).count() + self.sky_colliders();
     }
 
     /// How to turn chunk column `other`'s voxel keys into chunk column `me`'s (keys are world blocks, so only
@@ -352,12 +367,14 @@ impl Physics {
         covered: impl Fn(i64, i64) -> bool,
     ) -> usize {
         let mut changed = 0;
-        for (cx, cy) in chunks {
+        // Spike 1 bridge K6: the sky's changed chunks are found here (the callers' lists cover the planet only).
+        let sky = self.sky_changed(world);
+        for (cx, cy) in chunks.into_iter().chain(sky) {
             for ly in 0..BLOCKS_PER_CHUNK {
                 for lx in 0..BLOCKS_PER_CHUNK {
                     let (bx, by) = (cx * BLOCKS_PER_CHUNK + lx, cy * BLOCKS_PER_CHUNK + ly);
                     let now = self.count_solid(world, bx, by);
-                    if now == self.solid[self.block_index(bx, by)] {
+                    if now == self.solid_at(bx, by) {
                         continue;
                     }
                     if now && covered(bx, by) {
@@ -375,20 +392,12 @@ impl Physics {
         changed
     }
 
-    /// The terrain collider of chunk (cx, cy) (cx wraps), if it has one.
-    fn chunk_collider(&self, cx: i64, cy: i64) -> Option<ColliderHandle> {
-        if cy < 0 || cy >= self.size.chunks_y as i64 {
-            return None;
-        }
-        self.chunks[(cy * self.chunks_x() + cx.rem_euclid(self.chunks_x())) as usize]
-    }
-
     /// Switch block (bx, by) on or off in the terrain colliders, and tell the neighbouring chunk when the block is on
     /// a chunk border (so it isn't left thinking that face is inside ground). An emptied chunk loses its collider; a
-    /// chunk that gets its first solid block gets a new one, linked to its neighbours.
+    /// chunk that gets its first solid block gets a new one, linked to its neighbours. (The terrain collider lookup,
+    /// sky included, is in `physics/sky.rs`.)
     fn set_block(&mut self, bx: i64, by: i64, on: bool) {
-        let i = self.block_index(bx, by);
-        self.solid[i] = on;
+        self.set_solid(bx, by, on);
         let (cx, cy) = (
             bx.div_euclid(BLOCKS_PER_CHUNK).rem_euclid(self.chunks_x()),
             by.div_euclid(BLOCKS_PER_CHUNK),
@@ -429,8 +438,7 @@ impl Physics {
         if !on && self.chunk_keys(cx, cy).is_empty() {
             // An empty Voxels shape has no sensible bounding box: remove the collider instead.
             self.world.remove_collider(h);
-            let i = (cy * self.chunks_x() + cx) as usize;
-            self.chunks[i] = None;
+            self.set_chunk_collider(cx, cy, None);
             self.stats.chunk_colliders -= 1;
         }
     }
@@ -463,13 +471,13 @@ impl Physics {
             .translation(self.chunk_shift(cx))
             .build();
         let h = self.world.insert_collider(c, None);
-        self.chunks[(cy * cxs + cx) as usize] = Some(h);
+        self.set_chunk_collider(cx, cy, Some(h));
         self.stats.chunk_colliders += 1;
     }
 
-    /// Is block (bx, by) solid for physics right now? (What the terrain colliders hold.)
+    /// Is block (bx, by) solid for physics right now? (What the terrain colliders hold, the sky's included.)
     pub fn is_solid_block(&self, bx: i64, by: i64) -> bool {
-        by >= 0 && by < self.size.height_blocks() && self.solid[self.block_index(bx, by)]
+        by < self.size.height_blocks() && self.solid_at(bx, by)
     }
 
     /// Switch these blocks OFF in the terrain colliders, whatever their pixels say, until [`Physics::release_carved`]
@@ -481,8 +489,8 @@ impl Physics {
     /// blocks of sand, or out of the world. Carving keeps the hole the piece left open for as long as it's there.
     pub fn carve(&mut self, blocks: impl IntoIterator<Item = (i64, i64)>) {
         for (bx, by) in blocks {
-            if by < 0 || by >= self.size.height_blocks() {
-                continue;
+            if by >= self.size.height_blocks() {
+                continue; // below the world (the sky counts: Spike 1 bridge K6)
             }
             self.carved
                 .insert((bx.rem_euclid(self.size.width_blocks()), by));
@@ -516,7 +524,8 @@ impl Physics {
 
     /// The hold line changed (F5): count every block again and rebuild every terrain collider.
     pub fn rebuild_terrain(&mut self, world: &World, hold_px: u32) {
-        for h in self.chunks.iter_mut().filter_map(Option::take) {
+        let sky = self.take_sky_colliders(); // Spike 1 bridge K6
+        for h in self.chunks.iter_mut().filter_map(Option::take).chain(sky) {
             self.world.remove_collider(h);
         }
         self.hold_px = hold_px;
@@ -665,6 +674,7 @@ impl Physics {
     /// players who left lose theirs. WHY kinematic: the player is moved by `player.rs`; Rapier only needs to know where
     /// the box is so pieces stop on it.
     pub fn set_players(&mut self, boxes: &[(u32, f64, f64)], w: f64, h: f64) {
+        self.box_plans.clear(); // Spike 1 M3 (B1): this way tells the whole move at once; nothing glides
         let ids: Vec<u32> = self.players.keys().copied().collect();
         for id in ids {
             if !boxes.iter().any(|b| b.0 == id)
@@ -762,12 +772,14 @@ impl Physics {
         self.ring.begin_step(dt); // Spike 1 M1 (C3): this tick's expected (non-contact) changes start from nothing
         self.ring_plan_drag(); // run 3: each ship's air drag shared with its crates (physics/ring.rs)
         self.apply_forces(gravity_at);
+        self.add_player_weights(gravity_at); // Spike 1 M3 (B2): players' weight on what they stand on (players.rs)
         for k in 0..n {
             if k > 0 {
                 self.ring_refresh(gravity_at); // Spike 1 M1 (B1): weight and ring push at each substep's height
             }
             let hulls = self.hulls_before(); // fix-crate-jam: ships with crates, before the substep
-            self.world.step();
+            self.glide_boxes(k, n); // Spike 1 M3 (B1): player boxes a share of their move (physics/players.rs)
+            self.step_world(); // Rapier's step (B2: with the player contact filter when a box needs it)
             self.carry_crates(&hulls); // fix-crate-jam: a hull CCD held back carries its crates (physics/cargo.rs)
         }
         self.ring_after_step(); // Spike 1 M1 (B1): ground speed × (r_before ÷ r_after)², angular momentum kept
@@ -951,7 +963,13 @@ impl Physics {
         for (k, side) in [(0, 1.0), (1, 1.0), (-1, -1.0), (-2, -1.0)] {
             let cx = (self.seam_col + k).rem_euclid(cxs);
             self.ghost_cols.push(cx);
-            for cy in 0..self.size.chunks_y as i64 {
+            // The column's sky chunks first, then the planet's (Spike 1 bridge K6: ghosts carry sky platforms too).
+            let rows: Vec<i64> = self
+                .sky_rows_in(cx)
+                .into_iter()
+                .chain(0..self.size.chunks_y as i64)
+                .collect();
+            for cy in rows {
                 let keys = self.chunk_keys(cx, cy);
                 if keys.is_empty() {
                     continue;
@@ -1006,7 +1024,13 @@ impl Physics {
             if now == before[cx as usize] {
                 continue;
             }
-            for cy in 0..self.size.chunks_y as i64 {
+            // The column's sky chunks too (Spike 1 bridge K6), then the planet's.
+            let rows: Vec<i64> = self
+                .sky_rows_in(cx)
+                .into_iter()
+                .chain(0..self.size.chunks_y as i64)
+                .collect();
+            for cy in rows {
                 if let Some(h) = self.chunk_collider(cx, cy)
                     && let Some(c) = self.world.colliders.get_mut(h)
                 {

@@ -15,10 +15,10 @@
 //! scripts already use, so a setting is named the same way everywhere.
 
 use crate::{
-    ChunkEncoding, CurrentPush, DragOn, ExitRule, FarChunks, FloatingModel, GravityFade,
-    GuestSpawn, JoinMode, LevellingSpeed, LostToSpace, MiningMode, MiningOrder, PlaceIntoLiquid,
-    ReentryHeat, SidewaysPush, SplashAmount, SubstepsFrom, ThrustReference, WaterModel,
-    WavesPreset,
+    AboardFrame, ChunkEncoding, CurrentPush, DragOn, ExitRule, FarChunks, FloatingModel,
+    GravityFade, GuestSpawn, JoinMode, JumpOff, LevellingSpeed, LostToSpace, MiningMode,
+    MiningOrder, PlaceIntoLiquid, ReentryHeat, SidewaysPush, SplashAmount, SubstepsFrom,
+    ThrustReference, WaterModel, WavesPreset,
 };
 use serde::{Deserialize, Serialize};
 use std::fmt::Debug;
@@ -123,6 +123,12 @@ choices_from_list!(FloatingModel:
     FloatingModel::Spike1 => "Spike 1",
     FloatingModel::Spike0 => "Spike 0 (!)",
 );
+// Spike 1 M3 slice B: walking aboard (`floating.rs`).
+choices_from_list!(AboardFrame:
+    AboardFrame::Ship => "the ship's own frame",
+    AboardFrame::World => "the world (Spike 0) (!)",
+);
+choices_from_all_and_name!(JumpOff);
 
 #[cfg(test)]
 mod tests {
@@ -156,6 +162,8 @@ mod tests {
             SplashAmount::High,
         ]);
         each_option_once(&FloatingModel::ALL);
+        each_option_once(&AboardFrame::ALL);
+        each_option_once(&JumpOff::ALL);
         each_option_once(&GravityFade::ALL);
         assert_eq!(GravityFade::NeverFades.ron_name(), "NeverFades");
     }

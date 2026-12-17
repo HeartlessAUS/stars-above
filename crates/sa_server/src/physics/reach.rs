@@ -195,19 +195,21 @@ impl Physics {
         all
     }
 
-    /// Is any solid terrain block (as the physics terrain has it) inside this box?
+    /// Is any solid terrain block (as the physics terrain has it, the sky's included) inside this box?
     pub(super) fn touches_terrain(&self, b: &PxBox) -> bool {
         let block = BLOCK_PX as f64;
         let rows = self.size.height_blocks();
-        let (by0, by1) = (
-            ((b.y0 / block).floor() as i64).max(0),
-            ((b.y1 / block).floor() as i64).min(rows - 1),
-        );
-        if by0 > by1 {
-            return false; // wholly above the world's top edge or below its bottom: no terrain there
-        }
+        let (top, bottom) = ((b.y0 / block).floor() as i64, (b.y1 / block).floor() as i64);
         let (bx0, bx1) = ((b.x0 / block).floor() as i64, (b.x1 / block).floor() as i64);
         let bx1 = bx1.min(bx0 + self.size.width_blocks() - 1); // never more than once round
+        // Spike 1 bridge K6: the part above y = 0 asks the sky's stored chunks (an empty sky answers at once).
+        if self.sky_touches(bx0, bx1, top, bottom.min(-1)) {
+            return true;
+        }
+        let (by0, by1) = (top.max(0), bottom.min(rows - 1));
+        if by0 > by1 {
+            return false; // wholly in the sky or below the world's bottom: no planet terrain there
+        }
         (by0..=by1).any(|by| (bx0..=bx1).any(|bx| self.solid[self.block_index(bx, by)]))
     }
 }

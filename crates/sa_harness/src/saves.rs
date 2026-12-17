@@ -11,7 +11,8 @@
 //!
 //! **`SameAsSaved`** compares the world after a `Load` with the moment of the matching `Save`: the server's world and
 //! pieces (fingerprint: every pixel, every piece's pixels and exact pose), our copy of the world, every player's
-//! position and speed, every material's total, and the tick.
+//! position and speed, every material's total, and the tick. Since the bridge (K1, K3) both world fingerprints hash
+//! the sky's chunks too, so a sky that didn't come back exactly fails it.
 
 use sa_client::session::{SaveOptions, SaveReport, Session};
 use sa_net::PlayerState;

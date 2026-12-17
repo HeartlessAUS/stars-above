@@ -1,0 +1,42 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Aim(x, y) is measured from the player's centre, y DOWN. Run it:
+//   cargo run -p sa_harness -- save-load-sky            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "Dig and build on a platform in the sky, save, play on, load: the same sky",
+    description: "Spike 1 bridge K3 (G-0025): on sky-lab's platform 1,800 px above the ground, the player digs into the platform and places a stone block on it. The save holds those sky chunks in its new !sky section. Then they play on (dig somewhere else); loading gives back exactly the saved moment (SameAsSaved: every pixel, the sky's included), our copy of the world matches the server's, and the sky stores the same 4 chunks.",
+    scenario: "sky-lab",
+    steps: [
+        Debug(CrumbFadeS(0.0)),         // crumbs never fade, so every pixel can be counted
+        Wait(60),
+        Check(OnGround(true)),          // standing on the platform, in the sky
+        Check(SkyChunks(min: 4, max: 4)),   // the platform: 24 blocks over 4 chunk columns, one chunk row
+        // A dent in the platform's top, to the left (not under the feet: the platform is only 2 blocks thick).
+        Aim(-32, 14), Hold(Dig), Wait(30), Release(Dig),
+        // A stone block standing on the platform, left of the player.
+        Select("stone"),
+        Aim(-20, 4), Hold(Place), Wait(2), Release(Place),
+        Wait(10),
+        Check(WorldChanged),
+        Mark("saving"),
+        Save("sky"),
+        Check(SaveChunks(min: 1, max: 4)),  // only the platform's changed sky chunks
+        Screenshot("saved"),
+        // Play on for 5 seconds: another dent, to the right.
+        Aim(24, 14), Hold(Dig), Wait(30), Release(Dig),
+        Wait(300),
+        Check(WorldChanged),
+        Load("sky"),
+        Check(SameAsSaved),
+        Check(WorldUnchanged),          // since mark "saving": the world went back to the saved one
+        Check(ClientMatchesServer),
+        Check(ClientPiecesMatch),
+        Check(SkyChunks(min: 4, max: 4)),
+        Check(OnGround(true)),
+        Screenshot("loaded"),
+        Mark("loaded"),
+        Wait(120),
+        Check(PixelsConserved),         // nothing made or lost since the load
+        Check(ClientMatchesServer),
+    ],
+)

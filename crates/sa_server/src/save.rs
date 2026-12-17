@@ -5,11 +5,11 @@
 //! the file format itself is crate `sa_save`.
 //!
 //! ```text
-//!  snapshot:  changed chunks (or all) ─┐
+//!  snapshot:  changed chunks (or all) ─┐   planet chunks → `chunks`; sky chunks → `!sky` (Spike 1 bridge K3)
 //!             players, pieces, sim ────┼──► SaveFile (minus the scenario, which the session adds)
 //!             tuning as RON text ──────┘
 //!
-//!  restore:   the untouched world, generated again from the scenario ──► lay the saved chunks over it
+//!  restore:   the untouched world, generated again from the scenario ──► lay the saved chunks over it (sky too)
 //!             ──► a fresh server on it ──► tuning, tick, sand/water memory, players, pieces (bodies exact)
 //!             ──► support counted afresh, physics terrain built from the loaded pixels
 //! ```
@@ -32,36 +32,37 @@
 //! part of [`Tuning`] (RON with `#[serde(default)]`, so older saves load with the defaults).
 
 use crate::player::Player;
+use crate::sky::{ChunkVersions, lay_sky};
 use crate::{LOCAL_PLAYER, NewPiece, Server, Tuning, new_piece};
 use sa_save::{ChunkSave, SaveFile, SimSection, WorldSection};
 use sa_sim::{SimState, Support};
 use sa_world::{CHUNK, GENERATOR_VERSION, MaterialTable, World};
 
-/// Every chunk's change counter, in chunk-list order (index cy × chunks_x + cx).
-pub(crate) fn chunk_versions(world: &World) -> Vec<u32> {
-    let size = world.size();
-    (0..size.chunks_y as i64)
-        .flat_map(|cy| (0..size.chunks_x as i64).map(move |cx| (cx, cy)))
-        .map(|(cx, cy)| world.chunk_version(cx, cy))
-        .collect()
+/// Every chunk's change counter: the planet's in chunk-list order (index cy × chunks_x + cx) and, since the bridge
+/// (K2), each stored sky chunk's (`sky.rs`).
+pub(crate) fn chunk_versions(world: &World) -> ChunkVersions {
+    ChunkVersions::of(world)
 }
 
 impl Server {
     /// The chunks whose pixels changed since this world was generated (or, after a load, since the untouched world
-    /// was generated again), as (cx, cy), in order. The one "changed since the start" list (merge of M6 and M7): a
-    /// save stores exactly these, and a guest joining late (M7 `join_player`) is sent exactly these, because it
-    /// rebuilds everything else from the scenario. Worked out from each chunk's change counter, so it needs no
-    /// bookkeeping in the tick and catches every change, reported to clients or not.
+    /// was generated again), as (cx, cy), in order: the planet's first (row by row), then the sky's (top row first;
+    /// Spike 1 bridge K2, `sky.rs`). The one "changed since the start" list (merge of M6 and M7): a save stores
+    /// exactly these, and a guest joining late (M7 `join_player`) is sent exactly these, because it rebuilds
+    /// everything else from the scenario. Worked out from each chunk's change counter, so it needs no bookkeeping in
+    /// the tick and catches every change, reported to clients or not.
     pub fn changed_chunks(&self) -> Vec<(i64, i64)> {
         let size = self.world.size();
         let cxs = size.chunks_x as i64;
-        (0..self.base_versions.len())
+        let mut out: Vec<(i64, i64)> = (0..self.base_versions.planet.len())
             .map(|i| (i as i64 % cxs, i as i64 / cxs))
             .filter(|&(cx, cy)| {
                 let i = (cy * cxs + cx) as usize;
-                self.world.chunk_version(cx, cy) != self.base_versions[i]
+                self.world.chunk_version(cx, cy) != self.base_versions.planet[i]
             })
-            .collect()
+            .collect();
+        out.extend(self.sky_chunks_since_start(false));
+        out
     }
 
     /// Everything the game needs to carry on exactly from this moment, ready to write (see the file header). The
@@ -76,12 +77,16 @@ impl Server {
         self.land_all_particles();
         let size = self.world.size();
         let chunks: Vec<(i64, i64)> = if whole_world {
-            (0..size.chunks_y as i64)
+            let mut all: Vec<(i64, i64)> = (0..size.chunks_y as i64)
                 .flat_map(|cy| (0..size.chunks_x as i64).map(move |cx| (cx, cy)))
-                .collect()
+                .collect();
+            all.extend(self.sky_chunks_since_start(true)); // Spike 1 bridge K3: and every sky chunk that matters
+            all
         } else {
             self.changed_chunks()
         };
+        // Planet chunks go in `chunks` (rows 0 and down, as since M6); sky chunks in the `!sky` section (K3).
+        let (planet, sky): (Vec<_>, Vec<_>) = chunks.into_iter().partition(|&(_, cy)| cy >= 0);
         let sim = self.sim.state();
         SaveFile {
             world: WorldSection {
@@ -93,7 +98,7 @@ impl Server {
                 generator_version: GENERATOR_VERSION,
                 ..Default::default()
             },
-            chunks: chunks
+            chunks: planet
                 .into_iter()
                 .map(|(cx, cy)| ChunkSave {
                     cx: cx as u32,
@@ -103,7 +108,11 @@ impl Server {
                 .collect(),
             players: (self.players.iter())
                 .chain(self.ships.rider_players()) // M5: riders are saved like everyone else
-                .map(|p| p.to_save(self.inputs.get(&p.id)))
+                .map(|p| {
+                    // Spike 1 M3: a player aboard is saved at their world spot (`aboard` holds the rest).
+                    let p = crate::floating::world_copy(p, self.crumble.places());
+                    p.to_save(self.inputs.get(&p.id))
+                })
                 .collect(),
             pieces: self.crumble.to_save(),
             sim: SimSection {
@@ -116,6 +125,8 @@ impl Server {
             tuning_ron: ron::to_string(&self.tuning).unwrap_or_default(),
             info: Default::default(),
             ships: self.ships_to_save(), // M5: which pieces are ships and crates, who rides (`ship/snapshot.rs`)
+            sky: self.sky_to_save(&sky), // Spike 1 bridge K3: empty (no `!sky` written) while the sky holds nothing
+            aboard: self.aboard_to_save(), // Spike 1 M3: who stands aboard which ship (`floating/aboard_tick.rs`)
         }
     }
 
@@ -153,6 +164,7 @@ impl Server {
         let base_versions = chunk_versions(&base);
         let start_fingerprint = base.fingerprint();
         lay_chunks(&mut base, &save.chunks)?;
+        lay_sky(&mut base, &save.sky)?; // Spike 1 bridge K3 (`sky.rs`)
         let mut warnings = Vec::new();
         let (mut tuning, dropped) = read_tuning(&save.tuning_ron, &mut warnings);
         if let Some(g) = scenario_g.filter(|_| dropped.iter().any(|k| k == "planet_g" || k == "*"))
@@ -205,6 +217,7 @@ impl Server {
         );
         warnings.extend(problems);
         s.ships_from_save(&save.ships, &mut warnings); // M5: ships, crates, riders back in their seats
+        s.aboard_from_save(&save.aboard, &mut warnings); // Spike 1 M3: players back aboard their ships
         let pieces: Vec<NewPiece> = s.crumble.pieces().values().map(new_piece).collect();
         if let Some(local) = s.clients.get_mut(LOCAL_PLAYER) {
             local.already_has_pieces(&pieces, size);

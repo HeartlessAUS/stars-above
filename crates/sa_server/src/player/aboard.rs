@@ -1,0 +1,404 @@
+//! # Walking aboard a ship: the ship's own frame (Spike 1 M3 B3; outside review GP-05, F-04; spike 004)
+//!
+//! **What it's for.** Spike 004 showed that carrying a player along with a moving ship works while it slides but
+//! fails when it rolls: the player's upright box meets the turning deck's pixel staircase and slips (up to 26 px/s).
+//! So a player standing on a ship is simulated **in the ship's own frame**: its pixels are the ship's unturned cells,
+//! x and y are measured from the middle of the ship's picture along its own axes, and the deck is always flat under
+//! the feet however the ship moves. The controller (`player.rs`) runs unchanged on a [`ShipTerrain`]; only what it
+//! collides with and which way "down" is change. This file holds the three pure pieces of that:
+//!
+//! 1. [`ShipTerrain`]: what the box meets aboard: the ship's own cells (any non-empty pixel is solid, as a piece's
+//!    pixels are in the world), plus world rock and other pieces at the box's spot in the world (an upright box round
+//!    the same middle: approximate at an angle, but a pier over the deck still stops you). No sand rules, no water to
+//!    push, no wrap.
+//! 2. [`felt_acceleration`]: which way, and how hard, the player is pulled in the ship's frame (below).
+//! 3. The handover's geometry ([`should_board`], [`has_left`]): when a player in the world becomes a player aboard, and
+//!    back. The server side (transfers, the rules that need the world) is `floating/aboard_tick.rs`.
+//!
+//! **Felt acceleration** (plan G-0024 B3; u along the deck, v into it; g = the pull at the feet; k = `feel` ÷ 100):
+//! ```text
+//! felt = (1 − k) × (0, g)                                      the ship's own "down" (arcade)
+//!      + k × [ turn_into_ship_frame( (0, g) − a_deck ) − 2ω × v ]  real gravity minus how the deck under you moves
+//! a_deck = a_centre + α × r − ω² × r      (r = the feet from the ship's middle, in world axes)
+//! ```
+//! At k = 0 the ship is a little world with its own down. At k = 1 it's exact: speeding up throws you back, a roll
+//! pulls you along the deck. The along-deck part goes into the player's `extra_accel` BEFORE the speed step (so ground
+//! braking, 1,800 px/s², holds a standing player against it); the part into the deck replaces gravity
+//! ([`crate::player::Terrain::gravity_px`]).
+//!
+//! WHY the −2ω × v term (Coriolis), which the plan's formula leaves out: without it a player moving across a spinning
+//! deck at k = 1 wouldn't follow a free fall in the world (`at_full_feel_a_free_fall_aboard_is_a_free_fall_in_the_
+//! world` checks exactly that). It is 0 for anyone standing still, so it changes nothing P8 measures.
+//!
+//! WHY y = 22 px below the box's top for "the feet": the deck is where the ship's motion is felt.
+
+use crate::piece::{Bitmap, Pose};
+use crate::place::Frame;
+use crate::player::{PLAYER_H, PLAYER_W, Terrain, WorldTerrain, box_blocked};
+use crate::ship::to_local;
+use crate::tuning::Tuning;
+use crate::water;
+use sa_world::{MaterialTable, World};
+
+/// How a ship moves, as a player aboard feels it: its angle and spin now, and its (smoothed) accelerations.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct ShipMotion {
+    /// Turned clockwise by this (radians), like a piece's pose.
+    pub(crate) angle: f64,
+    /// Spin, radians/s clockwise.
+    pub(crate) spin: f64,
+    /// How fast its middle speeds up (px/s², world axes, y down).
+    pub(crate) accel: (f64, f64),
+    /// How fast its spin speeds up (radians/s²).
+    pub(crate) spin_accel: f64,
+}
+
+/// World axes → ship axes (a direction) for a ship turned by `angle` (clockwise).
+fn into_ship(angle: f64, (x, y): (f64, f64)) -> (f64, f64) {
+    let (s, c) = angle.sin_cos();
+    (x * c + y * s, -x * s + y * c)
+}
+
+/// Ship axes → world axes (a direction).
+fn into_world(angle: f64, (u, v): (f64, f64)) -> (f64, f64) {
+    let (s, c) = angle.sin_cos();
+    (u * c - v * s, u * s + v * c)
+}
+
+/// The acceleration (px/s², ship axes: u along the deck, v into it) a player aboard a ship moving as `m` feels at
+/// `at` (the feet, ship's pixels from its middle) while moving across the deck at `v_rel` (ship's px/s), with the
+/// pull `g` (px/s², down) and `k` = how much of the ship's motion is felt (0–1). See the file header.
+pub(crate) fn felt_acceleration(
+    m: &ShipMotion,
+    at: (f64, f64),
+    v_rel: (f64, f64),
+    g: f64,
+    k: f64,
+) -> (f64, f64) {
+    let r = into_world(m.angle, at);
+    // How the deck under the feet speeds up, in the world: the middle's, the spin speeding up (α × r) and the spin
+    // pulling it round (−ω² r). With y down and clockwise +, "ω × r" is (−ω r.y, ω r.x) (`place.rs`).
+    let a_deck = (
+        m.accel.0 - m.spin_accel * r.1 - m.spin * m.spin * r.0,
+        m.accel.1 + m.spin_accel * r.0 - m.spin * m.spin * r.1,
+    );
+    let real = into_ship(m.angle, (-a_deck.0, g - a_deck.1));
+    // Coriolis, −2ω × v (see the file header); in 2D a turn commutes with "ω ×", so it reads the same in ship axes.
+    let coriolis = (2.0 * m.spin * v_rel.1, -2.0 * m.spin * v_rel.0);
+    let exact = (real.0 + coriolis.0, real.1 + coriolis.1);
+    ((k * exact.0), (1.0 - k) * g + k * exact.1)
+}
+
+/// The bitmap column and row of the top-left pixel of a box whose top-left is at (x, y) in the ship's pixels (from
+/// the middle of its picture). WHY floor after the shift: the box covers whole pixels, like `player::box_blocked`.
+fn box_cell(bitmap: &Bitmap, x: f64, y: f64) -> (i64, i64) {
+    (
+        (x + bitmap.w as f64 / 2.0).floor() as i64,
+        (y + bitmap.h as f64 / 2.0).floor() as i64,
+    )
+}
+
+/// Does a player box with its top-left at (x, y) (ship's pixels) cover any of the ship's own pixels?
+pub(crate) fn hull_in_box(bitmap: &Bitmap, x: f64, y: f64) -> bool {
+    let (bx, by) = box_cell(bitmap, x, y);
+    (by..by + PLAYER_H).any(|r| (bx..bx + PLAYER_W).any(|c| bitmap.get(c, r) != 0))
+}
+
+/// Is the box at (x, y) standing on the ship's pixels: free of them, with some within 2 px under its feet?
+pub(crate) fn stands_on_hull(bitmap: &Bitmap, x: f64, y: f64) -> bool {
+    !hull_in_box(bitmap, x, y) && hull_in_box(bitmap, x, y + 2.0)
+}
+
+/// Is the whole box at (x, y) inside the ship's picture, free of its pixels (in a cabin or hold)?
+pub(crate) fn inside_outline(bitmap: &Bitmap, x: f64, y: f64) -> bool {
+    let (hw, hh) = (bitmap.w as f64 / 2.0, bitmap.h as f64 / 2.0);
+    let (w, h) = (PLAYER_W as f64, PLAYER_H as f64);
+    let inside = x >= -hw && x + w <= hw && y >= -hh && y + h <= hh;
+    inside && !hull_in_box(bitmap, x, y)
+}
+
+/// Should a player in the world, whose box (turned into the ship's pixels) is at (x, y), come aboard? Their feet
+/// stand on the ship, or they're inside its outline with room among its cells (plan B3).
+pub(crate) fn should_board(bitmap: &Bitmap, x: f64, y: f64) -> bool {
+    stands_on_hull(bitmap, x, y) || inside_outline(bitmap, x, y)
+}
+
+/// Has a player aboard, box at (x, y), left the ship? More than `margin` px past its sides, more than `reach` px
+/// above its top, or below its bottom (plan B3). WHY the margin: someone standing at the very edge stays aboard, so
+/// a player never flickers between the two places there.
+pub(crate) fn has_left(bitmap: &Bitmap, x: f64, y: f64, margin: f64, reach: f64) -> bool {
+    let (hw, hh) = (bitmap.w as f64 / 2.0, bitmap.h as f64 / 2.0);
+    let (w, h) = (PLAYER_W as f64, PLAYER_H as f64);
+    x + w < -hw - margin || x > hw + margin || y + h < -hh - reach || y > hh
+}
+
+/// Another piece near the ship, as the terrain sees it: its pose and pixels.
+#[derive(Clone, Copy)]
+pub(crate) struct Nearby<'a> {
+    pub(crate) pose: Pose,
+    pub(crate) bitmap: &'a Bitmap,
+}
+
+/// What a player's box meets aboard a ship (see the file header). Positions are in the ship's own pixels.
+pub(crate) struct ShipTerrain<'a> {
+    /// The ship's own (unturned) pixels.
+    pub(crate) bitmap: &'a Bitmap,
+    /// Where the ship is this tick (to find the box's spot in the world).
+    pub(crate) frame: Frame,
+    /// The planet: rock round the ship, and its water.
+    pub(crate) world: &'a World,
+    /// Other pieces near the ship (never the ship itself).
+    pub(crate) others: Vec<Nearby<'a>>,
+    /// The felt pull into the deck this tick (px/s²): gravity in this frame.
+    pub(crate) down: f64,
+}
+
+impl ShipTerrain<'_> {
+    /// The top-left of an upright world box round the same middle as the ship-frame box at (x, y).
+    fn world_corner(&self, x: f64, y: f64) -> (f64, f64) {
+        let (hw, hh) = (PLAYER_W as f64 / 2.0, PLAYER_H as f64 / 2.0);
+        let (mx, my) = self.frame.to_world((x + hw, y + hh));
+        let width = self.world.size().width_px() as f64;
+        ((mx - hw).rem_euclid(width), my - hh)
+    }
+
+    /// Is world pixel (px, py) part of one of the other pieces?
+    fn other_piece_at(&self, px: i64, py: i64) -> bool {
+        let width = self.world.size().width_px() as f64;
+        let centre = (px as f64 + 0.5, py as f64 + 0.5);
+        self.others.iter().any(|o| {
+            let (u, v) = to_local(o.pose, centre, width);
+            let (bx, by) = (
+                (u + o.bitmap.w as f64 / 2.0).floor() as i64,
+                (v + o.bitmap.h as f64 / 2.0).floor() as i64,
+            );
+            o.bitmap.get(bx, by) != 0
+        })
+    }
+
+    /// Does the upright world box round the ship-frame box at (x, y) meet world rock?
+    fn rock_in_box(&self, x: f64, y: f64) -> bool {
+        let (wx, wy) = self.world_corner(x, y);
+        box_blocked(self.world, wx, wy)
+    }
+}
+
+impl Terrain for ShipTerrain<'_> {
+    fn blocked(&self, x: f64, y: f64) -> bool {
+        hull_in_box(self.bitmap, x, y) || self.rock_in_box(x, y) || self.in_piece(x, y)
+    }
+
+    fn ground_blocked(&self, x: f64, y: f64) -> bool {
+        hull_in_box(self.bitmap, x, y) || self.rock_in_box(x, y)
+    }
+
+    fn in_piece(&self, x: f64, y: f64) -> bool {
+        if self.others.is_empty() {
+            return false;
+        }
+        let (wx, wy) = self.world_corner(x, y);
+        let (x0, y0) = (wx.floor() as i64, wy.floor() as i64);
+        (y0..y0 + PLAYER_H).any(|py| (x0..x0 + PLAYER_W).any(|px| self.other_piece_at(px, py)))
+    }
+
+    fn piece_at(&self, x: i64, y: i64) -> bool {
+        let (wx, wy) = self.frame.to_world((x as f64 + 0.5, y as f64 + 0.5));
+        self.other_piece_at(wx.floor() as i64, wy.floor() as i64)
+    }
+
+    fn firm_at(&self, _table: &MaterialTable, x: i64, y: i64) -> bool {
+        let (bx, by) = (x + self.bitmap.w / 2, y + self.bitmap.h / 2);
+        self.bitmap.get(bx, by) != 0 || self.piece_at(x, y)
+    }
+
+    /// Water round the box: the world's, at the upright box's spot (room water inside ships comes with slice D).
+    fn wet_rows(
+        &self,
+        table: &MaterialTable,
+        x0: i64,
+        y0: i64,
+        around: bool,
+    ) -> [bool; PLAYER_H as usize] {
+        let (wx, wy) = self.world_corner(x0 as f64, y0 as f64);
+        water::wet_rows(
+            self.world,
+            table,
+            wx.floor() as i64,
+            wy.floor() as i64,
+            around,
+        )
+    }
+
+    fn submerged(&self, table: &MaterialTable, x0: i64, y0: i64, around: bool) -> f64 {
+        let (wx, wy) = self.world_corner(x0 as f64, y0 as f64);
+        water::submerged(
+            self.world,
+            table,
+            wx.floor() as i64,
+            wy.floor() as i64,
+            around,
+        )
+    }
+
+    fn wraps(&self) -> Option<i64> {
+        None // a ship's own frame doesn't wrap
+    }
+
+    fn world(&self) -> Option<&World> {
+        None // no sand rules aboard (they change the world's pixels)
+    }
+
+    fn world_mut(&mut self) -> Option<WorldTerrain<'_>> {
+        None
+    }
+
+    fn gravity_px(&self, _t: &Tuning, _y: f64) -> f64 {
+        self.down
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ship::to_world;
+
+    const G: f64 = 900.0;
+
+    fn close(a: (f64, f64), b: (f64, f64), tol: f64) -> bool {
+        (a.0 - b.0).abs() <= tol && (a.1 - b.1).abs() <= tol
+    }
+
+    /// Felt acceleration at 0 / 50 / 100% for a still ship, one speeding up and one rolling (plan B3's unit tests).
+    #[test]
+    fn felt_acceleration_at_0_50_and_100_percent() {
+        let feet = (6.0, -20.0);
+        // A still, level ship: everyone feels plain gravity, into the deck.
+        let still = ShipMotion::default();
+        for k in [0.0, 0.5, 1.0] {
+            assert!(close(
+                felt_acceleration(&still, feet, (0.0, 0.0), G, k),
+                (0.0, G),
+                1e-9
+            ));
+        }
+        // Speeding up to the right at 300 px/s²: at k you're pushed back (left) by k × 300.
+        let speeding = ShipMotion {
+            accel: (300.0, 0.0),
+            ..still
+        };
+        for (k, back) in [(0.0, 0.0), (0.5, -150.0), (1.0, -300.0)] {
+            let f = felt_acceleration(&speeding, feet, (0.0, 0.0), G, k);
+            assert!(close(f, (back, G), 1e-9), "k {k}: {f:?}");
+        }
+        // Rolled 20° clockwise and not turning: real gravity points g sin 20° = 307.8 px/s² back along the deck.
+        let tilted = ShipMotion {
+            angle: 20f64.to_radians(),
+            ..still
+        };
+        let (s, c) = 20f64.to_radians().sin_cos();
+        for k in [0.0, 0.5, 1.0] {
+            let f = felt_acceleration(&tilted, feet, (0.0, 0.0), G, k);
+            let want = (k * G * s, (1.0 - k) * G + k * G * c);
+            assert!(close(f, want, 1e-9), "k {k}: {f:?} vs {want:?}");
+        }
+        // Rolling (level now, spinning at 1 rad/s and speeding up the spin at 3 rad/s²), standing 20 px above the
+        // middle: the deck under you is swung forward by α × r and pulled in by ω² r.
+        let rolling = ShipMotion {
+            spin: 1.0,
+            spin_accel: 3.0,
+            ..still
+        };
+        let f = felt_acceleration(&rolling, (0.0, -20.0), (0.0, 0.0), G, 1.0);
+        // a_deck = (−α r.y − ω² r.x, α r.x − ω² r.y) = (60, 20): felt = (−60, 900 − 20).
+        assert!(close(f, (-60.0, G - 20.0), 1e-9), "{f:?}");
+    }
+
+    /// At k = 1 the ship's frame is exact: a player falling freely in the world, seen from a ship that slides,
+    /// speeds up, turns and speeds its turn up, accelerates in the ship's frame by exactly the felt acceleration
+    /// (worked out by differencing their position in the ship's frame; Coriolis included).
+    #[test]
+    fn at_full_feel_a_free_fall_aboard_is_a_free_fall_in_the_world() {
+        // The ship: its middle c(t) and angle θ(t), both speeding up.
+        let c = |t: f64| {
+            (
+                100.0 + 80.0 * t + 0.5 * 250.0 * t * t,
+                50.0 - 30.0 * t + 0.5 * -120.0 * t * t,
+            )
+        };
+        let theta = |t: f64| 0.3 + 0.9 * t + 0.5 * 2.5 * t * t;
+        // The player: falling freely in the world.
+        let x = |t: f64| (130.0 + 40.0 * t, 20.0 - 60.0 * t + 0.5 * G * t * t);
+        // Where the player is in the ship's frame at time t.
+        let p = |t: f64| {
+            let pose = Pose {
+                x: c(t).0,
+                y: c(t).1,
+                angle: theta(t),
+            };
+            to_local(pose, x(t), 1e9)
+        };
+        let (t, h) = (0.7, 1e-3);
+        let (p0, pm, pp) = (p(t), p(t - h), p(t + h));
+        let v = ((pp.0 - pm.0) / (2.0 * h), (pp.1 - pm.1) / (2.0 * h));
+        let a = (
+            (pp.0 - 2.0 * p0.0 + pm.0) / (h * h),
+            (pp.1 - 2.0 * p0.1 + pm.1) / (h * h),
+        );
+        let m = ShipMotion {
+            angle: theta(t),
+            spin: 0.9 + 2.5 * t,
+            accel: (250.0, -120.0),
+            spin_accel: 2.5,
+        };
+        let felt = felt_acceleration(&m, p0, v, G, 1.0);
+        assert!(close(felt, a, 0.05), "felt {felt:?} vs the real {a:?}");
+        // And the round trip of the ship's own `to_world` agrees (the test's frame maths is the game's).
+        let pose = Pose {
+            x: c(t).0,
+            y: c(t).1,
+            angle: theta(t),
+        };
+        assert!(close(to_world(pose, p0), x(t), 1e-9));
+    }
+
+    /// A 3 × 2 block test ship: a hull ring round a 1-block room, and a roof row.
+    fn ship() -> Bitmap {
+        let mut b = Bitmap::new(24, 32);
+        for y in 0..32 {
+            for x in 0..24 {
+                let wall = !(4..20).contains(&x) || !(4..28).contains(&y);
+                if wall {
+                    b.set(x, y, 7);
+                }
+            }
+        }
+        b
+    }
+
+    /// The handover's geometry: standing on the roof (or within 2 px above it) boards; inside the room boards;
+    /// beside the ship doesn't; leaving needs more than the margin past a side, the reach above, or below the bottom.
+    #[test]
+    fn boarding_and_leaving_follow_the_outline() {
+        let b = ship(); // 24 × 32: local x −12..12, y −16..16; the roof's top row is y = −16
+        let roof = -16.0 - PLAYER_H as f64;
+        assert!(stands_on_hull(&b, -5.0, roof), "standing on the roof");
+        assert!(should_board(&b, -5.0, roof - 1.0), "a pixel above it");
+        assert!(!should_board(&b, -5.0, roof - 3.0), "3 px above: not yet");
+        assert!(
+            !should_board(&b, -5.0, roof + 1.0),
+            "inside the roof: never"
+        );
+        assert!(!should_board(&b, -30.0, roof), "beside the ship");
+        // The room is 16 × 24 px (local −8..8, −12..12): too short for a 22 px box? It's 24 tall: room.
+        assert!(inside_outline(&b, -5.0, -12.0), "inside the room");
+        // Leaving: the box's right edge 4 px past the left side is still aboard; 5 px past has left.
+        assert!(!has_left(&b, -12.0 - 4.0 - 10.0, roof, 4.0, 48.0));
+        assert!(has_left(&b, -12.0 - 4.5 - 10.0, roof, 4.0, 48.0));
+        assert!(
+            !has_left(&b, -5.0, roof - 48.0, 4.0, 48.0),
+            "a jump 48 px up"
+        );
+        assert!(has_left(&b, -5.0, roof - 49.0, 4.0, 48.0), "49 px up");
+        assert!(has_left(&b, -5.0, 16.5, 4.0, 48.0), "below the bottom");
+    }
+}

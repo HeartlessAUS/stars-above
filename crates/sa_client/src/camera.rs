@@ -175,16 +175,29 @@ pub fn space_zoom_floor(word: &str) -> usize {
 }
 
 /// Spike 1 M1 run 2 (C7): how far (px) the first solid pixel straight down from (x, y) is, in this client's own copy
-/// of the world (above the world's top edge, counted from there down). The world's height if the column is empty.
+/// of the world. The distance to the world's bottom if the column is empty.
 /// WHY the real ground, not the height above the average ground: on a hill the average ground is far below you, and
 /// the camera would zoom out while you stood still.
+/// Spike 1 bridge K7: the sky is real cells too, so a platform up there counts as ground; an unstored sky chunk is all
+/// air, so the scan jumps over it 64 px at a time (from 5,000 px up that's under 80 jumps, not 5,000 reads).
 pub fn ground_below(world: &sa_world::World, x: f64, y: f64) -> f64 {
-    let (xi, top) = (x.floor() as i64, y.max(0.0).floor() as i64);
+    use sa_world::CHUNK_PX;
+    let xi = x.floor() as i64;
     let bottom = world.size().height_px();
-    let ground = (top..bottom)
-        .find(|&yy| world.get(xi, yy).is_solid())
-        .unwrap_or(bottom);
-    (ground as f64 - y).max(0.0)
+    let cx = xi.div_euclid(CHUNK_PX);
+    let mut yy = (y.floor() as i64).max(world.top_px());
+    while yy < bottom {
+        let cy = yy.div_euclid(CHUNK_PX);
+        if cy < 0 && world.slot(cx, cy).is_none() {
+            yy = (cy + 1) * CHUNK_PX; // an unstored sky chunk: all air, skip to the next chunk row
+            continue;
+        }
+        if world.get(xi, yy).is_solid() {
+            break;
+        }
+        yy += 1;
+    }
+    (yy.min(bottom) as f64 - y).max(0.0)
 }
 
 /// The furthest zoom-out allowed. Each tile is drawn once, at its copy nearest the camera, so a tile's far edge
@@ -345,7 +358,7 @@ mod tests {
         );
     }
 
-    /// C7: the ground below is the first solid pixel straight down, counted from the world's top edge when above it.
+    /// C7: the ground below is the first solid pixel straight down (from above the old top edge too).
     #[test]
     fn the_ground_below_is_the_first_solid_pixel_down() {
         use sa_world::{Material, World, WorldSize};
@@ -361,5 +374,27 @@ mod tests {
         );
         let h = w.size().height_px() as f64;
         assert_eq!(ground_below(&w, 50.0, 100.0), h - 100.0, "an empty column");
+    }
+
+    /// Spike 1 bridge K7: from 5,000 px above y = 0, the ground below is a sky platform when there's one under you
+    /// (before the bridge the scan started at y = 0 and found the planet's ground), the planet's ground when not.
+    #[test]
+    fn the_ground_below_is_a_sky_platform_when_there_is_one() {
+        use sa_world::{Material, World, WorldSize};
+        let mut w = World::new_filled(WorldSize::SPIKE0, 0, Material::Air);
+        for x in 0..10 {
+            w.set(x, 300, Material::Stone); // the planet's ground
+            w.set(x, -1200, Material::Stone); // a platform 1,200 px above y = 0
+        }
+        assert_eq!(ground_below(&w, 5.0, -5000.0), 3800.0, "the platform");
+        assert_eq!(
+            ground_below(&w, 5.0, -1100.0),
+            1400.0,
+            "under the platform: the ground"
+        );
+        assert_eq!(
+            ground_below(&w, 50.0, -5000.0),
+            w.size().height_px() as f64 + 5000.0
+        );
     }
 }

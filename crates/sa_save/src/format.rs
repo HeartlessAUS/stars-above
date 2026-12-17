@@ -34,7 +34,8 @@
 //! out of the physics terrain for pieces, and the lost-piece safety net's memory; version 3: M4 slices 3–4, each
 //! piece's "never settles" flag and its rest check's memory); versions 1 and 2 are still read ([`v1`], [`v2`]).
 //! `sim` is at version 2 (M4 slices 3–4: which crumbs mining made, the only ones that may fade); version 1 is still
-//! read ([`sim_v1`]). Every other section is at version 1.
+//! read ([`sim_v1`]). Every other section is at version 1. `!sky` (Spike 1 bridge, `sky.rs`) is the first critical
+//! section: version 1, written only when the sky holds something.
 //!
 //! WHY postcard and not RON for the big parts: a chunk is 4,096 bytes and a save can hold hundreds; postcard writes
 //! them as they are (no text), and LZ4 then squeezes the long runs of air and stone. The tuning numbers and the
@@ -59,8 +60,9 @@ const HEADER_LEN: usize = 24;
 const MAX_BODY_BYTES: usize = 256 * 1024 * 1024;
 
 /// Every section this game knows: its tag, the version it writes (and the newest it reads), and whether a save
-/// without it can still be loaded.
-const SECTIONS: [(&str, u16, bool); 8] = [
+/// without it can still be loaded. Rows are only ever appended (the bridge's `!sky` is the ninth, M3's `aboard`
+/// the tenth).
+const SECTIONS: [(&str, u16, bool); 10] = [
     (INFO, 1, false),
     (WORLD, 1, true),
     (CHUNKS, 1, true),
@@ -69,6 +71,8 @@ const SECTIONS: [(&str, u16, bool); 8] = [
     (SIM, 2, false),
     (TUNING, 1, false),
     (SHIPS, 1, false),
+    (SKY, 1, false),
+    (ABOARD, 1, false),
 ];
 const INFO: &str = "info";
 const WORLD: &str = "world";
@@ -79,6 +83,11 @@ const SIM: &str = "sim";
 const TUNING: &str = "tuning";
 /// M5 (G-0019): which pieces are ships and crates, and who rides what (`ships.rs`).
 const SHIPS: &str = "ships";
+/// Spike 1 bridge K3 (G-0025): the sky's chunks (`sky.rs`). Critical (`!`): written only when the sky holds
+/// something, and then an older build must refuse the save rather than drop the sky.
+const SKY: &str = "!sky";
+/// Spike 1 M3 slice B: who stands aboard which ship (`aboard.rs`; optional, written only when someone is).
+const ABOARD: &str = "aboard";
 
 // ------------------------------------------------------------------------------------------------------------
 // What a save holds
@@ -98,6 +107,11 @@ pub struct SaveFile {
     pub tuning_ron: String,
     /// M5: which pieces are ships and crates, and who is riding (`ships.rs`). Empty in every save before M5.
     pub ships: crate::ShipsSection,
+    /// Spike 1 bridge K3: the sky's chunks (`sky.rs`, section `!sky`). Empty (and then not written at all) while the
+    /// sky holds nothing.
+    pub sky: crate::SkySection,
+    /// Spike 1 M3: who stands aboard which ship (`aboard.rs`). Empty (and not written) when nobody is.
+    pub aboard: crate::AboardSection,
 }
 
 /// Section `info`: who wrote the save and when (shown in F5, never needed to load).
@@ -548,9 +562,11 @@ pub struct LoadedSave {
 }
 
 impl SaveFile {
-    /// The whole save as bytes, ready to write (see the file header for the layout).
+    /// The whole save as bytes, ready to write (see the file header for the layout). The `!sky` section is added
+    /// last, and only when the sky holds something (Spike 1 bridge K3): with an empty sky the bytes are exactly what
+    /// the writer before the bridge made.
     pub fn to_bytes(&self) -> Result<Vec<u8>, SaveError> {
-        let sections = vec![
+        let mut sections = vec![
             raw(INFO, &self.info)?,
             raw(WORLD, &self.world)?,
             raw(CHUNKS, &self.chunks)?,
@@ -560,6 +576,13 @@ impl SaveFile {
             raw(TUNING, &self.tuning_ron)?,
             raw(SHIPS, &self.ships)?,
         ];
+        if !self.sky.is_empty() {
+            sections.push(raw(SKY, &self.sky)?);
+        }
+        // Spike 1 M3: only when someone is aboard, so every other save stays byte for byte as before.
+        if !self.aboard.is_empty() {
+            sections.push(raw(ABOARD, &self.aboard)?);
+        }
         pack(&sections)
     }
 
@@ -653,12 +676,22 @@ fn unpack_sections(bytes: &[u8]) -> Result<Vec<RawSection>, SaveError> {
 /// Read every section into a [`SaveFile`]: known ones decoded, unknown ones skipped with a warning (see the file
 /// header for the rules).
 fn read_sections(sections: Vec<RawSection>) -> Result<LoadedSave, SaveError> {
+    read_sections_knowing(sections, &SECTIONS)
+}
+
+/// [`read_sections`] with a given table of known sections. WHY a parameter: a test reads a save exactly as an older
+/// build would, with that build's shorter table (the bridge's `!sky` test: a build before it refuses a save that
+/// holds the sky). The game always passes [`SECTIONS`].
+fn read_sections_knowing(
+    sections: Vec<RawSection>,
+    known: &[(&'static str, u16, bool)],
+) -> Result<LoadedSave, SaveError> {
     let mut file = SaveFile::default();
     let mut warnings = Vec::new();
     let mut skipped = Vec::new();
     let mut seen: Vec<String> = Vec::new();
     for s in sections {
-        let Some(&(tag, newest, required)) = SECTIONS.iter().find(|k| k.0 == s.tag) else {
+        let Some(&(tag, newest, required)) = known.iter().find(|k| k.0 == s.tag) else {
             // A critical part must never be left out: refuse the load (SV-03; `format/critical.rs`).
             if critical::is_critical(&s.tag) {
                 return Err(SaveError::UnknownCritical {
@@ -697,7 +730,7 @@ fn read_sections(sections: Vec<RawSection>) -> Result<LoadedSave, SaveError> {
         seen.push(s.tag.clone());
         decode_section(&mut file, tag, s.version, &s.data)?;
     }
-    for &(tag, _, required) in &SECTIONS {
+    for &(tag, _, required) in known {
         if required && !seen.iter().any(|t| t == tag) {
             return Err(SaveError::Missing(tag));
         }
@@ -730,6 +763,8 @@ fn decode_section(
         SIM => file.sim = decode_all(data, tag)?,
         TUNING => file.tuning_ron = decode_all(data, tag)?,
         SHIPS => file.ships = decode_all(data, tag)?,
+        SKY => file.sky = decode_all(data, tag)?,
+        ABOARD => file.aboard = decode_all(data, tag)?,
         _ => {}
     }
     Ok(())
@@ -865,7 +900,112 @@ pub(crate) mod tests {
             },
             tuning_ron: "(planet_g: 0.38)".into(),
             ships: Default::default(),
+            sky: Default::default(),
+            aboard: crate::AboardSection {
+                players: vec![crate::AboardPlayerSave {
+                    id: 1,
+                    ship: 9,
+                    x: -5.25,
+                    y: -42.0,
+                    vx: 3.5,
+                    vy: 0.0,
+                    extra_accel: (-150.0, 0.0),
+                }],
+                felt: vec![(9, 12.5, -3.0, 0.25)],
+            },
         }
+    }
+
+    /// The writer exactly as it was before the bridge (main 2a11a34's `to_bytes`, copied): the eight sections, packed.
+    fn main_writer(s: &SaveFile) -> Vec<u8> {
+        let sections = vec![
+            raw(INFO, &s.info).unwrap(),
+            raw(WORLD, &s.world).unwrap(),
+            raw(CHUNKS, &s.chunks).unwrap(),
+            raw(PLAYERS, &s.players).unwrap(),
+            raw(PIECES, &s.pieces).unwrap(),
+            raw(SIM, &s.sim).unwrap(),
+            raw(TUNING, &s.tuning_ron).unwrap(),
+            raw(SHIPS, &s.ships).unwrap(),
+        ];
+        pack(&sections).unwrap()
+    }
+
+    /// Spike 1 bridge K3: with an empty sky a save is byte for byte what the writer before the bridge made (so older
+    /// builds load it, and every save size in the harness is unchanged).
+    #[test]
+    fn an_empty_sky_save_is_byte_identical_to_the_writer_before_the_bridge() {
+        let mut s = sample();
+        // WHY no one aboard: M3's optional `aboard` section (merged after the bridge) isn't part of the writer this
+        // test copies; it has its own "written only when used" test. This test is about the sky alone.
+        s.aboard = Default::default();
+        assert_eq!(s.to_bytes().unwrap(), main_writer(&s));
+        let blank = SaveFile::default();
+        assert_eq!(blank.to_bytes().unwrap(), main_writer(&blank));
+    }
+
+    /// Spike 1 bridge K3: a build from before the bridge (its table of known sections, the first eight rows) refuses a
+    /// save that holds the sky (`UnknownCritical`, so the save is kept aside, never loaded without its sky and saved
+    /// over), and still loads one whose sky is empty.
+    #[test]
+    fn a_build_without_the_sky_refuses_a_save_holding_it() {
+        // WHY no one aboard: the "older build" here is the first eight rows, which don't know M3's optional `aboard`
+        // section either; it would skip it (with a warning) and the comparison below is about the sky alone.
+        let no_aboard = || SaveFile {
+            aboard: Default::default(),
+            ..sample()
+        };
+        let mut s = no_aboard();
+        s.sky.chunks.push(crate::SkyChunkSave {
+            cx: 1,
+            cy: -3,
+            cells: vec![3; 4096],
+        });
+        let old_table = &SECTIONS[..8];
+        let holding_sky = unpack_sections(&s.to_bytes().unwrap()).unwrap();
+        let Err(e) = read_sections_knowing(holding_sky, old_table) else {
+            panic!("a build without the sky loaded a save holding it");
+        };
+        assert_eq!(
+            e,
+            SaveError::UnknownCritical {
+                tag: "!sky".into(),
+                version: 1
+            }
+        );
+        let empty = unpack_sections(&no_aboard().to_bytes().unwrap()).unwrap();
+        let loaded = read_sections_knowing(empty, old_table).unwrap();
+        assert_eq!(
+            loaded.file,
+            no_aboard(),
+            "an empty sky: the older build loads it all"
+        );
+    }
+
+    /// Merge of the bridge (`!sky`) and M3 slice B (`aboard`): a save holding both writes both, in table order, and
+    /// both come back exactly.
+    #[test]
+    fn a_save_with_the_sky_and_someone_aboard_keeps_both() {
+        let mut s = sample();
+        assert!(!s.aboard.is_empty(), "the sample has someone aboard");
+        s.sky.chunks.push(crate::SkyChunkSave {
+            cx: 2,
+            cy: -5,
+            cells: vec![3; 4096],
+        });
+        let bytes = s.to_bytes().unwrap();
+        let tags: Vec<String> = crate::sections_in(&bytes)
+            .unwrap()
+            .into_iter()
+            .map(|(t, _)| t)
+            .collect();
+        assert_eq!(
+            &tags[tags.len() - 2..],
+            &["!sky".to_string(), "aboard".to_string()]
+        );
+        let (back, warnings) = SaveFile::from_bytes(&bytes).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(back, s);
     }
 
     #[test]
@@ -983,6 +1123,7 @@ pub(crate) mod tests {
             raw(PIECES, &s.pieces).unwrap(),
             raw(SIM, &s.sim).unwrap(),
             raw(TUNING, &s.tuning_ron).unwrap(),
+            raw(ABOARD, &s.aboard).unwrap(), // Spike 1 M3 (the sample has someone aboard)
         ]
     }
 

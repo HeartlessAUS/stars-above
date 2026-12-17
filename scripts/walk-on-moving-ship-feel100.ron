@@ -1,0 +1,45 @@
+// Spike 1 M3 slice B: `walk-on-moving-ship` (P8) with "feel the ship move" at 100% (setting `floating.aboard.feel`,
+// ⚠): exact, a roll pulls you along the deck and speeding up throws you back. Same path, same checks, same numbers
+// wanted (slip < 1 px/s, on the ground 95%+, 12 ticks of walking from standing = 15–19 px each way): your footing
+// (ground braking 1,800 px/s²) holds against the deck's pull (g sin 20° = 308 px/s²).
+// Measured: slip 0.00 px/s in every phase, 100% on the ground, walks +17.23 / −16.31 px.
+#![enable(implicit_some)]
+(
+    title: "Walk on a moving, rolling ship, feeling all of its motion (P8, feel 100%)",
+    description: "walk-on-moving-ship with floating.aboard.feel = 100: the ship's motion is felt exactly (a roll pulls you along the deck). P8 must still hold: slip under 1 px/s, on the ground 95%+, 12 ticks of walking cover 15-19 px each way.",
+    scenario: "aboard-pad",
+    steps: [
+        Debug(Set(key: "floating.aboard.feel", value: Float(100.0))),
+        Wait(28),
+        Debug(Floating(TestPath(SlideRoll(lift_px: 80.0, speed: 300.0, roll_deg: 20.0, period_s: 2.0)))),
+        Debug(Floating(PutOnDeck(ship: 0, u: 0.0))),
+        Wait(10),
+        Mark("hover"),
+        Wait(50),
+        Check(FeetSlip(max_px_s: 1.0)),
+        Check(OnGroundShare(min_pct: 95.0)),
+        Mark("slide"),
+        Wait(240),
+        Check(FeetSlip(max_px_s: 1.0)),
+        Check(OnGroundShare(min_pct: 95.0)),
+        Mark("roll"),
+        Wait(241),
+        Check(FeetSlip(max_px_s: 1.0)),
+        Check(OnGroundShare(min_pct: 95.0)),
+        Mark("walk right"),
+        Hold(Right), Wait(12), Release(Right),
+        Check(FeetMoved(min: 15.0, max: 19.0)),
+        Wait(30),
+        Mark("walk left"),
+        Hold(Left), Wait(12), Release(Left),
+        Check(FeetMoved(min: -19.0, max: -15.0)),
+        Wait(30),
+        Mark("after"),
+        Wait(60),
+        Check(FeetSlip(max_px_s: 1.0)),
+        Check(OnGroundShare(min_pct: 95.0)),
+        Check(InsideSolid(false)),
+        Check(MaterialTotal),
+        Check(WaterTotal),
+    ],
+)

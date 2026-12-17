@@ -10,6 +10,9 @@
 //!
 //! Run: `cargo test -p sa_client --test frozen_saves`. The fixture is loaded from a COPY in `target/agent/test-saves`:
 //! a save that fails to load is moved aside (SV-01), and that must never happen to a committed fixture.
+//!
+//! Spike 1 bridge K3 adds `f2-sky-lab.sav`: sky-lab (a platform 1,800 px up, the ship parked on it) with a dent dug
+//! into the platform, so the save holds the new critical `!sky` section. Written once, never rewritten, like F1.
 
 use sa_client::session::{SaveOptions, Session};
 use sa_net::PlayerInput;
@@ -19,6 +22,8 @@ use std::path::{Path, PathBuf};
 
 /// The fixture's world name (its file is `<name>.sav`).
 const F1_FIXTURE: &str = "f1-pieces3-sim2-ships1-ship-pad";
+/// Spike 1 bridge K3: the first save holding the sky (`!sky` v1).
+const F2_FIXTURE: &str = "f2-sky-lab";
 
 fn scenarios() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../scenarios")
@@ -146,6 +151,72 @@ fn write_the_f1_fixture() {
     };
     let file = s.save_file(&opts).unwrap();
     assert_covers_every_newer_section(&file);
+    let bytes = file.to_bytes().unwrap();
+    write_new(&path, &bytes);
+    println!("wrote {} ({} bytes)", path.display(), bytes.len());
+}
+
+/// Spike 1 bridge K3: sky-lab with a dent dug into its platform, 1,800 px above the ground (so `!sky` holds it).
+fn sky_lab_dug() -> Session {
+    let (mut s, problems) = Session::start(scenarios(), "sky-lab");
+    assert!(problems.is_none(), "{problems:?}");
+    hold(&mut s, PlayerInput::default(), 30);
+    dig_at_feet(&mut s, 20);
+    hold(&mut s, PlayerInput::default(), 30);
+    s
+}
+
+/// The sky fixture must hold the sky: a `!sky` section with the dug platform chunk in it.
+fn assert_holds_the_sky(file: &SaveFile) {
+    assert!(!file.sky.chunks.is_empty(), "!sky: the dug platform");
+    assert!(
+        file.sky
+            .chunks
+            .iter()
+            .all(|c| c.cy < 0 && c.cells.len() == 4096)
+    );
+}
+
+#[test]
+fn the_committed_sky_save_still_loads_and_plays_on() {
+    let dir = copy_of_fixture(F2_FIXTURE);
+    let bytes = std::fs::read(sa_save::save_path(&dir, F2_FIXTURE)).unwrap();
+    let (file, _) = SaveFile::from_bytes(&bytes).expect("the sky's format must keep loading");
+    assert_holds_the_sky(&file);
+    let (mut s, _) = Session::start(scenarios(), "default");
+    let loaded = s.load_save(&dir, F2_FIXTURE).unwrap();
+    assert!(
+        loaded.warnings.iter().all(|w| w.contains("generator")),
+        "{:?}",
+        loaded.warnings
+    );
+    assert_eq!(s.tick_count(), file.sim.tick);
+    assert!(s.sky_chunks_stored() >= file.sky.chunks.len());
+    let totals = s.material_totals();
+    hold(&mut s, PlayerInput::default(), 300);
+    assert_eq!(s.material_totals()[1..], totals[1..]);
+    sa_save::remove_save_files(&dir, F2_FIXTURE);
+    let _ = std::fs::remove_dir(&dir);
+}
+
+/// Not a check: writes the sky fixture (once; it refuses to overwrite it). Run with
+/// `cargo test -p sa_client --test frozen_saves -- --ignored write_the_f2_fixture`.
+#[test]
+#[ignore]
+fn write_the_f2_fixture() {
+    let path = sa_save::save_path(&fixtures(), F2_FIXTURE);
+    assert!(
+        !path.exists(),
+        "{} exists: never rewrite a fixture",
+        path.display()
+    );
+    let mut s = sky_lab_dug();
+    let opts = SaveOptions {
+        game_build: "fixture".into(),
+        ..SaveOptions::default()
+    };
+    let file = s.save_file(&opts).unwrap();
+    assert_holds_the_sky(&file);
     let bytes = file.to_bytes().unwrap();
     write_new(&path, &bytes);
     println!("wrote {} ({} bytes)", path.display(), bytes.len());

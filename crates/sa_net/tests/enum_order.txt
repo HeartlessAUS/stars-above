@@ -247,3 +247,8 @@ TuneValue 0 Bool
 TuneValue 1 Int
 TuneValue 2 Float
 TuneValue 3 Choice
+AboardFrame 0 Ship
+AboardFrame 1 World
+JumpOff 0 Keep
+JumpOff 1 UpOnly
+JumpOff 2 Nothing

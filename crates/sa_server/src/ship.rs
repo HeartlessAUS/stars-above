@@ -562,8 +562,9 @@ fn wrap_angle(a: f64) -> f64 {
 }
 
 /// A point in a piece's own frame (px from the centre of its picture, y down) → world pixels, with the piece at
-/// `pose` (turned clockwise by its angle, as the client draws it). x isn't wrapped.
-pub(crate) fn to_world(pose: Pose, (u, v): (f64, f64)) -> (f64, f64) {
+/// `pose` (turned clockwise by its angle, as the client draws it). x isn't wrapped. Public since Spike 1 M3 (B4): a
+/// client draws a player aboard on its own copy of the ship with it.
+pub fn to_world(pose: Pose, (u, v): (f64, f64)) -> (f64, f64) {
     let (s, c) = pose.angle.sin_cos();
     (pose.x + u * c - v * s, pose.y + u * s + v * c)
 }

@@ -1,8 +1,9 @@
 //! The F5 **Water** tab's settings (Spike 1 M2, G-0023; `water_tuning.rs`). Ranges = the old clamps exactly. Nine are
-//! seeded from your `water.*` settings when a world starts. Also M3's floating model (until M3 F1's Floating tab).
+//! seeded from your `water.*` settings when a world starts. Also M3's floating settings (`tuning_table/floating.rs`,
+//! until M3 F1's Floating tab).
 
 use super::{TuningRow, choice_row};
-use sa_net::{Choices, CurrentPush, FloatingModel, LevellingSpeed, WaterModel, WavesPreset};
+use sa_net::{Choices, CurrentPush, LevellingSpeed, WaterModel, WavesPreset};
 
 /// The rows, in the tab's order.
 pub(super) fn rows() -> Vec<TuningRow> {
@@ -10,7 +11,7 @@ pub(super) fn rows() -> Vec<TuningRow> {
     rows.extend(falling());
     rows.extend(waves());
     rows.extend(currents());
-    rows.push(floating());
+    rows.extend(super::floating::rows()); // Spike 1 M3: the floating rows (`tuning_table/floating.rs`)
     rows
 }
 
@@ -145,15 +146,6 @@ fn currents() -> Vec<TuningRow> {
             .help("Water deeper than this many px under the surface is pushed aside, never thrown as a splash.")
             .legacy("Water(SplashDepthPx)"),
     ]
-}
-
-/// M3's floating model (slice A has only this one setting; M3 F1 moves it to its own Floating tab).
-fn floating() -> TuningRow {
-    choice_row!("floating.model", FloatingModel, floating.model)
-        .label("floating rules (M3)")
-        .help("Which rules floating things follow: Spike 1 (default) or Spike 0, where everything M3 adds is off.")
-        .risk("Spike 0 turns every M3 rule off")
-        .legacy("Floating(Model)")
 }
 
 /// A waves preset's place in the menu.

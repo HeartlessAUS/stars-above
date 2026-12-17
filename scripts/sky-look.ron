@@ -1,0 +1,27 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Mostly for the agent window's screenshots (K7: what the sky looks like now):
+//   cargo run --profile play --target-dir target/agent -p mq_client -- --agent --script sky-look
+#![enable(implicit_some)]
+(
+    title: "Look at a platform in the sky: from its deck, from above it, from orbit",
+    description: "Spike 1 bridge K7 (G-0025): on sky-lab, a screenshot standing on the platform 1,800 px above the ground (its blocks drawn as the sky's own small pictures, the sky's colour band behind them), one from the ship about 600 px above it, and one from orbit (the platform still drawn over the placeholder planet). The checks only make sure each view is the one the screenshot says.",
+    scenario: "sky-lab",
+    steps: [
+        Wait(60),
+        Check(OnGround(true)),
+        Check(SkyChunks(min: 4, max: 4)),
+        Screenshot("on the deck"),
+        Hold(Right), Wait(60), Release(Right),
+        Hold(Interact), Wait(1), Release(Interact), Wait(1),
+        Check(RidingShip(true)),
+        Mark("lift off"),
+        Hold(Thrust), Wait(55), Release(Thrust),
+        Wait(20),
+        Check(ShipMovedY(min: -9999, max: -300)),
+        Screenshot("above the platform"),
+        Debug(Space(SetOrbit(2000.0, 3756.0))),     // the ship, with us aboard, on an orbit 2,000 px up
+        Wait(90),
+        Screenshot("from orbit"),
+        Check(SkyChunks(min: 4, max: 4)),
+    ],
+)

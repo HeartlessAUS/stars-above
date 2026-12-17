@@ -93,7 +93,7 @@ fn nearest_free(
     stuck: &[(i64, i64, u8)],
     cap: usize,
 ) -> Vec<(i64, i64)> {
-    let (width, height) = (world.size().width_px(), world.size().height_px());
+    let width = world.size().width_px();
     let in_player = |x: i64, y: i64| {
         boxes
             .iter()
@@ -113,8 +113,8 @@ fn nearest_free(
             break;
         }
         for (nx, ny) in [(x, y - 1), (x - 1, y), (x + 1, y), (x, y + 1)] {
-            if ny < 0 || ny >= height || seen.contains(nx, ny) {
-                continue;
+            if !world.holds_row(ny) || seen.contains(nx, ny) {
+                continue; // the sky counts (Spike 1 bridge K5); past its ceiling or the bottom: no room
             }
             seen.insert(nx, ny);
             let cell = world.get_cell(nx, ny);

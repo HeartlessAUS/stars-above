@@ -21,8 +21,11 @@
 //! know the ship moved, and the box stays lined up with the deck it stands on (spike 004: 0.000 px/s of slip with
 //! the ship's frame, 300 px/s without).
 //!
-//! WHY the positions here are the box's MIDDLE (not its top-left corner like `Player::x`): turning a box round its
-//! corner would swing it about; turning it round its middle keeps it in place.
+//! WHY the positions here are the box's FEET (the middle of its bottom edge, not its top-left corner like
+//! `Player::x`): turning a box round its corner would swing it about; turning it round its feet keeps it in place
+//! AND keeps the feet on the deck. The world sees a player aboard as an upright box standing on the world spot of
+//! their feet (slice B; slice A used the box's middle, which on a deck rolled 20° put the world feet 3.8 px along the
+//! deck from the real ones).
 
 use crate::Piece;
 use crate::piece::Pose;
@@ -158,6 +161,11 @@ impl Places {
         self.frames.get(&id)
     }
 
+    /// Every ship's frame this tick, by piece id (Spike 1 M3 B3: who can be boarded).
+    pub(crate) fn frames(&self) -> impl Iterator<Item = (u32, &Frame)> {
+        self.frames.iter().map(|(id, f)| (*id, f))
+    }
+
     /// New frames after a physics step `dt` s long, for every piece `is_place` says can be stood aboard (ships).
     /// Accelerations are the change since last tick's frame (zero for a ship new this tick). Ships that are gone lose
     /// their frame.
@@ -176,9 +184,8 @@ impl Places {
         self.frames = next;
     }
 
-    /// Set one ship's frame directly (tests; slice B's test bench).
-    #[cfg(test)]
-    pub fn set_frame(&mut self, id: u32, frame: Frame) {
+    /// Set one ship's frame directly (tests; slice B: a ship that has just gone, to move its players off it).
+    pub(crate) fn set_frame(&mut self, id: u32, frame: Frame) {
         self.frames.insert(id, frame);
     }
 
@@ -222,26 +229,25 @@ impl Places {
     }
 }
 
-/// The middle of a player's box, from its top-left corner.
-fn middle((x, y): (f64, f64)) -> (f64, f64) {
-    (x + PLAYER_W as f64 / 2.0, y + PLAYER_H as f64 / 2.0)
+/// The feet of a player's box (the middle of its bottom edge), from its top-left corner: the point a player aboard
+/// is carried between frames by (see the file header).
+fn feet((x, y): (f64, f64)) -> (f64, f64) {
+    (x + PLAYER_W as f64 / 2.0, y + PLAYER_H as f64)
 }
 
-/// The top-left corner of a player's box, from its middle.
+/// The top-left corner of a player's box, from its feet.
 fn corner((x, y): (f64, f64)) -> (f64, f64) {
-    (x - PLAYER_W as f64 / 2.0, y - PLAYER_H as f64 / 2.0)
+    (x - PLAYER_W as f64 / 2.0, y - PLAYER_H as f64)
 }
 
 /// Move player `p` to place `to`, keeping its spot and its speed in the world: the ONE way a player changes place
 /// (slice B: stepping onto a deck, stepping off it, a ship breaking up under you). Nothing happens if it's already
-/// there. Its box's middle is what's carried over (see the file header).
-// WHY allowed unused: slice B's stepping aboard is its first caller; it's built and tested here first (A3).
-#[allow(dead_code)]
+/// there. Its feet are what's carried over (see the file header).
 pub fn transfer(p: &mut Player, to: Place, places: &Places) {
     if p.place == to {
         return;
     }
-    let (at, v) = places.motion_to_world(p.place, middle((p.x, p.y)), (p.vx, p.vy));
+    let (at, v) = places.motion_to_world(p.place, feet((p.x, p.y)), (p.vx, p.vy));
     let (at, v) = places.motion_from_world(to, at, v);
     (p.x, p.y) = corner(at);
     (p.vx, p.vy) = v;
@@ -250,13 +256,14 @@ pub fn transfer(p: &mut Player, to: Place, places: &Places) {
 
 impl Player {
     /// Where the box's top-left corner is in WORLD pixels (x wrapped), wherever the player is. On the planet that's
-    /// exactly `(x, y)` (not worked out, so not even the last bit changes).
+    /// exactly `(x, y)` (not worked out, so not even the last bit changes). Aboard: an upright box standing on the
+    /// world spot of the feet.
     pub fn world_pos(&self, places: &Places) -> (f64, f64) {
         match self.place {
             Place::Planet => (self.x, self.y),
             Place::Ship(_) => {
                 let (at, _) =
-                    places.motion_to_world(self.place, middle((self.x, self.y)), (0.0, 0.0));
+                    places.motion_to_world(self.place, feet((self.x, self.y)), (0.0, 0.0));
                 corner(at)
             }
         }
@@ -270,24 +277,34 @@ impl Player {
 
     /// The box's middle in world pixels (reach, boarding).
     pub fn world_centre(&self, places: &Places) -> (f64, f64) {
-        middle(self.world_pos(places))
+        let (x, y) = self.world_pos(places);
+        (x + PLAYER_W as f64 / 2.0, y + PLAYER_H as f64 / 2.0)
     }
 
-    /// What clients are told about this player: [`Player::state`] in world pixels and world speed. On the planet
-    /// it's `state()` exactly.
+    /// What clients are told about this player: [`Player::state`] in world pixels and world speed (of the feet). On
+    /// the planet it's `state()` exactly.
     pub fn world_state(&self, places: &Places) -> sa_net::PlayerState {
         let s = self.state();
         if self.place == Place::Planet {
             return s;
         }
         let (at, v) =
-            places.motion_to_world(self.place, middle((self.x, self.y)), (self.vx, self.vy));
+            places.motion_to_world(self.place, feet((self.x, self.y)), (self.vx, self.vy));
         let (x, y) = corner(at);
+        // Slice B (B4): the ship and the feet in its frame, so other windows draw us on THEIR copy of its deck.
+        let aboard = match self.place {
+            Place::Ship(id) => {
+                let (u, v) = feet((self.x, self.y));
+                Some((id, u as f32, v as f32))
+            }
+            Place::Planet => None,
+        };
         sa_net::PlayerState {
             x,
             y,
             vx: v.0,
             vy: v.1,
+            aboard,
             ..s
         }
     }
@@ -316,6 +333,32 @@ mod tests {
     fn close(a: (f64, f64), b: (f64, f64)) -> f64 {
         let dx = (a.0 - b.0).rem_euclid(WIDTH);
         dx.min(WIDTH - dx).max((a.1 - b.1).abs())
+    }
+
+    /// Slice B: a player aboard is seen in the world with their FEET where they stand on the deck, however far the
+    /// ship has rolled: the upright world box's bottom-middle is the ship-frame feet, turned into the world. (With
+    /// the box's middle as the anchor, a ±20° roll moved the world feet 2 × 11 sin 20° = 7.5 px along the deck while
+    /// the player stood still: walk-on-moving-ship read that as slip.)
+    #[test]
+    fn aboard_the_world_sees_the_feet_on_the_deck() {
+        for deg in [0.0, 20.0, -20.0, 179.0] {
+            let mut places = Places::new(WIDTH);
+            let f = ship_at(1000.0, deg);
+            places.set_frame(7, f);
+            let mut p = Player::new(0, -5.0, -42.0); // feet at (0, −20): on the tiny ship's roof
+            p.place = Place::Ship(7);
+            let deck = f.to_world((0.0, -20.0));
+            let (x, y) = p.world_pos(&places);
+            let seen = (x + PLAYER_W as f64 / 2.0, y + PLAYER_H as f64);
+            assert!(
+                close(seen, deck) < 1e-9,
+                "{deg}°: feet {seen:?} vs deck {deck:?}"
+            );
+            let s = p.world_state(&places);
+            let seen = (s.x + PLAYER_W as f64 / 2.0, s.y + PLAYER_H as f64);
+            assert!(close(seen, deck) < 1e-9, "{deg}°: state feet {seen:?}");
+            assert_eq!(s.aboard, Some((7, 0.0, -20.0)));
+        }
     }
 
     /// Planet → ship → planet gives back the same spot and speed, at 0°, ±20° and 179°, and across the seam (the ship

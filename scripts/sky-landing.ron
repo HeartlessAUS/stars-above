@@ -1,0 +1,42 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:
+//   cargo run -p sa_harness -- sky-landing            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "The ship lifts off a platform in the sky and lands back on it",
+    description: "Spike 1 bridge K6 (G-0025): sky-lab's tiny ship is parked on a stone platform 1,800 px above the ground. It rests there (the platform is solid to physics now: before the bridge a sky block had no collider, so the ship fell through it to the ground). The player walks to it, gets in, lifts off with a short burn and lets go: it drops back onto the platform and comes to rest upright. E is refused there (above the edge of space: M1's exit rule, unchanged).",
+    scenario: "sky-lab",
+    steps: [
+        Wait(60),                       // the ship rests on the platform
+        Check(SkyChunks(min: 4, max: 4)),
+        Check(ShipSpin(max: 1)),
+        Mark("parked"),
+        Wait(60),
+        Check(ShipMovedY(min: -1, max: 1)),     // still on the platform, not falling through it
+        Hold(Right), Wait(60), Release(Right),  // walk up to the hull
+        Check(CanBoard(true)),
+        Hold(Interact), Wait(1), Release(Interact), Wait(1),
+        Check(RidingShip(true)),
+        Mark("lift off"),
+        Hold(Thrust), Wait(20), Release(Thrust),
+        Wait(10),
+        Check(ShipMovedY(min: -9999, max: -8)), // off the platform
+        Screenshot("lifted off the platform"),
+        Wait(300),                      // falls back, lands and comes to rest
+        Check(ShipMovedY(min: -3, max: 3)),     // back where it was parked
+        Check(ShipTilt(min: -10, max: 10)),
+        Check(ShipSpin(max: 1)),
+        Check(Settled(min: 0, max: 0)),         // a ship never settles into pixels
+        Check(Chipped(min: 0, max: 0)),
+        Check(SkyChunks(min: 4, max: 4)),
+        Screenshot("landed on the platform"),
+        // E is refused up here: the platform is above the edge of space (1,600 px above the ground), and M1's exit
+        // rule (kept by the bridge; getting out up there is later, P-0013) only lets you out below it.
+        Hold(Interact), Wait(1), Release(Interact), Wait(30),
+        Check(RidingShip(true)),
+        Check(ExitRefused(min: 1, max: 1)),
+        Check(InsideSolid(false)),
+        Check(InPiece(false)),
+        Check(ClientPiecesMatch),
+    ],
+)

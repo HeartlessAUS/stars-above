@@ -75,6 +75,55 @@ impl FloatingModel {
     }
 }
 
+/// Where a player standing on a ship is simulated (Spike 1 M3 B3, setting `floating.aboard.frame`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AboardFrame {
+    /// In the ship's own frame (default): the deck is always flat under you, so a sliding, rolling ship carries you.
+    #[default]
+    Ship,
+    /// ⚠ In the world, as before M3 (Spike 0): a moving ship slides out from under you (spike 004's "today").
+    World,
+}
+
+impl AboardFrame {
+    /// Every choice, in menu order.
+    pub const ALL: [AboardFrame; 2] = [AboardFrame::Ship, AboardFrame::World];
+
+    /// The F5 words.
+    pub fn name(self) -> &'static str {
+        match self {
+            AboardFrame::Ship => "the ship's own frame",
+            AboardFrame::World => "the world (Spike 0)",
+        }
+    }
+}
+
+/// What a player keeps of the ship's speed when they leave it (Spike 1 M3 B3, setting `floating.aboard.jump_off`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum JumpOff {
+    /// Keep all of it (default): jump straight up off a sliding ship and you fly on with it, like a real passenger.
+    #[default]
+    Keep,
+    /// Keep only its upward part: a rising ship throws you up, but you don't fly on sideways with it.
+    UpOnly,
+    /// Keep none of it: you leave at your own speed across the deck (the ship slides on without you).
+    Nothing,
+}
+
+impl JumpOff {
+    /// Every choice, in menu order.
+    pub const ALL: [JumpOff; 3] = [JumpOff::Keep, JumpOff::UpOnly, JumpOff::Nothing];
+
+    /// The F5 words.
+    pub fn name(self) -> &'static str {
+        match self {
+            JumpOff::Keep => "keep its speed",
+            JumpOff::UpOnly => "only upward",
+            JumpOff::Nothing => "nothing",
+        }
+    }
+}
+
 /// The floating commands (Spike 1 M3). Sent as `DebugCmd::Floating(...)`. Actions are done once by the server;
 /// settings are stored in `tuning.floating` (sa_server `floating/tuning.rs`). New ones go at the END (the wire
 /// numbers of the older ones must not move).

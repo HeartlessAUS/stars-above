@@ -219,6 +219,10 @@ mod saves;
 mod ships;
 // Spike 1 M1: the flown ship's laps and the space numbers for the harness and the F5 Space tab (`session/space.rs`).
 mod space;
+// Spike 1 bridge: the sky's stored chunks for the harness and F3 (`session/sky.rs`).
+mod sky;
+// Spike 1 M3 (B4): drawing a player aboard a ship on our own copy of its deck (`session/aboard_view.rs`).
+mod aboard_view;
 pub use saves::{
     LoadReport, SaveOptions, SaveReport, StartPlan, last_save, start_plan, world_name,
 };
@@ -1015,12 +1019,14 @@ impl Session {
         self.srv().and_then(Server::physics_seam_col)
     }
 
-    /// Chunks to redraw since the last call (inside the world only).
+    /// Chunks to redraw since the last call (inside the world only: the planet's rows and, since the bridge (K7), the
+    /// sky's rows above them, which get pictures of their own in the front end).
     pub fn take_redraw(&mut self) -> Vec<(i64, i64)> {
         let rows = self.world.size().chunks_y as i64;
+        let top = self.world.top_px() / sa_world::CHUNK_PX;
         std::mem::take(&mut self.redraw)
             .into_iter()
-            .filter(|(_, cy)| (0..rows).contains(cy))
+            .filter(|(_, cy)| (top..rows).contains(cy))
             .collect()
     }
 

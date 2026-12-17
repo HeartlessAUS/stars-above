@@ -107,6 +107,23 @@ impl Others {
             })
             .collect()
     }
+
+    /// Spike 1 M3 (B4): player `id`'s feet aboard a ship, `(ship, u, v)` in the ship's own pixels, blended like its
+    /// spot when its last two positions were aboard the same ship (`session/aboard_view.rs` draws it). None when it
+    /// isn't aboard.
+    pub(super) fn aboard_feet(&self, id: PlayerId, frac: f64) -> Option<(u32, f64, f64)> {
+        let b = self.list.get(&id)?;
+        let (ship, u, v) = b.to.aboard?;
+        let (u, v) = (u as f64, v as f64);
+        match b.from.aboard {
+            Some((s, u0, v0)) if s == ship => {
+                let a = ((b.since + frac) / b.gap).clamp(0.0, 1.0);
+                let (u0, v0) = (u0 as f64, v0 as f64);
+                Some((ship, u0 + (u - u0) * a, v0 + (v - v0) * a))
+            }
+            _ => Some((ship, u, v)), // just came aboard: no blend across the handover
+        }
+    }
 }
 
 impl Session {
@@ -227,10 +244,19 @@ impl Session {
     }
 
     /// Every other player (not ours) and where to draw it (top-left of its box, blended between positions; see the
-    /// file header), with the way it faces.
+    /// file header), with the way it faces. Spike 1 M3 (B4): one aboard a ship stands on OUR drawn copy of its deck
+    /// (`session/aboard_view.rs`).
     pub fn others_draw(&self) -> Vec<(PlayerId, f64, f64, i8)> {
         let width = self.world.size().width_px() as f64;
-        self.others.draw(self.left_over / TICK_DT, width)
+        let frac = self.left_over / TICK_DT;
+        let mut list = self.others.draw(frac, width);
+        for (id, x, y, _) in &mut list {
+            let feet = self.others.aboard_feet(*id, frac);
+            if let Some(spot) = feet.and_then(|f| self.aboard_draw_spot(f)) {
+                (*x, *y) = spot;
+            }
+        }
+        list
     }
 }
 

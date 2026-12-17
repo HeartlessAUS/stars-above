@@ -16,8 +16,11 @@
 //!   physics engine sees: piece rectangles, terrain blocks and the seam window's line.
 //! - Other players (M7 step C): [`draw_others`] draws them in another suit colour with a `P1` tag, blended between
 //!   the positions the server sent.
+//! - The sky's stored chunks (Spike 1 bridge K7): changed ones come through the same picture queue; each gets a small
+//!   picture of its own in [`WorldView::sky`] (`sky_view.rs`), drawn by `main.rs` after the placeholder planet.
 
 use crate::debug_panel::Tools;
+use crate::sky_view::SkyLayer;
 use macroquad::prelude::*;
 use sa_client::camera::ViewCamera;
 use sa_client::picture_queue::PictureQueue;
@@ -46,6 +49,8 @@ pub struct WorldView {
     built_materials: u32,
     /// Changed chunks waiting for their picture (Spike 1 M0, D1: at most the budget a frame, nearest first).
     pub queue: PictureQueue,
+    /// Spike 1 bridge K7: the sky's stored chunks, a small picture each (`sky_view.rs`), fed by the same queue.
+    pub sky: SkyLayer,
 }
 
 /// A changed chunk that has waited this many frames is rebuilt before nearer ones (Spike 1 M0, D1). WHY half a second:
@@ -131,6 +136,7 @@ impl WorldView {
                 .collect();
             self.built_generation = session.generation;
             self.built_materials = session.materials_version;
+            self.sky.rebuild_all(session); // Spike 1 bridge K7
             session.take_redraw();
             self.queue.clear();
             return;
@@ -143,6 +149,10 @@ impl WorldView {
             .queue
             .take(budget.max(1), STARVE_FRAMES, camera, chunks_x)
         {
+            if cy < 0 {
+                self.sky.update(session, cx, cy); // a sky chunk: its own picture (Spike 1 bridge K7)
+                continue;
+            }
             let (tx, ty, ox, oy) = chunk_in_tile(cx, cy);
             let image = Image {
                 bytes: chunk_rgba(&session.world, &session.surface, &session.materials, cx, cy),

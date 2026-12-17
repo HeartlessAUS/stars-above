@@ -20,6 +20,7 @@
 //!   climb in a ship, and the F3 flight line.
 //! - `planet_view.rs` and `flight_hud.rs` (Spike 1 M1 run 3, slice D): the sky above the world, the edge-of-space
 //!   line and the placeholder planet below you in orbit; the path line, the heat gauge and glow, the flight numbers.
+//! - `sky_view.rs` (Spike 1 bridge K7): the sky's stored chunks (a platform up there), a small picture each.
 //!
 //! Default keys (all changeable): A/D run, Space or W jump, left mouse dig, right mouse place, Q/E pick the block,
 //! F4 free camera, mouse wheel or +/- zoom, F3 overlay, F5 debug panel, F6 support view (M4: what holds each block
@@ -41,6 +42,7 @@ mod particle_view;
 mod planet_view; // Spike 1 M1 run 3 (D1-D2): the sky above the world, the edge-of-space line, the placeholder planet
 mod seed_world; // Spike 1 bridge (T5): your settings that seed a new world, one loop over the settings table
 mod ship_view;
+mod sky_view; // Spike 1 bridge K7: the sky's stored chunks, a small picture each
 mod space_settings; // Spike 1 M1 run 2: the flying camera, the F3 flight line
 mod speed_log;
 mod water_settings; // Spike 1 M2: the F3 water line
@@ -481,6 +483,8 @@ fn play_frame(g: &mut Game) {
     }
     // Spike 1 M1 run 3 (D2, D3): the placeholder planet over the flat strip when you're high, then the path line.
     planet_view::draw_planet(&screen, &g.session, &g.settings);
+    // Spike 1 bridge K7: the sky's stored chunks (platforms, wreckage), after the planet so they show from orbit.
+    g.view.sky.draw(&screen);
     flight_hud::draw_path(&screen, &g.session, &g.settings);
     // Pieces after the F6 tint: they're not in the grid, so the support colours don't belong on them.
     g.pieces.sync(&g.session);

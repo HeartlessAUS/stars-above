@@ -19,6 +19,8 @@
 //! - `players`, `pieces` (falling pieces, their pixels, pose, speed and rest check), `sim` (which chunks were awake,
 //!   which crumbs may fade, the tick), `tuning` (the F5 numbers, as readable text). Flying pixel particles are never
 //!   in a save: the server lands them first (M4 slices 3–4).
+//! - `!sky` (Spike 1 bridge): the sky's chunks that changed, in a critical section written only when the sky holds
+//!   something (`sky.rs`).
 //!
 //! **Old saves keep loading.** The file starts with a format version; each section has its own version too. A save
 //! from a newer game says so plainly instead of crashing, and a section this game doesn't know (Spike 1's water
@@ -30,11 +32,14 @@
 //! (M5: the `ships` section: which pieces are ships and crates, who is riding), `unloadable.rs` (outside review SV-01:
 //! a save that fails to load is moved aside under a clear name, never deleted).
 
+mod aboard;
 mod file;
 mod format;
 mod ships;
+mod sky; // Spike 1 bridge K3: the critical `!sky` section
 mod unloadable;
 
+pub use aboard::{AboardPlayerSave, AboardSection};
 pub use file::{
     MAX_BACKUPS, SaveFileInfo, backup_path, file_info, read_last, read_save, recover_temp,
     remove_save_files, save_path, valid_name, write_last, write_save,
@@ -45,4 +50,5 @@ pub use format::{
     with_extra_section, with_section_version,
 };
 pub use ships::{CrateSave, ShipSave, ShipsSection};
+pub use sky::{SkyChunkSave, SkySection};
 pub use unloadable::keep_unloadable;

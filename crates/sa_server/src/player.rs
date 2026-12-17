@@ -67,6 +67,8 @@ pub(crate) mod snapshot;
 // Spike 1 M3 (A2): what the controller collides with (`player/terrain.rs`).
 mod terrain;
 pub(crate) use terrain::{Terrain, WorldTerrain};
+// Spike 1 M3 (B3): walking aboard a ship in its own frame (`player/aboard.rs`).
+pub(crate) mod aboard;
 
 /// Player box size in pixels.
 pub const PLAYER_W: i64 = 10;
@@ -443,6 +445,16 @@ impl Player {
         // Buried: sand over your head, or as deep as the wall depth on both sides. Then jump means struggle.
         let buried = sand.is_some() && (around.above > 0 || around.held() >= t.sand_wall_px);
 
+        // 0. A push from outside (`extra_accel`: aboard a ship, the felt pull along its deck; M4: wind), BEFORE the
+        //    speed step (Spike 1 M3 B3), so ground braking holds a standing player against it (on a deck rolled 20°
+        //    the pull along it is g sin 20° = 308 px/s², and braking is 1,800 px/s²).
+        //    WHY only when there is one: adding 0.0 turns a −0.0 speed into +0.0, and a sign check later could then
+        //    go the other way; skipping it keeps today's numbers identical to the last bit.
+        if self.extra_accel != (0.0, 0.0) {
+            self.vx += self.extra_accel.0 * dt;
+            self.vy += self.extra_accel.1 * dt;
+        }
+
         // 1. Horizontal speed toward the target (slower with sand ahead of you).
         let dir = input.move_x.signum() as f64;
         let in_sand = sand_speed_factor(around.ahead(dir), t);
@@ -501,16 +513,9 @@ impl Player {
         } else if self.on_ground && self.vy >= 0.0 {
             self.vy = 0.0;
         } else {
-            // The pull where the player is: the one gravity function (Spike 1 M0).
-            self.vy = (self.vy + t.gravity_px_at(self.y) * drag * dt).min(t.max_fall * drag);
-        }
-
-        // 3a. A push from outside (`extra_accel`: slice B's speeding-up ship, M4's wind), before the move.
-        //     WHY only when there is one: adding 0.0 turns a −0.0 speed into +0.0, and a sign check later could then
-        //     go the other way; skipping it keeps today's numbers identical to the last bit.
-        if self.extra_accel != (0.0, 0.0) {
-            self.vx += self.extra_accel.0 * dt;
-            self.vy += self.extra_accel.1 * dt;
+            // The pull where the player is: the one gravity function (Spike 1 M0), asked of the terrain (Spike 1 M3
+            // B3: in a ship's frame it's the felt pull into the deck).
+            self.vy = (self.vy + terrain.gravity_px(t, self.y) * drag * dt).min(t.max_fall * drag);
         }
 
         // 3b. Buried and holding jump: struggle up in bursts (sand rules on means there's a world to struggle in).

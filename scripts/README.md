@@ -177,14 +177,22 @@ deck, right +; "since the last `Mark`"):
   period_s: 2.0))))` drives the first ship along spike 004's path (also `Hover(lift_px)`, `Tilt(lift_px, roll_deg)`,
   `Off`); `Debug(Floating(PutOnDeck(ship: 0, u: 0.0)))` puts player 0 on its roof, u px from the middle.
 - `Debug(Floating(Model(Spike0)))` (or `--floating-model spike0` for every script) switches every M3 rule off; with it
-  every script from before M3 must print exactly its old fingerprint.
+  every script from before M3 must print exactly its old fingerprint (the M3 scripts `walk-on-moving-ship` and
+  `ship-lifts-a-guest` then FAIL, as they did before M3: that's their fail-first proof).
+- Walking aboard (slice B) settings go through `Set`: `Debug(Set(key: "floating.aboard.feel", value: Float(100.0)))`
+  (also `floating.aboard.frame`, `.feel_smoothing_s`, `.jump_off`, `.player_weight`, `.air_reach_px`,
+  `.leave_margin_px`; F5 Water tab, "More"). With `--first '<that step>'` every script runs at that value.
+
+and, for the sky as stored world (Spike 1 bridge, G-0025; `sky_checks.rs`):
+- `SkyChunks(min: 4, max: 4)` sky chunks (above y = 0) stored now in the host's server's world. An untouched sky
+  stores none; a chunk is stored once something is written into it, and stays until a load.
 
 **Fail-first scripts (`expect_fail`, Spike 1 M3).** A script written before the feature it checks can carry
 `expect_fail: (until: "M3 slice B (…)", checks: ["FeetSlip", "OnGroundShare"])` next to `scenario:`. Its line then says
 **XFAIL** and doesn't count as a failure, as long as only the named checks fail; any OTHER failure is a FAIL, and so is
 the script passing (the feature has landed: delete the `expect_fail` line). WHY a marker rather than leaving the
 script out of `--all`: it still runs every time, so its numbers stay in view, and it can't be forgotten once the
-feature works. `walk-on-moving-ship` is the first (until M3 slice B).
+feature works. `walk-on-moving-ship` was the first (XFAIL in slice A; its marker went when slice B made it pass).
 
 **Two clients (M7, G-0017).** Add `clients: 2` next to `scenario:` and the script's session **hosts**: client 1 joins
 it through renet's in-memory pair (no sockets, no clock, so the same bytes every run). One tick is always: the guest
@@ -307,7 +315,9 @@ A failed check is written down and the script carries on, so one run shows every
 | `save-load-ship` | M5 + M6: save while flying with the thruster firing; land; load: exactly the saved moment (SameAsSaved), still riding, still flying; it lands upright again, crate inside with continuous collision back on, conserved; E gets you out |
 | `net-ship` | M5 + M7 (2 clients): a guest watches the host get in, fly and land: it sees the host riding, agrees with the server mid-flight (0 ticks' wait) and after landing, near pieces never wait; ≤ 95,000 B/s to the guest (peak 8,580) |
 | `net-guest-flies` | M5 + M7 merge (2 clients): the GUEST walks to the ship, E gets it in (its keys travel in `Inputs`, the last 3 ticks each), W lifts the host's ship ≥ 60 px (measured 127), it lands and gets out; host and guest both see it riding, then not; agrees mid-flight and after landing; ≤ 95,000 B/s (peak 9,245) |
-| `walk-on-moving-ship` | Spike 1 M3 A1, **fail-first (XFAIL until M3 slice B)**: on the `aboard-pad` scenario the test bench lifts the tiny ship 80 px and drives spike 004's path (hover 1 s, slide right at 300 px/s, then slide and roll ±20°) with you on its roof; P8 wants slip < 1 px/s, on the ground ≥ 95%, 12 ticks of walking = 15–19 px. Today (as spike 004's "today" row): hover 0.00 px/s and 100%; slide 300.03 px/s and 87.1% (off the roof 7 ticks into the slide); roll 350.30 px/s; walking +35.70 / +27.03 px. Conserved, never inside rock |
+| `walk-on-moving-ship` | Spike 1 M3 A1 (fail-first; passes since slice B): on the `aboard-pad` scenario the test bench lifts the tiny ship 80 px and drives spike 004's path (hover 1 s, slide right at 300 px/s, then slide and roll ±20°) with you on its roof; P8 wants slip < 1 px/s, on the ground ≥ 95%, 12 ticks of walking (from standing) = 15–19 px each way. Before slice B (as spike 004's "today" row): slide 300.03 px/s and 87.1% (off the roof 7 ticks into the slide); roll 350.30 px/s. Slice B, feel 0 / 50 / 100%: slip 0.00 px/s in every phase, 100% on the ground, walks +17.22/−17.22, +17.22/−16.82, +17.23/−16.31 px. Conserved, never inside rock |
+| `walk-on-moving-ship-feel0` / `-feel100` | Spike 1 M3 slice B: the same path and checks with `floating.aboard.feel` at 0% (nothing felt) and 100% (⚠ exact: a roll pulls you along the deck). Both: slip 0.00 px/s, 100% on the ground; walks +17.22/−17.22 and +17.23/−16.31 px. FAIL with `--floating-model spike0` |
+| `ship-lifts-a-guest` | Spike 1 M3 B2 (outside review PH-02; 2 clients): you stand on the tiny ship's roof while the guest gets in and thrusts up for a second; the ship must rise ≥ 50 px with you on it (measured 81.5), slip 0.00 px/s, on the ground 100%, never inside it. `--floating-model spike0`: FAIL, the ship rises 0.4 px (your box pinned it) |
 
 **Slices 3–4 and the slice 2 scripts.** `overhang-breaks`, `piece-on-sand`, `piece-into-water`, `standing-under`,
 `seam-collapse`, `seam-crowded`, `fringe-on-head` and `walk-into-piece` test pieces as pieces, so they start with
@@ -445,3 +455,13 @@ made in the air · `ship-seam` leans right 36 ticks and brakes 20 per hop (were 
 by it: `net-guest-orbit` now brakes from 700 px up and touches down at about 160 px/s (`ShipFallSpeed(0..250)`,
 `ShipTilt(-10..10)`) instead of landing at 840 px/s on its side. `net-orbit` keeps its hard landing (it still moves
 sideways fast near the ground; its header says what was tried).
+
+**Spike 1 bridge scripts** (run 2, slice K: the sky is stored world, G-0025). Scenario `sky-lab` (MINIMAL for now:
+seed 1, you start on a stone platform 24 × 2 blocks, 1,798 px above the ground, the tiny ship parked at its right end;
+run 3's L4 adds a falling rock and a shelf). `save-load-sky` (K3: dig and place on the platform, `Save`, play on 5 s,
+`Load`: `SameAsSaved` covers the sky, `SkyChunks(4..4)`; the save holds the new `!sky` section) · `net-sky` (K4, 2
+clients: the host digs and places on the platform, the guest's copy agrees; no message changed; ≤ 90,000 B/s) ·
+`sky-landing` (K6: the ship rests on the platform, lifts off, drops back and comes to rest on it upright; E is refused
+up there, M1's edge-of-space rule) · `sky-look` (K7: screenshots from the deck, from the ship above the platform and
+from orbit, for the agent window). New check: `SkyChunks(min, max)` (above). An untouched sky changes nothing: every
+older script's fingerprint and byte counts are as before.

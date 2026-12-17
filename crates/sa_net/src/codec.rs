@@ -155,6 +155,13 @@ mod tests {
             riding: Some(7),          // M5: in ship 7's seat…
             flame: Some((0.0, 20.0)), // …with its thruster firing
             can_board: None,
+            aboard: None,
+        };
+        // Spike 1 M3 (B4): a second player walking aboard ship 7, feet 3.5 px right of its middle on its roof.
+        let aboard = PlayerState {
+            id: 2,
+            aboard: Some((7, 3.5, -20.0)),
+            ..PlayerState::default()
         };
         vec![
             ServerMsg::Chunk {
@@ -164,7 +171,7 @@ mod tests {
             },
             ServerMsg::Players {
                 tick: 99,
-                players: vec![player, PlayerState::default()],
+                players: vec![player, PlayerState::default(), aboard],
             },
             ServerMsg::PieceAdded {
                 id: 7,
@@ -324,8 +331,9 @@ mod tests {
             tick: 1000,
             players: vec![PlayerState::default(); 2],
         };
-        // 1 + 2 + 1 + 2 × (1 id + 4 × 8 floats + 1 bool + 1 facing + 3 M5 options, each 1 byte while None).
-        assert_eq!(encoded_len(&players), 4 + 2 * 38);
+        // 1 + 2 + 1 + 2 × (1 id + 4 × 8 floats + 1 bool + 1 facing + 3 M5 options + Spike 1 M3's `aboard`, each 1
+        // byte while None).
+        assert_eq!(encoded_len(&players), 4 + 2 * 39);
         // A particle frame (M4 slices 3–4): a dot anywhere on the Spike 0 planet (x < 8,192, y < 2,048) is at most
         // `ParticleDot::WIRE_BYTES` (2 + 2 + 1), as the report and the outbox's burst share assume.
         let frame = ServerMsg::ParticleFrame {

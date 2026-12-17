@@ -1,0 +1,30 @@
+// A dev scenario: how a test session starts. Edit freely; every field is optional (see ship-pad.ron for the fields).
+// Start it with:  run.cmd --scenario sky-lab
+//
+// SKY LAB (Spike 1 bridge, G-0025; MINIMAL version from bridge run 2: run 3's L4 adds a falling rock and a shelf).
+// Since the bridge the sky is real world, so things built up there stay there. You start on a stone platform 24 x 2
+// blocks wide, about 1,800 px above the ground (the start block is 150 blocks above y = 0, so everything below is
+// measured from up there), with the tiny ship parked on it:
+//
+//                   HHHHHHH
+//                   H..H..H      dig or place on the platform; get in the ship (E) and lift off, then land again
+//            @      H..H..H
+//            @      HS.H..H      S = the seat; the hold is empty (a guest appears 3 blocks right of you, clear of it)
+//   ================HHHTHHH==    the stone platform (24 x 2 blocks), 1,798 px above the ground
+//
+//            (open sky: 1,800 px down to the planet's ground)
+#![enable(implicit_some)]
+(
+    title: "Sky lab (a platform in the sky, with the tiny ship)",
+    description: "A stone platform 24 blocks wide, about 1,800 px above the ground, with the tiny ship parked on it. The sky is real world now: dig and place up here, fly the ship off and land it back on the platform.",
+    seed: 1,
+    start_block_x: 512,
+    start_block_y: -150,                                      // 150 blocks above y = 0: structures are measured from here
+    zoom: 3,
+    structures: [
+        (material: "stone", x: -12, y: 2, w: 24, h: 2),       // the platform: its top 2 blocks under the start
+    ],
+    ships: [
+        (x: 5, y: -3, with_crate: false),                     // the tiny ship, parked at the platform's right end
+    ],
+)

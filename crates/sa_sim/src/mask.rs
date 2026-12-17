@@ -10,60 +10,58 @@
 //! chunk), found through a per-chunk slot number. Looking a pixel up is two array reads, so the simulation can ask for
 //! every pixel it moves without slowing down; an empty mask is one check.
 //!
-//! **The sky band** (Spike 1 M0, part C3; V-0012 #3). The pieces' mask is made [`PixelMask::with_sky`]: it also has
-//! chunk rows ABOVE the world's top edge (y < 0), as many as the world has, so a ship flying up there is still solid
-//! to particles and players (before M0 the mask dropped every pixel above row 0, and they passed through). Chunks up
-//! there have negative row numbers. A plain [`PixelMask::new`] (the searches' "seen" sets, the fading crumbs) has no
-//! band: nothing in the sky ever needs one, and it keeps those small.
+//! **The sky** (Spike 1 bridge K5, G-0025; replaces M0's sky band). Since the bridge the sky above the planet strip is
+//! stored world, so every mask holds pixels up there too, with no height limit: the planet's chunks are found through
+//! a dense slot list as before; a sky chunk (y < 0, negative row numbers) through a small map, filled only when a
+//! pixel up there goes in. So a ship anywhere in the sky is solid to particles and players, a search's "seen" set can
+//! follow a particle into the sky, and an empty sky costs nothing. (M0's sky band was a dense band as tall as the
+//! world, 2,048 px above y = 0 on the real planet; above it particles and players went through ships.)
 //!
 //! ```text
-//!   row  -chunks_y ┐
-//!        …         ├ sky band (with_sky only)
-//!   row  -1        ┘
-//!   ─────────────── y = 0, the world's top edge
-//!   row  0 … chunks_y − 1   the world
+//!   sky:    (cy, cx) → slot, a map (only the chunks that hold a pixel)      rows −1, −2, … no limit
+//!   ─────── y = 0, the old top edge
+//!   planet: chunk index → slot, a dense list (as before)                     rows 0 … chunks_y − 1
 //! ```
 
 use sa_world::{CHUNK, CHUNK_PX, WorldSize};
+use std::collections::BTreeMap;
+
+/// Which chunk one entry of `bits` belongs to (so [`PixelMask::clear`] can empty the lookups quickly).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Owner {
+    /// A planet chunk, by its index (cy × chunks_x + cx).
+    Planet(usize),
+    /// A sky chunk, by (cy, cx) (cy < 0).
+    Sky(i64, i64),
+}
 
 /// A set of world pixels (x wraps round the planet), one bit each, stored per chunk.
 #[derive(Clone, Debug)]
 pub struct PixelMask {
     chunks_x: i64,
     chunks_y: i64,
-    /// Chunk rows kept above the world's top edge (0, or `chunks_y` for [`PixelMask::with_sky`]).
-    sky_rows: i64,
     width: i64,
-    /// Per chunk (index = (cy + sky_rows) × chunks_x + cx): 0 = no pixels here, k = `bits[k − 1]`.
+    /// Per planet chunk (index = cy × chunks_x + cx): 0 = no pixels here, k = `bits[k − 1]`.
     slot: Vec<u32>,
+    /// Per sky chunk that holds a pixel: (cy, cx) → k, as `slot` would hold it.
+    sky: BTreeMap<(i64, i64), u32>,
     /// One 64 × 64 bit picture per chunk that holds any pixel: row ly is `bits[..][ly]`, bit lx is column lx.
     bits: Vec<[u64; CHUNK]>,
-    /// The chunk index of each entry in `bits` (to clear `slot` quickly).
-    owners: Vec<usize>,
+    /// The chunk of each entry in `bits`.
+    owners: Vec<Owner>,
     /// How many pixels are set.
     count: usize,
 }
 
 impl PixelMask {
-    /// An empty mask for a world this size (inside the world only).
+    /// An empty mask for a world this size: the planet strip and the sky above it (see the file header).
     pub fn new(size: WorldSize) -> PixelMask {
-        PixelMask::with_rows_above(size, 0)
-    }
-
-    /// An empty mask for a world this size that also holds a sky band as tall as the world, above its top edge (the
-    /// pieces' mask; see the file header).
-    pub fn with_sky(size: WorldSize) -> PixelMask {
-        PixelMask::with_rows_above(size, size.chunks_y as i64)
-    }
-
-    fn with_rows_above(size: WorldSize, sky_rows: i64) -> PixelMask {
-        let rows = size.chunks_y as i64 + sky_rows;
         PixelMask {
             chunks_x: size.chunks_x as i64,
             chunks_y: size.chunks_y as i64,
-            sky_rows,
             width: size.width_px(),
-            slot: vec![0; (size.chunks_x as i64 * rows) as usize],
+            slot: vec![0; (size.chunks_x * size.chunks_y) as usize],
+            sky: BTreeMap::new(),
             bits: Vec::new(),
             owners: Vec::new(),
             count: 0,
@@ -82,38 +80,64 @@ impl PixelMask {
 
     /// Remove every pixel (keeps the memory for the next tick).
     pub fn clear(&mut self) {
-        for &i in &self.owners {
-            self.slot[i] = 0;
+        for o in &self.owners {
+            if let Owner::Planet(i) = *o {
+                self.slot[i] = 0;
+            }
         }
+        self.sky.clear();
         self.bits.clear();
         self.owners.clear();
         self.count = 0;
     }
 
-    /// The chunk index and the bit position of pixel (x, y); None below the world, or above it (above the sky band,
-    /// for a mask that has one). WHY `div_euclid`/`rem_euclid`: they round DOWN for negative y (row −1 is the sky
-    /// chunk's bottom row), and for 64 they're a shift and a mask, as cheap as before.
-    fn locate(&self, x: i64, y: i64) -> Option<(usize, usize, usize)> {
-        let row = y.div_euclid(CHUNK_PX) + self.sky_rows;
-        if row < 0 || row >= self.chunks_y + self.sky_rows {
+    /// The chunk and the bit position of pixel (x, y); None below the world. WHY `div_euclid`/`rem_euclid`: they
+    /// round DOWN for negative y (row −1 is the sky chunk's bottom row), and for 64 they're a shift and a mask.
+    fn locate(&self, x: i64, y: i64) -> Option<(Owner, usize, usize)> {
+        let row = y.div_euclid(CHUNK_PX);
+        if row >= self.chunks_y {
             return None;
         }
         let x = x.rem_euclid(self.width);
-        let i = (row * self.chunks_x + x / CHUNK_PX) as usize;
-        Some((i, (x % CHUNK_PX) as usize, y.rem_euclid(CHUNK_PX) as usize))
+        let (cx, lx, ly) = (
+            x / CHUNK_PX,
+            (x % CHUNK_PX) as usize,
+            y.rem_euclid(CHUNK_PX) as usize,
+        );
+        let owner = if row < 0 {
+            Owner::Sky(row, cx)
+        } else {
+            Owner::Planet((row * self.chunks_x + cx) as usize)
+        };
+        Some((owner, lx, ly))
     }
 
-    /// Add pixel (x, y). Outside the world vertically (and outside the sky band, if any) it's ignored.
+    /// The entry of chunk `o` in `bits`, counted from 1 (0 = it has none yet).
+    fn entry(&self, o: Owner) -> u32 {
+        match o {
+            Owner::Planet(i) => self.slot[i],
+            Owner::Sky(cy, cx) => self.sky.get(&(cy, cx)).copied().unwrap_or(0),
+        }
+    }
+
+    /// Add pixel (x, y). Below the world it's ignored.
     pub fn insert(&mut self, x: i64, y: i64) {
-        let Some((i, lx, ly)) = self.locate(x, y) else {
+        let Some((o, lx, ly)) = self.locate(x, y) else {
             return;
         };
-        if self.slot[i] == 0 {
+        let mut k = self.entry(o);
+        if k == 0 {
             self.bits.push([0; CHUNK]);
-            self.owners.push(i);
-            self.slot[i] = self.bits.len() as u32;
+            self.owners.push(o);
+            k = self.bits.len() as u32;
+            match o {
+                Owner::Planet(i) => self.slot[i] = k,
+                Owner::Sky(cy, cx) => {
+                    self.sky.insert((cy, cx), k);
+                }
+            }
         }
-        let row = &mut self.bits[self.slot[i] as usize - 1][ly];
+        let row = &mut self.bits[k as usize - 1][ly];
         if *row & (1 << lx) == 0 {
             *row |= 1 << lx;
             self.count += 1;
@@ -126,9 +150,9 @@ impl PixelMask {
             return false;
         }
         match self.locate(x, y) {
-            Some((i, lx, ly)) => {
-                let s = self.slot[i];
-                s != 0 && self.bits[s as usize - 1][ly] & (1 << lx) != 0
+            Some((o, lx, ly)) => {
+                let k = self.entry(o);
+                k != 0 && self.bits[k as usize - 1][ly] & (1 << lx) != 0
             }
             None => false,
         }
@@ -138,14 +162,14 @@ impl PixelMask {
     /// next [`PixelMask::clear`]. (M4 slice 3: the simulation's "mining crumbs that may fade" set moves pixels in and
     /// out one at a time.)
     pub fn remove(&mut self, x: i64, y: i64) {
-        let Some((i, lx, ly)) = self.locate(x, y) else {
+        let Some((o, lx, ly)) = self.locate(x, y) else {
             return;
         };
-        let s = self.slot[i];
-        if s == 0 {
+        let k = self.entry(o);
+        if k == 0 {
             return;
         }
-        let row = &mut self.bits[s as usize - 1][ly];
+        let row = &mut self.bits[k as usize - 1][ly];
         if *row & (1 << lx) != 0 {
             *row &= !(1 << lx);
             self.count -= 1;
@@ -160,32 +184,34 @@ impl PixelMask {
         (y0..y1).any(|y| (x0..x1).any(|x| self.contains(x, y)))
     }
 
-    /// Every chunk (cx, cy) that holds at least one pixel of the mask (cy < 0: in the sky band).
+    /// Every chunk (cx, cy) that holds at least one pixel of the mask (cy < 0: in the sky), sorted by (cx, cy).
     pub fn chunks(&self) -> Vec<(i64, i64)> {
-        let mut out: Vec<(i64, i64)> = self.owners.iter().map(|&i| self.chunk_at(i)).collect();
+        let mut out: Vec<(i64, i64)> = self.owners.iter().map(|&o| self.chunk_at(o)).collect();
         out.sort();
         out
     }
 
-    /// Chunk (cx, cy) of slot index `i` (cy < 0 in the sky band).
-    fn chunk_at(&self, i: usize) -> (i64, i64) {
-        (
-            i as i64 % self.chunks_x,
-            i as i64 / self.chunks_x - self.sky_rows,
-        )
+    /// Chunk (cx, cy) of owner `o`.
+    fn chunk_at(&self, o: Owner) -> (i64, i64) {
+        match o {
+            Owner::Planet(i) => (i as i64 % self.chunks_x, i as i64 / self.chunks_x),
+            Owner::Sky(cy, cx) => (cx, cy),
+        }
     }
 
-    /// Every pixel in the mask (x wrapped into the strip), chunk by chunk in chunk order (the sky band first, top
-    /// down), row by row (so the same mask always gives the same list; M6 saves the simulation's fading crumbs this
-    /// way).
+    /// Every pixel in the mask (x wrapped into the strip), chunk by chunk, top row first, then left to right (so the
+    /// sky comes before the planet, as M0's band did), row by row within a chunk. So the same mask always gives the
+    /// same list (M6 saves the simulation's fading crumbs this way).
     pub fn pixels(&self) -> Vec<(i64, i64)> {
-        let mut order: Vec<(usize, usize)> = (self.owners.iter().enumerate())
-            .map(|(k, &i)| (i, k))
+        let mut order: Vec<((i64, i64), usize)> = (self.owners.iter().enumerate())
+            .map(|(k, &o)| {
+                let (cx, cy) = self.chunk_at(o);
+                ((cy, cx), k)
+            })
             .collect();
         order.sort();
         let mut out = Vec::with_capacity(self.count);
-        for (i, k) in order {
-            let (cx, cy) = self.chunk_at(i);
+        for ((cy, cx), k) in order {
             for (ly, row) in self.bits[k].iter().enumerate() {
                 let mut bits = *row;
                 while bits != 0 {
@@ -217,7 +243,7 @@ mod tests {
         m.insert(5, 5);
         m.insert(5, 5); // twice counts once
         m.insert(-1, 70); // wraps to x 255
-        m.insert(3, -4); // above the world: ignored
+        m.insert(9, 128); // below the floor: ignored
         assert_eq!(m.len(), 2);
         assert!(m.contains(5, 5) && m.contains(255, 70) && m.contains(-1, 70));
         assert!(!m.contains(6, 5));
@@ -238,33 +264,39 @@ mod tests {
         assert!(m.is_empty() && !m.contains(5, 5) && m.chunks().is_empty());
     }
 
-    /// Spike 1 M0 (C3, V-0012 #3): a mask made [`PixelMask::with_sky`] also holds pixels in a band ABOVE the world's
-    /// top edge (as tall as the world), so ships up there are solid to particles and players. Rows above the band, and
-    /// any row in a plain mask, are still ignored. Chunks above the top edge have negative row numbers.
+    /// Spike 1 bridge K5 (rewrites M0's `a_sky_mask_holds_pixels_above_the_top_edge`): every mask holds pixels in the
+    /// sky, with no height limit (M0's band stopped as many rows up as the world has: 2 chunk rows here, 2,048 px on
+    /// the real planet); `pixels` lists top row first, so the sky comes before the planet; clearing empties the sky
+    /// part too.
     #[test]
-    fn a_sky_mask_holds_pixels_above_the_top_edge() {
-        let mut plain = PixelMask::new(size());
-        plain.insert(3, -4);
-        assert!(plain.is_empty(), "a plain mask ignores the sky, as before");
-
-        let mut m = PixelMask::with_sky(size());
+    fn a_mask_holds_sky_pixels_with_no_height_limit() {
+        let mut m = PixelMask::new(size());
         m.insert(3, -4);
-        m.insert(-1, -128); // the top row of the band (2 chunk rows = 128 px), x wraps to 255
-        m.insert(3, -129); // above the band: ignored
-        m.insert(9, 100); // inside the world, as before
+        m.insert(-1, -128); // x wraps to 255
+        m.insert(3, -100_000); // far above M0's band: kept now
+        m.insert(9, 100); // on the planet, as before
         m.insert(9, 128); // below the floor: ignored
-        assert_eq!(m.len(), 3);
-        assert!(m.contains(3, -4) && m.contains(255, -128) && m.contains(9, 100));
-        assert!(!m.contains(3, -3) && !m.contains(3, -129));
+        assert_eq!(m.len(), 4);
+        assert!(m.contains(3, -4) && m.contains(255, -128) && m.contains(3, -100_000));
+        assert!(!m.contains(3, -3) && !m.contains(3, -129) && m.contains(9, 100));
         assert!(
             m.any_in(0, -10, 8, 0) && !m.any_in(0, 0, 8, 10),
-            "a rectangle crossing the top edge"
+            "a rectangle crossing y = 0"
         );
-        assert_eq!(m.chunks(), vec![(0, -1), (0, 1), (3, -2)]);
-        assert_eq!(m.pixels(), vec![(255, -128), (3, -4), (9, 100)]);
+        assert_eq!(m.chunks(), vec![(0, -1563), (0, -1), (0, 1), (3, -2)]);
+        assert_eq!(
+            m.pixels(),
+            vec![(3, -100_000), (255, -128), (3, -4), (9, 100)]
+        );
         m.remove(3, -4);
-        assert!(!m.contains(3, -4) && m.len() == 2);
+        assert!(!m.contains(3, -4) && m.len() == 3);
         m.clear();
-        assert!(m.is_empty() && !m.contains(255, -128));
+        assert!(m.is_empty() && !m.contains(255, -128) && !m.contains(3, -100_000));
+        m.insert(3, -100_000);
+        assert_eq!(
+            m.chunks(),
+            vec![(0, -1563)],
+            "a cleared mask starts again cleanly"
+        );
     }
 }

@@ -518,7 +518,19 @@ fn fnv64(bytes: &[u8]) -> u64 {
 
 /// The hash of a whole tuning (postcard bytes: every field, every bit).
 fn hash(t: &Tuning) -> u64 {
-    fnv64(&sa_net::codec::to_bytes(t))
+    // Spike 1 M3 slice B appended `floating.aboard`, `Tuning`'s last field, so its bytes come last in postcard (which
+    // writes a struct's fields in order, with nothing between them). The golden was written before it existed:
+    // hash every byte before it, exactly as the golden did, and insist the new tail is its defaults (no legacy
+    // command may touch it).
+    let all = sa_net::codec::to_bytes(t);
+    let tail = sa_net::codec::to_bytes(&t.floating.aboard);
+    assert!(all.ends_with(&tail), "floating.aboard is the last field");
+    assert_eq!(
+        t.floating.aboard,
+        Tuning::default().floating.aboard,
+        "a legacy command changed a walking-aboard setting"
+    );
+    fnv64(&all[..all.len() - tail.len()])
 }
 
 /// Today's result for every probe: `<command> <hash>` lines.
@@ -669,6 +681,9 @@ fn every_legacy_command_has_exactly_one_row() {
     }
     let keys: std::collections::BTreeSet<&str> = by_legacy.values().copied().collect();
     assert_eq!(keys.len(), by_legacy.len(), "two commands share a row");
-    assert_eq!(keys.len(), rows().len(), "a row no legacy command reaches");
-    assert_eq!(rows().len(), 143);
+    // Spike 1 M3 slice B: rows added after the bridge have no legacy command (`legacy` empty; listed exactly in
+    // `tuning_table/tests.rs` SET_ONLY). Every row WITH one is reached by exactly one command.
+    let with_legacy = rows().iter().filter(|r| !r.legacy.is_empty()).count();
+    assert_eq!(keys.len(), with_legacy, "a row no legacy command reaches");
+    assert_eq!(with_legacy, 143);
 }

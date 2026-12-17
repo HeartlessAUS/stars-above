@@ -258,8 +258,8 @@ impl Crumble {
             pieces: BTreeMap::new(),
             next_id: 1,
             waiting: BTreeMap::new(),
-            // With a sky band (Spike 1 M0, C3): ships above the top edge are solid to particles and players too.
-            mask: Arc::new(PixelMask::with_sky(world.size())),
+            // Every mask holds the sky (Spike 1 bridge K5): ships up there are solid to particles and players.
+            mask: Arc::new(PixelMask::new(world.size())),
             outbox: Vec::new(),
             sweeps_seen: 0,
             versions: (0..world.size().chunks_y as i64)
@@ -350,14 +350,27 @@ impl Crumble {
         // The player's box in WHOLE pixels, as collisions and footprints see it (positions keep fractions for smooth
         // speed): a piece resting on a fractional box top would cover the box's top pixel row. Every tick, pieces or
         // not, so the box is never stale when the next piece appears (review V-0010, M7).
-        let boxes: Vec<(u32, f64, f64)> = players
-            .iter()
-            .map(|p| {
-                let (x, y) = p.world_box(&self.places);
-                (p.id, x as f64, y as f64)
-            })
-            .collect();
-        physics.set_players(&boxes, PLAYER_W as f64, PLAYER_H as f64);
+        // Spike 1 M3 (B1, B2): with the Spike 1 floating model the boxes glide every substep, ignore the piece their
+        // player stands on (or the ship they're aboard) and weigh on it instead (`floating/aboard_tick.rs`
+        // `player_boxes`, `physics/players.rs`). Spike 0: exactly as before.
+        let box_xs: Vec<f64> = if t.floating.model == sa_net::FloatingModel::Spike0 {
+            let boxes: Vec<(u32, f64, f64)> = players
+                .iter()
+                .map(|p| {
+                    let (x, y) = p.world_box(&self.places);
+                    (p.id, x as f64, y as f64)
+                })
+                .collect();
+            physics.set_players(&boxes, PLAYER_W as f64, PLAYER_H as f64);
+            boxes.iter().map(|b| b.1).collect()
+        } else {
+            let boxes =
+                crate::floating::player_boxes(players, &self.places, &self.pieces, physics, t);
+            physics.set_player_boxes(&boxes, PLAYER_W as f64, PLAYER_H as f64);
+            (boxes.iter())
+                .map(|b| b.centre.0 - PLAYER_W as f64 / 2.0)
+                .collect()
+        };
         if self.pieces.is_empty() {
             self.stats.step_us = 0;
             return;
@@ -376,9 +389,9 @@ impl Crumble {
                 }
             })
             .collect();
-        bodies.extend(boxes.iter().map(|b| SeamBody {
-            x0: b.1,
-            x1: b.1 + PLAYER_W as f64,
+        bodies.extend(box_xs.iter().map(|&x| SeamBody {
+            x0: x,
+            x1: x + PLAYER_W as f64,
             awake: true,
         }));
         physics.keep_seam_clear(&bodies, t.seam_margin_px as f64);
@@ -425,8 +438,9 @@ impl Crumble {
             } else if pose.y < lost_above {
                 // Spike 1 M1 (B3, V-0012 #8): above the lost-above line. A ridden ship meets a ceiling there (its
                 // upward speed removed, the rider keeps control); anything else is frozen there and counted. WHY
-                // `BodyKind::Lost`: a frozen piece counts as resting, and settling it would write pixels far outside
-                // the world.
+                // `BodyKind::Lost`: a frozen piece counts as resting, and it stays a body by choice: since the bridge
+                // the sky up there is world too, but a piece frozen at the line is out of play, not wreckage to build
+                // into the sky.
                 if self.ridden.contains(&p.id) {
                     pose.y = lost_above;
                     physics.hold_under(p.id, lost_above);
@@ -517,6 +531,9 @@ impl Crumble {
         dirty: &mut BTreeSet<(i64, i64)>,
     ) {
         for i in 0..players.len() {
+            if players[i].place != crate::place::Place::Planet {
+                continue; // Spike 1 M3 (B3): aboard a ship, the player's own terrain keeps them out of pieces
+            }
             match unstick(&mut players[i], world, &self.mask) {
                 Unstick::Clear => {}
                 Unstick::Moved => self.stats.players_moved += 1,
@@ -1216,15 +1233,13 @@ fn find_room(
     y: i64,
 ) -> Option<(i64, i64)> {
     let width = world.size().width_px();
-    let height = world.size().height_px();
     let in_player = |px: i64, py: i64| {
         players.iter().any(|&(bx, by)| {
             (px - bx).rem_euclid(width) < PLAYER_W && py >= by && py < by + PLAYER_H
         })
     };
     let free = |px: i64, py: i64| {
-        py >= 0
-            && py < height
+        world.holds_row(py) // the sky counts (Spike 1 bridge K5)
             && world.get_cell(px, py) == 0
             && !mask.contains(px, py)
             && !in_player(px, py)
@@ -1539,11 +1554,12 @@ mod tests {
         assert_eq!((p.x, p.y), start, "a trapped player isn't moved");
     }
 
-    /// Spike 1 M0 (C3, V-0012 #3): a player standing on a ship's deck 100 px ABOVE the world's top edge stays on it
-    /// for two seconds (the deck is held still). Before M0 the piece mask ignored the sky, so the player fell
-    /// straight through the deck to the ground.
+    /// Spike 1 M0 (C3, V-0012 #3), moved up by the bridge (K5): a player standing on a ship's deck 5,000 px ABOVE
+    /// y = 0 stays on it for two seconds (the deck is held still). Before M0 the piece mask ignored the sky; M0's sky
+    /// band stopped as many rows up as the world has (512 px in this test world, 2,048 px on Spike 0), so up here the
+    /// player still fell through. Since the bridge every mask holds the whole sky.
     #[test]
-    fn a_player_on_a_deck_above_the_top_edge_stays_on() {
+    fn a_player_on_a_deck_far_above_the_old_top_edge_stays_on() {
         let mut s = crate::Server::new(flat_world());
         let mut deck = Bitmap::new(96, 8);
         for y in 0..8 {
@@ -1554,7 +1570,7 @@ mod tests {
         let t = s.tuning;
         let id = (s.crumble).add_body(
             deck,
-            (100, -100),
+            (100, -5000),
             BodyKind::Ship,
             &s.materials,
             &t,
@@ -1565,7 +1581,7 @@ mod tests {
         piece.frozen = true;
         let pose = piece.pose;
         s.crumble.physics.as_mut().unwrap().freeze_piece(id, pose);
-        let on_deck = -100.0 - crate::player::PLAYER_H as f64;
+        let on_deck = -5000.0 - crate::player::PLAYER_H as f64;
         s.add_player(crate::LOCAL_PLAYER, 140.0, on_deck);
         for _ in 0..120 {
             s.tick();
@@ -1573,7 +1589,7 @@ mod tests {
         let y = s.players()[0].y;
         assert!(
             (y - on_deck).abs() < 1.0,
-            "still standing on the deck (y {y}, deck top -100)"
+            "still standing on the deck (y {y}, deck top -5000)"
         );
     }
 }

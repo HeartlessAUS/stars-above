@@ -12,6 +12,8 @@
 //! - **Falling pieces** (M4 slice 2): [`piece_rgba`] draws a piece's own pixels into a small see-through picture,
 //!   shaded exactly as they looked in the world (the nudges are worked out from where each pixel came from), with
 //!   the light/dark edges taken from the piece itself. The front end turns it to the piece's angle.
+//! - **The sky** (Spike 1 bridge K7): each stored sky chunk gets its own small picture ([`sky_chunk_rgba`]), shaded
+//!   like the planet, see-through where there's air (the front end's `sky_view.rs`).
 
 use sa_world::{
     BLOCK_PX, Behaviour, CHUNK_PX, Material, MaterialTable, World, is_loose, noise::hash01,
@@ -143,6 +145,28 @@ pub fn chunk_rgba(
     data
 }
 
+/// Draw one SKY chunk's 64×64 pixels (RGBA, top row first) for its own small picture (Spike 1 bridge K7). Every
+/// solid, sand or water pixel is shaded exactly as on the planet ([`pixel_colour`]); air is fully see-through, so the
+/// sky's colour band (drawn behind, `planet_view.rs`) shows round a platform. 16 KB on the graphics card a chunk.
+pub fn sky_chunk_rgba(world: &World, materials: &MaterialTable, cx: i64, cy: i64) -> Vec<u8> {
+    let n = CHUNK_PX as usize;
+    let mut data = vec![0u8; n * n * 4];
+    let height_px = world.size().height_px();
+    for py in 0..CHUNK_PX {
+        for px in 0..CHUNK_PX {
+            let (wx, wy) = (cx * CHUNK_PX + px, cy * CHUNK_PX + py);
+            if world.get_cell(wx, wy) == 0 {
+                continue; // air: see-through
+            }
+            let i = (py as usize * n + px as usize) * 4;
+            // `ground` only colours air, which never gets here.
+            data[i..i + 3].copy_from_slice(&pixel_colour(world, materials, wx, wy, 0, height_px));
+            data[i + 3] = 255;
+        }
+    }
+    data
+}
+
 /// Draw one tile's 512×512 pixels: RGBA bytes, row by row from the top-left.
 pub fn tile_rgba(
     world: &World,
@@ -227,6 +251,32 @@ pub fn sky(wy: i64, height_px: i64) -> [u8; 3] {
 mod tests {
     use super::*;
     use sa_world::{World, WorldSize, generate};
+
+    /// Spike 1 bridge K7: a sky chunk's picture is see-through (alpha 0) where there's air and opaque, in the
+    /// material's shaded colour, where there's a block.
+    #[test]
+    fn a_sky_picture_is_see_through_where_there_is_air() {
+        let size = WorldSize {
+            chunks_x: 2,
+            chunks_y: 2,
+        };
+        let mut w = World::new_filled(size, 0, Material::Air);
+        for y in -64..-56 {
+            for x in 0..8 {
+                w.set(x, y, Material::Stone); // one block in the top-left of sky chunk (0, -1)
+            }
+        }
+        let table = MaterialTable::builtin();
+        let rgba = sky_chunk_rgba(&w, &table, 0, -1);
+        assert_eq!(rgba.len(), 64 * 64 * 4);
+        let alpha = |x: usize, y: usize| rgba[(y * 64 + x) * 4 + 3];
+        assert_eq!(alpha(3, 3), 255, "the block");
+        assert_eq!(alpha(20, 3), 0, "air beside it");
+        assert_eq!(alpha(3, 40), 0, "air under it");
+        let i = (3 * 64 + 3) * 4;
+        let colour = pixel_colour(&w, &table, 3, -61, 0, w.size().height_px());
+        assert_eq!(rgba[i..i + 3], colour, "shaded as on the planet");
+    }
 
     #[test]
     fn nearest_copy_is_never_more_than_half_a_lap_away() {

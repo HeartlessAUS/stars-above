@@ -54,7 +54,9 @@ use serde::{Deserialize, Serialize};
 /// are in `floating.rs`) and the new `Tuning.floating` field, which changes the `ServerMsg::Tuning` bytes.
 /// 11: Spike 1 bridge run 1 (G-0025 T2): `DebugCmd::Set { key, value }` (appended after M3's `Floating`; its value
 /// type is in `tune.rs`), the one command every world setting goes through from now on.
-pub const PROTOCOL_VERSION: u32 = 11;
+/// 12: Spike 1 M3 slice B (G-0024 B3–B4): `PlayerState.aboard` (appended: the ship a player stands aboard and their
+/// feet in its frame) and the walking-aboard settings in `Tuning.floating.aboard` (the `ServerMsg::Tuning` bytes).
+pub const PROTOCOL_VERSION: u32 = 12;
 
 mod particles;
 pub use particles::{ParticleCmd, ParticleDot, SplashAmount};
@@ -80,7 +82,7 @@ pub use space::{
 
 // Spike 1 M3 (G-0024): floating, flooding and walking aboard; slice A: the test bench (a scripted ship path).
 mod floating;
-pub use floating::{FloatingCmd, FloatingModel, TestPath};
+pub use floating::{AboardFrame, FloatingCmd, FloatingModel, JumpOff, TestPath};
 
 // Spike 1 bridge (G-0025 T1–T2): one setting's value for `DebugCmd::Set`, and the choice lists the settings table and
 // the F5 panel share.
@@ -469,6 +471,13 @@ pub struct PlayerState {
     /// tell "E: get in" from "E: next block" when both are on E.
     #[serde(default)]
     pub can_board: Option<u32>,
+    // ---- Spike 1 M3 slice B (G-0024 B4): walking aboard. Appended. ----
+    /// Walking aboard a ship (simulated in its own frame): the ship's piece id and the feet (the middle of the box's
+    /// bottom edge) in the ship's own frame, px from the middle of its picture (u right, v down). Clients draw the
+    /// player at THEIR OWN smoothed pose of that ship, so a player never jitters against a deck on another screen.
+    /// `x`, `y` still hold the projected world spot (cameras, anything older). None on the planet or riding.
+    #[serde(default)]
+    pub aboard: Option<(u32, f32, f32)>,
 }
 
 /// Server → client. New variants go at the end (see the file header).

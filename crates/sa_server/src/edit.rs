@@ -508,9 +508,10 @@ fn random_spot(centre: (f64, f64), radius: f64, tick: u64, k: i64) -> (i64, i64)
     )
 }
 
-/// Put one poured pixel at (x, y) if that spot is air, inside the world and not inside a player or a piece.
+/// Put one poured pixel at (x, y) if that spot is air, inside the world (the sky included, Spike 1 bridge K5) and not
+/// inside a player or a piece.
 fn pour_one(world: &mut World, spout: &Spout, x: i64, y: i64, edits: &mut Edits) {
-    let inside = y >= 0 && y < world.size().height_px();
+    let inside = world.holds_row(y);
     let in_piece = spout.pieces.is_some_and(|m| m.contains(x, y));
     if !inside || in_piece || world.get_cell(x, y) != 0 || in_a_player(world, x, y, spout.boxes) {
         return;
@@ -592,10 +593,11 @@ fn vacuumable_near(
     near
 }
 
-/// Is the block cell (bx, by) entirely empty, inside the world, and clear of every player?
+/// Is the block cell (bx, by) entirely empty, inside the world (the sky included, Spike 1 bridge K5), and clear of
+/// every player?
 fn can_place(world: &World, bx: i64, by: i64, boxes: &[(f64, f64)]) -> bool {
     let (x0, y0) = (bx * BLOCK_PX, by * BLOCK_PX);
-    if y0 < 0
+    if !world.holds_row(y0)
         || y0 + BLOCK_PX > world.size().height_px()
         || world.any_solid(x0, y0, x0 + BLOCK_PX, y0 + BLOCK_PX)
     {
