@@ -12,7 +12,7 @@
         WaitUntilAgree(120),
         Check(Players(min: 2, max: 2)),
         Check(ClientsAgree),
-        Check(SkyChunks(min: 4, max: 4)),
+        Check(SkyChunks(min: 15, max: 15)), // the platform's 4 + 11 for run 3's pillar and shelf (L4)
         Mark("host works"),
         Aim(-32, 14), Hold(Dig), Wait(30), Release(Dig),
         Select("stone"),
@@ -22,7 +22,7 @@
         WaitUntilAgree(120),
         Check(ClientsAgree),            // the guest's world (sky chunks included in its fingerprint) = the server's
         Check(ClientMatchesServer),
-        Check(SkyChunks(min: 4, max: 4)),
+        Check(SkyChunks(min: 15, max: 15)), // the platform's 4 + 11 for run 3's pillar and shelf (L4)
         Check(BytesPerSecond(client: 1, max: 90000)),
         Screenshot("the guest sees the dent and the block"),
     ],

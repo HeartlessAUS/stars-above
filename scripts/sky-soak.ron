@@ -1,0 +1,40 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:
+//   cargo run -p sa_harness -- sky-soak            (no window, prints PASS/FAIL; its PASS line has the tick times)
+#![enable(implicit_some)]
+(
+    title: "Two minutes of everything in the sky (the soak)",
+    description: "Spike 1 bridge run 3 (L6, G-0025): two minutes on sky-lab with everything the sky does now: the rock lands and settles (a wreck), sand is poured on the deck and piles up, the deck is dug, the tiny ship lifts off and lands back, then 10 s of quiet. Every material's total is exact on every tick; gated on counts only (no timings): a quiet sky steps no chunks, and the sky stores the same chunks at the end. The PASS line's tick times are the plan's sky speed numbers (P1).",
+    scenario: "sky-lab",
+    steps: [
+        Debug(CrumbFadeS(0.0)),
+        Mark("start"),
+        WaitUntil(Settled(min: 1, max: 1), 300),        // the wreck settles into the deck
+        Check(MaterialTotal),
+        PlaceTool(Pour),
+        Select("sand"),
+        AimStart(-30, -20),
+        Hold(Place), Wait(150), Release(Place),         // ~600 px of sand on the deck
+        WaitUntil(ActiveChunks(min: 0, max: 0), 1200),
+        Check(MaterialTotal),
+        Aim(-24, 14), Hold(Dig), Wait(60), Release(Dig),    // a dent in the deck beside the pile
+        Wait(300),
+        Check(MaterialTotal),
+        Hold(Right), Wait(60), Release(Right),          // to the ship
+        Check(CanBoard(true)),
+        Hold(Interact), Wait(1), Release(Interact), Wait(1),
+        Check(RidingShip(true)),
+        Hold(Thrust), Wait(20), Release(Thrust),        // a short hop off the platform
+        Wait(300),                                      // it lands back
+        Check(ShipTilt(min: -10, max: 10)),
+        Check(MaterialTotal),
+        Wait(5612),
+        Mark("quiet"),
+        Wait(600),                                      // about 120 s in all
+        Check(ChunkSteps(min: 0, max: 0)),              // a quiet sky costs nothing
+        Check(SkyChunks(min: 16, max: 16)),             // sky-lab's 15 + the row the sand pile reaches into
+        Check(MaterialTotal),
+        Check(ClientMatchesServer),
+        Check(ClientPiecesMatch),
+    ],
+)

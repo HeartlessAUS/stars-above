@@ -25,26 +25,33 @@ pub struct SimState {
 }
 
 impl Sim {
-    /// What this simulation remembers between ticks.
+    /// What this simulation remembers between ticks, on the PLANET (the sky's part, Spike 1 bridge L1, is
+    /// [`Sim::sky_state`], saved in its own section so this one stays exactly as before the sky).
     pub fn state(&self) -> SimState {
+        let n = self.planet_chunks();
+        let planet = |chunks: &BTreeSet<usize>| -> Vec<u32> {
+            chunks.range(..n).map(|&i| i as u32).collect()
+        };
         SimState {
             awake: (0..self.awake.len())
                 .filter(|&i| self.awake[i])
                 .map(|i| i as u32)
                 .collect(),
-            crumb_chunks: self.crumb_chunks.iter().map(|&i| i as u32).collect(),
-            held_by_player: self
-                .held_by_player
-                .iter()
-                .map(|(&id, chunks)| (id, chunks.iter().map(|&i| i as u32).collect()))
+            crumb_chunks: planet(&self.crumb_chunks),
+            held_by_player: (self.held_by_player.iter())
+                .map(|(&id, chunks)| (id, planet(chunks)))
+                // WHY: a player holding up only sky sand isn't in the planet's list at all (as before the sky).
+                .filter(|(_, chunks)| !chunks.is_empty())
                 .collect(),
             fades: self.fades.pixels(),
         }
     }
 
     /// Put back what a simulation remembered (from [`Sim::state`] on a world the same size). Chunk indexes outside
-    /// this world are ignored, so a damaged save can't crash the game.
+    /// this world are ignored, so a damaged save can't crash the game. Forgets the sky's part: a load puts it back
+    /// afterwards with [`Sim::set_sky_state`].
     pub fn set_state(&mut self, state: &SimState) {
+        self.forget_sky_state();
         let n = self.awake.len();
         let inside = |i: &u32| (*i as usize) < n;
         self.awake.iter_mut().for_each(|a| *a = false);

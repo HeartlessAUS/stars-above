@@ -9,7 +9,7 @@
     steps: [
         Wait(60),
         Check(OnGround(true)),
-        Check(SkyChunks(min: 4, max: 4)),
+        Check(SkyChunks(min: 15, max: 15)), // the platform's 4 + 11 for run 3's pillar and shelf (L4)
         Screenshot("on the deck"),
         Hold(Right), Wait(60), Release(Right),
         Hold(Interact), Wait(1), Release(Interact), Wait(1),
@@ -22,6 +22,6 @@
         Debug(Space(SetOrbit(2000.0, 3756.0))),     // the ship, with us aboard, on an orbit 2,000 px up
         Wait(90),
         Screenshot("from orbit"),
-        Check(SkyChunks(min: 4, max: 4)),
+        Check(SkyChunks(min: 15, max: 15)), // the platform's 4 + 11 for run 3's pillar and shelf (L4)
     ],
 )

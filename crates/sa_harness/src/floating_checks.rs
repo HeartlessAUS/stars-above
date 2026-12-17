@@ -16,23 +16,62 @@
 //! in a whole second (60 ticks) in which no move key was held, so on a deck that carries you properly it is 0 and on
 //! today's game, where the ship slides out from under you at 300 px/s, it is 300.
 //!
+//! **Slice C (floating):** `Submerged` (a body's share under the waterline now, the server's own number) and `Bob`
+//! (how far a body rose and fell since the mark). They look at a [`FloatBody`]: the scenario's first ship, or one of
+//! its loose `pieces` by number (`Bob` follows the ship and the first four pieces).
+//!
 //! WHY its own file: `lib.rs` is shared with every track; keeping the new checks here keeps that file's change to
 //! one block of variants, one match arm, one `Mark` field and one line in the tick.
 
 use crate::{Check, Mark};
 use sa_client::session::Session;
 use sa_server::{PLAYER_H, PLAYER_W, to_local};
+use serde::Deserialize;
 
 /// Ticks in the 1 s window `FeetSlip` measures over.
 const WINDOW: usize = 60;
 
-/// One tick's sample: the feet in the first ship's frame (None: no ship), standing on something?, and a move key
-/// held by the script that tick?
+/// Spike 1 M3 slice C: which body a floating check (`Submerged`, `Bob`) looks at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+pub enum FloatBody {
+    /// The scenario's first ship.
+    Ship,
+    /// The scenario's loose piece number n (its `pieces` list, 0 = the first).
+    Piece(usize),
+}
+
+/// The piece id of `body` now (None: no such body, or it has settled back into pixels).
+fn body_id(s: &Session, body: FloatBody) -> Option<u32> {
+    let id = match body {
+        FloatBody::Ship => s.server_ships().first()?.id,
+        FloatBody::Piece(n) => *s.loose_pieces().get(n)?,
+    };
+    s.server_pieces().contains_key(&id).then_some(id)
+}
+
+/// The y of `body`'s middle now (px, y down), for `Bob`.
+fn body_y(s: &Session, body: FloatBody) -> Option<f64> {
+    let id = body_id(s, body)?;
+    s.server_pieces().get(&id).map(|p| p.pose.y)
+}
+
+/// The bodies `Bob` can follow, in a fixed order: the first ship, then the first four loose pieces.
+const FOLLOWED: [FloatBody; 5] = [
+    FloatBody::Ship,
+    FloatBody::Piece(0),
+    FloatBody::Piece(1),
+    FloatBody::Piece(2),
+    FloatBody::Piece(3),
+];
+
+/// One tick's sample: the feet in the first ship's frame (None: no ship), standing on something?, a move key
+/// held by the script that tick?, and (slice C) the y of each followed body ([`FOLLOWED`]).
 #[derive(Clone, Copy, Debug)]
 struct Sample {
     feet: Option<(f64, f64)>,
     on_ground: bool,
     moving: bool,
+    body_y: [Option<f64>; 5],
 }
 
 /// What the floating checks remember from a `Mark` on: where the feet were in the ship's frame then, and one
@@ -66,6 +105,7 @@ pub(crate) fn observe(mark: &mut FloatMark, s: &Session, moving: bool) {
         feet: feet_on_ship(s),
         on_ground: s.me().on_ground,
         moving,
+        body_y: FOLLOWED.map(|b| body_y(s, b)),
     });
 }
 
@@ -145,8 +185,61 @@ pub(crate) fn check(c: &Check, s: &Session, mark: &Mark, since: &str) -> (bool, 
                 ),
             )
         }
+        Check::Submerged {
+            body,
+            min_pct,
+            max_pct,
+        } => submerged(s, *body, *min_pct, *max_pct),
+        Check::RoomWater { room, min, max } => room_water(s, *room, *min, *max),
+        Check::Bob {
+            body,
+            min_px,
+            max_px,
+        } => {
+            let i = FOLLOWED.iter().position(|b| b == body).unwrap_or(0);
+            let ys: Vec<f64> = m.samples.iter().filter_map(|x| x.body_y[i]).collect();
+            let bob = ys.iter().copied().fold(f64::MIN, f64::max)
+                - ys.iter().copied().fold(f64::MAX, f64::min);
+            let bob = if ys.is_empty() { 0.0 } else { bob };
+            (
+                (*min_px..=*max_px).contains(&bob),
+                format!(
+                    "Bob({body:?}) {min_px}..{max_px}: it rose and fell over {bob:.2} px ({} ticks seen {since})",
+                    ys.len()
+                ),
+            )
+        }
         _ => (false, format!("{c:?} isn't a floating check")),
     }
+}
+
+/// `RoomWater`: the water in room `room` of the scenario's first ship now.
+fn room_water(s: &Session, room: u16, min: u32, max: u32) -> (bool, String) {
+    let Some(id) = body_id(s, FloatBody::Ship) else {
+        return (false, "RoomWater: no ship".into());
+    };
+    let n = (s
+        .room_water(id)
+        .get((room as usize).wrapping_sub(1))
+        .copied())
+    .unwrap_or(0);
+    (
+        (min..=max).contains(&n),
+        format!("RoomWater(room {room}) {min}..{max}: {n} water pixels in it"),
+    )
+}
+
+/// `Submerged`: the share of `body`'s displacing pixels under the waterline beside it now (the server's floating
+/// step's own number), percent. A body not touching water is 0% under.
+fn submerged(s: &Session, body: FloatBody, min: f64, max: f64) -> (bool, String) {
+    let Some(id) = body_id(s, body) else {
+        return (false, format!("Submerged({body:?}): no such body now"));
+    };
+    let pct = s.float_info(id).map_or(0.0, |i| i.submerged_pct());
+    (
+        (min..=max).contains(&pct),
+        format!("Submerged({body:?}) {min}..{max}%: {pct:.1}% of it is under the waterline"),
+    )
 }
 
 #[cfg(test)]
@@ -159,6 +252,7 @@ mod tests {
                 feet: Some((u, -20.0)),
                 on_ground: i % 2 == 0,
                 moving: i >= moving_from,
+                body_y: [None; 5],
             })
             .collect()
     }

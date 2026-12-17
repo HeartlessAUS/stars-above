@@ -106,7 +106,12 @@ pub fn from_legacy(cmd: &DebugCmd) -> Option<(&'static str, TuneValue)> {
         DebugCmd::Water(c) => return water(c),
         DebugCmd::Space(c) => return space(c),
         DebugCmd::Floating(FloatingCmd::Model(m)) => ("floating.model", ch(m)),
-        DebugCmd::Floating(FloatingCmd::TestPath(_) | FloatingCmd::PutOnDeck { .. }) => {
+        DebugCmd::Floating(
+            FloatingCmd::TestPath(_)
+            | FloatingCmd::PutOnDeck { .. }
+            | FloatingCmd::Tip { .. }
+            | FloatingCmd::FillRoom { .. },
+        ) => {
             return None;
         }
         DebugCmd::SimStep | DebugCmd::SupportFullSweep | DebugCmd::Set { .. } => return None,
@@ -183,7 +188,7 @@ fn water(c: WaterCmd) -> Option<(&'static str, TuneValue)> {
     })
 }
 
-/// The F5 Space tab's old commands (its two actions give None).
+/// The F5 Space tab's old commands (its actions give None).
 fn space(c: SpaceCmd) -> Option<(&'static str, TuneValue)> {
     use TuneValue::{Bool as B, Float as F};
     Some(match c {
@@ -206,6 +211,6 @@ fn space(c: SpaceCmd) -> Option<(&'static str, TuneValue)> {
         SpaceCmd::ExitRule(r) => ("space.exit_rule", ch(r)),
         SpaceCmd::LostToSpace(l) => ("space.lost_to_space", ch(l)),
         SpaceCmd::SubstepsFrom(f) => ("space.substeps_from", ch(f)),
-        SpaceCmd::SetOrbit(..) | SpaceCmd::PlaceShip(..) => return None,
+        SpaceCmd::SetOrbit(..) | SpaceCmd::PlaceShip(..) | SpaceCmd::OrbitWreck(..) => return None,
     })
 }

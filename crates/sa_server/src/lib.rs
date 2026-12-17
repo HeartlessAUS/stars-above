@@ -80,8 +80,11 @@ mod scale_review_tests;
 #[cfg(test)]
 mod settle_tests;
 mod shear;
-// Spike 1 bridge K2–K4 (G-0025): which sky chunks changed, for saves (`!sky`) and joining guests (`sky.rs`).
+// Spike 1 bridge K2–K4 (G-0025): which sky chunks changed, for saves (`!sky`) and joining guests (`sky.rs`); run 3
+// (L1–L3): the sky's sand gravity, the support band's line, the sky's counters; L5: its two settings.
 mod sky;
+mod sky_tuning;
+pub use sky_tuning::SkyTuning;
 // Spike 1 M1 (G-0022): flying to space: the ring maths, fading gravity, the F5 Space tab (`space.rs`).
 pub mod space;
 mod zone;
@@ -107,7 +110,7 @@ pub use water_waves::from_wire as wave_kick_from_wire;
 pub use clients::{ClientNetStats, NewPiece, apply_chunk, player_chunk};
 pub use conservation::{ConservationReport, Ledger, Mismatch};
 pub use edit::{DIG_RADIUS_PX, Edits, REACH_PX, act_with, aim_point, mining_cells};
-pub use floating::FloatingTuning;
+pub use floating::{FloatInfo, FloatingStats, FloatingTuning, WATER_DRAG_PER_S};
 pub use particle_tuning::ParticleTuning;
 pub use particles::{Burst, BurstKind, Particle, ParticleStats, Particles};
 pub use player::snapshot::saved_choices;
@@ -229,8 +232,7 @@ impl Server {
         let mut tuning = Tuning::default();
         tuning.set_planet(world.size()); // Spike 1 M1: the planet's shape comes from its size
         let materials = MaterialTable::builtin();
-        let support =
-            (tuning.support.on).then(|| Support::new(&world, &materials, &tuning.support));
+        let support = (tuning.support.on).then(|| sky::support_for(&world, &materials, &tuning)); // bridge L2: band now
         let crumble = Crumble::new(&world, &materials, &tuning);
         Server {
             sim: Sim::new(world.size()),
@@ -299,14 +301,18 @@ impl Server {
         }
     }
 
-    /// The chunks the simulation will look at next tick (for drawing them in the F3 overlay).
+    /// The chunks the simulation will look at next tick (for drawing them in the F3 overlay). Sky chunks woken but
+    /// never stored are left out (Spike 1 bridge L1: they're all air, and the next step drops them).
     pub fn active_chunks(&self) -> Vec<(i64, i64)> {
-        self.sim.active_chunks()
+        let all = self.sim.active_chunks();
+        all.into_iter()
+            .filter(|&(cx, cy)| self.steppable(cx, cy))
+            .collect()
     }
 
     /// How many chunks the simulation will look at next tick (0 = everything is still).
     pub fn active_chunk_count(&self) -> usize {
-        self.sim.active_count()
+        self.active_chunks().len()
     }
 
     /// What holds each block up (M4 slice 1). None while F5 "crumble" is off.
@@ -373,6 +379,7 @@ impl Server {
             }
         }
         self.particles.add_totals(&mut out); // and every flying particle (slices 3–4)
+        out[sa_world::Material::Water as usize] += self.room_water_total(); // Spike 1 M3 (D3): water in ships' rooms
         out
     }
 
@@ -674,6 +681,7 @@ impl Server {
         self.loosen_crumbs(&removed); // the crumb check (and, with F5 "crumbs fly", they fly: `particles.rs`)
         self.ships_drive(); // M5: riders' thrust and tilt, for this physics step
         self.floating_test_bench(); // Spike 1 M3 (A1): a scripted ship path, if a script asked (`floating.rs`)
+        self.floating_before_physics(); // Spike 1 M3 (C3): the waterline beside every piece; buoyancy for the step
         self.crumble.step(
             &mut self.world,
             &self.materials,
@@ -900,6 +908,7 @@ impl Server {
         let sim_tick = |server_tick: u64, k: u32| server_tick * 4 + k as u64; // a fresh random seed per step
         // Sand falls with the planet's gravity (M3b): the simulation gets the same g as the players.
         self.tuning.sim.gravity_g = self.tuning.planet_g;
+        self.sky_gravity_rows(); // Spike 1 bridge L1: and each sky row its own (`sky/gravity.rs`)
         let zone = self.sim_zone();
         self.sim.set_zone(zone);
         for k in 0..steps {
@@ -938,15 +947,17 @@ impl Server {
         let started = Instant::now();
         let t = self.tuning.support;
         let sweep_now = std::mem::take(&mut self.sweep_now);
+        let line = sky::sky_line(&self.tuning); // Spike 1 bridge L2: where the band ends (`sky.rs`)
         if !t.on {
             self.support = None;
         } else if let Some(s) = self.support.as_mut() {
+            s.set_sky_line(line);
             s.update(&self.world, &self.materials, &t);
             if sweep_now {
                 s.full_sweep();
             }
         } else {
-            self.support = Some(Support::new(&self.world, &self.materials, &t));
+            self.support = Some(sky::support_for(&self.world, &self.materials, &self.tuning)); // bridge L2: with its band
         }
         self.support_us = started.elapsed().as_micros() as u64;
     }

@@ -57,6 +57,7 @@ mod water_checks;
 mod space_checks;
 // Spike 1 M3: the walking-aboard checks (`FeetSlip`, `OnGroundShare`, `FeetMoved`…).
 mod floating_checks;
+pub use floating_checks::FloatBody; // run 3: which body `Submerged` and `Bob` look at
 // Spike 1 bridge: the sky checks (`SkyChunks`; run 3 adds `OrbitingPieces`, `SupportBand`).
 mod sky_checks;
 
@@ -550,6 +551,31 @@ pub enum Check {
     /// How many sky chunks (above y = 0) are stored now: the server's world (a guest: its own copy). An untouched sky
     /// stores none; a chunk is stored once something is written into it.
     SkyChunks { min: usize, max: usize },
+    /// Bridge run 3 (L3): how many pieces are orbiting now (above the edge of space, moving sideways faster than half
+    /// the circular speed at their height: Q-0030's wreckage keeps orbiting). The host's count.
+    OrbitingPieces { min: usize, max: usize },
+    /// Bridge run 3 (L2): how many block rows above y = 0 support's band covers now (0 = not made: no sky chunk
+    /// below the edge of space, or `sky.blocks_hold` = anywhere). The host's count.
+    SupportBand { min_rows: i64, max_rows: i64 },
+    // ---- Spike 1 M3 run 3, slice C: floating (`floating_checks.rs`). `body` = `Ship` (the scenario's first ship)
+    //      or `Piece(n)` (its loose piece number n, 0 = the first). ----
+    /// The share of the body under the waterline beside it NOW, percent (planks: about 70).
+    Submerged {
+        body: floating_checks::FloatBody,
+        min_pct: f64,
+        max_pct: f64,
+    },
+    /// How far the body rose and fell since the last `Mark`: its highest y minus its lowest, px (a wave makes a
+    /// floating plank bob).
+    Bob {
+        body: floating_checks::FloatBody,
+        min_px: f64,
+        max_px: f64,
+    },
+    // ---- Spike 1 M3 run 3, slice D: rooms (`floating_checks.rs`) ----
+    /// The water in room `room` (1 = the first, numbered by their top-left pixel) of the scenario's first ship NOW,
+    /// pixels.
+    RoomWater { room: u16, min: u32, max: u32 },
 }
 
 /// Which pixels a count looks for.
@@ -1746,13 +1772,17 @@ impl Runner {
             | Check::OrbitLowest { .. }
             | Check::SeesHeat { .. }
             | Check::ShipFallSpeed { .. }) => space_checks::check(c, s, &mark, &since),
-            // Spike 1 M3: walking aboard (`floating_checks.rs`).
-            c
-            @ (Check::FeetSlip { .. } | Check::OnGroundShare { .. } | Check::FeetMoved { .. }) => {
-                floating_checks::check(c, s, &mark, &since)
-            }
+            // Spike 1 M3: walking aboard; run 3: floating (`floating_checks.rs`).
+            c @ (Check::FeetSlip { .. }
+            | Check::OnGroundShare { .. }
+            | Check::FeetMoved { .. }
+            | Check::Submerged { .. }
+            | Check::Bob { .. }
+            | Check::RoomWater { .. }) => floating_checks::check(c, s, &mark, &since),
             // Spike 1 bridge: the sky as stored world (`sky_checks.rs`).
-            c @ Check::SkyChunks { .. } => sky_checks::check(c, s),
+            c @ (Check::SkyChunks { .. }
+            | Check::OrbitingPieces { .. }
+            | Check::SupportBand { .. }) => sky_checks::check(c, s),
             // Spike 1 M1 run 3 (E2, P2): the average bytes a second to one client since the mark.
             Check::BytesAverage { client, max } => {
                 let avg = net::average_per_second(self.bytes_since_mark(*client));

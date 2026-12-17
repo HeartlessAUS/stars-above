@@ -126,7 +126,8 @@ pub fn window_title(agent: bool) -> String {
     } else if agent {
         game.to_string()
     } else {
-        "Stars Above: Spike 0".into()
+        // Spike 1 bridge run 3: the title said "Spike 0" all through Spike 1 (spike-1-plan.md, tiny fix 5).
+        "Stars Above: Spike 1".into()
     }
 }
 

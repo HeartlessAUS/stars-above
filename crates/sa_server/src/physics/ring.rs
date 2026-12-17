@@ -278,6 +278,13 @@ impl RingPass {
         self.expected.get(&id).copied().unwrap_or((0.0, 0.0))
     }
 
+    /// Spike 1 M3 (C3): add `dv` (px/s, y down) to piece `id`'s expected change this tick: water's push and drag
+    /// (`physics/float.rs`), so they never read as a hit. Called after the force pass's `before_step`.
+    pub(crate) fn add_expected(&mut self, id: u32, dv: (f64, f64)) {
+        let e = self.expected.entry(id).or_default();
+        *e = (e.0 + dv.0, e.1 + dv.1);
+    }
+
     /// Each ship → the crates in its hold (the same groups the air slows together; `physics/cargo.rs` carries the
     /// crates when CCD holds their hull back).
     pub(super) fn holds(&self) -> &BTreeMap<u32, Vec<u32>> {

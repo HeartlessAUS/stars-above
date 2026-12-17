@@ -1,0 +1,23 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:
+//   cargo run -p sa_harness -- wreck-settles-on-station            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "A rock dropped onto a platform in orbit settles into it",
+    description: "Spike 1 bridge run 3 (L3-L4, G-0025): sky-lab's 2 x 2 stone rock starts 8 blocks above the deck as a loose piece. It drops 48 px onto the platform (1,800 px up, above the edge of space), comes to rest within 5 s and settles into the deck as blocks that hold themselves there: one piece settled, only the ship left as a piece, its pixels now stone on the deck, nothing made or lost.",
+    scenario: "sky-lab",
+    steps: [
+        Mark("start"),
+        Check(Pieces(min: 2, max: 2)),          // the ship and the rock
+        Check(PiecesIn(dx: -64, dy: -48, rx: 12, ry: 12, min: 1, max: 1, from: Start)),   // the rock, in the air
+        WaitUntil(Settled(min: 1, max: 1), 300),// within 5 s
+        Check(Pieces(min: 1, max: 1)),          // only the ship
+        Check(PiecesAwake(min: 0, max: 0)),
+        Check(Rubble(min: 0, max: 0)),          // above the edge of space: its blocks hold themselves
+        Check(CountAround(what: Firm("stone"), dx: -64, dy: 7, rx: 16, ry: 8, min: 248, max: 256, from: Start)), // on the deck (its top is at 16; a pixel or two may fly off as it lands)
+        Check(OrbitingPieces(min: 0, max: 0)),
+        Check(MaterialTotal),
+        Check(ClientMatchesServer),
+        Screenshot("the rock settled into the deck"),
+    ],
+)

@@ -1,0 +1,18 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- no-world-blocks-in-rooms   (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "A block can't be placed inside a parked ship's hold",
+    description: "Spike 1 M3 D2 (plan G-0024). In ship-pad you walk up to the parked tiny ship and try to place a stone block in the empty space of its hold (no hull pixel there): refused, because a ship's rooms count as solid to the world (water, sand and blocks keep out; only flooding lets water in). With Spike 0's floating model (rooms off) the block goes in: that is the bug this fixes.",
+    scenario: "ship-pad",
+    steps: [
+        Wait(30),
+        Hold(Right), Wait(60), Release(Right),                // up to the ship (its left side is 48 px right)
+        Select("stone"),
+        AimStart(92, -20),                                    // the hold's empty upper right cell (ship cell 5, 2)
+        Hold(Place), Wait(2), Release(Place),
+        Wait(2),
+        Check(CountAround(what: Material("stone"), dx: 92, dy: -20, rx: 3, ry: 3, min: 0, max: 0, from: Start)),
+        Check(MaterialTotal),
+    ],
+)

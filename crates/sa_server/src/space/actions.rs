@@ -4,7 +4,8 @@
 //! someone rides, else the scenario's first ship) straight onto a path, so a script or Hearty can watch it hold.
 //! - `SetOrbit(low, high)`: on the orbit whose lowest point is `low` px above the average ground and highest `high`,
 //!   at its lowest point now, moving right (`Ring::orbit_through` gives the speed), upright;
-//! - `PlaceShip(height, vx, vy)`: at that height, moving at (vx, vy) px/s (y down +), upright.
+//! - `PlaceShip(height, vx, vy)`: at that height, moving at (vx, vy) px/s (y down +), upright;
+//! - `OrbitWreck(low, high)` (Spike 1 bridge L3): like `SetOrbit`, but for the newest loose rock (`sky/wreck.rs`).
 //!
 //! The ship keeps its x. Its loose crate keeps its place in the hold and moves with it at the same speed (the rider
 //! sits in the seat anyway: `ship.rs` puts them there every tick). The lap count starts again (`flight.rs`).
@@ -32,6 +33,7 @@ impl Server {
                 None => return,
             },
             SpaceCmd::PlaceShip(h, vx, vy) => (h, (vx, vy)),
+            SpaceCmd::OrbitWreck(low, high) => return self.orbit_newest_rock(low, high), // bridge L3 (`sky/wreck.rs`)
             _ => return,
         };
         if let Some(id) = self.flown_ship() {

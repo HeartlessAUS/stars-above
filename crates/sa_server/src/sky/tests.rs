@@ -190,3 +190,45 @@ fn a_client_applies_sky_chunks_and_refuses_ones_above_the_ceiling() {
     assert_eq!(crate::clients::apply_chunk(&mut copy, &bad), None);
     assert_eq!(copy.sky().len(), 1, "nothing stored above the ceiling");
 }
+
+/// Bridge run 3 (L1, the plan's P10): sand mid-fall above the sky platform, saved and loaded, carries on exactly as
+/// if it had never been saved: 600 ticks later both worlds have the same fingerprint. The save's `!sky` section holds
+/// the sky's awake chunks (before L1 those lists stayed empty, and the loaded sand hung still in the air).
+#[test]
+fn sand_mid_fall_in_the_sky_carries_on_exactly_after_a_load() {
+    let base = world_with_platform();
+    let mut s = Server::new(base.clone());
+    s.tuning.space.atmosphere_top_px = 0.0; // the platform holds itself (above the edge), so only the sand moves
+    for x in 120..150 {
+        for y in -1400..-1380 {
+            s.world.set(x, y, Material::Sand);
+        }
+    }
+    s.wake_rect(120, -1400, 150, -1380);
+    for _ in 0..20 {
+        s.tick();
+    }
+    let file = s.snapshot(false);
+    assert!(
+        !file.sky.awake.is_empty(),
+        "the falling sand's chunks are saved awake"
+    );
+    let mut loaded = round_trip(&mut s, &base);
+    loaded.tuning.space.atmosphere_top_px = 0.0;
+    assert_eq!(loaded.world.fingerprint(), s.world.fingerprint());
+    for _ in 0..600 {
+        s.tick();
+        loaded.tick();
+    }
+    assert_eq!(
+        loaded.world.fingerprint(),
+        s.world.fingerprint(),
+        "the same 600 ticks"
+    );
+    let sand = Material::Sand as usize;
+    assert_eq!(loaded.material_totals()[sand], 600, "all of it, kept");
+    assert!(
+        (120..150).all(|x| loaded.world.get(x, -1390) != Material::Sand),
+        "it fell"
+    );
+}

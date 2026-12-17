@@ -124,3 +124,51 @@ fn memory_of_a_stored_sky_chunk() {
     assert_eq!(s1.world().sky().len(), N as usize);
     drop((s0, s1));
 }
+
+/// Bridge run 3 (L2, L6): what support's band costs on a Spike 0 planet at the default edge of space (made as soon as
+/// a sky chunk below the edge is stored: here one stone block 160 px above y = 0, so it's made with the server), how
+/// much longer making the server takes because of it, and how long rebuilding it inside a tick takes when the edge
+/// moves (the plan: ≈ 3.4 MB, rebuilt in ≤ 60 ms; times in this build's profile).
+#[test]
+#[ignore]
+fn memory_and_time_of_the_support_band() {
+    use sa_server::Server;
+    use sa_world::{Material, WorldSize, generate};
+    use std::time::Instant;
+    let world = generate(1, WorldSize::SPIKE0);
+    let mut banded = world.clone();
+    banded.fill_block(100, -20, Material::Stone); // 160 px above y = 0: below the edge of space
+    let started = Instant::now();
+    let (mut plain, plain_bytes) = measure(move || Server::new(world));
+    let plain_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let started = Instant::now();
+    let (mut s, band_world_bytes) = measure(move || Server::new(banded));
+    let band_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let ((), plain_tick) = measure(|| {
+        plain.tick();
+    });
+    let started = Instant::now();
+    let ((), band_tick) = measure(|| {
+        s.tick();
+    });
+    let first_tick_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let rows = s.support_band_rows();
+    s.tuning.space.atmosphere_top_px += 64.0; // the edge slider moves 64 px: the band is built again
+    let started = Instant::now();
+    s.tick();
+    let rebuilt_ms = started.elapsed().as_secs_f64() * 1000.0;
+    println!("BAND rows                         {rows:>12}");
+    println!(
+        "BAND memory (server, band world)  {:>12} B more than without",
+        (band_world_bytes + band_tick) - (plain_bytes + plain_tick)
+    );
+    println!(
+        "BAND Server::new                  {band_ms:>12.1} ms (without the band {plain_ms:.1} ms)"
+    );
+    println!("BAND first tick                   {first_tick_ms:>12.1} ms (nothing built in it)");
+    println!(
+        "BAND edge moved (rebuilt)         {rebuilt_ms:>12.1} ms, now {} rows",
+        s.support_band_rows()
+    );
+    assert!(rows > 0);
+}

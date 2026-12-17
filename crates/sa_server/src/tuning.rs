@@ -233,6 +233,10 @@ pub struct Tuning {
     /// M3's world settings (`floating/tuning.rs`): slice A has only `model` (Spike 1 · ⚠ Spike 0). A save from before
     /// M3 loads with the defaults.
     pub floating: FloatingTuning,
+    // ---- Spike 1 bridge run 3 (G-0025 L5; appended LAST before the unsaved `planet`) ----
+    /// The sky's world settings (`sky_tuning.rs`): what holds blocks up in the sky and how fast sand falls up there.
+    /// A save from before run 3 loads with the defaults.
+    pub sky: crate::sky_tuning::SkyTuning,
     /// The planet's shape (average ground, ring radius), from the world's size. NOT saved or sent (`serde(skip)`):
     /// the server sets it for every new or loaded world and a guest after decoding this struct
     /// ([`Tuning::set_planet`]). WHY here: so [`Tuning::gravity_px_at`] stays a function of the height alone.
@@ -425,6 +429,7 @@ impl Default for Tuning {
             water: crate::WaterTuning::default(),
             space: SpaceTuning::default(),
             floating: FloatingTuning::default(),
+            sky: crate::sky_tuning::SkyTuning::default(),
             planet: PlanetShape::default(),
         }
     }

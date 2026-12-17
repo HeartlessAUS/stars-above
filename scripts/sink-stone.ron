@@ -1,0 +1,20 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- sink-stone            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "A stone block sinks to the basin floor within 3 s and settles there",
+    description: "Spike 1 M3 C3-C4 (P7, plan G-0024). In float-lab a 2 x 2 stone block (density 2.6) drops 40 px into the water beside the planks: within 3 s it is down in the bottom 3 blocks of the basin, and by 8 s it has settled into ground on the floor. Nothing made or lost.",
+    scenario: "float-lab",
+    steps: [
+        Wait(180),                                            // 3 s
+        // The stone is 128..144 px right of the start. No piece covers any pixel of that column above the bottom
+        // 24 px of the basin (the basin floor is 144 px down): the stone is down there, the planks float elsewhere.
+        Check(PiecesIn(dx: 136, dy: 36, rx: 16, ry: 84, min: 0, max: 0, from: Start)),
+        Wait(300),                                            // 8 s
+        Check(Pieces(min: 1, max: 1)),                        // only the floating planks are still a piece
+        // The settled stone: 256 stone pixels within 3 blocks of where it fell, on the floor.
+        Check(CountAround(what: Material("stone"), dx: 136, dy: 132, rx: 23, ry: 11, min: 256, max: 256, from: Start)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

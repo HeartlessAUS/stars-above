@@ -5,9 +5,10 @@
 //! Agents use the same files for tests and benchmarks, so "it broke in the cave" can be replayed exactly.
 //!
 //! **Fields:** title, description, seed, start position, zoom, gravity (M2), pre-built `structures` (M3: rectangles
-//! of a material, e.g. a sand pile ready to fall or a pool of water). Later milestones add inventory, time and
-//! weather, and generation overrides. Missing fields use the defaults, so old scenario files keep working when new
-//! fields arrive.
+//! of a material, e.g. a sand pile ready to fall or a pool of water), ships (M5), the planet's sea (Spike 1 M2), a
+//! preset (Spike 1 M1) and loose `pieces` (Spike 1 M3: blocks that fall as bodies, to float or sink). Later milestones
+//! add inventory, time and weather, and generation overrides. Missing fields use the defaults, so old scenario files
+//! keep working when new fields arrive.
 
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -47,6 +48,51 @@ pub struct Scenario {
     /// scenario's text stays exactly as it was. A missing or broken preset is reported and the defaults stay.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub preset: Option<String>,
+    /// Spike 1 bridge run 3 (L4, G-0025): loose rocks, each made as ONE falling piece when the world starts (not part
+    /// of the ground: like a ship, a body the server makes; it settles back into pixels where it comes to rest). Same
+    /// fields as a structure (`loose` and `fixed` aren't used). WHY not a structure: above the edge of space a sky
+    /// block holds itself (Q-0029), so a rock built there as a structure would never fall. Left out of the text when
+    /// empty, so every older scenario's text stays exactly as it was.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub rocks: Vec<Structure>,
+    /// Spike 1 M3 (C0, plan G-0024): loose blocks made at the start as falling pieces, not ground: a planks block
+    /// dropped into water floats, a stone one sinks. See [`LoosePiece`]. Left out of the text when empty, so every
+    /// older scenario's text (which a save keeps and a guest is sent) stays exactly as it was.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pieces: Vec<LoosePiece>,
+}
+
+/// A loose block made when the scenario starts (Spike 1 M3, C0): a falling piece of one material, measured like a
+/// [`Structure`] (from the start corner, blocks unless `px: true`, negative y up). It isn't part of the ground: it
+/// falls from where it's put (a piece the server makes, like a ship's crate), lands, and settles back into pixels
+/// once it rests on solid ground (a piece afloat doesn't).
+///
+/// Example: `(material: "crate", x: 4, y: -10, w: 2, h: 2)` = a 2 × 2 block of planks (the `crate` material, density
+/// 0.7) 4 blocks right of the start and 10 blocks up.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LoosePiece {
+    /// A solid material name: "stone", "dirt", "grass", "crate" (planks), "hull" (ship metal)…
+    pub material: String,
+    /// Left edge, measured from the start (blocks, or pixels with `px: true`).
+    pub x: i64,
+    /// Top edge, measured from the start's ground row (negative = up).
+    pub y: i64,
+    /// Width.
+    pub w: i64,
+    /// Height.
+    pub h: i64,
+    /// Units are pixels instead of blocks.
+    #[serde(default)]
+    pub px: bool,
+}
+
+impl LoosePiece {
+    /// The rectangle in pixels, measured from the start's corner: (x0, y0, x1, y1), ends excluded.
+    pub fn rect_px(&self) -> (i64, i64, i64, i64) {
+        let unit = if self.px { 1 } else { 8 };
+        let (x0, y0) = (self.x * unit, self.y * unit);
+        (x0, y0, x0 + self.w * unit, y0 + self.h * unit)
+    }
 }
 
 /// The planet's own numbers (Spike 1 M2; idea I-0050 "planet recipe", whose other numbers arrive in Spike 2). The
@@ -158,6 +204,8 @@ impl Default for Scenario {
             ships: Vec::new(),
             planet: Planet::default(),
             preset: None,
+            rocks: Vec::new(),
+            pieces: Vec::new(),
         }
     }
 }
@@ -281,6 +329,23 @@ mod tests {
         assert!(!to_text(&old).contains("planet:"), "{}", to_text(&old));
         let wild = parse("(planet: (sea_level_px: Some(99999)))").unwrap();
         assert_eq!(wild.planet.sea_level(), Some(1024), "held to the range");
+    }
+
+    /// Spike 1 M3 (C0): loose pieces read with their defaults (blocks), measure like structures, round-trip as text,
+    /// and an older scenario's text has no `pieces` part at all (so its saves and guests see the same text).
+    #[test]
+    fn loose_pieces_read_round_trip_and_keep_old_text() {
+        let s = parse(
+            r#"(pieces: [(material: "crate", x: 4, y: -10, w: 2, h: 2), (material: "stone", x: 1, y: -3, w: 3, h: 5, px: true)])"#,
+        )
+        .unwrap();
+        assert_eq!(s.pieces.len(), 2);
+        assert_eq!(s.pieces[0].rect_px(), (32, -80, 48, -64));
+        assert_eq!(s.pieces[1].rect_px(), (1, -3, 4, 2));
+        assert_eq!(parse(&to_text(&s)).unwrap(), s, "text round trip");
+        let old = parse("(seed: 3)").unwrap();
+        assert!(old.pieces.is_empty());
+        assert!(!to_text(&old).contains("pieces"), "{}", to_text(&old));
     }
 
     #[test]

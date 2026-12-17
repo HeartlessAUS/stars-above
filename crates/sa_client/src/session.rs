@@ -412,6 +412,12 @@ impl Session {
             &scenario,
             self.origin,
         )); // M5
+        problems.extend(sky::add_scenario_rocks(&mut server, &scenario, self.origin)); // bridge L4
+        problems.extend(ships::add_scenario_pieces(
+            &mut server,
+            &scenario,
+            self.origin,
+        )); // Spike 1 M3 (C0)
         self.link = LocalLink::default();
         self.scenario_name = name;
         self.scenario = scenario;

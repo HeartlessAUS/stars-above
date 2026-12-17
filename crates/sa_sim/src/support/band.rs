@@ -1,0 +1,104 @@
+//! # The support band: blocks in the air over the planet (Spike 1 bridge run 3, L2; plan G-0025)
+//!
+//! **What it's for.** Since the bridge you can build in the sky. Hearty's rule (Q-0029, `sky.blocks_hold`): **above
+//! the edge of space** blocks stay where you leave them (in orbit, like asteroids); **below it**, in the air over the
+//! planet, the normal crumble rule (an unsupported shelf breaks off and falls). So support (what holds blocks up,
+//! `support.rs`) must reach up from the planet strip to the edge of space: the **band**.
+//!
+//! ```text
+//!   block rows (y down; one chunk row = 8 block rows)
+//!   cy_top × 8 ── the band's top chunk row starts here (whole chunk rows, so counting stays per chunk)
+//!      …           above the lid: blocks hold themselves (in orbit); support marks them weak, they link to nothing
+//!   lid row    ── line − 1: the first block row above the edge of space. A strong block here (≥ hold_px rock
+//!                 pixels) holds itself, so for support it's an ANCHOR: band blocks can hang from it (the top-edge rule)
+//!   line       ── the edge of space's block row: from here down, the normal rule
+//!      …           the band (sky rows below the edge of space)
+//!   row 0      ── y = 0: the planet strip, exactly as before
+//! ```
+//!
+//! **When it exists.** Only when needed: the server gives the line ([`Support::set_sky_line`]; None = "anywhere in the
+//! sky" holds, no band ever), and the first time a sky chunk in the band's rows is stored, the next update builds the
+//! band (counting every block again and one full sweep, like a hold-line change). When the edge of space moves, the
+//! band is built again for the new line. An untouched sky has no band and costs nothing. A world that already has
+//! blocks there (sky-lab, a loaded save) gets its band while the server is made ([`Support::with_sky_line`]).
+//!
+//! WHY anchors at the lid instead of searching above the line: above the line blocks hold themselves, so there's
+//! nothing to search; one row of anchors is all the band needs to know about them.
+
+use super::{BlockPixels, Kind, Support, SupportTuning};
+use sa_world::{BLOCKS_PER_CHUNK, MaterialTable, World};
+
+/// How a block row is treated (see the file header).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RowRule {
+    /// Above the lid (in orbit): holds itself; weak for support, links to nothing.
+    AboveLid,
+    /// The first row above the edge of space: a strong block here is an anchor.
+    Lid,
+    /// The band below the edge of space, and the planet strip: the normal rule.
+    Normal,
+}
+
+/// The lid's kind for a block's pixels: an anchor if it holds bedrock or at least `hold_px` rock pixels (it holds
+/// itself, so it can hold up what hangs from it), else weak.
+pub(super) fn lid_kind(p: &BlockPixels, t: &SupportTuning) -> Kind {
+    if p.bedrock || p.rock as u32 >= t.hold_px {
+        Kind::Anchor
+    } else {
+        Kind::Weak
+    }
+}
+
+/// The band's top chunk row for an edge of space at block row `line` (the chunk row holding the lid, line − 1).
+pub(super) fn top_chunk_row(line: i64) -> i64 {
+    (line - 1).div_euclid(BLOCKS_PER_CHUNK)
+}
+
+/// The band the support grid should have now: `Some(line)` if a line is set, it's above y = 0, and the world has a
+/// stored sky chunk in the band's chunk rows; else None (no band).
+pub(super) fn band_wanted(line: Option<i64>, world: &World) -> Option<i64> {
+    let line = line.filter(|&l| l < 0)?;
+    let lowest = world.sky().lowest_row()?;
+    (lowest >= top_chunk_row(line)).then_some(line)
+}
+
+/// How many chunk rows above y = 0 a band for `line` covers (0 without a band).
+pub(super) fn band_chunk_rows(band: Option<i64>) -> i64 {
+    band.map_or(0, |line| -top_chunk_row(line))
+}
+
+impl Support {
+    /// [`Support::new`] that already knows the sky line (see [`Support::set_sky_line`]): a world that already holds
+    /// sky blocks below the edge of space gets its band now, while the server is made or a save loads, instead of in
+    /// its first tick. WHY: building the band takes about 35 ms (release build), a hitch inside a tick (it was the
+    /// sky-soak's worst tick); the planet's own support is counted at load for the same reason. With no band wanted
+    /// (an untouched sky, or "anywhere") this is exactly `Support::new` plus the line.
+    pub fn with_sky_line(
+        world: &World,
+        table: &MaterialTable,
+        t: &SupportTuning,
+        line: Option<i64>,
+    ) -> Support {
+        Support::build(world, table, t, line, band_wanted(line, world))
+    }
+
+    /// Where the edge of space is, as a block row (`floor(edge y ÷ 8)`), or None when sky blocks hold themselves
+    /// anywhere (`sky.blocks_hold` = anywhere ⚠). The server calls this every tick before [`Support::update`]; a new
+    /// line (or the first sky chunk stored under it) makes the next update build the band again.
+    pub fn set_sky_line(&mut self, line: Option<i64>) {
+        self.line = line;
+    }
+
+    /// The line the band was built for (None = no band now): for the F3 overlay and the harness.
+    pub fn band_line(&self) -> Option<i64> {
+        self.band
+    }
+
+    /// How many block rows above y = 0 the support grid covers now (0 = no band; the harness's `SupportBand`).
+    pub fn band_rows(&self) -> i64 {
+        band_chunk_rows(self.band) * BLOCKS_PER_CHUNK
+    }
+}
+
+#[cfg(test)]
+mod tests;

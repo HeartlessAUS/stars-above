@@ -1,0 +1,50 @@
+// A dev scenario: how a test session starts. Edit freely; every field is optional.
+// Fields: title, description, seed, start_block_x, start_block_y (blocks from the top; leave out = on the
+// ground), zoom (0.25, 0.5, 1, 2, 3, 4, 6, 8), gravity (in g, 1.0 = Earth), structures (M3), ships (M5),
+// pieces (Spike 1 M3: loose blocks that fall as bodies).
+// Start it with:  run.cmd --scenario float-boat
+//
+// FLOAT BOAT (Spike 1 M3, plan G-0024 C5): float-lab's basin (48 blocks of still water, 16 deep, beside the quay you
+// stand on) with the TEST BOAT hanging 16 px over the water, dropping in at the start. It is the harbour boat of
+// plan E1 with a SOLID bulkhead (two sealed holds), a seat (S) in the cabin and a thruster (T) in the keel, because
+// this run's layouts still need both (slice E makes them optional):
+//
+//      ......WWWWW......    cabin roof                       W planks (0.7)    K stone keel (2.6)
+//      ......D...D......    cabin, a doorway each side       D doorway         T thruster (hull, 2.0)
+//      ......D...D......
+//      ......DS..D......
+//      WWWWWWWWWWWWWWWWW    deck
+//      W.......W.......W    bow hold | solid bulkhead | stern hold
+//      W.......W.......W
+//      W.......W.......W
+//      WKKKKKKKTKKKKKKKW    stone ballast
+//
+// 33 planks + 14 stone + 1 hull block = 61.5 kg against 68 blocks of hull-and-hold in its bottom 4 rows: it floats
+// with the water about 3 px under the deck (the deck's top 11 px above it). Scripts: boat-rights-itself (C5).
+#![enable(implicit_some)]
+(
+    title: "Float boat (the test boat drops into still water)",
+    description: "Spike 1 M3: the float-lab basin with the harbour test boat (planks, a stone keel, two sealed holds, a cabin with doorways) dropping 16 px into still water at the start. It should float level with its deck just above the water.",
+    seed: 1,
+    start_block_x: 512,
+    zoom: 2,
+    structures: [
+        (material: "air", x: -12, y: -40, w: 76, h: 40),     // clear the sky over the lab
+        (material: "stone", x: -12, y: 0, w: 76, h: 24),     // a thick stone slab: quay, basin walls and floor
+        (material: "air", x: 4, y: 0, w: 48, h: 2),          // the basin's freeboard (16 px of air over the water)
+        (material: "water", x: 4, y: 2, w: 48, h: 16),       // the water: 48 × 16 blocks, still
+    ],
+    ships: [
+        (x: 16, y: -9, with_crate: false, layout: [
+            "......WWWWW......",
+            "......D...D......",
+            "......D...D......",
+            "......DS..D......",
+            "WWWWWWWWWWWWWWWWW",
+            "W.......W.......W",
+            "W.......W.......W",
+            "W.......W.......W",
+            "WKKKKKKKTKKKKKKKW",
+        ]),
+    ],
+)

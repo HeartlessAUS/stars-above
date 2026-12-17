@@ -60,11 +60,14 @@ impl Pass<'_> {
         // The same chunks [`Sim::wake_rect`] would wake for x - r ..= x + r, rows y - 1 ..= y + 1 (plus 1 px round).
         let (x0, x1, y0, y1) = (x - r - 1, x + r + 1, y - 2, y + 2);
         let (cy0, cy1) = (y0.div_euclid(CHUNK_PX), y1.div_euclid(CHUNK_PX));
-        for cy in cy0.max(0)..=cy1.min(self.sim.chunks_y - 1) {
+        // Spike 1 bridge L1: sky rows too (water spilled on a platform in orbit flows along it).
+        for cy in cy0.max(-sa_world::SKY_ROWS)..=cy1.min(self.sim.chunks_y - 1) {
             for cx in x0.div_euclid(CHUNK_PX)..=x1.div_euclid(CHUNK_PX) {
-                let i = (cy * self.sim.chunks_x + cx.rem_euclid(self.sim.chunks_x)) as usize;
-                if !self.sim.awake[i] && self.liquid_on_rows(i, cx, cy, y0, y1) {
-                    self.sim.awake[i] = true;
+                let Some(i) = self.sim.chunk_key(cx, cy) else {
+                    continue;
+                };
+                if !self.sim.is_awake(i) && self.liquid_on_rows(i, cx, cy, y0, y1) {
+                    self.sim.set_awake(i, true);
                 }
             }
         }

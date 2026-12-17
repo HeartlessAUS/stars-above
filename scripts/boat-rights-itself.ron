@@ -1,0 +1,24 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- boat-rights-itself            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "The test boat floats level, and tipped 30° it comes upright within 5 s",
+    description: "Spike 1 M3 C5 (plan G-0024). In float-boat the harbour test boat (planks, a stone keel, sealed holds) drops 16 px into still water and settles level with its holds' air holding it up. A Tip action turns it 30° and lets go: its heavy keel (per-material density, C1) and the water's push at the middle of what's under (C3) right it within 2° within 5 s. Nothing made or lost.",
+    scenario: "float-boat",
+    steps: [
+        Wait(600),                                            // 10 s: dropped in, settled
+        Check(ShipTilt(min: -2, max: 2)),
+        // 61.5 kg = 61.5 blocks of water out of 99 blocks of hull and rooms: 62.1% under (measured 61.9%).
+        Check(Submerged(body: Ship, min_pct: 57, max_pct: 67)),
+        Screenshot("the boat afloat"),
+        Debug(Floating(Tip(ship: 0, deg: 30))),
+        Wait(2),
+        Check(ShipTilt(min: 25, max: 35)),
+        Screenshot("tipped 30 degrees"),
+        Wait(300),                                            // 5 s
+        Check(ShipTilt(min: -2, max: 2)),
+        Screenshot("upright again"),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

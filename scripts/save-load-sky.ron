@@ -10,7 +10,7 @@
         Debug(CrumbFadeS(0.0)),         // crumbs never fade, so every pixel can be counted
         Wait(60),
         Check(OnGround(true)),          // standing on the platform, in the sky
-        Check(SkyChunks(min: 4, max: 4)),   // the platform: 24 blocks over 4 chunk columns, one chunk row
+        Check(SkyChunks(min: 15, max: 15)),   // the platform: 24 blocks over 4 chunk columns, one chunk row; + 11 for run 3's pillar and shelf (L4)
         // A dent in the platform's top, to the left (not under the feet: the platform is only 2 blocks thick).
         Aim(-32, 14), Hold(Dig), Wait(30), Release(Dig),
         // A stone block standing on the platform, left of the player.
@@ -31,7 +31,7 @@
         Check(WorldUnchanged),          // since mark "saving": the world went back to the saved one
         Check(ClientMatchesServer),
         Check(ClientPiecesMatch),
-        Check(SkyChunks(min: 4, max: 4)),
+        Check(SkyChunks(min: 15, max: 15)),
         Check(OnGround(true)),
         Screenshot("loaded"),
         Mark("loaded"),

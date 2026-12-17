@@ -124,6 +124,7 @@ impl Crumble {
         }
         let density = average_density(table, &bitmap) * MASS_PER_DENSITY;
         physics.reshape_piece(id, &bitmap, hold_px, density);
+        physics.use_pixel_mass(id, &bitmap, table, self.per_material); // Spike 1 M3 (C1): mixed pieces
         let Some(p) = self.pieces.get_mut(&id) else {
             return;
         };

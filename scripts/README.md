@@ -183,9 +183,34 @@ deck, right +; "since the last `Mark`"):
   (also `floating.aboard.frame`, `.feel_smoothing_s`, `.jump_off`, `.player_weight`, `.air_reach_px`,
   `.leave_margin_px`; F5 Water tab, "More"). With `--first '<that step>'` every script runs at that value.
 
+and, for floating (Spike 1 M3 run 3, slices C–D; `floating_checks.rs`; `body` = `Ship` (the scenario's first ship) or
+`Piece(n)` (the scenario's loose `pieces:` entry n, 0 = the first)):
+- `Submerged(body: Piece(0), min_pct: 60, max_pct: 80)` the share of it under the waterline beside it now (the
+  server's own number; a ship counts its hull AND its rooms) · `Bob(body: Piece(0), min_px: 1, max_px: 40)` how far
+  it rose and fell since the last `Mark` · `RoomWater(room: 2, min: 200, max: 200)` the water in room 2 of the first
+  ship now (rooms are numbered by their top-left pixel: the tiny ship's cockpit is 1, its hold 2; the test boat's
+  cabin 1, bow hold 2, stern hold 3).
+- Actions: `Debug(Floating(Tip(ship: 0, deg: 30.0)))` turns ship 0 to 30° (clockwise +), still;
+  `Debug(Floating(FillRoom(ship: 0, room: 2, px: 200)))` puts 200 water pixels into room 2 (a tool: written in the
+  ledger like a pour, so `WaterTotal` stays exact).
+- Settings through `Set`: `floating.density_model` (`Choice("PerMaterial")` / `Choice("Average")`),
+  `floating.buoyancy`, `floating.water_drag`, `floating.settle_afloat`, `floating.room_water_weight`,
+  `floating.slosh_lag_s`.
+- Scripts: `float-crate`, `sink-stone`, `float-waves`, `buoyancy-off`, `float-settle-afloat` (float-lab: planks float
+  70% under and never settle, stone sinks and settles, a jump nearby makes the planks bob, the two switches);
+  `boat-rights-itself` (float-boat: the test boat floats level, tipped 30° it's upright within 5 s);
+  `no-world-blocks-in-rooms` (ship-pad: no block can be placed in the parked ship's hold; FAILS with
+  `--floating-model spike0`, its fail-first proof); `room-water-lists`, `water-weight-off` (float-boat: 1,000 water
+  pixels in the bow hold list it 12–25° toward the bow; with the weight off, under 1°); `room-water-rolls`
+  (aboard-pad: 200 pixels in the rolling tiny ship's hold stay exactly 200, water total exact every tick).
+
 and, for the sky as stored world (Spike 1 bridge, G-0025; `sky_checks.rs`):
 - `SkyChunks(min: 4, max: 4)` sky chunks (above y = 0) stored now in the host's server's world. An untouched sky
   stores none; a chunk is stored once something is written into it, and stays until a load.
+- `OrbitingPieces(min: 1, max: 1)` (bridge run 3, L3) pieces orbiting now: above the edge of space and moving sideways
+  faster than half the circular speed at their height (Q-0030's wreckage keeps orbiting). The host's count.
+- `SupportBand(min_rows: 8, max_rows: 1600)` (bridge run 3, L2) block rows above y = 0 that support (what holds blocks
+  up) covers now: 0 = no band (no sky chunk stored below the edge of space, or `sky.blocks_hold` = anywhere ⚠).
 
 **Fail-first scripts (`expect_fail`, Spike 1 M3).** A script written before the feature it checks can carry
 `expect_fail: (until: "M3 slice B (…)", checks: ["FeetSlip", "OnGroundShare"])` next to `scenario:`. Its line then says
@@ -456,12 +481,28 @@ by it: `net-guest-orbit` now brakes from 700 px up and touches down at about 160
 `ShipTilt(-10..10)`) instead of landing at 840 px/s on its side. `net-orbit` keeps its hard landing (it still moves
 sideways fast near the ground; its header says what was tried).
 
-**Spike 1 bridge scripts** (run 2, slice K: the sky is stored world, G-0025). Scenario `sky-lab` (MINIMAL for now:
-seed 1, you start on a stone platform 24 × 2 blocks, 1,798 px above the ground, the tiny ship parked at its right end;
-run 3's L4 adds a falling rock and a shelf). `save-load-sky` (K3: dig and place on the platform, `Save`, play on 5 s,
-`Load`: `SameAsSaved` covers the sky, `SkyChunks(4..4)`; the save holds the new `!sky` section) · `net-sky` (K4, 2
+**Spike 1 bridge scripts** (run 2, slice K: the sky is stored world, G-0025). Scenario `sky-lab` (seed 1, you start
+on a stone platform 24 × 2 blocks, 1,798 px above the ground, the tiny ship parked at its right end; run 3's L4 added a
+2 × 2 rock that drops onto the deck at the start and a stone shelf on one pillar 600 px under the platform's left end,
+1,200 px above the ground: 15 sky chunks stored at the start). `save-load-sky` (K3: dig and place on the platform,
+`Save`, play on 5 s, `Load`: `SameAsSaved` covers the sky, `SkyChunks(15..15)`; the save holds the new `!sky` section)
+· `net-sky` (K4, 2
 clients: the host digs and places on the platform, the guest's copy agrees; no message changed; ≤ 90,000 B/s) ·
 `sky-landing` (K6: the ship rests on the platform, lifts off, drops back and comes to rest on it upright; E is refused
 up there, M1's edge-of-space rule) · `sky-look` (K7: screenshots from the deck, from the ship above the platform and
 from orbit, for the agent window). New check: `SkyChunks(min, max)` (above). An untouched sky changes nothing: every
 older script's fingerprint and byte counts are as before.
+
+**Spike 1 bridge scripts, run 3** (slice L: things moving in the sky, G-0025; all on `sky-lab`). Sand and water:
+`sky-sand-pile` (L1: 2.5 s of Pour on the deck piles up and sleeps within 20 s) · `sky-sand-drift` (L1: sand poured
+past the left edge drifts down onto the shelf; nothing hangs in mid-air) · `sky-sleeps` (L1: a still sky steps 0
+chunks over 10 s) · `save-load-sky-sand` (L1, P10: sand saved mid-fall carries on after the load). What holds sky
+blocks up (`sky.blocks_hold`, Q-0029): `sky-shelf-falls` (L2: dig the shelf's pillar, the shelf breaks off; the support
+band reaches up to the edge of space) · `sky-shelf-holds-anywhere` (L2: the same with "anywhere" ⚠: nothing breaks
+off, no band) · `sky-station-holds` (L2: a gap dug through the platform above the edge: its cut-off end holds itself).
+Wreckage (Q-0030): `wreck-settles-on-station` (L3: the rock lands and settles into the deck within 5 s) ·
+`wreck-keeps-orbiting` (L3: `OrbitWreck` puts the rock on the 2,000 × 3,756 px orbit; 3 laps later it still orbits) ·
+`wreck-hits-station` (L3: an orbiting rock smashes into a wall on the deck; totals exact). `sky-try-it` (L4: the
+try-it's steps with screenshots) · `sky-soak` (L6: 2 minutes of all of it; gated on counts, never times). New checks:
+`OrbitingPieces(min, max)`, `SupportBand(min_rows, max_rows)`; new script action `Debug(Space(OrbitWreck(low,
+high)))`; new scenario field `rocks` (loose pieces made at the start).

@@ -25,7 +25,7 @@
 //!                          rock, another piece, a player, or no room ──► CLASH: the pixel flies as a particle
 //!                                                     ▼
 //!        hold check, same tick (support search on the blocks it touched):
-//!            block strong AND grounded ──► stays ground (a sky block holds itself until bridge run 3, `sky.rs`)
+//!            block strong AND grounded ──► stays ground (or, Spike 1 bridge L2, above the edge of space: `sky.rs`)
 //!            otherwise ──► its settled pixels become RUBBLE: loose pixels that fall like sand, pack by the crumbs
 //!                          rule and never fade (`sa_sim/src/crumbs.rs`, only mining crumbs fade)
 //! ```
@@ -227,7 +227,10 @@ impl Crumble {
         let mut ready: Vec<(std::cmp::Reverse<i64>, i64, u32)> = self
             .pieces
             .values()
-            .filter(|pc| pc.kind.can_settle(false) && pc.motion.slow_ticks >= p.rest_ticks)
+            .filter(|pc| {
+                // Spike 1 M3 (C4): a piece floating on water doesn't settle (`crumble/kind.rs`).
+                pc.kind.can_settle(self.is_afloat(pc.id)) && pc.motion.slow_ticks >= p.rest_ticks
+            })
             // Spike 1 bridge K5: the sky is world, so a piece resting up there settles into sky cells (M0's "never
             // above the top edge" filter is gone). Only a piece poking above the sky's ceiling stays a piece (it can
             // only get there past the lost-above line, which freezes it anyway).
@@ -461,8 +464,9 @@ impl Crumble {
         }
         let mut rubble = 0;
         for ((bx, by), pixels) in by_block {
-            // A sky block holds itself until bridge run 3's support band (Spike 1 bridge K5, `sky.rs`).
-            let held = crate::sky::holds_itself(by)
+            // Above the edge of space a sky block holds itself; below it, the support band decides like the ground
+            // (Spike 1 bridge L2, `sky.rs`).
+            let held = crate::sky::holds_itself(by, t)
                 || matches!(
                     support.kind(bx, by),
                     SupportKind::Strong | SupportKind::Anchor
@@ -552,12 +556,14 @@ mod tests {
 
     /// Spike 1 bridge K5 (rewrites M0's `a_piece_above_the_top_edge_never_settles`): a rock piece held still 300 px
     /// ABOVE y = 0 (gravity off) settles once it has rested: the sky is world now, so its pixels are written into sky
-    /// cells and stay rock (a sky block holds itself until bridge run 3). M0 kept it a piece for ever, because the
-    /// sky had no cells. Nothing is made or lost.
+    /// cells and stay rock. M0 kept it a piece for ever, because the sky had no cells. Nothing is made or lost.
+    /// Bridge run 3 (L2): it stays rock because it's ABOVE the edge of space (moved to 100 px above y = 0 here); below
+    /// the edge the normal rule now applies, and an unsupported block there becomes rubble (the next test).
     #[test]
     fn a_piece_resting_in_the_sky_settles_into_sky_cells() {
         let mut s = crate::Server::new(flat_world());
         s.tuning.gravity = 0.0;
+        s.tuning.space.atmosphere_top_px = s.tuning.planet.ground_y_px + 100.0;
         let mut rock = crate::piece::Bitmap::new(16, 16);
         for y in 0..16 {
             for x in 0..16 {

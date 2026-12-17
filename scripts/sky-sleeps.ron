@@ -1,0 +1,18 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:
+//   cargo run -p sa_harness -- sky-sleeps            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "A still sky costs nothing",
+    description: "Spike 1 bridge run 3 (L1, G-0025): once sky-lab's rock has settled into the deck, nothing in the sky moves, so the sand simulation steps no chunks at all over 10 s (a still platform costs 0 chunk steps, the plan's P1), and the sky stores the same chunks.",
+    scenario: "sky-lab",
+    steps: [
+        Wait(400),                          // the rock drops onto the deck and settles in
+        Mark("still"),
+        Wait(600),
+        Check(ChunkSteps(min: 0, max: 0)),
+        Check(ActiveChunks(min: 0, max: 0)),
+        Check(SkyChunks(min: 15, max: 15)),     // the platform's 4 + the pillar's and shelf's 11
+        Check(MaterialTotal),
+    ],
+)

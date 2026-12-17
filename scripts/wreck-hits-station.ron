@@ -1,0 +1,28 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:
+//   cargo run -p sa_harness -- wreck-hits-station            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "A rock in orbit smashes into a wall on a platform in the sky",
+    description: "Spike 1 bridge run 3 (L3, G-0025): on sky-lab the player stacks a wall of 4 stone blocks on the deck, then the falling rock is put into a circular orbit just above the deck, moving right at orbit speed: it hits the wall within a few ticks. It chips, breaks or settles (whatever the rules make of it); every material's total stays exact on every tick, and afterwards nothing is left orbiting.",
+    scenario: "sky-lab",
+    steps: [
+        Debug(CrumbFadeS(0.0)),
+        Select("stone"),
+        Aim(-24, 4), Hold(Place), Wait(2), Release(Place),
+        Aim(-24, -4), Hold(Place), Wait(2), Release(Place),
+        Aim(-24, -12), Hold(Place), Wait(2), Release(Place),
+        Aim(-24, -20), Hold(Place), Wait(2), Release(Place),
+        Wait(1),
+        Mark("wall"),
+        Debug(Space(OrbitWreck(1822.0, 1822.0))),   // about 22 px above the deck, moving right
+        Wait(5),
+        Check(MaterialTotal),
+        Wait(25),
+        Check(MaterialTotal),
+        Wait(600),
+        Check(MaterialTotal),
+        Check(OrbitingPieces(min: 0, max: 0)),      // it didn't fly on round the planet
+        Check(ClientMatchesServer),
+    ],
+)

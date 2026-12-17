@@ -159,12 +159,19 @@ pub enum SpaceCmd {
     /// Put that ship at this height (px above the average ground) at its x, upright, moving at (vx, vy) px/s
     /// (y DOWN +, as everywhere in world pixels).
     PlaceShip(f64, f64, f64),
+    /// Spike 1 bridge run 3 (L3): put the newest loose rock (debris piece) on the orbit whose lowest and highest
+    /// points are these heights, like `SetOrbit` does a ship: at its x, at the lowest point, moving right, level.
+    /// For wreckage scripts (`wreck-keeps-orbiting`).
+    OrbitWreck(f64, f64),
 }
 
 impl SpaceCmd {
     /// Is this an action the server carries out (true), rather than a setting it stores (false)?
     pub fn is_action(&self) -> bool {
-        matches!(self, SpaceCmd::SetOrbit(..) | SpaceCmd::PlaceShip(..))
+        matches!(
+            self,
+            SpaceCmd::SetOrbit(..) | SpaceCmd::PlaceShip(..) | SpaceCmd::OrbitWreck(..)
+        )
     }
 }
 

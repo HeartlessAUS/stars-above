@@ -252,3 +252,12 @@ AboardFrame 1 World
 JumpOff 0 Keep
 JumpOff 1 UpOnly
 JumpOff 2 Nothing
+SkyBlocksHold 0 AboveEdgeOfSpace
+SkyBlocksHold 1 Anywhere
+SkySandGravity 0 WhereItIs
+SkySandGravity 1 Planets
+SpaceCmd 21 OrbitWreck
+FloatingCmd 3 Tip
+FloatingCmd 4 FillRoom
+DensityModel 0 PerMaterial
+DensityModel 1 Average

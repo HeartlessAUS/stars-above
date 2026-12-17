@@ -1,30 +1,45 @@
 // A dev scenario: how a test session starts. Edit freely; every field is optional (see ship-pad.ron for the fields).
 // Start it with:  run.cmd --scenario sky-lab
 //
-// SKY LAB (Spike 1 bridge, G-0025; MINIMAL version from bridge run 2: run 3's L4 adds a falling rock and a shelf).
+// SKY LAB (Spike 1 bridge, G-0025; run 3 (L4) added the falling rock and the shelf on its pillar).
 // Since the bridge the sky is real world, so things built up there stay there. You start on a stone platform 24 x 2
 // blocks wide, about 1,800 px above the ground (the start block is 150 blocks above y = 0, so everything below is
-// measured from up there), with the tiny ship parked on it:
+// measured from up there), with the tiny ship parked on it. The platform is ABOVE the edge of space (1,600 px up), so
+// its blocks hold themselves (Hearty's Q-0029). A 2 x 2 stone rock hangs 8 blocks above the deck at the start: it's
+// a loose piece, so it drops onto the deck and settles into it within a few seconds (wreckage on a station).
 //
-//                   HHHHHHH
-//                   H..H..H      dig or place on the platform; get in the ship (E) and lift off, then land again
-//            @      H..H..H
-//            @      HS.H..H      S = the seat; the hold is empty (a guest appears 3 blocks right of you, clear of it)
-//   ================HHHTHHH==    the stone platform (24 x 2 blocks), 1,798 px above the ground
+//          RR                                  R = the rock (drops at start)
+//                           HHHHHHH
+//                           H..H..H      dig or place on the platform; get in the ship (E) and lift off, land again
+//                    @      H..H..H
+//                    @      HS.H..H      S = the seat; the hold is empty (a guest appears 3 blocks right of you)
+//           ================HHHTHHH==    the stone platform (24 x 2 blocks), 1,798 px above the ground
 //
-//            (open sky: 1,800 px down to the planet's ground)
+//                 (600 px of open sky: walk off the platform's left end and you land on the shelf)
+//
+//   =========                            a stone shelf 8 blocks long on top of ONE pillar (|) that stands on the
+//   |                                    ground, its top about 1,200 px above the ground: BELOW the edge of space,
+//   |                                    so the normal crumble rule holds it up. Dig through the pillar and everything
+//   |                                    above the cut breaks off and falls.
+//
+//            (1,200 px more down to the planet's ground)
 #![enable(implicit_some)]
 (
-    title: "Sky lab (a platform in the sky, with the tiny ship)",
-    description: "A stone platform 24 blocks wide, about 1,800 px above the ground, with the tiny ship parked on it. The sky is real world now: dig and place up here, fly the ship off and land it back on the platform.",
+    title: "Sky lab (a platform in the sky, the tiny ship, a falling rock and a shelf on a pillar)",
+    description: "A stone platform 24 blocks wide, about 1,800 px above the ground (above the edge of space: its blocks hold themselves), with the tiny ship parked on it and a rock that drops onto it at the start. 600 px below its left end, a shelf on a single pillar 1,200 px up: below the edge of space, so dig the pillar under it and the shelf falls. The sky is real world: dig, place, pour sand, fly the ship off and land it back.",
     seed: 1,
     start_block_x: 512,
     start_block_y: -150,                                      // 150 blocks above y = 0: structures are measured from here
     zoom: 3,
     structures: [
         (material: "stone", x: -12, y: 2, w: 24, h: 2),       // the platform: its top 2 blocks under the start
+        (material: "stone", x: -20, y: 77, w: 1, h: 200),     // the pillar: from about 1,200 px up down into the ground
+        (material: "stone", x: -19, y: 77, w: 8, h: 1),       // the shelf on its top, under the platform's left end
     ],
     ships: [
         (x: 5, y: -3, with_crate: false),                     // the tiny ship, parked at the platform's right end
+    ],
+    rocks: [
+        (material: "stone", x: -9, y: -8, w: 2, h: 2),        // a 2 x 2 rock 8 blocks above the deck: drops at start
     ],
 )

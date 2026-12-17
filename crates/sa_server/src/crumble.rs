@@ -60,6 +60,8 @@ mod settle;
 mod snapshot;
 // Bodies built whole rather than broken off: M5's ship and crate (`crumble/bodies.rs`).
 mod bodies;
+// Spike 1 M3 (D2): ships' room pixels in the mask beside their hulls (`crumble/rooms_mask.rs`).
+mod rooms_mask;
 // What a piece is and what it may do (Spike 1 M3 A4): `crumble/kind.rs`.
 mod kind;
 pub use kind::BodyKind;
@@ -79,8 +81,9 @@ pub const LOST_BELOW_PX: f64 = 64.0;
 const UNSTICK_REACH_PX: i64 = 32;
 
 /// Rapier mass per square metre for a pixel of density 1 (water): a block of stone (2.6) is then about 2.6 kg, the
-/// physics bench's scale (2 kg a block). Only the ratios matter (heavy pieces push light ones).
-const MASS_PER_DENSITY: f32 = 4.0;
+/// physics bench's scale (2 kg a block). Only the ratios matter (heavy pieces push light ones). Spike 1 M3 (C1): the
+/// per-material masses (`physics/mass.rs`) and buoyancy (`physics/float.rs`) use the same scale.
+pub(crate) const MASS_PER_DENSITY: f32 = 4.0;
 
 /// A falling piece: its pixels, where they came from, and where it is now.
 #[derive(Clone, Debug)]
@@ -211,9 +214,10 @@ pub struct Crumble {
     outbox: Vec<ServerMsg>,
     /// The support check's full-sweep counter when last looked at (a sweep can change anything).
     sweeps_seen: u64,
-    /// Each chunk's change counter when last looked at (index cy × chunks_x + cx): a chunk whose counter moved has
-    /// changed pixels, so its terrain colliders are recounted and islands are looked for round it.
-    versions: Vec<u32>,
+    /// Each chunk's change counter when last looked at (the planet's by index cy × chunks_x + cx; since Spike 1 bridge
+    /// L2 the stored sky chunks' too, so islands in support's band break off as on the ground): a chunk whose counter
+    /// moved has changed pixels, so its terrain colliders are recounted and islands are looked for round it.
+    versions: crate::sky::ChunkVersions,
     /// Break-off was on last tick (switching it on looks at every unsupported block once).
     was_on: bool,
     /// Break-off has looked at the world at least once (the first look is the world as loaded).
@@ -245,6 +249,16 @@ pub struct Crumble {
     /// Spike 1 M3 (A3): every ship's frame (pose, speed, spin, accelerations) after the last physics step, so a
     /// player can be aboard one (`place.rs`). Updated by [`Crumble::update_places`].
     places: Places,
+    /// Spike 1 M3 (C1): a new or reshaped mixed piece gets its mass from its pixels (`physics/mass.rs`); from
+    /// `tuning.floating.per_material()`, noted at the start of every step.
+    per_material: bool,
+    /// Spike 1 M3 (C4): the pieces floating on water this tick, which may not settle into blocks (the server's
+    /// floating step sets it before the physics step, `floating/buoyancy.rs`; `crumble/kind.rs`).
+    afloat: BTreeSet<u32>,
+    /// Spike 1 M3 (D2): each ship's room pixels, in the mask beside its hull while Spike 1's floating is on
+    /// (`crumble/rooms_mask.rs`); `rooms_on` is noted at the start of every step.
+    rooms: BTreeMap<u32, rooms_mask::RoomShape>,
+    rooms_on: bool,
     pub stats: CrumbleStats,
 }
 
@@ -262,10 +276,7 @@ impl Crumble {
             mask: Arc::new(PixelMask::new(world.size())),
             outbox: Vec::new(),
             sweeps_seen: 0,
-            versions: (0..world.size().chunks_y as i64)
-                .flat_map(|cy| (0..world.size().chunks_x as i64).map(move |cx| (cx, cy)))
-                .map(|(cx, cy)| world.chunk_version(cx, cy))
-                .collect(),
+            versions: crate::sky::ChunkVersions::of(world),
             was_on: false,
             looked: false,
             dormant: BTreeMap::new(),
@@ -277,6 +288,10 @@ impl Crumble {
             ridden: BTreeSet::new(),
             ships: BTreeMap::new(),
             places: Places::new(world.size().width_px() as f64),
+            per_material: t.floating.per_material(),
+            afloat: BTreeSet::new(),
+            rooms: BTreeMap::new(),
+            rooms_on: t.floating.rooms_on(),
             stats: CrumbleStats::default(),
         };
         if t.support.on && t.break_off {
@@ -341,6 +356,11 @@ impl Crumble {
         dirty: &mut BTreeSet<(i64, i64)>,
     ) {
         let started = Instant::now();
+        // Spike 1 M3 (C1): pieces made or reshaped this tick use the density model; a switch re-masses every piece.
+        if t.floating.per_material() != self.per_material {
+            self.switch_density_model(table, t.floating.per_material());
+        }
+        self.rooms_on = t.floating.rooms_on(); // Spike 1 M3 (D2): ships' rooms in the mask (`crumble/rooms_mask.rs`)
         for p in self.pieces.values_mut() {
             p.moved = false;
         }
@@ -508,12 +528,18 @@ impl Crumble {
         self.stats.step_us = started.elapsed().as_micros() as u64;
     }
 
-    /// Fill the mask with every piece's footprint again.
+    /// Fill the mask with every piece's footprint again, and (Spike 1 M3, D2) every ship's room pixels.
     fn rebuild_mask(&mut self) {
+        self.update_room_footprints();
         let mask = Arc::make_mut(&mut self.mask);
         mask.clear();
         for p in self.pieces.values() {
             for &(x, y) in &p.footprint {
+                mask.insert(x, y);
+            }
+        }
+        for r in self.rooms.values() {
+            for &(x, y) in r.footprint() {
                 mask.insert(x, y);
             }
         }
@@ -578,7 +604,9 @@ impl Crumble {
         let mut drops: Vec<Particle> = Vec::new();
         for p in self.pieces.values().filter(|p| p.moved) {
             let v = (p.motion.vx, p.motion.vy);
-            for &(x, y) in &p.footprint {
+            // Spike 1 M3 (D2): a ship's room pixels push water out too (`crumble/rooms_mask.rs`).
+            let rooms = self.rooms.get(&p.id).map_or(&[][..], |r| r.footprint());
+            for &(x, y) in p.footprint.iter().chain(rooms) {
                 let mut cell = world.get_cell(x, y);
                 if cell == 0 {
                     continue;
@@ -665,7 +693,7 @@ impl Crumble {
     fn take_changed(&mut self, world: &World) -> BTreeSet<(i64, i64)> {
         let cxs = self.size.chunks_x as i64;
         let mut out = BTreeSet::new();
-        for (i, v) in self.versions.iter_mut().enumerate() {
+        for (i, v) in self.versions.planet.iter_mut().enumerate() {
             let (cx, cy) = (i as i64 % cxs, i as i64 / cxs);
             let now = world.chunk_version(cx, cy);
             if now != *v {
@@ -673,6 +701,7 @@ impl Crumble {
                 out.insert((cx, cy));
             }
         }
+        self.versions.take_sky_changed(world, &mut out); // Spike 1 bridge L2 (`sky.rs`)
         out
     }
 
@@ -894,6 +923,7 @@ impl Crumble {
         let id = self.next_id;
         self.next_id += 1;
         physics.add_piece(id, &bitmap, pose, hold_px, density);
+        physics.use_pixel_mass(id, &bitmap, table, self.per_material); // Spike 1 M3 (C1): mixed pieces
         let mut piece = Piece {
             id,
             footprint: Vec::new(),

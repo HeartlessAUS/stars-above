@@ -14,6 +14,11 @@
 //!     HHHTHHH     T = the thruster, under the floor            side with their feet on its floor
 //!                                                           C  where the crate starts: an empty cell
 //!                                                           .  empty
+//!   Spike 1 M3 (C0, plan G-0024; boats):                    W  planks: a block of the `crate` material (0.7: floats)
+//!                                                           K  keel: a block of stone (2.6: ballast low down)
+//!                                                           D  a door: an empty cell that counts as a WALL when a
+//!                                                              ship's rooms are found, and is open to players and
+//!                                                              water (`sa_sim` `rooms.rs`)
 //! ```
 //!
 //! WHY a wall between cockpit and hold: the rider isn't a physics body while riding (their box is out of the world),
@@ -40,10 +45,12 @@ pub struct Shape {
     pub thruster: (f64, f64),
     /// The top-left pixel of the crate's cell in the picture (None: the layout has no C).
     pub crate_cell: Option<(i64, i64)>,
+    /// Spike 1 M3 (C0): the top-left pixel of every door cell (`D`) in the picture, in reading order.
+    pub doors: Vec<(i64, i64)>,
 }
 
 /// Read a layout (rows of letters, see the file header). An empty layout means [`TINY_SHIP`]. A layout needs exactly
-/// one S and one T, and every row the same length; otherwise the error says what's wrong.
+/// one S and one T, at most one C, and every row the same length; otherwise the error says what's wrong.
 pub fn read_layout(rows: &[String]) -> Result<Shape, String> {
     let rows: Vec<&str> = if rows.is_empty() {
         TINY_SHIP.to_vec()
@@ -56,16 +63,24 @@ pub fn read_layout(rows: &[String]) -> Result<Shape, String> {
     }
     let h = rows.len() as i64;
     let mut bitmap = Bitmap::new(w * BLOCK_PX, h * BLOCK_PX);
-    let (mut seat, mut thruster, mut crate_cell) = (Vec::new(), Vec::new(), None);
+    let (mut seat, mut thruster, mut crates, mut doors) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for (by, row) in rows.iter().enumerate() {
         for (bx, letter) in row.chars().enumerate() {
             let (x0, y0) = (bx as i64 * BLOCK_PX, by as i64 * BLOCK_PX);
             match letter {
-                'H' | 'T' => fill_block(&mut bitmap, x0, y0),
+                'H' | 'T' => fill_block(&mut bitmap, x0, y0, Material::Hull),
+                'W' => fill_block(&mut bitmap, x0, y0, Material::Crate), // Spike 1 M3: planks
+                'K' => fill_block(&mut bitmap, x0, y0, Material::Stone), // Spike 1 M3: a stone keel
+                'D' => doors.push((x0, y0)),                             // Spike 1 M3: a door
                 'S' => seat.push((x0, y0)),
-                'C' => crate_cell = Some((x0, y0)),
+                'C' => crates.push((x0, y0)),
                 '.' => {}
-                other => return Err(format!("'{other}' isn't a ship layout letter (H T S C .)")),
+                other => {
+                    return Err(format!(
+                        "'{other}' isn't a ship layout letter (H T S C W K D .)"
+                    ));
+                }
             }
             if letter == 'T' {
                 thruster.push((x0, y0));
@@ -75,6 +90,11 @@ pub fn read_layout(rows: &[String]) -> Result<Shape, String> {
     let ([s], [t]) = (seat.as_slice(), thruster.as_slice()) else {
         return Err("a ship's layout needs exactly one seat (S) and one thruster (T)".into());
     };
+    if crates.len() > 1 {
+        // Outside review GP-06: the ship keeps ONE crate; a second C was silently ignored before.
+        return Err("a ship's layout can have at most one crate (C)".into());
+    }
+    let crate_cell = crates.first().copied();
     let centre = ((w * BLOCK_PX) as f64 / 2.0, (h * BLOCK_PX) as f64 / 2.0);
     // The rider's box: its left side 1 px inside the seat cell's left edge, its feet 1 px above the seat cell's floor.
     // WHY the 1 px gaps: a turned ship's footprint rounds to whole pixels, so a box flush against the hull would
@@ -89,14 +109,15 @@ pub fn read_layout(rows: &[String]) -> Result<Shape, String> {
         seat: (seat_box.0 - centre.0, seat_box.1 - centre.1),
         thruster: (push.0 - centre.0, push.1 - centre.1),
         crate_cell,
+        doors,
     })
 }
 
-/// Fill the 8 × 8 block with its top-left at (x0, y0) with hull.
-fn fill_block(b: &mut Bitmap, x0: i64, y0: i64) {
+/// Fill the 8 × 8 block with its top-left at (x0, y0) with material `m` (hull; Spike 1 M3: planks or stone too).
+fn fill_block(b: &mut Bitmap, x0: i64, y0: i64, m: Material) {
     for y in y0..y0 + BLOCK_PX {
         for x in x0..x0 + BLOCK_PX {
-            b.set(x, y, Material::Hull as u8);
+            b.set(x, y, m as u8);
         }
     }
 }
@@ -151,5 +172,27 @@ mod tests {
                 .contains("exactly one seat")
         );
         assert!(read_layout(&rows(&["S.", "TH"])).is_ok());
+        assert!(
+            read_layout(&rows(&["SCC", "THH"]))
+                .unwrap_err()
+                .contains("at most one crate"),
+            "GP-06: a second C is an error, not ignored"
+        );
+    }
+
+    /// Spike 1 M3 (C0): planks (W) and keel (K) blocks are their materials; a door (D) is an empty cell, listed.
+    #[test]
+    fn planks_keel_and_doors_read_as_their_materials_and_cells() {
+        let rows: Vec<String> = ["WDW", "WSW", "KTK"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let s = read_layout(&rows).unwrap();
+        assert_eq!(s.bitmap.get(0, 0), Material::Crate as u8);
+        assert_eq!(s.bitmap.get(4, 20), Material::Stone as u8);
+        assert_eq!(s.bitmap.get(12, 20), Material::Hull as u8, "T is hull");
+        assert_eq!(s.bitmap.get(12, 4), 0, "a door is empty");
+        assert_eq!(s.doors, vec![(8, 0)]);
+        assert_eq!(s.bitmap.count(), 7 * 64);
     }
 }

@@ -1,0 +1,22 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- room-water-rolls            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "Room water in a rolling ship: never more, never less",
+    description: "Spike 1 M3 D3 (plan G-0024; outside review F-04's check). In aboard-pad the FillRoom tool puts 200 water pixels into the tiny ship's sealed hold (room 2; written in the ledger), then the scripted test path lifts the ship and rolls it +-20 degrees for 4 s. The hold holds exactly 200 the whole time and the world's water total (world + particles + room water) is exact on every tick.",
+    scenario: "aboard-pad",
+    steps: [
+        Wait(28),
+        Debug(Floating(FillRoom(ship: 0, room: 2, px: 200))),
+        Debug(Floating(TestPath(SlideRoll(lift_px: 80.0, speed: 300.0, roll_deg: 20.0, period_s: 2.0)))),
+        Wait(2),
+        Check(RoomWater(room: 2, min: 200, max: 200)),
+        Wait(120),
+        Check(RoomWater(room: 2, min: 200, max: 200)),
+        Check(RoomWater(room: 1, min: 0, max: 0)),
+        Wait(120),                                            // 4 s of rolling in all
+        Check(RoomWater(room: 2, min: 200, max: 200)),
+        Check(WaterTotal),                                    // exact on EVERY tick so far
+        Check(MaterialTotal),
+    ],
+)

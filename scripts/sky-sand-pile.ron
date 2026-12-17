@@ -1,0 +1,27 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:
+//   cargo run -p sa_harness -- sky-sand-pile            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "Sand poured on a platform in the sky piles up and goes to sleep",
+    description: "Spike 1 bridge run 3 (L1, G-0025): on sky-lab's platform 1,800 px above the ground, 2.5 s of the Pour tool (about 600 px of sand) lands on the deck left of the player and piles up there. Sky chunks step like planet chunks now, at the gravity where they are: before run 3 the poured sand hung in the air where it was made. Within 20 s nothing moves (ActiveChunks 0), the pile is on the deck, and nothing was made or lost.",
+    scenario: "sky-lab",
+    steps: [
+        Wait(400),                          // the rock drops onto the deck and settles in
+        Check(ActiveChunks(min: 0, max: 0)),
+        PlaceTool(Pour),
+        Select("sand"),
+        AimStart(-30, -20),                 // 36 px above the deck, left of the player
+        Hold(Place),
+        Wait(150),
+        Release(Place),
+        Mark("poured"),
+        Check(CountAround(what: Material("sand"), dx: -30, dy: -60, rx: 60, ry: 60, min: 1, max: 9999, from: Start)),
+        WaitUntil(ActiveChunks(min: 0, max: 0), 1200),
+        Check(CountAround(what: Material("sand"), dx: -30, dy: -60, rx: 90, ry: 75, min: 500, max: 700, from: Start)), // the pile, on the deck
+        Check(CountAround(what: Material("sand"), dx: -30, dy: 400, rx: 400, ry: 380, min: 0, max: 0, from: Start)),  // none fell off
+        Check(MaterialTotal),
+        Check(ClientMatchesServer),
+        Screenshot("a pile of sand on the platform"),
+    ],
+)

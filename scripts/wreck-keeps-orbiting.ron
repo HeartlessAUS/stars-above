@@ -1,0 +1,28 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:
+//   cargo run -p sa_harness -- wreck-keeps-orbiting            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "A rock put in orbit keeps orbiting (wreckage stays real)",
+    description: "Spike 1 bridge run 3 (L3, Hearty's Q-0030: wreckage left in orbit keeps orbiting for ever, real and counted). On sky-lab the falling rock is put straight onto the orbit whose lowest point is 2,000 px above the average ground and highest 3,756 px (the M1 orbit, a lap about 24.6 s). For three laps it stays a piece, counted as orbiting, and never comes down (nothing settles or chips); nothing is made or lost.",
+    scenario: "sky-lab",
+    steps: [
+        Wait(1),
+        Debug(Space(OrbitWreck(2000.0, 3756.0))),   // the rock: at its lowest point, moving right
+        Wait(2),
+        Mark("in orbit"),
+        Check(OrbitingPieces(min: 1, max: 1)),
+        Wait(1475),                                 // one lap
+        Check(OrbitingPieces(min: 1, max: 1)),
+        Check(Pieces(min: 2, max: 2)),              // the ship and the rock
+        Wait(1475),
+        Check(OrbitingPieces(min: 1, max: 1)),
+        Wait(1475),                                 // three laps
+        Check(OrbitingPieces(min: 1, max: 1)),
+        Check(Pieces(min: 2, max: 2)),
+        Check(Settled(min: 0, max: 0)),
+        Check(Chipped(min: 0, max: 0)),
+        Check(LostAbove(min: 0, max: 0)),
+        Check(MaterialTotal),
+    ],
+)

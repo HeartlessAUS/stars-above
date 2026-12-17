@@ -8,7 +8,7 @@
     scenario: "sky-lab",
     steps: [
         Wait(60),                       // the ship rests on the platform
-        Check(SkyChunks(min: 4, max: 4)),
+        Check(SkyChunks(min: 15, max: 15)), // the platform's 4 + 11 for run 3's pillar and shelf (L4)
         Check(ShipSpin(max: 1)),
         Mark("parked"),
         Wait(60),
@@ -28,7 +28,7 @@
         Check(ShipSpin(max: 1)),
         Check(Settled(min: 0, max: 0)),         // a ship never settles into pixels
         Check(Chipped(min: 0, max: 0)),
-        Check(SkyChunks(min: 4, max: 4)),
+        Check(SkyChunks(min: 15, max: 15)), // the platform's 4 + 11 for run 3's pillar and shelf (L4)
         Screenshot("landed on the platform"),
         // E is refused up here: the platform is above the edge of space (1,600 px above the ground), and M1's exit
         // rule (kept by the bridge; getting out up there is later, P-0013) only lets you out below it.

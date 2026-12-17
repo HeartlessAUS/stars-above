@@ -1,0 +1,20 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- float-settle-afloat            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "With 'floating pieces settle' on, the planks freeze into the water as blocks",
+    description: "Spike 1 M3 C4 (plan G-0024): the warning setting 'floating pieces settle' on. In float-lab the planks float, come to rest, and then settle into planks pixels hanging in the water (as the stone settles on the floor). Nothing made or lost.",
+    scenario: "float-lab",
+    steps: [
+        Debug(Set(key: "floating.settle_afloat", value: Bool(true))),
+        Mark("start"),
+        Wait(900),                                            // 15 s
+        Check(Settled(min: 2, max: 2)),                       // the stone on the floor and the planks in the water
+        Check(Pieces(min: 0, max: 0)),
+        // The planks' 256 pixels, now world pixels at the surface where they floated (64..80 px right, about 16 px
+        // down: the water's surface).
+        Check(CountAround(what: Material("crate"), dx: 72, dy: 16, rx: 31, ry: 15, min: 256, max: 256, from: Start)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

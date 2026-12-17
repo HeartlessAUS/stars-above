@@ -1,6 +1,6 @@
 //! # The harness's sky checks (Spike 1 bridge, plan G-0025)
 //!
-//! **What it's for.** The script checks about the sky as stored world: bridge run 2 adds `SkyChunks` (how many sky
+//! **What it's for.** The script checks about the sky as stored world: bridge run 2 added `SkyChunks` (how many sky
 //! chunks are stored now); run 3 adds `OrbitingPieces` and `SupportBand` here too. Their meanings are on the
 //! [`Check`] variants in `lib.rs`.
 //!
@@ -23,6 +23,22 @@ pub(crate) fn check(c: &Check, s: &Session) -> (bool, String) {
             (
                 (*min..=*max).contains(&n),
                 format!("SkyChunks {min}..{max}: {n} sky chunks stored now"),
+            )
+        }
+        // Bridge run 3 (L3): Q-0030's wreckage keeps orbiting.
+        Check::OrbitingPieces { min, max } => {
+            let n = s.orbiting_pieces();
+            (
+                (*min..=*max).contains(&n),
+                format!("OrbitingPieces {min}..{max}: {n} pieces orbiting now"),
+            )
+        }
+        // Bridge run 3 (L2): support's band below the edge of space.
+        Check::SupportBand { min_rows, max_rows } => {
+            let n = s.support_band_rows();
+            (
+                (*min_rows..=*max_rows).contains(&n),
+                format!("SupportBand {min_rows}..{max_rows}: {n} band rows now"),
             )
         }
         _ => (false, format!("not a sky check: {c:?}")),

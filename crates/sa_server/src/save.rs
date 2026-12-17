@@ -35,7 +35,7 @@ use crate::player::Player;
 use crate::sky::{ChunkVersions, lay_sky};
 use crate::{LOCAL_PLAYER, NewPiece, Server, Tuning, new_piece};
 use sa_save::{ChunkSave, SaveFile, SimSection, WorldSection};
-use sa_sim::{SimState, Support};
+use sa_sim::SimState;
 use sa_world::{CHUNK, GENERATOR_VERSION, MaterialTable, World};
 
 /// Every chunk's change counter: the planet's in chunk-list order (index cy × chunks_x + cx) and, since the bridge
@@ -180,10 +180,8 @@ impl Server {
         // Server::new counted support with the built-in materials and default numbers; count again if either differs.
         if *s.materials() != MaterialTable::builtin() || tuning.support != Tuning::default().support
         {
-            s.support = tuning
-                .support
-                .on
-                .then(|| Support::new(&s.world, &s.materials, &tuning.support));
+            s.support = (tuning.support.on)
+                .then(|| crate::sky::support_for(&s.world, &s.materials, &s.tuning)); // bridge L2: with its band
         }
         s.tick = save.sim.tick;
         s.sim.set_state(&SimState {
@@ -194,6 +192,7 @@ impl Server {
             // loading, which errs towards keeping pixels (`sa_save` sim version 1).
             fades: save.sim.fades.clone(),
         });
+        s.sky_sim_from_save(&save.sky); // Spike 1 bridge L1: the sky's part (`sky.rs`)
         if !s.tuning.held_sand {
             // WHY: with "generated sand is fixed until disturbed" off, nothing in the world is held (switching it off
             // let every held pixel go, and those chunks were saved). Only ground generated again by a NEWER generator

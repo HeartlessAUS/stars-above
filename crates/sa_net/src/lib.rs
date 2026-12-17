@@ -56,7 +56,11 @@ use serde::{Deserialize, Serialize};
 /// type is in `tune.rs`), the one command every world setting goes through from now on.
 /// 12: Spike 1 M3 slice B (G-0024 B3–B4): `PlayerState.aboard` (appended: the ship a player stands aboard and their
 /// feet in its frame) and the walking-aboard settings in `Tuning.floating.aboard` (the `ServerMsg::Tuning` bytes).
-pub const PROTOCOL_VERSION: u32 = 12;
+/// 13: Spike 1 bridge run 3 (G-0025 L5): the new `Tuning.sky` field (`sky.blocks_hold`, `sky.sand_gravity`; their
+/// choice types are in `sky.rs`), which changes the `ServerMsg::Tuning` bytes (2 bytes longer).
+/// 14: Spike 1 M3 run 3 (G-0024 slices C–D): the floating settings (`DensityModel` and the buoyancy and room water
+/// numbers in `Tuning.floating`, the `ServerMsg::Tuning` bytes) and `FloatingCmd::Tip` / `FillRoom` (appended).
+pub const PROTOCOL_VERSION: u32 = 14;
 
 mod particles;
 pub use particles::{ParticleCmd, ParticleDot, SplashAmount};
@@ -82,12 +86,16 @@ pub use space::{
 
 // Spike 1 M3 (G-0024): floating, flooding and walking aboard; slice A: the test bench (a scripted ship path).
 mod floating;
-pub use floating::{AboardFrame, FloatingCmd, FloatingModel, JumpOff, TestPath};
+pub use floating::{AboardFrame, DensityModel, FloatingCmd, FloatingModel, JumpOff, TestPath};
 
 // Spike 1 bridge (G-0025 T1–T2): one setting's value for `DebugCmd::Set`, and the choice lists the settings table and
 // the F5 panel share.
 mod tune;
 pub use tune::{Choices, TuneValue};
+
+// Spike 1 bridge run 3 (G-0025 L5): the sky's two world settings' choices (`Tuning.sky`).
+mod sky;
+pub use sky::{SkyBlocksHold, SkySandGravity};
 
 /// Which player. 0 is the local (or host) player.
 pub type PlayerId = u32;

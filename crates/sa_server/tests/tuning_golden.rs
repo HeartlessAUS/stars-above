@@ -518,17 +518,54 @@ fn fnv64(bytes: &[u8]) -> u64 {
 
 /// The hash of a whole tuning (postcard bytes: every field, every bit).
 fn hash(t: &Tuning) -> u64 {
-    // Spike 1 M3 slice B appended `floating.aboard`, `Tuning`'s last field, so its bytes come last in postcard (which
-    // writes a struct's fields in order, with nothing between them). The golden was written before it existed:
-    // hash every byte before it, exactly as the golden did, and insist the new tail is its defaults (no legacy
-    // command may touch it).
+    // Spike 1 M3 slice B appended `floating.aboard` and M3 run 3 (slices C and D) the density, buoyancy and room water
+    // fields after it (all at the end of `floating`), then bridge run 3 appended `sky` (L5) as `Tuning`'s last saved
+    // field, so their bytes come last in postcard (which writes a struct's fields in order, with nothing between them;
+    // a tuple the same). The golden was written before any of them existed: hash every byte before them, exactly as
+    // the golden did, and insist the new tail is their defaults (no legacy command may touch them).
+    let f = &t.floating;
     let all = sa_net::codec::to_bytes(t);
-    let tail = sa_net::codec::to_bytes(&t.floating.aboard);
-    assert!(all.ends_with(&tail), "floating.aboard is the last field");
+    let mut tail = sa_net::codec::to_bytes(&(
+        f.aboard,
+        f.density_model,
+        f.buoyancy,
+        f.water_drag,
+        f.settle_afloat,
+        f.room_water_weight,
+        f.slosh_lag_s,
+    ));
+    tail.extend(sa_net::codec::to_bytes(&t.sky));
+    assert!(
+        all.ends_with(&tail),
+        "M3's floating settings and the sky are the last fields"
+    );
+    let d = Tuning::default().floating;
     assert_eq!(
-        t.floating.aboard,
-        Tuning::default().floating.aboard,
-        "a legacy command changed a walking-aboard setting"
+        (
+            f.aboard,
+            f.density_model,
+            f.buoyancy,
+            f.water_drag,
+            f.settle_afloat
+        ),
+        (
+            d.aboard,
+            d.density_model,
+            d.buoyancy,
+            d.water_drag,
+            d.settle_afloat
+        ),
+        "a legacy command changed an M3 floating setting"
+    );
+    assert_eq!(
+        (f.room_water_weight, f.slosh_lag_s),
+        (d.room_water_weight, d.slosh_lag_s),
+        "a legacy command changed an M3 room water setting"
+    );
+    assert_eq!(
+        t.sky,
+        Tuning::default().sky,
+        "a legacy command changed a sky setting"
     );
     fnv64(&all[..all.len() - tail.len()])
 }

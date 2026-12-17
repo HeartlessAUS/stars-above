@@ -42,8 +42,9 @@ pub enum BodyKind {
 }
 
 impl BodyKind {
-    /// May it settle back into pixels once it rests? Only debris, and (M3 slice C) not while it floats on water.
-    /// Slice A always passes `afloat = false`.
+    /// May it settle back into pixels once it rests? Only debris, and (M3 slice C) not while it floats on water
+    /// (`afloat`: touching water with nothing solid under it; the server's floating step decides, `floating/
+    /// buoyancy.rs`).
     pub fn can_settle(self, afloat: bool) -> bool {
         self == BodyKind::Debris && !afloat
     }
@@ -97,6 +98,18 @@ impl Crumble {
             }
             None => false,
         }
+    }
+
+    /// Spike 1 M3 (C4): the pieces afloat this tick (touching water, nothing solid under them): they may not settle
+    /// into blocks ([`BodyKind::can_settle`] with `afloat` true). The server's floating step sets it every tick,
+    /// empty with ⚠ `floating.settle_afloat` on or in Spike 0.
+    pub(crate) fn set_afloat(&mut self, ids: std::collections::BTreeSet<u32>) {
+        self.afloat = ids;
+    }
+
+    /// Is piece `id` afloat this tick (see [`Crumble::set_afloat`])?
+    pub(crate) fn is_afloat(&self, id: u32) -> bool {
+        self.afloat.contains(&id)
     }
 }
 

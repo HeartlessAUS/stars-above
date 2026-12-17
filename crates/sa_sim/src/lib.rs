@@ -43,6 +43,10 @@ mod motion;
 // Spike 1 M2 (G-0023; outside review E-01): the generic "which cells are connected" engine. Water bodies use it now;
 // M3's ship rooms will.
 pub mod regions;
+// Spike 1 bridge run 3 (L1, G-0025): sky chunks wake, step and sleep like planet chunks, at their row's gravity.
+mod sky;
+// Spike 1 M3 (D1): a ship's rooms, the region engine's second Rule, on the ship's own grid.
+pub mod rooms;
 mod snapshot;
 pub mod support;
 // Spike 1 M1 (outside review P-01): the zone reaches the whole column; its tests.
@@ -52,6 +56,7 @@ mod zone_tests;
 pub mod water;
 
 pub use mask::PixelMask;
+pub use sky::{SkySimState, sky_row_middle_y};
 pub use snapshot::SimState;
 pub use support::{Kind as SupportKind, Support, SupportStats, SupportTuning};
 pub use water::WaterRules;
@@ -260,6 +265,9 @@ pub struct Sim {
     /// The current map (Spike 1 M2, slice E; empty unless the map runs). Water writes and reads it in the pixel
     /// step; the server writes swimmers' wakes and steps it once a tick ([`Sim::currents_mut`]).
     currents: water::Currents,
+    /// The sky's chunks (Spike 1 bridge L1, `sky.rs`): which are awake, their "moved" bits while they step, and each
+    /// sky row's gravity. Planet chunks keep the lists above; every list here is empty while the sky is untouched.
+    sky: sky::SkyPart,
     /// Numbers from the last step.
     pub stats: SimStats,
 }
@@ -283,6 +291,7 @@ impl Sim {
             water: water::WaterRules::default(),
             falling: water::Falling::new(size),
             currents: water::Currents::new(size),
+            sky: sky::SkyPart::default(),
             stats: SimStats::default(),
         }
     }
@@ -414,19 +423,20 @@ impl Sim {
         self.pieces.contains(x, y)
     }
 
-    /// The list index of the chunk holding pixel (x, y), or None above/below the world.
+    /// The key of the chunk holding pixel (x, y) (see `sky.rs`: a planet chunk's list index, or a sky chunk's key), or
+    /// None below the world or above the sky's ceiling.
     fn index_of_pixel(&self, x: i64, y: i64) -> Option<usize> {
-        let cy = y.div_euclid(CHUNK_PX);
-        if cy < 0 || cy >= self.chunks_y {
-            return None;
+        let (cx, cy) = (x.div_euclid(CHUNK_PX), y.div_euclid(CHUNK_PX));
+        if (0..self.chunks_y).contains(&cy) {
+            // The planet, exactly as before the sky (the hot path: every moved pixel asks).
+            return Some((cy * self.chunks_x + cx.rem_euclid(self.chunks_x)) as usize);
         }
-        let cx = x.div_euclid(CHUNK_PX).rem_euclid(self.chunks_x);
-        Some((cy * self.chunks_x + cx) as usize)
+        self.chunk_key(cx, cy)
     }
 
-    /// (cx, cy) of a chunk list index.
+    /// (cx, cy) of a chunk key (planet or sky).
     fn coords(&self, i: usize) -> (i64, i64) {
-        (i as i64 % self.chunks_x, i as i64 / self.chunks_x)
+        self.key_coords(i)
     }
 
     /// Wake the chunks around pixel (x, y): its own chunk and any neighbour within 1 px (something there may now
@@ -434,19 +444,21 @@ impl Sim {
     pub fn wake_around(&mut self, x: i64, y: i64) {
         for (dx, dy) in [(-1, -1), (1, -1), (-1, 1), (1, 1)] {
             if let Some(i) = self.index_of_pixel(x + dx, y + dy) {
-                self.awake[i] = true;
+                self.set_awake(i, true);
             }
         }
     }
 
-    /// Wake every chunk touching the rectangle x0..x1, y0..y1 (ends excluded), plus 1 px around it.
+    /// Wake every chunk touching the rectangle x0..x1, y0..y1 (ends excluded), plus 1 px around it. Sky chunks too
+    /// (Spike 1 bridge L1).
     pub fn wake_rect(&mut self, x0: i64, y0: i64, x1: i64, y1: i64) {
         let (cx0, cx1) = ((x0 - 1).div_euclid(CHUNK_PX), x1.div_euclid(CHUNK_PX));
         let (cy0, cy1) = ((y0 - 1).div_euclid(CHUNK_PX), y1.div_euclid(CHUNK_PX));
-        for cy in cy0.max(0)..=cy1.min(self.chunks_y - 1) {
+        for cy in cy0.max(-sa_world::SKY_ROWS)..=cy1.min(self.chunks_y - 1) {
             for cx in cx0..=cx1 {
-                let i = (cy * self.chunks_x + cx.rem_euclid(self.chunks_x)) as usize;
-                self.awake[i] = true;
+                if let Some(i) = self.chunk_key(cx, cy) {
+                    self.set_awake(i, true);
+                }
             }
         }
     }
@@ -466,7 +478,7 @@ impl Sim {
             return;
         }
         for i in self.held_by_player.remove(&was.id).unwrap_or_default() {
-            self.awake[i] = true;
+            self.set_awake(i, true);
         }
         for b in [was, now] {
             self.wake_rect(b.x - grow, b.y - grow, b.x + b.w + grow, b.y + b.h + grow);
@@ -488,24 +500,27 @@ impl Sim {
     /// guest's head had been (outside review WS-04).
     pub fn player_gone(&mut self, id: u32, last_box: Option<Obstacle>, grow: i64) {
         for i in self.held_by_player.remove(&id).unwrap_or_default() {
-            self.awake[i] = true;
+            self.set_awake(i, true);
         }
         if let Some(b) = last_box {
             self.wake_round(&[b], grow);
         }
     }
 
-    /// The chunks that will be simulated in the next step, as (cx, cy) (for the F3 overlay).
+    /// The chunks that will be simulated in the next step, as (cx, cy) (for the F3 overlay): the planet's, then the
+    /// sky's (Spike 1 bridge L1). A sky chunk the world hasn't stored may be listed: the next step drops it unstepped
+    /// (the server's `active_chunks` leaves those out).
     pub fn active_chunks(&self) -> Vec<(i64, i64)> {
         (0..self.awake.len())
             .filter(|&i| self.awake[i])
+            .chain(self.sky.awake.iter().copied())
             .map(|i| self.coords(i))
             .collect()
     }
 
-    /// How many chunks will be simulated in the next step.
+    /// How many chunks will be simulated in the next step (see [`Sim::active_chunks`]).
     pub fn active_count(&self) -> usize {
-        self.awake.iter().filter(|a| **a).count()
+        self.awake.iter().filter(|a| **a).count() + self.sky.awake.len()
     }
 
     /// How many chunks hold crumbs.

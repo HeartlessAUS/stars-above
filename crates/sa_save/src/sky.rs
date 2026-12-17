@@ -7,7 +7,7 @@
 //!
 //! ```text
 //!   chunks section:  planet chunks that changed (cx, cy ≥ 0)              ← unchanged since M6
-//!   !sky section:    sky chunks that changed (cx, cy < 0), and later (L1) the sky's awake / crumb / held lists
+//!   !sky section:    sky chunks that changed (cx, cy < 0), and (since bridge run 3) the sky's awake / crumb / held lists
 //! ```
 //!
 //! **Critical** (its tag starts with `!`, `format/critical.rs`): sky chunks are matter, and the format's rule puts
@@ -29,11 +29,12 @@ use serde::{Deserialize, Serialize};
 pub struct SkySection {
     /// The sky chunks, top row first, then left to right.
     pub chunks: Vec<SkyChunkSave>,
-    /// Sky chunks awake for the next simulation step, as (cx, cy). Empty until the sky's sand moves (run 3).
+    /// Sky chunks awake for the next simulation step, as (cx, cy): sand or water still moving up there when the save
+    /// was made (bridge run 3, L1; saves from run 2 have none). Only chunks that hold something are listed.
     pub awake: Vec<(u32, i32)>,
-    /// Sky chunks holding crumbs, as (cx, cy). Empty until run 3.
+    /// Sky chunks holding crumbs, as (cx, cy) (filled since run 3).
     pub crumb_chunks: Vec<(u32, i32)>,
-    /// Per player id: sky chunks where that player's box held sand up or water back, as (cx, cy). Empty until run 3.
+    /// Per player id: sky chunks where that player's box held sand up or water back, as (cx, cy) (filled since run 3).
     pub held_by_player: Vec<(u32, Vec<(u32, i32)>)>,
 }
 

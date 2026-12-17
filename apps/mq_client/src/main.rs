@@ -1,4 +1,4 @@
-//! # Stars Above — the front end (macroquad), Spike 0
+//! # Stars Above — the front end (macroquad), Spike 1
 //!
 //! macroquad was chosen after trying the same demo in Bevy and measuring both (decision D-0016; the physics
 //! choice, Rapier, came first). Everything that isn't drawing, input or sound lives in the engine-free crates
@@ -642,7 +642,7 @@ fn draw_overlay(g: &mut Game, width: f64) {
     let (sim_a, sim_b) = sim_lines(&g.session);
     let mut lines = vec![
         format!(
-            "Stars Above - Spike 0 | {}",
+            "Stars Above - Spike 1 | {}",
             g.stamp.line(SystemTime::now())
         ),
         format!(
@@ -703,6 +703,7 @@ fn draw_overlay(g: &mut Game, width: f64) {
     lines.extend(g.groundwork.f3_lines(&g.session, g.view.queue.stats));
     lines.push(water_settings::f3_line(&g.session)); // Spike 1 M2
     lines.extend(space_settings::f3_line(&g.session)); // Spike 1 M1 run 2: riding, the flight numbers
+    lines.push(g.session.sky_f3_line()); // Spike 1 bridge run 3 (L5): the sky's numbers
     lines.extend([
         data_line,
         format!(

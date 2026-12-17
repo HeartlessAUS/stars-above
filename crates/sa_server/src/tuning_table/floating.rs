@@ -1,15 +1,42 @@
 //! M3's floating settings (Spike 1 M3, G-0024; `floating/tuning.rs`). They sit on the F5 **Water** tab, under "More"
 //! (generated, no hand-placed widget), until slice F gives them their own Floating tab. Slice A: the model; slice B:
-//! walking aboard a ship.
+//! walking aboard a ship; slice C: density and buoyancy.
 
 use super::{TuningRow, choice_row};
-use sa_net::{AboardFrame, FloatingModel, JumpOff};
+use sa_net::{AboardFrame, DensityModel, FloatingModel, JumpOff};
 
 /// The rows, in the order they appear.
 pub(super) fn rows() -> Vec<TuningRow> {
     let mut rows = vec![model()];
     rows.extend(aboard());
+    rows.extend(buoyancy());
     rows
+}
+
+/// Density and buoyancy (slice C, plan G-0024 C1–C4).
+fn buoyancy() -> Vec<TuningRow> {
+    vec![
+        choice_row!("floating.density_model", DensityModel, floating.density_model)
+            .label("piece mass from (!)")
+            .help("How a piece's mass comes from its pixels: every material's own density (a stone keel is heavy, so it lowers a boat and rights it), or one average over the whole piece as before M3.")
+            .risk("averaged: a boat's middle is its balance point, so it may float upside down"),
+        TuningRow::switch("floating.buoyancy", |t| &mut t.floating.buoyancy)
+            .label("water holds things up")
+            .help("Water pushes up on pieces and ships with the weight of the water they push aside: planks float, stone sinks. Off: everything sinks through water as before M3."),
+        TuningRow::float("floating.water_drag", 0.0, 5.0, |t| &mut t.floating.water_drag)
+            .label("water drag (x)")
+            .help("How strongly water slows a piece moving or turning in it, times the calibrated rate: at 1 a planks block dropped into still water stops bobbing within 3 seconds; 0 = it bobs for a long time."),
+        TuningRow::switch("floating.settle_afloat", |t| &mut t.floating.settle_afloat)
+            .label("floating pieces settle (!)")
+            .help("Off (default): a piece floating on water stays a piece; only one resting on solid ground settles back into blocks. On: floating pieces freeze into the water as blocks once they rest.")
+            .risk("on: floating pieces turn into blocks hanging in the water"),
+        TuningRow::switch("floating.room_water_weight", |t| &mut t.floating.room_water_weight)
+            .label("water in a ship weighs")
+            .help("Water inside a ship's rooms pulls the ship down where it lies, so a ship with water on one side lists that way and water running to the low side makes it roll further. Off: the water is still there but weighs nothing."),
+        TuningRow::float("floating.slosh_lag_s", 0.0, 2.0, |t| &mut t.floating.slosh_lag_s)
+            .label("room water slosh lag (s)")
+            .help("How long water inside a ship takes to run across a room when the ship tilts, in seconds: 0 = it lies level at once; longer = it sloshes behind the roll."),
+    ]
 }
 
 /// M3's floating model (slice A).

@@ -124,6 +124,32 @@ impl JumpOff {
     }
 }
 
+/// How a piece's mass is worked out from its pixels (Spike 1 M3 C1, outside review GP-06; setting
+/// `floating.density_model`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DensityModel {
+    /// Every material's own density (default): a piece of stone and planks is heavy where the stone is, so a stone
+    /// keel lowers a boat's centre of mass and rights it.
+    #[default]
+    PerMaterial,
+    /// ⚠ One averaged density over the whole piece (Spike 0): its centre of mass is always its middle, so a boat
+    /// with a stone keel is as likely to float upside down.
+    Average,
+}
+
+impl DensityModel {
+    /// Every choice, in menu order.
+    pub const ALL: [DensityModel; 2] = [DensityModel::PerMaterial, DensityModel::Average];
+
+    /// The F5 words.
+    pub fn name(self) -> &'static str {
+        match self {
+            DensityModel::PerMaterial => "per material",
+            DensityModel::Average => "averaged (Spike 0) (!)",
+        }
+    }
+}
+
 /// The floating commands (Spike 1 M3). Sent as `DebugCmd::Floating(...)`. Actions are done once by the server;
 /// settings are stored in `tuning.floating` (sa_server `floating/tuning.rs`). New ones go at the END (the wire
 /// numbers of the older ones must not move).
@@ -137,6 +163,13 @@ pub enum FloatingCmd {
     PutOnDeck { ship: u32, u: f64 },
     /// A setting (A5): which rules floating things follow (see [`FloatingModel`]).
     Model(FloatingModel),
+    /// An action (slice C, C5): turn ship number `ship` (0 = the scenario's first) to `deg` degrees (clockwise +)
+    /// about its middle, keeping where it is and stopping it; done in the next tick before the physics step. The
+    /// `boat-rights-itself` script tips a boat with it and watches it come upright.
+    Tip { ship: u32, deg: f64 },
+    /// An action (slice D, D3): put `px` water pixels into room `room` of ship number `ship` (a TOOL: the pixels are
+    /// made, and written in the nothing-made-or-lost ledger like a pour).
+    FillRoom { ship: u32, room: u32, px: u32 },
 }
 
 impl FloatingCmd {
@@ -144,7 +177,10 @@ impl FloatingCmd {
     pub fn is_action(&self) -> bool {
         matches!(
             self,
-            FloatingCmd::TestPath(_) | FloatingCmd::PutOnDeck { .. }
+            FloatingCmd::TestPath(_)
+                | FloatingCmd::PutOnDeck { .. }
+                | FloatingCmd::Tip { .. }
+                | FloatingCmd::FillRoom { .. }
         )
     }
 }
@@ -157,6 +193,15 @@ mod tests {
     fn the_test_bench_commands_are_actions() {
         assert!(FloatingCmd::TestPath(TestPath::Off).is_action());
         assert!(FloatingCmd::PutOnDeck { ship: 0, u: 0.0 }.is_action());
+        assert!(FloatingCmd::Tip { ship: 0, deg: 30.0 }.is_action());
+        assert!(
+            FloatingCmd::FillRoom {
+                ship: 0,
+                room: 1,
+                px: 200
+            }
+            .is_action()
+        );
         assert!(
             !FloatingCmd::Model(FloatingModel::Spike0).is_action(),
             "a setting"

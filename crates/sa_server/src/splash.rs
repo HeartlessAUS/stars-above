@@ -357,6 +357,13 @@ mod tests {
             }
             let mut s = Server::new(w);
             s.handle(ClientMsg::Debug(DebugCmd::Water(WaterCmd::Model(model))));
+            // Spike 1 M3 (C3): this test is about the WATER model's depth rule for a slab falling fast through the
+            // sea; with water's buoyancy and drag (slice C) the stone sinks slowly (about 55 px/s), so it's pinned
+            // off here to keep measuring that rule as written (slice C's own tests: `floating/float_tests.rs`).
+            s.handle(ClientMsg::Debug(DebugCmd::Set {
+                key: "floating.buoyancy".into(),
+                value: sa_net::TuneValue::Bool(false),
+            }));
             s.prepare_water();
             let (mut worst, started) = (0u128, std::time::Instant::now());
             for _ in 0..180 {

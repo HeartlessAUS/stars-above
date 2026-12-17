@@ -3,8 +3,8 @@
 
 use super::{TuningRow, choice_row};
 use sa_net::{
-    DragOn, ExitRule, GravityFade, LostToSpace, ReentryHeat, SidewaysPush, SubstepsFrom,
-    ThrustReference,
+    DragOn, ExitRule, GravityFade, LostToSpace, ReentryHeat, SidewaysPush, SkyBlocksHold,
+    SkySandGravity, SubstepsFrom, ThrustReference,
 };
 
 /// The rows, in the tab's order.
@@ -12,6 +12,7 @@ pub(super) fn rows() -> Vec<TuningRow> {
     let mut rows = gravity();
     rows.extend(air());
     rows.extend(ships());
+    rows.extend(sky()); // Spike 1 bridge run 3 (L5)
     rows
 }
 
@@ -116,5 +117,19 @@ fn ships() -> Vec<TuningRow> {
             .help("Which pieces decide the physics substeps: those that can hit something this tick (default) or the fastest anywhere.")
             .legacy("Space(SubstepsFrom)")
             .yours("space.substeps_from"),
+    ]
+}
+
+/// The sky's world settings (Spike 1 bridge run 3, L5; `sky_tuning.rs`). No hand-placed widget: they appear on this
+/// tab under "More". Adding one = a field in `SkyTuning` + a row here.
+fn sky() -> Vec<TuningRow> {
+    vec![
+        choice_row!("sky.blocks_hold", SkyBlocksHold, sky.blocks_hold)
+            .label("sky blocks hold (!) anywhere")
+            .help("What holds blocks up in the sky: above the edge of space they stay where you leave them and below it they crumble as on the ground (default), or anywhere.")
+            .risk("anywhere: blocks float in the air over the planet too, and nothing above the old top edge ever crumbles"),
+        choice_row!("sky.sand_gravity", SkySandGravity, sky.sand_gravity)
+            .label("sand in the sky falls at")
+            .help("How fast loose sand, water and crumbs fall in the sky: at the gravity where they are (slow high up, default) or the planet's full gravity everywhere."),
     ]
 }

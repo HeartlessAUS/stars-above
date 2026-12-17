@@ -1,0 +1,32 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:
+//   cargo run -p sa_harness -- save-load-sky-sand            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "Sand falling in the sky is saved mid-fall and carries on after a load",
+    description: "Spike 1 bridge run 3 (L1, the plan's P10): sand is poured high above sky-lab's deck and saved while it's still falling. The save's !sky section now holds the sky's awake chunks (before run 3 those lists were empty, so loaded sand hung still in mid-air). After 5 s of play the save is loaded: exactly the saved moment comes back (SameAsSaved), the sand carries on falling onto the deck, and nothing is made or lost.",
+    scenario: "sky-lab",
+    steps: [
+        Debug(CrumbFadeS(0.0)),
+        Wait(300),                          // the rock has settled into the deck
+        PlaceTool(Pour),
+        Select("sand"),
+        AimStart(-30, -40),                 // 56 px above the deck
+        Hold(Place), Wait(30), Release(Place),
+        Wait(2),
+        Check(ActiveChunks(min: 1, max: 99)),   // still falling
+        Mark("saving"),
+        Save("sky-sand"),
+        Wait(300),
+        Check(WorldChanged),
+        Load("sky-sand"),
+        Check(SameAsSaved),
+        Check(ActiveChunks(min: 1, max: 99)),   // the loaded sand is awake: it carries on falling
+        Check(ClientMatchesServer),
+        Mark("loaded"),
+        WaitUntil(ActiveChunks(min: 0, max: 0), 1200),
+        Check(CountAround(what: Material("sand"), dx: -30, dy: -40, rx: 60, ry: 55, min: 100, max: 140, from: Start)), // on the deck (its top is at 16)
+        Check(PixelsConserved),             // nothing made or lost since the load
+        Check(ClientMatchesServer),
+    ],
+)

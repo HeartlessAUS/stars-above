@@ -245,7 +245,7 @@ impl Ground<'_> {
     /// Spike 1 bridge K5 (replaces M0's drop down the column): the sky is real cells now, so a particle lands where it
     /// is, up there too (before, it was dropped down its column to the ground first). One above the sky's ceiling
     /// (102,400 px up: it can only get there by flying) starts its search from the ceiling's top row, so nothing is
-    /// lost. WHY not the lost-above line: that's bridge run 3's rule (L3) for particles.
+    /// lost. Since bridge run 3 (L3) one flying past the lost-above line lands there (`Particles::land_past_line`).
     fn land(&mut self, p: &Particle, (x, y): (i64, i64)) -> bool {
         let y = y.max(self.world.top_px());
         let spot = self
@@ -395,6 +395,31 @@ impl Particles {
         self.list = still;
         self.note_count();
         self.stats.step_us = started.elapsed().as_micros() as u64;
+    }
+
+    /// Spike 1 bridge L3 (G-0025): every particle above the lost-above line (world y `line_y`) lands now, at the line
+    /// under where it is (or the nearest free cell there), so nothing flies off for ever and nothing is lost (the
+    /// sky's ceiling is above the line). Returns how many landed. WHY a separate pass: it costs one comparison per
+    /// particle, and the list's order is untouched when none crossed (every older script's particles are far below).
+    pub fn land_past_line(&mut self, line_y: f64, ground: &mut Ground) -> usize {
+        if !self.list.iter().any(|p| p.y < line_y) {
+            return 0;
+        }
+        let (past, mut still): (Vec<Particle>, Vec<Particle>) = std::mem::take(&mut self.list)
+            .into_iter()
+            .partition(|p| p.y < line_y);
+        let mut landed = 0;
+        for p in past {
+            if ground.land(&p, (p.x.floor() as i64, line_y.ceil() as i64)) {
+                landed += 1;
+            } else {
+                still.push(p); // nowhere at all to land (can't happen with air there): keep it flying
+            }
+        }
+        self.list = still;
+        self.stats.landed += landed as u64;
+        self.note_count();
+        landed
     }
 
     /// Land every particle at once, each in its nearest free cell (for a save, M6). Nothing made or lost. Returns how
@@ -675,6 +700,8 @@ impl Server {
             tuning.particles.water_drag,
             &mut ground,
         );
+        // Spike 1 bridge L3: nothing flies past the lost-above line (it lands there).
+        (self.particles).land_past_line(tuning.lost_above_y(), &mut ground);
     }
 }
 
@@ -790,6 +817,9 @@ mod tests {
         }
         let mut s = Server::new(w);
         s.tuning.gravity = 0.0;
+        // WHY paused (bridge run 3, L1): this checks where the particle LANDS. Since L1 the sky's loose pixels fall
+        // like any sand once landed (the simulation steps sky chunks), so without the pause it would fall away again.
+        s.tuning.sim_paused = true;
         s.particles
             .list
             .push(Particle::new(stone_dust(), 250.5, -2900.5, 0.0, -600.0));
@@ -804,6 +834,35 @@ mod tests {
             "just under it"
         );
         assert_eq!(s.world().get_cell(250, 199), 0, "not on the ground");
+        assert_eq!(
+            s.material_totals()[1..],
+            before[1..],
+            "nothing made or lost"
+        );
+    }
+
+    /// Spike 1 bridge L3: a particle flying up past the lost-above line lands there, under where it crossed (before,
+    /// with nothing to stop it, it flew on for ever: with gravity off here it never comes back). Nothing made or lost.
+    #[test]
+    fn a_particle_flying_past_the_lost_above_line_lands_there() {
+        let mut s = Server::new(flat_world());
+        s.tuning.gravity = 0.0;
+        s.tuning.sim_paused = true; // where it lands, not where it falls to afterwards
+        s.tuning.space.lost_above_px = 4000.0;
+        let line = s.tuning.lost_above_y();
+        s.particles.list.push(Particle::new(
+            stone_dust(),
+            250.5,
+            line + 150.5,
+            0.0,
+            -6000.0,
+        ));
+        let before = s.material_totals();
+        for _ in 0..30 {
+            s.tick(); // at the particles' top speed (1,200 px/s) the line is 8 ticks away
+        }
+        assert!(s.particles.is_empty(), "it landed");
+        assert_eq!(s.world().get_cell(250, line.ceil() as i64), stone_dust());
         assert_eq!(
             s.material_totals()[1..],
             before[1..],
@@ -843,6 +902,7 @@ mod tests {
     fn a_particle_fired_into_a_ship_above_the_top_edge_hits_it() {
         let mut s = Server::new(flat_world());
         s.tuning.gravity = 0.0;
+        s.tuning.sim_paused = true; // WHY: see a_particle_fired_up_into_a_sky_platform_lands_on_it (L1)
         let mut hull = crate::piece::Bitmap::new(64, 8);
         for y in 0..8 {
             for x in 0..64 {

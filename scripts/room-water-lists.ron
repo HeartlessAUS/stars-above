@@ -1,0 +1,20 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- room-water-lists            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "Water in the bow hold makes the test boat list toward the bow",
+    description: "Spike 1 M3 D3 (plan G-0024). In float-boat, once the boat floats level, the FillRoom tool puts 1,000 water pixels into its bow hold (room 2; written in the ledger like a pour). The water's weight, lying in the hold's low side, tips the boat toward the bow (left, anticlockwise) and it stays listed; the room keeps exactly 1,000 pixels and the water total is exact every tick.",
+    scenario: "float-boat",
+    steps: [
+        Wait(600),                                            // 10 s: dropped in, settled level
+        Check(ShipTilt(min: -2, max: 2)),
+        Debug(Floating(FillRoom(ship: 0, room: 2, px: 1000))),
+        Wait(300),                                            // 5 s
+        Check(RoomWater(room: 2, min: 1000, max: 1000)),
+        Check(RoomWater(room: 3, min: 0, max: 0)),
+        Check(ShipTilt(min: -25, max: -12)),                  // toward the bow (anticlockwise = -): measured -18.1
+        Screenshot("listing toward the bow"),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

@@ -1,0 +1,30 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:
+//   cargo run -p sa_harness -- sky-shelf-falls            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "A shelf in the air below the edge of space breaks off when its pillar is dug",
+    description: "Spike 1 bridge run 3 (L2, Hearty's Q-0029, sky.blocks_hold = above the edge of space): sky-lab's stone shelf sits on one pillar 1,200 px above the ground, below the edge of space (1,600 px), so the normal crumble rule holds it up: support's band reaches up there. The player walks off the platform's left end, lands on the shelf, walks to the pillar's top and digs the two pillar blocks just under it: the shelf (with the pillar's top block) is cut off from the ground, breaks off and falls away, and the player drops onto the pillar's new top. Before run 3 every sky block held itself, and the shelf stayed in the air.",
+    scenario: "sky-lab",
+    steps: [
+        Debug(CrumbFadeS(0.0)),             // crumbs never fade, so every pixel can be counted
+        Wait(400),                          // the rock drops onto the deck and settles in
+        Check(SupportBand(min_rows: 8, max_rows: 1600)),   // the band was made (a sky chunk below the edge is stored)
+        Check(Unsupported(dx: -120, dy: 620, rx: 40, ry: 8, min: 0, max: 0, from: Start)),
+        Hold(Left), Wait(15), Hold(Jump), Wait(8), Release(Jump), Wait(40), Release(Left),  // over the rock, off the left end
+        Wait(180),                          // falls 600 px onto the shelf
+        Check(OnGround(true)),
+        Report("landed"),
+        Hold(Left), Wait(20), Release(Left),    // to the shelf's left end, beside the pillar's top
+        Wait(10),
+        Report("on the shelf"),
+        Mark("digging"),
+        AimStart(-156, 628), Hold(Dig), Wait(90), Release(Dig),  // the pillar, just under the shelf
+        AimStart(-156, 636), Hold(Dig), Wait(90), Release(Dig),
+        Wait(120),
+        Check(BrokenOff(min: 1, max: 1)),   // the shelf (and the pillar above the cut) broke off
+        Check(CountAround(what: Firm("stone"), dx: -120, dy: 620, rx: 30, ry: 3, min: 0, max: 0, from: Start)), // gone from up there
+        Check(MaterialTotal),
+        Screenshot("the shelf breaks off"),
+    ],
+)

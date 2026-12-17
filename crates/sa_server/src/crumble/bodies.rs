@@ -50,6 +50,8 @@ impl Crumble {
         let id = self.next_id;
         self.next_id += 1;
         physics.add_piece(id, &bitmap, pose, t.support.hold_px, density);
+        // Spike 1 M3 (C1): a boat of planks with a stone keel is heavy at the keel (`physics/mass.rs`).
+        physics.use_pixel_mass(id, &bitmap, table, t.floating.per_material());
         self.stats.physics = physics.stats;
         let mut piece = Piece {
             id,
@@ -110,6 +112,34 @@ impl Crumble {
     /// Is continuous collision on for piece `id`?
     pub fn ccd_on(&self, id: u32) -> bool {
         self.physics.as_ref().is_some_and(|p| p.ccd_on(id))
+    }
+
+    /// Spike 1 M3 (C3): this tick's buoyancy and water drag for the coming physics step, by piece (the server's
+    /// floating step, `floating/buoyancy.rs`; `physics/float.rs`).
+    pub(crate) fn set_float_plans(
+        &mut self,
+        plans: std::collections::BTreeMap<u32, crate::physics::FloatPlan>,
+    ) {
+        if let Some(p) = self.physics.as_mut() {
+            p.set_float_plans(plans);
+        }
+    }
+
+    /// Spike 1 M3 (C1): `floating.density_model` (or the floating model) was switched while pieces exist: give every
+    /// mixed piece its mass the new way (from its pixels, or averaged), so the F5 switch acts at once.
+    pub(crate) fn switch_density_model(&mut self, table: &MaterialTable, per_material: bool) {
+        self.per_material = per_material;
+        let Some(physics) = self.physics.as_mut() else {
+            return;
+        };
+        for p in self.pieces.values() {
+            if per_material {
+                physics.use_pixel_mass(p.id, &p.bitmap, table, true);
+            } else if crate::physics::pixel_mass(table, &p.bitmap).is_some() {
+                physics
+                    .use_average_mass(p.id, average_density(table, &p.bitmap) * MASS_PER_DENSITY);
+            }
+        }
     }
 
     /// Put piece `id` at `pose`, moving at `vel` (the crate safety net, `ship/crates.rs`). Its pose, footprint and

@@ -44,14 +44,18 @@ pub(crate) fn step(
     let started = Instant::now();
     // This step's chunks: bottom row first, so things below move out of the way before things above fall. With a
     // simulation zone (Spike 1 M0, D2), far chunks that aren't due this tick are left out AND left awake: they wait
-    // for their turn.
-    let awake: Vec<usize> = (0..sim.awake.len()).filter(|&i| sim.awake[i]).collect();
+    // for their turn. Spike 1 bridge L1: sky chunks join, ordered by coordinates like the rest (sky rows after row 0,
+    // going up), never by when they were stored (`sky.rs`).
+    let awake: Vec<usize> = sim.awake_to_step(world);
     let (mut list, waiting): (Vec<usize>, Vec<usize>) =
         awake.into_iter().partition(|&i| sim.steps_now(i));
-    list.sort_by_key(|&i| (-(i as i64 / sim.chunks_x), i as i64 % sim.chunks_x));
+    list.sort_by_key(|&i| {
+        let (cx, cy) = sim.coords(i);
+        (-cy, cx)
+    });
     let far_chunks = list.iter().filter(|&&i| sim.is_far(i)).count();
     for &i in &list {
-        sim.awake[i] = false; // asleep unless something moves in or next to it
+        sim.set_awake(i, false); // asleep unless something moves in or next to it
     }
     let width = world.size().width_px();
     let mut pass = Pass {
@@ -65,6 +69,7 @@ pub(crate) fn step(
         changed: BTreeSet::new(),
         moved_px: 0,
         current: 0,
+        g: t.gravity_g.max(MIN_GRAVITY_G),
         liquid_rows: HashMap::new(),
     };
     for &i in &list {
@@ -78,6 +83,7 @@ pub(crate) fn step(
     for i in std::mem::take(&mut sim.touched) {
         sim.moved[i] = [0; 64];
     }
+    sim.sky.moved.clear(); // the sky's bits live only while its chunks step (`sky.rs`)
     sim.stats = crate::SimStats {
         active_chunks: list.len(),
         far_chunks,
@@ -102,6 +108,9 @@ struct Pass<'a> {
     moved_px: usize,
     /// The chunk being worked on (list index).
     current: usize,
+    /// The gravity (g) things in that chunk fall at (see [`Pass::gravity`]), worked out once per chunk (Spike 1
+    /// bridge L1: WHY cached: it's asked for every moving pixel, and the planet's hot path must stay as fast as before).
+    g: f64,
     /// Per chunk (list index), one bit per pixel row: does that row hold any liquid? Filled in as water's row wakes
     /// ask (see `liquid.rs`), and forgotten after the step.
     liquid_rows: HashMap<usize, u64>,
@@ -111,6 +120,12 @@ impl Pass<'_> {
     /// Simulate every pixel of one chunk, bottom row first.
     fn chunk(&mut self, i: usize) {
         self.current = i;
+        self.g = (self.sim)
+            .gravity_of(i, self.t.gravity_g)
+            .max(MIN_GRAVITY_G);
+        // WHY two ways to ask "moved?": a planet chunk reads its bits straight from the array, exactly as before the
+        // sky (the hottest line in the simulation); a sky chunk asks `sky.rs` (Spike 1 bridge L1).
+        let planet = i < self.sim.planet_chunks();
         let (cx, cy) = self.sim.coords(i);
         let (x0, y0) = (cx * CHUNK_PX, cy * CHUNK_PX);
         for ly in (0..CHUNK).rev() {
@@ -122,7 +137,12 @@ impl Pass<'_> {
             let left_to_right = (self.tick + ly as u64).is_multiple_of(2);
             for k in 0..CHUNK {
                 let lx = if left_to_right { k } else { CHUNK - 1 - k };
-                if self.sim.moved[i][ly] & (1 << lx) != 0 {
+                let moved = if planet {
+                    self.sim.moved[i][ly] & (1 << lx) != 0
+                } else {
+                    self.sim.moved_at(i, lx, ly)
+                };
+                if moved {
                     continue; // already moved this step
                 }
                 let (x, y) = (x0 + lx as i64, y0 + ly as i64);
@@ -151,10 +171,11 @@ impl Pass<'_> {
         self.is_air(x, y) && !self.player_at(x, y)
     }
 
-    /// The planet's gravity as the simulation uses it: `gravity_g`, but never below [`MIN_GRAVITY_G`], so sand
-    /// always falls and water always flows in the end (V-0007, finding 6).
+    /// The gravity sand and water in the chunk being worked on fall at: the planet's `gravity_g` (or, in the sky,
+    /// its row's own number: Spike 1 bridge L1, `sky.rs`), but never below [`MIN_GRAVITY_G`], so sand always falls
+    /// and water always flows in the end (V-0007, finding 6).
     fn gravity(&self) -> f64 {
-        self.t.gravity_g.max(MIN_GRAVITY_G)
+        self.g // set per chunk in `Pass::chunk`
     }
 
     /// Can a drop roll a fall budget of 0 on this planet (average budget under 1 px a step, e.g. the Moon)?
@@ -323,11 +344,18 @@ impl Pass<'_> {
     /// Remember that the pixel at (x, y) moved this step.
     fn mark_moved(&mut self, x: i64, y: i64) {
         if let Some(i) = self.sim.index_of_pixel(x, y) {
-            let (lx, ly) = (x.rem_euclid(CHUNK_PX), y.rem_euclid(CHUNK_PX));
+            let (lx, ly) = (
+                x.rem_euclid(CHUNK_PX) as usize,
+                y.rem_euclid(CHUNK_PX) as usize,
+            );
+            if i >= self.sim.planet_chunks() {
+                return self.sim.mark_moved_at(i, lx, ly); // a sky chunk (Spike 1 bridge L1, `sky.rs`)
+            }
+            // A planet chunk: straight into its bits, as before the sky (the hot path).
             if self.sim.moved[i] == [0; 64] {
                 self.sim.touched.push(i);
             }
-            self.sim.moved[i][ly as usize] |= 1 << lx;
+            self.sim.moved[i][ly] |= 1 << lx;
         }
     }
 }

@@ -1,0 +1,28 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:
+//   cargo run -p sa_harness -- sky-shelf-holds-anywhere            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "With sky blocks holding anywhere (!), the dug shelf stays in the air",
+    description: "Spike 1 bridge run 3 (L2): sky-shelf-falls with the world setting sky.blocks_hold switched to 'anywhere' (the risky choice): every block above y = 0 holds itself, support makes no band, and digging through the pillar under sky-lab's shelf breaks nothing off.",
+    scenario: "sky-lab",
+    steps: [
+        Debug(Set(key: "sky.blocks_hold", value: Choice("Anywhere"))),
+        Debug(CrumbFadeS(0.0)),
+        Wait(400),
+        Check(SupportBand(min_rows: 0, max_rows: 0)),      // no band
+        Hold(Left), Wait(15), Hold(Jump), Wait(8), Release(Jump), Wait(40), Release(Left),  // over the rock, off the left end
+        Wait(180),
+        Check(OnGround(true)),
+        Hold(Left), Wait(20), Release(Left),
+        Wait(10),
+        Mark("digging"),
+        AimStart(-156, 628), Hold(Dig), Wait(90), Release(Dig),
+        AimStart(-156, 636), Hold(Dig), Wait(90), Release(Dig),
+        Wait(120),
+        Check(BrokenOff(min: 0, max: 0)),   // the shelf holds itself
+        Check(CountAround(what: Firm("stone"), dx: -120, dy: 620, rx: 30, ry: 3, min: 1, max: 9999, from: Start)), // still up there
+        Check(OnGround(true)),
+        Check(MaterialTotal),
+    ],
+)

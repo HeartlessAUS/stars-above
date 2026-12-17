@@ -16,20 +16,46 @@
 //! **Order rule:** sky chunks are listed top row first, then left to right (`World::sky_chunks`), never by slot,
 //! so a save → load gives the same list.
 
-use crate::Server;
+use crate::{Server, Tuning};
+use sa_net::SkyBlocksHold;
 use sa_save::{SkyChunkSave, SkySection};
-use sa_world::{CHUNK, CHUNK_PX, SKY_ROWS, World};
-use std::collections::BTreeMap;
+use sa_sim::{SkySimState, Support};
+use sa_world::{BLOCK_PX, CHUNK, CHUNK_PX, MaterialTable, SKY_ROWS, World};
+use std::collections::{BTreeMap, BTreeSet};
+
+// Bridge run 3 (L1): one gravity number per sky row for the sand simulation (`sky/gravity.rs`).
+mod gravity;
+// Bridge run 3 (L3–L4): wreckage in orbit, loose rocks, the band's height (`sky/wreck.rs`).
+mod wreck;
 
 /// The sky's ceiling: the top pixel row anything can be stored in (102,400 px above y = 0, `sa_world`'s `sky.rs`).
 pub(crate) const CEILING_Y: i64 = -SKY_ROWS * CHUNK_PX;
 
-/// Does a block in row `by` hold itself up, whatever is under it? Every sky block does (by < 0), until bridge run
-/// 3's support band (L2, Hearty's Q-0029: above the edge of space they keep holding themselves; below it the normal
-/// crumble rule takes over). WHY for now: support (what holds blocks up) only covers the planet strip, so a block
-/// placed in the sky never crumbles; a piece that settles up there must behave the same, not turn to rubble.
-pub(crate) fn holds_itself(by: i64) -> bool {
-    by < 0
+/// Does a block in row `by` hold itself up, whatever is under it? Bridge run 3 (L2, Hearty's Q-0029,
+/// `sky.blocks_hold`): with the default "above the edge of space", sky blocks above that line do (in orbit, like
+/// asteroids), and below it the normal crumble rule decides (support's band, `sa_sim`'s `support/band.rs`); with
+/// "anywhere" ⚠ every sky block does (by < 0). Planet blocks never do.
+pub(crate) fn holds_itself(by: i64, t: &Tuning) -> bool {
+    by < sky_line(t).unwrap_or(0).min(0)
+}
+
+/// The edge of space as a block row, for support's band (`Support::set_sky_line`): `floor(edge y ÷ 8)`, or None
+/// when `sky.blocks_hold` = anywhere (no band: every sky block holds itself).
+pub(crate) fn sky_line(t: &Tuning) -> Option<i64> {
+    match t.sky.blocks_hold {
+        SkyBlocksHold::Anywhere => None,
+        SkyBlocksHold::AboveEdgeOfSpace => {
+            let edge_y = t.planet.ground_y_px - t.space.atmosphere_top_px;
+            Some((edge_y / BLOCK_PX as f64).floor() as i64)
+        }
+    }
+}
+
+/// Support (what holds blocks up) counted for `world` with `t`'s sky line, so a world that already holds sky blocks
+/// below the edge of space (sky-lab, a loaded save) gets its band while the server is made, not in its first tick
+/// (`Support::with_sky_line` says why). With an untouched sky it's exactly the old `Support::new`.
+pub(crate) fn support_for(world: &World, table: &MaterialTable, t: &Tuning) -> Support {
+    Support::with_sky_line(world, table, &t.support, sky_line(t))
 }
 
 /// Every chunk's change counter when the world started (or, after a load, when the untouched world was generated
@@ -55,6 +81,20 @@ impl ChunkVersions {
             .collect();
         ChunkVersions { planet, sky }
     }
+
+    /// Bridge run 3 (L2): add every stored sky chunk whose counter moved since last time to `out`, and remember its
+    /// new counter. Break-off (`crumble.rs` `take_changed`) uses it so islands in support's band (the sky below the
+    /// edge of space) break off as on the ground. Costs one look per stored sky chunk (none in an untouched sky).
+    pub(crate) fn take_sky_changed(&mut self, world: &World, out: &mut BTreeSet<(i64, i64)>) {
+        for (cx, cy, _) in world.sky_chunks() {
+            let now = world.chunk_version(cx, cy);
+            let seen = self.sky.entry((cy, cx)).or_insert(0);
+            if *seen != now {
+                *seen = now;
+                out.insert((cx, cy));
+            }
+        }
+    }
 }
 
 /// Is every byte plain air (what an unstored sky chunk reads as)?
@@ -78,9 +118,18 @@ impl Server {
             .collect()
     }
 
-    /// The `!sky` section for a save holding the sky chunks `chunks` (from [`Server::sky_chunks_since_start`]). The
-    /// sky's simulation lists stay empty until the sky's sand moves (bridge run 3, L1).
+    /// The `!sky` section for a save holding the sky chunks `chunks` (from [`Server::sky_chunks_since_start`]), and
+    /// (bridge run 3, L1) the sky's simulation memory: its awake chunks, crumb chunks and the chunks each player holds
+    /// sand up in. WHY only chunks that hold something: an all-air chunk has nothing that can move (it isn't saved
+    /// either), so leaving it out changes nothing, and an emptied sky then writes no `!sky` at all.
     pub(crate) fn sky_to_save(&self, chunks: &[(i64, i64)]) -> SkySection {
+        let sim = self.sim.sky_state();
+        let keep = |list: &[(i64, i64)]| -> Vec<(u32, i32)> {
+            (list.iter())
+                .filter(|&&(cx, cy)| !all_air(self.world.chunk_cells(cx, cy)))
+                .map(|&(cx, cy)| (cx as u32, cy as i32))
+                .collect()
+        };
         SkySection {
             chunks: chunks
                 .iter()
@@ -90,13 +139,50 @@ impl Server {
                     cells: self.world.chunk_cells(cx, cy).to_vec(),
                 })
                 .collect(),
-            ..Default::default()
+            awake: keep(&sim.awake),
+            crumb_chunks: keep(&sim.crumb_chunks),
+            held_by_player: (sim.held_by_player.iter())
+                .map(|(id, list)| (*id, keep(list)))
+                .filter(|(_, list)| !list.is_empty())
+                .collect(),
         }
+    }
+
+    /// Put a save's sky simulation memory back (bridge run 3, L1): after the planet's (`Sim::set_state`, which
+    /// forgets the sky's).
+    pub(crate) fn sky_sim_from_save(&mut self, sky: &SkySection) {
+        let back = |list: &[(u32, i32)]| -> Vec<(i64, i64)> {
+            list.iter()
+                .map(|&(cx, cy)| (cx as i64, cy as i64))
+                .collect()
+        };
+        self.sim.set_sky_state(&SkySimState {
+            awake: back(&sky.awake),
+            crumb_chunks: back(&sky.crumb_chunks),
+            held_by_player: (sky.held_by_player.iter())
+                .map(|(id, list)| (*id, back(list)))
+                .collect(),
+        });
     }
 
     /// How many sky chunks are stored now (the harness's `SkyChunks` check, F3).
     pub fn sky_chunk_count(&self) -> usize {
         self.world.sky().len()
+    }
+
+    /// How many stored sky chunks the sand simulation will step next tick (F3's "sky chunks awake").
+    pub fn sky_awake_count(&self) -> usize {
+        self.sim
+            .active_chunks()
+            .into_iter()
+            .filter(|&(cx, cy)| cy < 0 && self.world.sky().get(cx, cy).is_some())
+            .count()
+    }
+
+    /// Is (cx, cy) a chunk the simulation can step: any planet chunk, or a sky chunk the world has stored? (A sky
+    /// chunk woken but never stored is all air: the next step drops it unstepped, so counts leave it out.)
+    pub(crate) fn steppable(&self, cx: i64, cy: i64) -> bool {
+        cy >= 0 || self.world.sky().get(cx, cy).is_some()
     }
 }
 

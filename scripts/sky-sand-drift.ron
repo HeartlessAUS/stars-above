@@ -1,0 +1,30 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:
+//   cargo run -p sa_harness -- sky-sand-drift            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "Sand poured over the platform's edge drifts down to the shelf below",
+    description: "Spike 1 bridge run 3 (L1, G-0025): the player walks to sky-lab's left end and pours sand for 1 s just past the platform's edge, 1,800 px above the ground. The grains fall at the gravity where they are (slower high up: sky.sand_gravity = where it is) and land on the stone shelf 600 px below. Every grain reaches the shelf; nothing hangs in mid-air, and nothing was made or lost. (The fall's speed at each height is measured by the unit test `sky_sand_falls_at_its_rows_gravity`.)",
+    scenario: "sky-lab",
+    steps: [
+        Wait(400),                          // the rock drops onto the deck and settles in
+        Hold(Left), Wait(40), Release(Left),    // to the platform's left end (it ends 96 px left of the start)
+        Wait(30),
+        Report("at the left end"),
+        PlaceTool(Pour),
+        Select("sand"),
+        AimStart(-104, -10),                // just past the edge, level with the deck
+        Hold(Place),
+        Wait(60),
+        Release(Place),
+        Mark("poured"),
+        Wait(30),
+        Check(CountAround(what: Material("sand"), dx: -104, dy: 150, rx: 40, ry: 140, min: 1, max: 9999, from: Start)), // falling
+        WaitUntil(ActiveChunks(min: 0, max: 0), 3600),
+        Check(CountAround(what: Material("sand"), dx: -104, dy: 300, rx: 60, ry: 280, min: 0, max: 0, from: Start)),  // none hanging in the air
+        Check(CountAround(what: Material("sand"), dx: -120, dy: 590, rx: 60, ry: 30, min: 200, max: 260, from: Start)), // on the shelf (top at 616)
+        Check(MaterialTotal),
+        Check(ClientMatchesServer),
+        Screenshot("sand on the shelf below"),
+    ],
+)

@@ -115,6 +115,12 @@ impl Sky {
             .iter()
             .map(|(&(cy, cx), &k)| (cx, cy, &self.chunks[k]))
     }
+
+    /// The lowest chunk row (nearest y = 0, the largest cy) holding a stored sky chunk, if any. Bridge run 3 (L2):
+    /// support builds its band once a sky chunk below the edge of space is stored.
+    pub fn lowest_row(&self) -> Option<i64> {
+        self.index.keys().next_back().map(|&(cy, _)| cy)
+    }
 }
 
 /// Is every byte of `cells` air with no flags (what an unstored sky chunk reads as)?

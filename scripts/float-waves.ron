@@ -1,0 +1,21 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- float-waves            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "Jumping in beside the floating planks makes them bob, then they sleep again",
+    description: "Spike 1 M3 C3 (plan G-0024). In float-lab, once the planks rest on still water, you run off the quay and jump into the basin beside them: the wave wakes them and they bob at least 1 px; within 8 s they are asleep again. Nothing made or lost.",
+    scenario: "float-lab",
+    steps: [
+        Wait(600),                                            // 10 s: everything at rest
+        Check(PiecesAwake(min: 0, max: 0)),
+        Mark("jump"),
+        Hold(Right), Wait(17), Hold(Jump), Wait(4), Release(Jump), Wait(2), Release(Right), Wait(10), // in, short
+        // of the planks (a run-up of 20 lands you ON them: your 3.4 kg dunks their 1.2 kg of spare buoyancy)
+        Wait(100),
+        Check(Bob(body: Piece(0), min_px: 1, max_px: 40)),
+        Wait(480),                                            // 8 s more
+        Check(PiecesAwake(min: 0, max: 0)),                   // asleep again (you tread water away from them)
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

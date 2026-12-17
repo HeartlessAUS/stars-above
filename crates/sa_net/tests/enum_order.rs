@@ -76,6 +76,9 @@ fn list() -> Vec<(&'static str, VariantFinder)> {
         ("TuneValue", variants::<TuneValue>), // Spike 1 bridge run 1
         ("AboardFrame", variants::<AboardFrame>), // Spike 1 M3 slice B
         ("JumpOff", variants::<JumpOff>),     // Spike 1 M3 slice B
+        ("SkyBlocksHold", variants::<SkyBlocksHold>), // Spike 1 bridge run 3
+        ("SkySandGravity", variants::<SkySandGravity>), // Spike 1 bridge run 3
+        ("DensityModel", variants::<DensityModel>), // Spike 1 M3 run 3 (slice C)
     ]
 }
 

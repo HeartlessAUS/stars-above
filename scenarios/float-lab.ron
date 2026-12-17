@@ -1,0 +1,37 @@
+// A dev scenario: how a test session starts. Edit freely; every field is optional.
+// Fields: title, description, seed, start_block_x, start_block_y (blocks from the top; leave out = on the
+// ground), zoom (0.25, 0.5, 1, 2, 3, 4, 6, 8), gravity (in g, 1.0 = Earth), structures (M3), ships (M5),
+// pieces (Spike 1 M3: loose blocks that fall as bodies).
+// Start it with:  run.cmd --scenario float-lab
+//
+// FLOAT LAB (Spike 1 M3, plan G-0024 C0): the floating test bench. A stone basin 48 blocks wide and 16 deep, full
+// of still water to 2 blocks (16 px) below the quay you stand on, cut into a thick stone slab under a cleared sky.
+// Two loose blocks hang over the left end of the water and drop in at the start: a 2 × 2 block of PLANKS (the
+// `crate` material, density 0.7: it should float about 70% under) and a 2 × 2 block of STONE (2.6: it should sink
+// to the floor). Each falls 40 px before it meets the water.
+//
+//    @  quay                 planks   stone                                                          far wall
+//   ====....P.....S.........................................................................====
+//   ====~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~====   water: 384 × 128 px
+//   ====~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~====   (blocks 4..52 across,
+//   ============================================================================================    2..18 down)
+//
+// Scripts: float-crate, sink-stone, float-waves, buoyancy-off, float-settle-afloat (slice C).
+#![enable(implicit_some)]
+(
+    title: "Float lab (planks float, stone sinks)",
+    description: "Spike 1 M3: a stone basin of still water 48 blocks wide and 16 deep beside a quay. A planks block and a stone block drop into it at the start: the planks float about 70% under, the stone sinks to the floor and settles there.",
+    seed: 1,
+    start_block_x: 512,
+    zoom: 2,
+    structures: [
+        (material: "air", x: -12, y: -40, w: 76, h: 40),     // clear the sky over the lab
+        (material: "stone", x: -12, y: 0, w: 76, h: 24),     // a thick stone slab: quay, basin walls and floor
+        (material: "air", x: 4, y: 0, w: 48, h: 2),          // the basin's freeboard (16 px of air over the water)
+        (material: "water", x: 4, y: 2, w: 48, h: 16),       // the water: 48 × 16 blocks, still
+    ],
+    pieces: [
+        (material: "crate", x: 8, y: -5, w: 2, h: 2),        // planks (0.7), its bottom 40 px above the water
+        (material: "stone", x: 16, y: -5, w: 2, h: 2),       // stone (2.6), the same height
+    ],
+)

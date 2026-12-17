@@ -216,6 +216,7 @@ impl Server {
     pub fn add_ship(&mut self, plan: &ShipPlan) -> Result<(u32, Option<u32>), String> {
         let shape = read_layout(&plan.layout)?;
         let (w, h) = (shape.bitmap.w as f64, shape.bitmap.h as f64);
+        let picture = shape.bitmap.clone(); // Spike 1 M3 (D1): for its rooms, below
         let id = self.crumble.add_body(
             shape.bitmap,
             plan.top_left,
@@ -224,6 +225,7 @@ impl Server {
             &self.tuning,
             &self.world,
         );
+        self.register_rooms(id, &picture, &shape.doors); // Spike 1 M3 (D1): `floating/rooms.rs`
         self.ships.ships.insert(
             id,
             Ship {

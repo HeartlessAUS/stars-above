@@ -16,6 +16,17 @@
 //! moved into the ship's own frame (`place.rs` `transfer`) and walks on its own cells (`player/aboard.rs`); their box
 //! in the physics world glides every substep, ignores what they stand on and weighs on it (`physics/players.rs`).
 //!
+//! **Slice C (density and buoyancy, P7's first half).** `loose.rs`: blocks a scenario drops in as pieces;
+//! `waterline.rs`: the water's surface just beside a body; `buoyancy.rs` (`floating_before_physics`, before the
+//! physics step): how much of each piece is under water, handed to the force pass (`physics/float.rs`), and which
+//! pieces are afloat (they don't settle into blocks); `actions.rs`: `Tip`. A mixed piece's mass comes from its
+//! pixels (`physics/mass.rs`).
+//!
+//! **Slice D (rooms and room water, P7's second half; this run: D1–D3).** `rooms.rs`: each ship's rooms, found when
+//! it's made (`sa_sim::rooms`, the region engine's second Rule) and put in the pieces' mask so world water keeps out
+//! (`crumble/rooms_mask.rs`); `room_water.rs`: the water inside them (the `FillRoom` tool for now; flooding through
+//! openings is D4), laid out deepest-first under the lagged roll and weighing on the ship.
+//!
 //! ```text
 //!  Server::handle  Debug(Floating(TestPath / PutOnDeck))  ──► floating_action: remembered in `FloatingState`
 //!  Server::tick    … players move ─► ships_drive ─► floating_test_bench (here) ─► the physics step …
@@ -36,6 +47,21 @@ pub use aboard_tick::AboardStats;
 pub(crate) use aboard_tick::{player_boxes, step_player, with_world_view, world_copy};
 #[cfg(test)]
 mod aboard_tests;
+// Slice C (C0): loose pieces a scenario drops in at the start (`floating/loose.rs`).
+mod loose;
+// Slices C–D: the test bench's one-off actions, Tip (C5) and FillRoom (D3) (`floating/actions.rs`).
+mod actions;
+// Slice C (C2): the waterline beside a body, read from the water just outside it (`floating/waterline.rs`).
+mod waterline;
+// Slice C (C3–C4): which pieces water holds up and how much, before each physics step (`floating/buoyancy.rs`).
+mod buoyancy;
+pub use buoyancy::{FloatInfo, FloatingStats, WATER_DRAG_PER_S};
+#[cfg(test)]
+mod float_tests;
+// Slice D (D1): each ship's rooms, found when it's made and kept (`floating/rooms.rs`).
+mod rooms;
+// Slice D (D3): water inside a ship's rooms, that weighs and slops (`floating/room_water.rs`).
+mod room_water;
 
 use crate::Server;
 use sa_net::FloatingCmd;
@@ -55,6 +81,19 @@ pub(crate) struct FloatingState {
     last_frames: BTreeMap<u32, crate::place::Frame>,
     /// Slice B: walking aboard's work numbers.
     stats: AboardStats,
+    /// Slice C (C0): the scenario's loose pieces, in the order it listed them (`floating/loose.rs`).
+    loose: Vec<u32>,
+    /// Slice C (C5): a `Tip` (ship number, degrees) waiting for the next tick's test bench step (`floating/actions.rs`).
+    tip: Option<(u32, f64)>,
+    /// Slice C (C3): what the floating step found for each piece touching water this tick, each one's waterline
+    /// last tick (a move of a pixel or more wakes it), and the work numbers (`floating/buoyancy.rs`).
+    bodies: BTreeMap<u32, buoyancy::FloatInfo>,
+    last_waterline: BTreeMap<u32, f64>,
+    float_stats: buoyancy::FloatingStats,
+    /// Slice D (D1): each ship's rooms, by piece id (`floating/rooms.rs`).
+    rooms: BTreeMap<u32, sa_sim::rooms::ShipRooms>,
+    /// Slice D (D3): each ship's room water, by piece id (`floating/room_water.rs`).
+    water: BTreeMap<u32, room_water::ShipWater>,
 }
 
 impl Server {
@@ -64,6 +103,8 @@ impl Server {
         match c {
             FloatingCmd::TestPath(shape) => self.floating.path = test_path::PathRun::start(shape),
             FloatingCmd::PutOnDeck { ship, u } => self.floating.put_on_deck = Some((ship, u)),
+            FloatingCmd::Tip { ship, deg } => self.floating.tip = Some((ship, deg)),
+            FloatingCmd::FillRoom { ship, room, px } => self.fill_room(ship, room, px),
             FloatingCmd::Model(_) => {} // a setting, not an action (`Tuning::apply`, `floating/tuning.rs`)
         }
     }
@@ -76,5 +117,6 @@ impl Server {
         if let Some((ship, u)) = self.floating.put_on_deck.take() {
             self.put_on_deck(ship, u, placed);
         }
+        self.apply_tip(); // slice C (C5): a waiting Tip turns a ship (`floating/actions.rs`)
     }
 }

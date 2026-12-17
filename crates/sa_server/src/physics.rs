@@ -60,6 +60,13 @@ mod sky;
 // and weigh on it instead: `physics/players.rs`.
 mod players;
 pub use players::{PLAYER_MASS_KG, PlayerBox};
+// Spike 1 M3 (C1; outside review GP-06): a mixed piece's mass, centre and inertia from its pixels, material by
+// material: `physics/mass.rs`.
+mod mass;
+pub use mass::pixel_mass;
+// Spike 1 M3 (C3): buoyancy and water drag in the force pass, from the server's per-piece plans: `physics/float.rs`.
+mod float;
+pub use float::FloatPlan;
 
 /// World pixels per metre: a block (8 px) is 0.5 m, as in the physics bench.
 pub const PX_PER_M: f64 = 16.0;
@@ -151,6 +158,9 @@ pub struct Physics {
     /// Spike 1 M3 (B1, B2): each player box's target for the coming step (`physics/players.rs`); empty when the
     /// Spike 0 way (`set_players`) told the boxes.
     box_plans: players::BoxPlans,
+    /// Spike 1 M3 (C3): this tick's buoyancy and water drag per floating piece (`physics/float.rs`); emptied by every
+    /// step.
+    float_plans: BTreeMap<u32, float::FloatPlan>,
     pub stats: PhysicsStats,
 }
 
@@ -188,6 +198,7 @@ impl Physics {
             substeps_by_reach: true,
             carry_cargo: true,
             box_plans: players::BoxPlans::new(),
+            float_plans: BTreeMap::new(),
             stats: PhysicsStats::default(),
         };
         p.build_terrain(world);
@@ -773,6 +784,7 @@ impl Physics {
         self.ring_plan_drag(); // run 3: each ship's air drag shared with its crates (physics/ring.rs)
         self.apply_forces(gravity_at);
         self.add_player_weights(gravity_at); // Spike 1 M3 (B2): players' weight on what they stand on (players.rs)
+        self.add_float_forces(gravity_at, dt); // Spike 1 M3 (C3): buoyancy and water drag (physics/float.rs)
         for k in 0..n {
             if k > 0 {
                 self.ring_refresh(gravity_at); // Spike 1 M1 (B1): weight and ring push at each substep's height

@@ -258,9 +258,19 @@ struct Crowd {
 /// and pass each other; closer heights would collide and knock pieces out of orbit (a first try with 64 heights 20 px
 /// apart sent one falling out of the empty test world). Pieces sharing a height share a speed, so never meet.
 fn orbit_crowd(n: u32, ticks: u32) -> Crowd {
+    orbit_crowd_in(
+        World::new_filled(WorldSize::SPIKE0, 0, Material::Air),
+        n,
+        ticks,
+    )
+}
+
+/// [`orbit_crowd`] in world `w` (Spike 1 bridge run 3, L3: with a platform in the sky, whose collider the physics
+/// terrain then holds).
+fn orbit_crowd_in(w: World, n: u32, ticks: u32) -> Crowd {
     let ring = Ring::spike0(1000.0);
-    let w = World::new_filled(WorldSize::SPIKE0, 0, Material::Air);
     let mut p = Physics::new(&w, &MaterialTable::builtin(), 32);
+    p.sync_chunks(&w, [], |_, _| false); // the sky's chunks (a no-op in an empty sky)
     p.set_max_substeps(4);
     let levels = n.min(16);
     for i in 0..n {
@@ -321,6 +331,35 @@ fn orbit_crowd_bench() {
     let c = orbit_crowd(64, 10 * 35 * 60);
     println!(
         "BENCH orbit_crowd (64 pieces, {} ticks): seam moves {}, fallbacks {}, worst step {} µs, average {} µs, lowest {:.0} px",
+        c.ticks,
+        c.seam_moves,
+        c.seam_fallbacks,
+        c.worst_step_us,
+        c.total_step_us / c.ticks.max(1) as u64,
+        c.lowest
+    );
+    assert!(c.lowest > 1650.0, "a piece fell out of orbit: {c:?}");
+}
+
+/// Spike 1 bridge run 3 (L3): the same bench with a stone platform in the sky (sky-lab's, 24 × 2 blocks, its top 1,616
+/// px up, under the lowest orbits at 1,700 px), so the physics terrain holds a sky chunk collider while the crowd
+/// passes over it: worst and average step time (the plan's target: ≤ 1 ms average in a release build). Run it with
+/// `cargo test --release -p sa_server -- --ignored --nocapture orbit_crowd_bench_with_a_platform`.
+#[test]
+#[ignore]
+fn orbit_crowd_bench_with_a_platform() {
+    let ring = Ring::spike0(1000.0);
+    let mut w = World::new_filled(WorldSize::SPIKE0, 0, Material::Air);
+    let top = ring.y_at(1616.0).round() as i64;
+    for y in top..top + 16 {
+        for x in 1000..1192 {
+            w.set(x, y, Material::Stone);
+        }
+    }
+    assert!(!w.sky().is_empty(), "the platform is in the sky");
+    let c = orbit_crowd_in(w, 64, 10 * 35 * 60);
+    println!(
+        "BENCH orbit_crowd with a platform (64 pieces, {} ticks): seam moves {}, fallbacks {}, worst step {} µs, average {} µs, lowest {:.0} px",
         c.ticks,
         c.seam_moves,
         c.seam_fallbacks,

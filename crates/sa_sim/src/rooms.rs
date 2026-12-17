@@ -1,0 +1,453 @@
+//! # Ship rooms: the region engine's second Rule, on a ship's own grid (Spike 1 M3, D1; plan G-0024, outside review E-01)
+//!
+//! **What it's for.** A boat floats because its holds are full of air, and it sinks when a hole lets the sea in. To
+//! know either, the game needs a ship's ROOMS: the empty spaces its hull closes in. This file finds them on the ship's
+//! own picture (no world, no engine), keeps them as the hull is dug, and says where water can get in or out.
+//!
+//! ```text
+//!   the ship's picture, 1 px of OUTSIDE all round, padded to 64 × 64 chunks (no wrap)  = a ShipGrid (regions::Grid)
+//!   each pixel: HULL · EMPTY · DOOR (an empty doorway: a wall when finding rooms, open for connections) · OUTSIDE
+//!
+//!   when the ship is made:  RoomRule { doors_open: false } ──Regions::build──► bodies; the ones not touching OUTSIDE
+//!                           are the rooms, numbered 1, 2, … by their first pixel (top row first, then left)
+//!                           ──► room_of: a room id per pixel, KEPT with the ship
+//!   when hull is dug:       each dug pixel joins the lowest-numbered room it touches (in rounds, so a whole dug block
+//!                           joins), or stays outside if it touches none; then the live connectivity is rescanned
+//!   live connectivity:      RoomRule { doors_open: true } (incremental Regions) ──► breached(room): is the room's
+//!                           space joined to the outside (through holes or doors)?
+//!   openings:               room pixels beside the outside, beside another room, or beside a doorway (whose other
+//!                           sides it then opens onto)
+//! ```
+//!
+//! WHY rooms are decided when the ship is made and then only grow: the engine hands out fresh body ids on every walk
+//! (its header's "not yet"), and a room re-found after a hole would merge with the outside and vanish, together with
+//! the water in it. Kept per pixel, rooms never vanish or merge, so water inside a ship always has a room to be in.
+//!
+//! **Room water's shape** ([`ShipRooms::fill`], D3): a room holding n water pixels has them in its n deepest pixels
+//! along "down" (a whole-number direction), ties broken by a fixed order, in integers only, so the server and every
+//! client lay the same water out pixel for pixel.
+//!
+//! **Proof:** unit tests (the tiny ship's two rooms, the boat's three, a hole, a hole through a bulkhead) and the
+//! required proptest: random digs on random small ships; after every step the incremental state equals a full rebuild
+//! and independent simple versions (room map, openings, breached). Mutation-checked three ways (see the tests).
+
+use crate::regions::{Cell, Grid, Key, Regions, Rule};
+use sa_world::CHUNK;
+
+/// A pixel of the ship's picture that is empty space (air, or room water).
+pub const EMPTY: u8 = 0;
+/// A pixel of hull (any material).
+pub const HULL: u8 = 1;
+/// A doorway pixel: empty, but a wall when rooms are found (players and water pass through it).
+pub const DOOR: u8 = 2;
+/// Beyond the ship's picture.
+pub const OUTSIDE: u8 = 3;
+
+/// Chunk side, as an i64.
+const CK: i64 = CHUNK as i64;
+
+/// A ship's picture as a [`Grid`]: pixel (x, y) of the picture is grid cell (x + 1, y + 1); everything else is
+/// [`OUTSIDE`]. No wrap: a ship ends at its edges.
+#[derive(Clone, Debug)]
+pub struct ShipGrid {
+    /// The picture's size, px.
+    w: i64,
+    h: i64,
+    /// The grid's size in chunks (the picture + 2, rounded up to whole chunks).
+    cx: i64,
+    cy: i64,
+    chunks: Vec<Vec<u8>>,
+    versions: Vec<u32>,
+}
+
+impl ShipGrid {
+    /// A grid for a `w` × `h` picture whose pixels (row by row) are [`EMPTY`], [`HULL`] or [`DOOR`].
+    pub fn new(w: i64, h: i64, kinds: &[u8]) -> ShipGrid {
+        let (cx, cy) = ((w + 2 + CK - 1) / CK, (h + 2 + CK - 1) / CK);
+        let n = (cx * cy) as usize;
+        let mut g = ShipGrid {
+            w,
+            h,
+            cx,
+            cy,
+            chunks: vec![vec![OUTSIDE; CHUNK * CHUNK]; n],
+            versions: vec![0; n],
+        };
+        for y in 0..h {
+            for x in 0..w {
+                g.put(x, y, kinds[(y * w + x) as usize]);
+            }
+        }
+        g
+    }
+
+    /// The picture's size, px.
+    pub fn size(&self) -> (i64, i64) {
+        (self.w, self.h)
+    }
+
+    /// The kind of picture pixel (x, y): [`OUTSIDE`] beyond the picture.
+    pub fn kind(&self, x: i64, y: i64) -> u8 {
+        if !(0..self.w).contains(&x) || !(0..self.h).contains(&y) {
+            return OUTSIDE;
+        }
+        self.cell(x + 1, y + 1)
+    }
+
+    /// Set picture pixel (x, y) (inside the picture) and move its chunk's change counter.
+    fn put(&mut self, x: i64, y: i64, k: u8) {
+        let (gx, gy) = (x + 1, y + 1);
+        let ci = ((gy / CK) * self.cx + gx / CK) as usize;
+        self.chunks[ci][((gy % CK) * CK + gx % CK) as usize] = k;
+        self.versions[ci] = self.versions[ci].wrapping_add(1);
+    }
+}
+
+impl Grid for ShipGrid {
+    fn chunks_x(&self) -> i64 {
+        self.cx
+    }
+    fn chunks_y(&self) -> i64 {
+        self.cy
+    }
+    fn wraps_x(&self) -> bool {
+        false
+    }
+    fn chunk_cells(&self, cx: i64, cy: i64) -> &[u8] {
+        &self.chunks[(cy * self.cx + cx) as usize]
+    }
+    fn cell(&self, x: i64, y: i64) -> u8 {
+        if x < 0 || y < 0 || x >= self.cx * CK || y >= self.cy * CK {
+            return OUTSIDE;
+        }
+        self.chunks[((y / CK) * self.cx + x / CK) as usize][((y % CK) * CK + x % CK) as usize]
+    }
+    fn chunk_version(&self, cx: i64, cy: i64) -> u32 {
+        self.versions[(cy * self.cx + cx) as usize]
+    }
+}
+
+/// The ship-room Rule (see the file header): members are the empty pixels (and the outside; and doorways when
+/// `doors_open`); a region and a body add up their cells, whether they touch the outside, and their top and bottom
+/// rows (grid rows).
+#[derive(Clone, Copy, Debug)]
+pub struct RoomRule {
+    pub doors_open: bool,
+}
+
+/// What [`RoomRule`] adds up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RoomSummary {
+    pub cells: u32,
+    pub outside: bool,
+    pub top: i64,
+    pub bottom: i64,
+}
+
+impl Rule for RoomRule {
+    type Summary = RoomSummary;
+    type Total = RoomSummary;
+    fn member(&self, here: u8, _below: u8) -> bool {
+        here == EMPTY || here == OUTSIDE || (self.doors_open && here == DOOR)
+    }
+    fn start(&self) -> RoomSummary {
+        RoomSummary {
+            cells: 0,
+            outside: false,
+            top: i64::MAX,
+            bottom: i64::MIN,
+        }
+    }
+    fn add(&self, s: &mut RoomSummary, c: &Cell) {
+        s.cells += 1;
+        s.outside |= c.here == OUTSIDE;
+        (s.top, s.bottom) = (s.top.min(c.y), s.bottom.max(c.y));
+    }
+    fn total(&self) -> RoomSummary {
+        self.start()
+    }
+    fn fold(&self, t: &mut RoomSummary, _key: Key, s: &RoomSummary) {
+        t.cells += s.cells;
+        t.outside |= s.outside;
+        (t.top, t.bottom) = (t.top.min(s.top), t.bottom.max(s.bottom));
+    }
+}
+
+/// What a room's opening leads to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Side {
+    Outside,
+    Room(u16),
+}
+
+/// One opening: room pixel (x, y) of room `room` (picture px) is next to `to` (directly, or through a doorway).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Opening {
+    pub room: u16,
+    pub x: i64,
+    pub y: i64,
+    pub to: Side,
+}
+
+/// A ship's rooms (see the file header).
+#[derive(Clone, Debug)]
+pub struct ShipRooms {
+    grid: ShipGrid,
+    /// Per picture pixel: 0 = in no room, n = room n.
+    room_of: Vec<u16>,
+    /// The live connectivity, doors open (incremental).
+    live: Regions<RoomRule>,
+    /// Each room's pixels (index = id − 1), row by row.
+    cells: Vec<Vec<(i64, i64)>>,
+    openings: Vec<Opening>,
+    breached: Vec<bool>,
+    /// Hull changes so far (the engine's tick for its queue).
+    changes: u64,
+}
+
+/// The four neighbours of a pixel.
+const NEAR: [(i64, i64); 4] = [(-1, 0), (1, 0), (0, -1), (0, 1)];
+
+impl ShipRooms {
+    /// Find a new ship's rooms from its picture (`kinds`: [`EMPTY`], [`HULL`] or [`DOOR`] per pixel, row by row).
+    pub fn build(w: i64, h: i64, kinds: &[u8]) -> ShipRooms {
+        let grid = ShipGrid::new(w, h, kinds);
+        let closed = Regions::build(RoomRule { doors_open: false }, &grid);
+        let mut room_of = vec![0u16; (w * h) as usize];
+        let mut ids: Vec<u32> = Vec::new(); // the engine's body for room id − 1
+        for y in 0..h {
+            for x in 0..w {
+                let Some(b) = closed.body_at(x + 1, y + 1) else {
+                    continue;
+                };
+                if closed.infos()[&b].total.outside {
+                    continue;
+                }
+                let n = ids.iter().position(|&i| i == b).unwrap_or_else(|| {
+                    ids.push(b);
+                    ids.len() - 1
+                });
+                room_of[(y * w + x) as usize] = n as u16 + 1;
+            }
+        }
+        let live = Regions::build(RoomRule { doors_open: true }, &grid);
+        let mut r = ShipRooms {
+            grid,
+            room_of,
+            live,
+            cells: Vec::new(),
+            openings: Vec::new(),
+            breached: Vec::new(),
+            changes: 0,
+        };
+        r.refresh();
+        r
+    }
+
+    /// How many rooms.
+    pub fn count(&self) -> u16 {
+        self.cells.len() as u16
+    }
+
+    /// The picture's size, px.
+    pub fn size(&self) -> (i64, i64) {
+        self.grid.size()
+    }
+
+    /// The room of picture pixel (x, y) (0: none).
+    pub fn room_at(&self, x: i64, y: i64) -> u16 {
+        let (w, h) = self.grid.size();
+        if !(0..w).contains(&x) || !(0..h).contains(&y) {
+            return 0;
+        }
+        self.room_of[(y * w + x) as usize]
+    }
+
+    /// The whole room map, one id per picture pixel, row by row (D6 sends it).
+    pub fn room_map(&self) -> &[u16] {
+        &self.room_of
+    }
+
+    /// The kind of picture pixel (x, y).
+    pub fn kind(&self, x: i64, y: i64) -> u8 {
+        self.grid.kind(x, y)
+    }
+
+    /// Room `room`'s pixels, row by row (empty for an unknown room).
+    pub fn cells(&self, room: u16) -> &[(i64, i64)] {
+        (room as usize)
+            .checked_sub(1)
+            .and_then(|i| self.cells.get(i))
+            .map_or(&[], |c| c.as_slice())
+    }
+
+    /// Every opening, sorted.
+    pub fn openings(&self) -> &[Opening] {
+        &self.openings
+    }
+
+    /// Is room `room`'s space joined to the outside (through holes or doorways)?
+    pub fn breached(&self, room: u16) -> bool {
+        (room as usize)
+            .checked_sub(1)
+            .and_then(|i| self.breached.get(i))
+            .copied()
+            .unwrap_or(false)
+    }
+
+    /// Dig hull pixels (picture px; anything not hull is skipped): each joins the lowest-numbered room it touches, in
+    /// rounds so a whole dug block joins (see the file header); then the live connectivity is rescanned.
+    pub fn dig(&mut self, pixels: &[(i64, i64)]) {
+        let mut dug: Vec<(i64, i64)> = Vec::new();
+        for &(x, y) in pixels {
+            if self.grid.kind(x, y) == HULL {
+                self.grid.put(x, y, EMPTY);
+                dug.push((x, y));
+            }
+        }
+        self.adopt(&dug);
+        self.changes += 1;
+        self.live.note_changes(&self.grid, self.changes);
+        self.live.rescan(&self.grid, usize::MAX, self.changes);
+        self.refresh();
+    }
+
+    /// Dug pixels join the rooms they touch, a round at a time: in each round every dug pixel still in no room takes
+    /// the lowest room id among its neighbours as they were at the round's start. Stops when a round changes nothing.
+    fn adopt(&mut self, dug: &[(i64, i64)]) {
+        let w = self.grid.size().0;
+        loop {
+            let joins: Vec<((i64, i64), u16)> = (dug.iter())
+                .filter(|&&(x, y)| self.room_at(x, y) == 0)
+                .filter_map(|&(x, y)| {
+                    let id = NEAR
+                        .iter()
+                        .map(|(dx, dy)| self.room_at(x + dx, y + dy))
+                        .filter(|&r| r > 0)
+                        .min()?;
+                    Some(((x, y), id))
+                })
+                .collect();
+            if joins.is_empty() {
+                return;
+            }
+            for ((x, y), id) in joins {
+                self.room_of[(y * w + x) as usize] = id;
+            }
+        }
+    }
+
+    /// Work out each room's pixels, the openings and which rooms are breached, from the room map and the hull.
+    fn refresh(&mut self) {
+        let (w, h) = self.grid.size();
+        let rooms = self.room_of.iter().copied().max().unwrap_or(0) as usize;
+        let rooms = rooms.max(self.cells.len()); // rooms never vanish, even if a test digs oddly
+        let mut cells = vec![Vec::new(); rooms];
+        for y in 0..h {
+            for x in 0..w {
+                let r = self.room_of[(y * w + x) as usize];
+                if r > 0 {
+                    cells[r as usize - 1].push((x, y));
+                }
+            }
+        }
+        let outside = self.live.body_at(0, 0);
+        self.breached = (cells.iter())
+            .map(|c| (c.first()).is_some_and(|&(x, y)| self.live.body_at(x + 1, y + 1) == outside))
+            .collect();
+        self.cells = cells;
+        self.openings = self.find_openings();
+    }
+
+    /// The openings (see [`Opening`]): each room pixel beside the outside, another room or a doorway.
+    fn find_openings(&self) -> Vec<Opening> {
+        let doors = self.doorways();
+        let mut out = std::collections::BTreeSet::new();
+        for (i, c) in self.cells.iter().enumerate() {
+            let room = i as u16 + 1;
+            for &(x, y) in c {
+                for (dx, dy) in NEAR {
+                    let (nx, ny) = (x + dx, y + dy);
+                    let k = self.grid.kind(nx, ny);
+                    let sides: Vec<Side> = match (k, self.room_at(nx, ny)) {
+                        (HULL, _) => Vec::new(),
+                        (DOOR, _) => doors.sides_of(nx, ny),
+                        (_, 0) => vec![Side::Outside],
+                        (_, r) => vec![Side::Room(r)],
+                    };
+                    for to in sides.into_iter().filter(|s| *s != Side::Room(room)) {
+                        out.insert(Opening { room, x, y, to });
+                    }
+                }
+            }
+        }
+        out.into_iter().collect()
+    }
+
+    /// The doorways: connected doorway pixels, each group with the sides it opens onto (rooms, or the outside).
+    fn doorways(&self) -> Doorways {
+        let (w, h) = self.grid.size();
+        let mut group = vec![usize::MAX; (w * h) as usize];
+        let mut sides: Vec<Vec<Side>> = Vec::new();
+        for start in 0..(w * h) {
+            let (sx, sy) = (start % w, start / w);
+            if self.grid.kind(sx, sy) != DOOR || group[start as usize] != usize::MAX {
+                continue;
+            }
+            let g = sides.len();
+            let mut found = std::collections::BTreeSet::new();
+            let mut stack = vec![(sx, sy)];
+            group[start as usize] = g;
+            while let Some((x, y)) = stack.pop() {
+                for (dx, dy) in NEAR {
+                    let (nx, ny) = (x + dx, y + dy);
+                    match (self.grid.kind(nx, ny), self.room_at(nx, ny)) {
+                        (HULL, _) => {}
+                        (DOOR, _) if group[(ny * w + nx) as usize] == usize::MAX => {
+                            group[(ny * w + nx) as usize] = g;
+                            stack.push((nx, ny));
+                        }
+                        (DOOR, _) => {}
+                        (_, 0) => {
+                            found.insert(Side::Outside);
+                        }
+                        (_, r) => {
+                            found.insert(Side::Room(r));
+                        }
+                    }
+                }
+            }
+            sides.push(found.into_iter().collect());
+        }
+        Doorways { w, group, sides }
+    }
+
+    /// D3: room `room`'s `count` deepest pixels along `down` (a whole-number direction, e.g. (0, 256) = straight down
+    /// the picture), deepest first; ties: lower along the perpendicular first, then by row and column. Integers only,
+    /// so every copy gives the same pixels. More than the room holds: all of it.
+    pub fn fill(&self, room: u16, count: u32, down: (i32, i32)) -> Vec<(i64, i64)> {
+        let (dx, dy) = (down.0 as i64, down.1 as i64);
+        let mut c = self.cells(room).to_vec();
+        c.sort_by_key(|&(x, y)| (-(x * dx + y * dy), x * dy - y * dx, y, x));
+        c.truncate(count as usize);
+        c
+    }
+}
+
+/// The doorway groups (see [`ShipRooms::doorways`]).
+struct Doorways {
+    w: i64,
+    group: Vec<usize>,
+    sides: Vec<Vec<Side>>,
+}
+
+impl Doorways {
+    /// The sides the doorway at picture pixel (x, y) opens onto.
+    fn sides_of(&self, x: i64, y: i64) -> Vec<Side> {
+        let g = self.group[(y * self.w + x) as usize];
+        self.sides.get(g).cloned().unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,28 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:
+//   cargo run -p sa_harness -- sky-station-holds            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "A platform above the edge of space holds itself however you dig it",
+    description: "Spike 1 bridge run 3 (L2, Hearty's Q-0029): sky-lab's platform is above the edge of space, so its blocks hold themselves (in orbit, like asteroids). The player digs a gap right through it, cutting its left end off from the rest: nothing breaks off, nothing falls, and support's band stops below it (the band only reaches the edge of space).",
+    scenario: "sky-lab",
+    steps: [
+        Debug(CrumbFadeS(0.0)),
+        Wait(400),                          // the rock drops onto the deck and settles in
+        Hold(Left), Wait(10), Release(Left),
+        Wait(10),
+        Check(CountAround(what: Firm("stone"), dx: -80, dy: 24, rx: 15, ry: 7, min: 465, max: 465, from: Start)), // the left end
+        Mark("digging"),
+        // A gap through both of the platform's block rows, 40-48 px left of the start (its left end is at -96; the
+        // settled rock sits on it at -72..-56).
+        AimStart(-36, 20), Hold(Dig), Wait(90), Release(Dig),
+        AimStart(-36, 28), Hold(Dig), Wait(90), Release(Dig),
+        AimStart(-44, 20), Hold(Dig), Wait(90), Release(Dig),
+        AimStart(-44, 28), Hold(Dig), Wait(90), Release(Dig),
+        Wait(120),
+        Check(CountAround(what: Firm("stone"), dx: -40, dy: 24, rx: 3, ry: 7, min: 0, max: 8, from: Start)), // the gap
+        Check(BrokenOff(min: 0, max: 0)),   // the cut-off end holds itself
+        Check(CountAround(what: Firm("stone"), dx: -80, dy: 24, rx: 15, ry: 7, min: 465, max: 465, from: Start)), // still there
+        Check(MaterialTotal),
+    ],
+)

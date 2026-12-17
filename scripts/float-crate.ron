@@ -1,0 +1,22 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- float-crate            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "Planks float about 70% under, come to rest, and never settle into blocks",
+    description: "Spike 1 M3 C3-C4 (P7, plan G-0024). In float-lab a 2 x 2 planks block (density 0.7) drops 40 px into still water: after 5 s it floats 60-80% under; within 10 s nothing is moving; then for a whole minute it stays a floating piece (it never settles into blocks in the water) and the water is exactly what it was.",
+    scenario: "float-lab",
+    steps: [
+        Wait(300),                                            // 5 s: dropped in, bobbed, calming
+        Check(Submerged(body: Piece(0), min_pct: 60, max_pct: 80)),
+        Screenshot("planks afloat, stone on the floor"),
+        Wait(300),                                            // 10 s from the start
+        Check(PiecesAwake(min: 0, max: 0)),                   // the planks sleep on still water
+        Mark("calm"),
+        Wait(3600),                                           // a whole minute
+        Check(Settled(min: 0, max: 0)),                       // C4: a floating piece doesn't settle
+        Check(Pieces(min: 1, max: 1)),                        // the planks are still a piece
+        Check(Submerged(body: Piece(0), min_pct: 60, max_pct: 80)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

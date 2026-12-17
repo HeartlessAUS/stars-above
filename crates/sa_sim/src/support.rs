@@ -49,6 +49,10 @@ use sa_world::{
 };
 use std::time::Instant;
 
+// Spike 1 bridge run 3 (L2, G-0025): the band of sky rows below the edge of space, where the normal rule applies too.
+mod band;
+use band::{RowRule, band_chunk_rows, band_wanted, lid_kind};
+
 /// The support numbers (F5 "Crumble" tab). The server keeps them in its tuning. Saved with the world (M6) as text,
 /// so `#[serde(default)]`: a save from before a field existed gets that field's default.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -235,18 +239,45 @@ const HANG_DOWN: u8 = 4;
 /// Both bits about the edge between a block and the one below it.
 const DOWN_BITS: u8 = REST_DOWN | HANG_DOWN;
 
-/// Block positions on the planet's block grid: index = by × width + bx, x wrapping round.
+/// Block positions on the support grid: index = row × width + bx, x wrapping round. Row 0 is the planet's top block
+/// row, or (Spike 1 bridge L2, `support/band.rs`) the band's top row: then block row `by` is grid row `by + off`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Grid {
     wb: usize,
+    /// Rows in the grid: the planet's block rows plus the band's.
     hb: usize,
+    /// Block rows of band above y = 0 (0 without a band).
+    off: usize,
+    /// The grid row of the lid (the first row above the edge of space), with a band.
+    lid: Option<usize>,
 }
 
 impl Grid {
-    fn of(size: WorldSize) -> Grid {
+    /// The grid for a world this size, with the band for an edge of space at block row `band` (None: no band).
+    fn of(size: WorldSize, band: Option<i64>) -> Grid {
+        let off = (band_chunk_rows(band) * BLOCKS_PER_CHUNK) as usize;
         Grid {
             wb: size.width_blocks() as usize,
-            hb: size.height_blocks() as usize,
+            hb: size.height_blocks() as usize + off,
+            off,
+            lid: band.map(|line| (line - 1 + off as i64) as usize),
+        }
+    }
+    /// How block row `i`'s row is treated (`support/band.rs`): the normal rule, or above the edge of space.
+    fn row_rule(self, i: usize) -> RowRule {
+        match self.lid {
+            Some(lid) if i / self.wb < lid => RowRule::AboveLid,
+            Some(lid) if i / self.wb == lid => RowRule::Lid,
+            _ => RowRule::Normal,
+        }
+    }
+    /// Block `i`'s kind under these numbers: the planet's rule (file header), except above the edge of space (the
+    /// lid's top-edge rule and the rows above it, `support/band.rs`).
+    fn kind_at(self, p: &BlockPixels, i: usize, t: &SupportTuning) -> Kind {
+        match self.row_rule(i) {
+            RowRule::AboveLid => Kind::Weak,
+            RowRule::Lid => lid_kind(p, t),
+            RowRule::Normal => kind_of(p, self.bottom_row(i), t),
         }
     }
     fn n(self) -> usize {
@@ -338,7 +369,7 @@ fn down_bits(g: Grid, px: &[BlockPixels], kinds: &[Kind], t: &SupportTuning, i: 
 /// Every block's kind under these numbers, written into `kinds`.
 fn all_kinds(g: Grid, px: &[BlockPixels], t: &SupportTuning, kinds: &mut Vec<Kind>) {
     kinds.clear();
-    kinds.extend((0..g.n()).map(|i| kind_of(&px[i], g.bottom_row(i), t)));
+    kinds.extend((0..g.n()).map(|i| g.kind_at(&px[i], i, t)));
 }
 
 /// Every block's link bits under these numbers (kinds already worked out), written into `links`.
@@ -388,10 +419,15 @@ pub struct Support {
     kinds: Vec<Kind>,
     links: Vec<u8>,
     grounded: Vec<bool>,
-    /// Each chunk's change counter when its blocks were last counted (index as `World::chunk_index`).
+    /// Each chunk's change counter when its blocks were last counted (index: (cy + the band's chunk rows) × chunks_x +
+    /// cx, so the band's chunk rows come first).
     versions: Vec<u32>,
     /// The numbers the kinds and links were worked out with.
     tuning: SupportTuning,
+    /// Spike 1 bridge L2 (`support/band.rs`): the edge of space's block row the server last gave (None = sky blocks
+    /// hold themselves anywhere), and the line the band was built for (None = no band now).
+    line: Option<i64>,
+    band: Option<i64>,
     // ---- Scratch for the incremental searches ----
     /// Per block: `tick << 1 | grounded` when confirmed this tick (see [`Support::confirmed`]).
     confirm: Vec<u32>,
@@ -407,11 +443,24 @@ pub struct Support {
 }
 
 impl Support {
-    /// Count every block of `world`, work out every kind and link, and run the full sweep.
+    /// Count every block of `world`, work out every kind and link, and run the full sweep. No band (the planet strip
+    /// only) until the server gives a line ([`Support::set_sky_line`]).
     pub fn new(world: &World, table: &MaterialTable, t: &SupportTuning) -> Support {
+        Support::build(world, table, t, None, None)
+    }
+
+    /// [`Support::new`] for the sky line `line`, with the band for `band` (`support/band.rs`).
+    fn build(
+        world: &World,
+        table: &MaterialTable,
+        t: &SupportTuning,
+        line: Option<i64>,
+        band: Option<i64>,
+    ) -> Support {
         let size = world.size();
-        let grid = Grid::of(size);
+        let grid = Grid::of(size, band);
         let n = grid.n();
+        let chunk_rows = size.chunks_y as i64 + band_chunk_rows(band);
         let mut s = Support {
             size,
             grid,
@@ -420,8 +469,10 @@ impl Support {
             kinds: vec![Kind::Weak; n],
             links: vec![0; n],
             grounded: vec![false; n],
-            versions: vec![0; world.chunk_count()],
+            versions: vec![0; (chunk_rows * size.chunks_x as i64) as usize],
             tuning: *t,
+            line,
+            band,
             confirm: vec![0; n],
             tick: 1,
             seen: vec![0; n],
@@ -436,17 +487,25 @@ impl Support {
         s
     }
 
+    /// Count everything again and sweep, keeping the running stats and the sky line, with the band the world needs
+    /// now (a different world size or materials, or the band appearing, moving or going).
+    fn start_again(&mut self, world: &World, table: &MaterialTable, t: &SupportTuning) {
+        let stats = self.stats;
+        let band = band_wanted(self.line, world);
+        *self = Support::build(world, table, t, self.line, band);
+        self.stats.full_sweeps += stats.full_sweeps;
+        self.stats.visits = stats.visits;
+    }
+
     /// **The server's update, once per tick** (file header, steps 1–4): recount the chunks that changed, relink the
     /// blocks round them, and search from every block whose kind or links flipped. The answer always equals a fresh
-    /// full sweep. A change of materials or of `hold_px` / `touch_px` / `heap_holds` rebuilds everything instead.
+    /// full sweep. A change of materials or of `hold_px` / `touch_px` / `heap_holds` rebuilds everything instead, and
+    /// so does the band appearing or the edge of space moving (Spike 1 bridge L2).
     pub fn update(&mut self, world: &World, table: &MaterialTable, t: &SupportTuning) {
         let started = Instant::now();
         self.stats.last_visits = 0;
         if self.must_start_again(world, table) {
-            let stats = self.stats;
-            *self = Support::new(world, table, t);
-            self.stats.full_sweeps += stats.full_sweeps;
-            self.stats.visits = stats.visits;
+            self.start_again(world, table, t);
         } else {
             let rules_changed = t.rules() != self.tuning.rules();
             self.tuning = *t;
@@ -473,7 +532,8 @@ impl Support {
         t: &SupportTuning,
     ) -> bool {
         if self.must_start_again(world, table) {
-            *self = Support::new(world, table, t);
+            let band = band_wanted(self.line, world);
+            *self = Support::build(world, table, t, self.line, band);
             return true;
         }
         let rules_changed = t.rules() != self.tuning.rules();
@@ -491,16 +551,24 @@ impl Support {
         self.rebuild();
     }
 
-    /// A different world size, or materials that changed what counts as rock or heap: the counts are no good.
+    /// A different world size, or materials that changed what counts as rock or heap: the counts are no good. Also
+    /// (Spike 1 bridge L2) when the band the world needs isn't the one built: it appeared, or the edge of space moved.
     fn must_start_again(&self, world: &World, table: &MaterialTable) -> bool {
-        world.size() != self.size || pixel_classes(table) != self.classes
+        world.size() != self.size
+            || pixel_classes(table) != self.classes
+            || band_wanted(self.line, world) != self.band
     }
 
     // ---- Counting ----
 
-    /// Count every block of every chunk.
+    /// The chunk rows the grid covers: the band's (negative, from its top) and the planet's.
+    fn chunk_rows(&self) -> std::ops::Range<i64> {
+        -band_chunk_rows(self.band)..self.size.chunks_y as i64
+    }
+
+    /// Count every block of every chunk (the band's too).
     fn recount_all(&mut self, world: &World) {
-        for cy in 0..self.size.chunks_y as i64 {
+        for cy in self.chunk_rows() {
             for cx in 0..self.size.chunks_x as i64 {
                 self.recount_chunk(world, cx, cy, &mut Vec::new());
             }
@@ -510,10 +578,9 @@ impl Support {
     /// Recount the blocks of every chunk whose change counter moved. Returns the blocks whose counts changed.
     fn recount_changed(&mut self, world: &World) -> Vec<usize> {
         let mut changed = Vec::new();
-        for cy in 0..self.size.chunks_y as i64 {
+        for cy in self.chunk_rows() {
             for cx in 0..self.size.chunks_x as i64 {
-                let ci = (cy * self.size.chunks_x as i64 + cx) as usize;
-                if world.chunk_version(cx, cy) != self.versions[ci] {
+                if world.chunk_version(cx, cy) != self.versions[self.version_index(cx, cy)] {
                     self.recount_chunk(world, cx, cy, &mut changed);
                 }
             }
@@ -521,16 +588,23 @@ impl Support {
         changed
     }
 
+    /// Where chunk (cx, cy)'s counter is kept in `versions` (the band's rows first).
+    fn version_index(&self, cx: i64, cy: i64) -> usize {
+        ((cy + band_chunk_rows(self.band)) * self.size.chunks_x as i64 + cx) as usize
+    }
+
     /// Count the 64 blocks of one chunk, noting in `changed` every block whose counts differ from before.
     fn recount_chunk(&mut self, world: &World, cx: i64, cy: i64, changed: &mut Vec<usize>) {
-        let ci = (cy * self.size.chunks_x as i64 + cx) as usize;
+        let ci = self.version_index(cx, cy);
         self.versions[ci] = world.chunk_version(cx, cy);
         let cells = world.chunk_cells(cx, cy);
         let per = BLOCKS_PER_CHUNK as usize;
+        // The chunk's top block row on the grid (the band's rows come first: `off` of them).
+        let row0 = (cy * BLOCKS_PER_CHUNK + self.grid.off as i64) as usize;
         for lby in 0..per {
             for lbx in 0..per {
                 let p = count_block(cells, lbx * 8, lby * 8, &self.classes);
-                let i = (cy as usize * per + lby) * self.grid.wb + cx as usize * per + lbx;
+                let i = (row0 + lby) * self.grid.wb + cx as usize * per + lbx;
                 if p != self.pixels[i] {
                     self.pixels[i] = p;
                     changed.push(i);
@@ -571,7 +645,7 @@ impl Support {
         let mut flipped = vec![false; changed.len()];
         // All the kinds first: a link depends on the kinds at both its ends.
         for (k, &i) in changed.iter().enumerate() {
-            let kind = kind_of(&self.pixels[i], g.bottom_row(i), &t);
+            let kind = g.kind_at(&self.pixels[i], i, &t);
             if kind != self.kinds[i] {
                 self.kinds[i] = kind;
                 flipped[k] = true;
@@ -787,17 +861,20 @@ impl Support {
 
     // ---- Questions ----
 
-    /// The planet's size in blocks: (width, height).
+    /// The planet's size in blocks: (width, height). The band (Spike 1 bridge L2) isn't counted: see
+    /// [`Support::band_rows`].
     pub fn size_blocks(&self) -> (i64, i64) {
-        (self.grid.wb as i64, self.grid.hb as i64)
+        (self.grid.wb as i64, (self.grid.hb - self.grid.off) as i64)
     }
 
-    /// The list index of block (bx, by) (bx wraps), or None above or below the world.
+    /// The list index of block (bx, by) (bx wraps), or None above the band (or the planet, without one) or below the
+    /// world.
     fn index(&self, bx: i64, by: i64) -> Option<usize> {
-        if by < 0 || by >= self.grid.hb as i64 {
+        let row = by + self.grid.off as i64;
+        if row < 0 || row >= self.grid.hb as i64 {
             return None;
         }
-        Some(by as usize * self.grid.wb + bx.rem_euclid(self.grid.wb as i64) as usize)
+        Some(row as usize * self.grid.wb + bx.rem_euclid(self.grid.wb as i64) as usize)
     }
 
     /// The kind of block (bx, by) (bx wraps). Outside the world: weak.
@@ -837,34 +914,35 @@ impl Support {
         }
     }
 
-    /// Every unsupported strong block, as (bx, by).
+    /// Every unsupported strong block, as (bx, by) (band blocks have by < 0).
     pub fn unsupported(&self) -> Vec<(i64, i64)> {
-        let wb = self.grid.wb;
+        let (wb, off) = (self.grid.wb, self.grid.off as i64);
         (0..self.grid.n())
             .filter(|&i| self.kinds[i] == Kind::Strong && !self.grounded[i])
-            .map(|i| ((i % wb) as i64, (i / wb) as i64))
+            .map(|i| ((i % wb) as i64, (i / wb) as i64 - off))
             .collect()
     }
 
-    /// How many strong blocks are unsupported.
+    /// How many strong blocks are unsupported (the band's included).
     pub fn unsupported_count(&self) -> usize {
         (0..self.grid.n())
             .filter(|&i| self.kinds[i] == Kind::Strong && !self.grounded[i])
             .count()
     }
 
-    /// Every block's grounded flag, row by row from the top-left (index = by × width + bx).
+    /// Every PLANET block's grounded flag, row by row from the top-left (index = by × width + bx). The band's rows
+    /// (Spike 1 bridge L2) aren't in it, so the F6 view and the client's copy line up as before.
     pub fn grounded(&self) -> &[bool] {
-        &self.grounded
+        &self.grounded[self.grid.off * self.grid.wb..]
     }
 
-    /// Every block's kind, in the same order as [`Support::grounded`].
+    /// Every planet block's kind, in the same order as [`Support::grounded`].
     pub fn kinds(&self) -> &[Kind] {
-        &self.kinds
+        &self.kinds[self.grid.off * self.grid.wb..]
     }
 
-    /// The grounded flags as they would be with the hold line at `hold_px` instead (the same counts; kinds, links and
-    /// a full sweep worked out afresh). The F6 view uses it with `warn_px` to find blocks held only through
+    /// The planet's grounded flags as they would be with the hold line at `hold_px` instead (the same counts; kinds,
+    /// links and a full sweep worked out afresh). The F6 view uses it with `warn_px` to find blocks held only through
     /// half-mined blocks (yellow).
     pub fn grounded_with_hold(&self, hold_px: u32) -> Vec<bool> {
         let t = SupportTuning {
@@ -876,7 +954,7 @@ impl Support {
         all_links(self.grid, &self.pixels, &kinds, &t, &mut links);
         let mut grounded = vec![false; self.grid.n()];
         sweep(self.grid, &kinds, &links, &mut grounded, &mut Vec::new());
-        grounded
+        grounded.split_off(self.grid.off * self.grid.wb)
     }
 
     /// The numbers the kinds and links were worked out with.

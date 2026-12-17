@@ -239,6 +239,8 @@ impl Crumble {
         if let Some(ph) = self.physics.as_mut() {
             let density = average_density(table, &bitmap) * MASS_PER_DENSITY;
             ph.add_piece(ps.id, &bitmap, pose, t.support.hold_px, density);
+            // Spike 1 M3 (C1): the same mass from its pixels as when it was made, so a load carries on exactly.
+            ph.use_pixel_mass(ps.id, &bitmap, table, t.floating.per_material());
             match (&ps.body, ps.frozen) {
                 (Some(body), frozen) => {
                     ph.set_body(ps.id, body, ps.asleep);

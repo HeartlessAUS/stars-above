@@ -1,0 +1,47 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:
+//   cargo run -p sa_harness -- sky-try-it            (no window, prints PASS/FAIL)
+//   agent window with screenshots: see scripts/README.md
+#![enable(implicit_some)]
+(
+    title: "Sky lab's try-it: the rock lands, sand drifts down, the shelf breaks off",
+    description: "Spike 1 bridge run 3 (L4, G-0025): the steps Hearty's try-it describes, with a screenshot after each. 1. sky-lab starts: the rock drops onto the deck and settles into it. 2. Sand poured just past the platform's left edge drifts down (slowly at first, at the gravity up there) onto the shelf 600 px below. 3. The player jumps over the rock, walks off the left end, lands on the shelf and digs the pillar just under the shelf: the shelf breaks off (it's below the edge of space) and falls away. Nothing is made or lost.",
+    scenario: "sky-lab",
+    steps: [
+        Debug(CrumbFadeS(0.0)),
+        Save("sky-try-it-start"),           // L6: sky-lab's save before anything happens
+        Wait(20),
+        Screenshot("1a the rock falling"),
+        WaitUntil(Settled(min: 1, max: 1), 300),
+        Wait(30),
+        Screenshot("1b the rock settled into the deck"),
+        // 2. Sand over the left edge.
+        Hold(Left), Wait(15), Hold(Jump), Wait(8), Release(Jump), Wait(10), Release(Left),
+        Wait(20),
+        PlaceTool(Pour),
+        Select("sand"),
+        AimStart(-104, -10),
+        Hold(Place), Wait(60), Release(Place),
+        Wait(40),
+        Screenshot("2 sand drifting down past the platform"),
+        WaitUntil(ActiveChunks(min: 0, max: 0), 3600),
+        // 3. Off the end, onto the shelf, dig the pillar.
+        Hold(Left), Wait(30), Release(Left),
+        Wait(180),
+        Check(OnGround(true)),
+        Hold(Left), Wait(20), Release(Left),
+        Wait(10),
+        Screenshot("3a on the shelf"),
+        Mark("digging"),
+        Select("stone"),
+        AimStart(-156, 628), Hold(Dig), Wait(90), Release(Dig),
+        AimStart(-156, 636), Hold(Dig), Wait(90), Release(Dig),
+        Wait(20),
+        Screenshot("3b the shelf breaks off"),
+        Wait(100),
+        Check(BrokenOff(min: 1, max: 1)),
+        Check(MaterialTotal),
+        Save("sky-try-it-after"),           // L6: how much the try-it's steps grow sky-lab's save
+        Check(SaveBytes(min: 1, max: 23928)),   // the plan: at most 20 KB more than at the start (3,448 B)
+    ],
+)
