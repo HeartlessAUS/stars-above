@@ -45,6 +45,7 @@ impl Physics {
             return;
         };
         self.driven.insert(id); // the force pass keeps this push and adds the weight (Spike 1 M0)
+        self.ring.note_push(id, d.push); // Spike 1 M1: scaled sideways (`physics/ring.rs`); not a hit (C3)
         rb.reset_forces(false);
         rb.reset_torques(false);
         let mass = rb.mass();

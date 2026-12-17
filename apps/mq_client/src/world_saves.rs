@@ -194,8 +194,12 @@ impl WorldSaves {
         self.on_quit(session, settings);
     }
 
-    /// Once a frame: the autosave clock and the status line's countdown.
+    /// Once a frame: the autosave clock and the status line's countdown; Spike 1 M1 run 2: where driftmail goes.
     pub fn tick(&mut self, dt: f64, session: &mut Session, settings: &Settings) {
+        // Driftmail (I-0104): what flies off this world is written into `outbox/` next to `saves/`; off in agent and
+        // benchmark runs like saving (None: pieces past the line stay frozen there instead).
+        let outbox = self.enabled.then(|| self.outbox());
+        session.post_driftmail_to(outbox.as_deref());
         if let Some(s) = self.status.as_mut() {
             s.2 -= dt as f32;
             if s.2 <= 0.0 {
@@ -209,6 +213,11 @@ impl WorldSaves {
         if self.enabled && !guest && minutes > 0 && self.since_save_s >= minutes as f64 * 60.0 {
             self.save(session, settings, "Autosaved");
         }
+    }
+
+    /// Driftmail's folder (Spike 1 M1 run 2, I-0104): `outbox/` next to `saves/`.
+    fn outbox(&self) -> PathBuf {
+        self.dir.with_file_name("outbox")
     }
 
     /// Load this world's save in place of the world we're in.

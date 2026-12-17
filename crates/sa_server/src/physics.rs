@@ -46,6 +46,11 @@ mod snapshot;
 // Pushing and turning a piece's body: a ship's thruster and tilt (M5): `physics/forces.rs`.
 mod forces;
 pub use forces::Drive;
+// Spike 1 M1 (B1): stored angular momentum and the ring push, what makes pieces orbit: `physics/ring.rs`.
+mod ring;
+pub use ring::{DragGroups, RingRule};
+// Spike 1 M1 run 2 (outside review PH-04): substeps only from pieces that can hit something: `physics/reach.rs`.
+mod reach;
 
 /// World pixels per metre: a block (8 px) is 0.5 m, as in the physics bench.
 pub const PX_PER_M: f64 = 16.0;
@@ -120,6 +125,12 @@ pub struct Physics {
     /// Spike 1 M0 (B): pieces whose collider changed since the last step (new, reshaped): their mass is worked out
     /// again before gravity is applied, exactly as Rapier would at the start of the step.
     mass_stale: BTreeSet<u32>,
+    /// Spike 1 M1 (B1): every piece's stored angular momentum, and the ring rule (None = orbit maths off). See
+    /// `physics/ring.rs`.
+    ring: ring::RingPass,
+    /// Spike 1 M1 run 2 (PH-04): true = only pieces that can reach something this tick set the substep count
+    /// (`physics/reach.rs`, the default); false = the fastest piece anywhere (Spike 0).
+    substeps_by_reach: bool,
     pub stats: PhysicsStats,
 }
 
@@ -152,6 +163,8 @@ impl Physics {
             players: BTreeMap::new(),
             driven: BTreeSet::new(),
             mass_stale: BTreeSet::new(),
+            ring: ring::RingPass::default(),
+            substeps_by_reach: true,
             stats: PhysicsStats::default(),
         };
         p.build_terrain(world);
@@ -704,6 +717,24 @@ impl Physics {
         self.step_in(dt, &|_| gravity_px);
     }
 
+    /// The OLD way to step, before Spike 1 M0's force pass: Rapier's own (one, global) gravity, `gravity_px`
+    /// everywhere, and nothing else added. Kept for one test only (`a_constant_g_fall_matches_the_old_global_gravity_
+    /// bit_for_bit`): it's the reference the force pass must match bit for bit, worked out in the same run on the
+    /// same machine (outside review P-05 rule 3) instead of bits recorded on one PC. Rapier itself works out a
+    /// reshaped piece's mass at the start of its step, so nothing here does.
+    #[cfg(test)]
+    fn step_with_global_gravity(&mut self, dt: f64, gravity_px: f64) {
+        self.limit_speed(dt);
+        let n = self.substeps_needed(dt, &|_| gravity_px);
+        self.world.integration_parameters.dt = (dt / n as f64) as f32;
+        self.world.gravity = Vector::new(0.0, -(gravity_px / PX_PER_M) as f32);
+        self.driven.clear();
+        self.mass_stale.clear();
+        for _ in 0..n {
+            self.world.step();
+        }
+    }
+
     /// One tick of `dt` seconds; `gravity_at(y)` is the downward pull (px/s²) at world height y (the server passes
     /// `Tuning::gravity_px_at`). Split into substeps when pieces are fast (review V-0010, M6): WHY: at 5 g a falling
     /// piece moved up to 16 px a tick, twice a block's thickness, and passed through the piece under it. Now no piece
@@ -716,10 +747,18 @@ impl Physics {
         self.limit_speed(dt);
         let n = self.substeps_needed(dt, gravity_at);
         self.world.integration_parameters.dt = (dt / n as f64) as f32;
+        let solver_steps = self.world.integration_parameters.num_solver_iterations;
+        self.ring.ahead_s = ring::look_ahead_s(dt / n as f64, solver_steps); // Spike 1 M1 (B1), physics/ring.rs
+        self.ring.begin_step(dt); // Spike 1 M1 (C3): this tick's expected (non-contact) changes start from nothing
+        self.ring_plan_drag(); // run 3: each ship's air drag shared with its crates (physics/ring.rs)
         self.apply_forces(gravity_at);
-        for _ in 0..n {
+        for k in 0..n {
+            if k > 0 {
+                self.ring_refresh(gravity_at); // Spike 1 M1 (B1): weight and ring push at each substep's height
+            }
             self.world.step();
         }
+        self.ring_after_step(); // Spike 1 M1 (B1): ground speed × (r_before ÷ r_after)², angular momentum kept
         self.stats.substeps = n;
         self.stats.step_us = started.elapsed().as_micros() as u64;
     }
@@ -751,10 +790,10 @@ impl Physics {
                 rb.reset_forces(false);
                 rb.reset_torques(false);
             }
-            let y_px = -(rb.translation().y as f64) * PX_PER_M;
-            let g = Vector::new(0.0, -(gravity_at(y_px) / PX_PER_M) as f32);
-            let weight = g * rb.mass_properties().effective_mass() * rb.gravity_scale();
+            let weight = ring::weight_of(rb, gravity_at, self.ring.ahead_s); // M0's product, measured a little ahead
             rb.add_force(weight, false); // no wake: gravity never woke a sleeping piece either
+            // Spike 1 M1 (B1, C2): the ring push and air drag; noted for later substeps and the landing check.
+            (self.ring).before_step(*id, rb, weight.y, &self.world.colliders);
         }
         self.world.gravity = Vector::ZERO;
     }
@@ -773,13 +812,18 @@ impl Physics {
         }
     }
 
-    /// How many substeps this tick needs: how far the fastest awake piece moves this tick (its speed plus what
+    /// How many substeps this tick needs. Spike 1 M1 run 2 (PH-04): by default only pieces that can reach something
+    /// this tick count (`physics/reach.rs`). The rest of this body is Spike 0's rule, kept for the setting "the fastest
+    /// piece anywhere": how far the fastest awake piece moves this tick (its speed plus what
     /// gravity adds, at the strongest pull any awake piece feels) over half the thinnest piece's thickness (never more
     /// than a block's), at least 1, at most `max_substeps`. Turning isn't counted: a spinning corner can still move
     /// further (rare, and slice 3 settles it).
     fn substeps_needed(&self, dt: f64, gravity_at: &dyn Fn(f64) -> f64) -> u32 {
         if self.max_substeps <= 1 {
             return 1;
+        }
+        if self.substeps_by_reach {
+            return self.substeps_by_reach(dt, gravity_at);
         }
         let awake: Vec<&RigidBody> = (self.pieces.values())
             .filter_map(|h| self.world.bodies.get(*h))
@@ -1131,36 +1175,56 @@ mod tests {
             );
             p.step(1.0 / 60.0, 900.0);
         }
-        let bits = |id: u32| {
+        let bits = |p: &Physics, id: u32| {
             let (pose, _) = p.piece_pose(id).unwrap();
             let m = p.piece_motion(id).unwrap();
             [pose.x, pose.y, pose.angle, m.vx, m.vy, m.spin].map(f64::to_bits)
         };
-        // Recorded on a5866e7 (Rapier's global gravity), before the force pass existed.
-        assert_eq!(
-            bits(1),
-            [
-                4633641066610819072,
-                4648178809353273344,
-                9223372036854775808,
-                0,
-                4643176031446892544,
-                9223372036854775808
-            ],
-            "the falling piece (reshaped at tick 30)"
-        );
-        assert_eq!(
-            bits(2),
-            [
-                4640537203540230144,
-                13867609457799725056,
-                4583774950652903424,
-                0,
-                13866254865916755968,
-                13855200952073584640
-            ],
-            "the driven piece (thrust off-centre and a turn)"
-        );
+        // Outside review P-05 rule 3: the reference is worked out in the same run, on the same machine, by the old
+        // global-gravity step (kept for this test only), not bits recorded on one PC.
+        let old = old_global_gravity_run();
+        for (id, what) in [
+            (1, "the falling piece (reshaped at tick 30)"),
+            (2, "the driven piece"),
+        ] {
+            assert_eq!(bits(&p, id), bits(&old, id), "{what}");
+        }
+    }
+
+    /// The same 120 ticks as `a_constant_g_fall_matches_the_old_global_gravity_bit_for_bit`, stepped the OLD way
+    /// (Rapier's own global gravity, [`Physics::step_with_global_gravity`]): that test's reference.
+    fn old_global_gravity_run() -> Physics {
+        let size = WorldSize {
+            chunks_x: 4,
+            chunks_y: 64,
+        };
+        let w = World::new_filled(size, 0, Material::Air);
+        let mut p = Physics::new(&w, &MaterialTable::builtin(), 32);
+        let at = |x, y| PiecePose { x, y, angle: 0.0 };
+        p.add_piece(1, &crate_bitmap(), at(60.0, 100.0), 32, 10.0);
+        p.add_piece(2, &crate_bitmap(), at(180.0, 100.0), 32, 10.0);
+        let mut small = Bitmap::new(8, 16);
+        for y in 0..16 {
+            for x in 0..8 {
+                small.set(x, y, Material::Stone as u8);
+            }
+        }
+        for tick in 0..120 {
+            if tick == 30 {
+                p.reshape_piece(1, &small, 32, 10.0);
+            }
+            let push = (0.0, -1300.0);
+            p.drive_piece(
+                2,
+                forces::Drive {
+                    push,
+                    at: (183.0, 108.0),
+                    turn: 0.5,
+                },
+            );
+            p.step_with_global_gravity(1.0 / 60.0, 900.0);
+        }
+        p
     }
 
     #[test]

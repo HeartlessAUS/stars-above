@@ -77,6 +77,8 @@ mod scale_review_tests;
 #[cfg(test)]
 mod settle_tests;
 mod shear;
+// Spike 1 M1 (G-0022): flying to space: the ring maths, fading gravity, the F5 Space tab (`space.rs`).
+pub mod space;
 mod zone;
 // M5 (G-0019): ships you get into with E and fly, and the crate in the hold (`ship.rs`).
 mod ship;
@@ -199,13 +201,19 @@ pub struct Server {
     // ---- Spike 1 M2 (G-0023) ----
     /// Spike 1's water between ticks: the bodies of water and the water step's numbers (`water_tick.rs`).
     water: water_tick::WaterState,
+    // ---- Spike 1 M1 (G-0022) ----
+    /// The flown ship's laps since it was last put somewhere (`space/flight.rs`).
+    laps: space::LapLog,
+    /// Spike 1 M1 run 2: re-entry heat, driftmail's outbox and the space counters (`space/state.rs`).
+    space: space::SpaceState,
 }
 
 impl Server {
     /// A server for this world, with no players yet, using the built-in materials. Counts every block for the
     /// support check straight away (about 20 ms on the Spike 0 planet), and builds the physics terrain (about 45 ms).
     pub fn new(world: World) -> Server {
-        let tuning = Tuning::default();
+        let mut tuning = Tuning::default();
+        tuning.set_planet(world.size()); // Spike 1 M1: the planet's shape comes from its size
         let materials = MaterialTable::builtin();
         let support =
             (tuning.support.on).then(|| Support::new(&world, &materials, &tuning.support));
@@ -238,6 +246,8 @@ impl Server {
             ships: ship::Ships::default(),
             conservation: conservation::Conservation::default(),
             water: water_tick::WaterState::default(),
+            laps: space::LapLog::default(),
+            space: space::SpaceState::default(),
         }
     }
 
@@ -426,6 +436,7 @@ impl Server {
             v.catch_up(chunks, pieces, self.tick, size);
         }
         self.welcome_extras(id); // the host's feel numbers (M7 step C, `guests.rs`)
+        self.welcome_heat(id); // Spike 1 M1 (C5): every hot ship's glow (`space/heat.rs`)
         self.clients
             .tell_others(id, &ServerMsg::PlayerJoined { id });
         state
@@ -554,31 +565,49 @@ impl Server {
             ClientMsg::Inputs { .. } => {}
             ClientMsg::Debug(DebugCmd::SimStep) => self.step_once = true,
             ClientMsg::Debug(DebugCmd::SupportFullSweep) => self.sweep_now = true,
-            ClientMsg::Debug(cmd) => {
-                let pushed = self.tuning.sim.water_displace;
-                let hold = self.tuning.support.hold_px;
-                let held = self.tuning.held_sand;
-                self.tuning.apply(cmd);
-                if held && !self.tuning.held_sand {
-                    self.let_go_all_held(); // Q-0019 switched off: the planet's sand falls like before
+            // Spike 1 M1: the F5 Space tab's actions (SetOrbit, PlaceShip) move a ship (`space/actions.rs`).
+            ClientMsg::Debug(DebugCmd::Space(c)) if c.is_action() => self.space_action(c),
+            ClientMsg::Debug(cmd) => self.change_tuning(|t| t.apply(cmd)),
+            // Spike 1 M1 run 2 (C9): a preset, the whole tuning at once. The planet's shape isn't in it: it always comes
+            // from this world.
+            ClientMsg::SetTuning { data } => match sa_net::codec::from_bytes::<Tuning>(&data) {
+                Ok(new) => {
+                    let size = self.world.size();
+                    self.change_tuning(|t| {
+                        *t = new;
+                        t.set_planet(size);
+                    });
                 }
-                if self.tuning.support.hold_px != hold {
-                    // The hold line changed: the physics terrain counts blocks against it too. WHY not on switching
-                    // crumble off or on (review V-0010, L4): the terrain keeps up with every changed chunk every tick
-                    // whether crumble is on or not, so a rebuild (about 40 ms on the planet) bought nothing.
-                    self.crumble
-                        .rebuild_terrain(&self.world, &self.materials, &self.tuning);
-                }
-                if self.tuning.sim.water_displace != pushed {
-                    // "Push water" changed, so a player's box now means something else to water: wake the water
-                    // round every player, or a dry hole (switched off) would wait for someone to move (V-0007,
-                    // finding 8). Switching it on doesn't need this (the next push moves the water and wakes where it
-                    // went), but it does no harm.
-                    let boxes: Vec<Obstacle> = self.players.iter().map(obstacle_of).collect();
-                    self.sim
-                        .wake_round(&boxes, self.tuning.sim.water_spread.max(1));
-                }
-            }
+                Err(e) => eprintln!("a preset's numbers couldn't be read: {e}"),
+            },
+        }
+    }
+
+    /// Change the feel numbers (`change`: one F5 command, or a whole preset) and do what a change needs straight
+    /// away: let held sand go, count the physics terrain again for a new hold line, wake water round players.
+    fn change_tuning(&mut self, change: impl FnOnce(&mut Tuning)) {
+        let pushed = self.tuning.sim.water_displace;
+        let hold = self.tuning.support.hold_px;
+        let held = self.tuning.held_sand;
+        change(&mut self.tuning);
+        if held && !self.tuning.held_sand {
+            self.let_go_all_held(); // Q-0019 switched off: the planet's sand falls like before
+        }
+        if self.tuning.support.hold_px != hold {
+            // The hold line changed: the physics terrain counts blocks against it too. WHY not on switching
+            // crumble off or on (review V-0010, L4): the terrain keeps up with every changed chunk every tick
+            // whether crumble is on or not, so a rebuild (about 40 ms on the planet) bought nothing.
+            self.crumble
+                .rebuild_terrain(&self.world, &self.materials, &self.tuning);
+        }
+        if self.tuning.sim.water_displace != pushed {
+            // "Push water" changed, so a player's box now means something else to water: wake the water
+            // round every player, or a dry hole (switched off) would wait for someone to move (V-0007,
+            // finding 8). Switching it on doesn't need this (the next push moves the water and wakes where it
+            // went), but it does no harm.
+            let boxes: Vec<Obstacle> = self.players.iter().map(obstacle_of).collect();
+            self.sim
+                .wake_round(&boxes, self.tuning.sim.water_spread.max(1));
         }
     }
 
@@ -603,6 +632,7 @@ impl Server {
             &mut self.dirty,
         );
         self.ships_after_physics(); // M5: riders move with their ships; a crate thrown out of its hold goes back
+        self.space_after_physics(); // Spike 1 M1: the flown ship's laps (`space/flight.rs`)
         self.step_particles(); // chips, splashes and crumbs join the flying particles; they all fly a tick
         // With `held_spreads` on, what the simulation moves counts as a change near held sand too (`held.rs`).
         let before = self
@@ -671,6 +701,7 @@ impl Server {
         self.crumble.stats.total_bytes = self.piece_bytes_total;
         self.send_tuning_if_changed(); // an F5 change reaches the guests (M7 step C, `guests.rs`)
         self.send_seats_if_changed(); // a ship made or gone: the guests' seats (M5 + M7 merge, `guests.rs`)
+        self.send_heat_if_changed(); // Spike 1 M1 (C5): ships' heat, at most every 6 ticks (`space/heat.rs`)
         let players = self.players();
         let size = self.world.size();
         (self.clients).note_and_grow(&news, &players, self.tick, &self.tuning.net, size);

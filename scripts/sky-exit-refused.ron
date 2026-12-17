@@ -1,0 +1,21 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:
+//   cargo run -p sa_harness -- sky-exit-refused            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "Above the edge of space you can't get out",
+    description: "Spike 1 M1 run 2 (G-0022 C6, V-0012 #4): riding the tiny ship put at 2,400 px up (above the edge of space at 1,600 px), E is refused and counted; you stay in the seat. With ExitRule(InsideWorld) (Spike 0's rule) it is refused too, as you are outside the world strip.",
+    scenario: "orbit-lab",
+    steps: [
+        Wait(30),
+        Hold(Right), Wait(60), Release(Right),             // up against the hull
+        Hold(Interact), Wait(1), Release(Interact), Wait(1),
+        Check(RidingShip(true)),
+        Debug(Space(PlaceShip(2400.0, 0.0, 0.0))),         // above the edge of space
+        Wait(1),
+        Mark("in space"),
+        Hold(Interact), Wait(1), Release(Interact), Wait(1),
+        Check(RidingShip(true)),
+        Check(ExitRefused(min: 1, max: 1)),
+    ],
+)

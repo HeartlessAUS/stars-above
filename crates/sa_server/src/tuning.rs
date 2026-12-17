@@ -5,9 +5,12 @@
 //! The sand/water/crumb numbers live in [`SimTuning`] (crate `sa_sim`, where they're used), inside `sim` here; the
 //! crumble (support) numbers likewise in [`SupportTuning`], inside `support` (M4, F5 "Crumble" tab); the network's
 //! byte budget and joining in [`NetTuning`], inside `net` (M7, F5 "Network" tab from step C); settling, particles,
-//! chips and splashes in [`ParticleTuning`], inside `particles` (M4 slices 3–4, F5 "Particles" tab).
+//! chips and splashes in [`ParticleTuning`], inside `particles` (M4 slices 3–4, F5 "Particles" tab); flying to space
+//! (fading gravity, orbits, the edge of space, the lost-above line) in [`SpaceTuning`], inside `space` (Spike 1 M1,
+//! F5 "Space" tab).
 
 use crate::particle_tuning::ParticleTuning;
+use crate::space::{PlanetShape, SpaceTuning};
 use sa_net::{
     ChunkEncoding, DebugCmd, FarChunks, GuestSpawn, JoinMode, MiningMode, MiningOrder,
     PlaceIntoLiquid,
@@ -220,12 +223,23 @@ pub struct Tuning {
     // ---- Spike 1 M2 (G-0023; F5 Water tab, settings water.*) ----
     /// Every water switch and number (`water_tuning.rs`). A save from before M2 loads with the defaults (Spike 1).
     pub water: crate::WaterTuning,
+    // ---- Spike 1 M1 "Up and away" (G-0022; F5 Space tab) ----
+    /// Every number of the F5 Space tab: where gravity fades, orbit maths, the edge of space, air and heat (slice
+    /// C), thrust in space, the lost-above line (see `space/tuning.rs`). A save from before M1 loads with the
+    /// defaults.
+    pub space: SpaceTuning,
+    /// The planet's shape (average ground, ring radius), from the world's size. NOT saved or sent (`serde(skip)`):
+    /// the server sets it for every new or loaded world and a guest after decoding this struct
+    /// ([`Tuning::set_planet`]). WHY here: so [`Tuning::gravity_px_at`] stays a function of the height alone.
+    #[serde(skip)]
+    pub planet: PlanetShape,
 }
 
 /// The simulation zone (Spike 1 M0, I-0075; settings `performance.zone_radius` and `performance.far_chunks`). Chunks
-/// within `radius_tiles` render tiles (512 px = 8 chunks each) of ANY player, in wrapped x and in y, step every
-/// tick; the rest step as `far` says. A player in orbit counts at their position. Saved with the world, so
-/// `#[serde(default)]`: an older save loads with these defaults.
+/// within `radius_tiles` render tiles (512 px = 8 chunks each) of ANY player across (wrapped x), at any height (the
+/// whole column: Spike 1 M1, outside review P-01, `sa_sim::Zone::near`), step every tick; the rest step as `far`
+/// says. A player in orbit counts at their position. Saved with the world, so `#[serde(default)]`: an older save
+/// loads with these defaults.
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct ZoneTuning {
@@ -403,7 +417,9 @@ impl Tuning {
             DebugCmd::BreakOff(on) => self.break_off = on,
             DebugCmd::GraceTicks(n) => self.grace_ticks = n.clamp(0, 60) as u32,
             DebugCmd::MaxPieces(n) => self.max_pieces = n.clamp(0, 2000) as u32,
-            DebugCmd::SeamMargin(px) => self.seam_margin_px = px.clamp(16, 1024),
+            // Spike 1 M1 (B4): at least 32 px = 2 × a piece's top speed per tick (16 px), so a piece can't cross the
+            // whole margin in one tick and reach the seam before the window moves (it was 16).
+            DebugCmd::SeamMargin(px) => self.seam_margin_px = px.clamp(32, 1024),
             DebugCmd::BreakOffAtLoad(on) => self.break_off_at_load = on,
             DebugCmd::PieceSubsteps(n) => self.piece_substeps = n.clamp(1, 16) as u32,
             DebugCmd::PushSearchCells(n) => self.push_search_cells = n.clamp(0, 1_000_000) as u32,
@@ -426,15 +442,17 @@ impl Tuning {
             DebugCmd::ZoneRadius(n) => self.zone.radius_tiles = n.clamp(1, 16) as u32,
             DebugCmd::FarChunks(f) => self.zone.far = f,
             DebugCmd::Water(c) => self.water.apply(c), // Spike 1 M2 (`water_tuning.rs`)
+            DebugCmd::Space(c) => self.apply_space(c), // Spike 1 M1: `space/tuning.rs`
         }
     }
 
     /// The downward pull (px/s², y down) at height `y_px` (world pixels; negative = above the world's top edge). The
     /// ONE place gravity is worked out (Spike 1 M0, V-0012 #1): players, sand particles, falling pieces and the
-    /// settle/chip checks all ask here. Constant for now (1 g's pull × this planet's g); Spike 1 M1 makes it fade with
-    /// height by changing only this function.
-    pub fn gravity_px_at(&self, _y_px: f64) -> f64 {
-        self.gravity * self.planet_g
+    /// settle/chip checks all ask here. Spike 1 M1 (A3): the planet's full pull (1 g × `planet_g`, exactly as before)
+    /// up to the hold height, then fading as `space.gravity_fade` says (`space/ring.rs`). Nothing in Spike 0 flies
+    /// 1,000 px above the average ground, so every Spike 0 result is unchanged.
+    pub fn gravity_px_at(&self, y_px: f64) -> f64 {
+        self.ring().gravity_at_y(y_px)
     }
 }
 
@@ -502,6 +520,8 @@ impl Default for Tuning {
             place_into_liquid: PlaceIntoLiquid::PushAside,
             zone: ZoneTuning::default(),
             water: crate::WaterTuning::default(),
+            space: SpaceTuning::default(),
+            planet: PlanetShape::default(),
         }
     }
 }
@@ -510,6 +530,37 @@ impl Default for Tuning {
 mod tests {
     use super::*;
 
+    /// Spike 1 M1 (A3): gravity is the planet's full pull at and below the hold height (1,000 px above the average
+    /// ground), bit for bit as before; continuous at the hold height; a quarter where R + h doubles; and the same
+    /// everywhere with "never fades". (Failed on M0's constant gravity: the quarter was the full pull.)
+    #[test]
+    fn gravity_holds_then_fades_above_the_hold_height() {
+        use sa_net::{GravityFade, SpaceCmd};
+        let mut t = Tuning::default();
+        t.apply(DebugCmd::Gravity(0.38));
+        let g0 = t.gravity * t.planet_g;
+        let ring = t.ring();
+        let y_hold = ring.y_at(1000.0);
+        for y in [2000.0, 614.4, 0.0, -385.0, y_hold] {
+            assert_eq!(t.gravity_px_at(y).to_bits(), g0.to_bits(), "y {y}");
+        }
+        let just_above = t.gravity_px_at(y_hold - 1e-6);
+        assert!((just_above - g0).abs() < 1e-6, "continuous: {just_above}");
+        let twice = ring.y_at(2.0 * (ring.r + 1000.0) - ring.r);
+        let quarter = t.gravity_px_at(twice);
+        assert!(
+            (quarter - g0 / 4.0).abs() < 1e-9,
+            "a quarter: {quarter} vs {g0}"
+        );
+        t.apply(DebugCmd::Space(SpaceCmd::GravityFade(
+            GravityFade::NeverFades,
+        )));
+        assert_eq!(t.gravity_px_at(twice), g0);
+        t.apply(DebugCmd::Space(SpaceCmd::GravityFade(
+            GravityFade::StraightLine,
+        )));
+        assert_eq!(t.gravity_px_at(ring.y_at(7000.0)), 0.0, "0 at hold + 6,000");
+    }
     #[test]
     fn debug_commands_change_the_sand_and_water_numbers_within_limits() {
         let mut t = Tuning::default();

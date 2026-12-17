@@ -217,6 +217,8 @@ struct BaseWorld {
 mod saves;
 // M5: the scenario's ships, and the ship numbers for the harness and the F5 Ship tab (`session/ships.rs`).
 mod ships;
+// Spike 1 M1: the flown ship's laps and the space numbers for the harness and the F5 Space tab (`session/space.rs`).
+mod space;
 pub use saves::{
     LoadReport, SaveOptions, SaveReport, StartPlan, last_save, start_plan, world_name,
 };
@@ -391,6 +393,8 @@ impl Session {
         self.world = world.clone();
         let mut server = Server::new(world);
         server.set_materials(self.materials.clone());
+        // Spike 1 M1 run 2 (C9): the scenario's F5 preset first, so the scenario's own gravity still wins.
+        let preset_problem = self.use_scenario_preset(&mut server, &scenario);
         server.tuning.planet_g = scenario_gravity(scenario.gravity); // the planet's own gravity
         for st in &scenario.structures {
             let (x0, y0, x1, y1) = st.rect_px();
@@ -398,6 +402,7 @@ impl Session {
             server.wake_rect(ox + x0, oy + y0, ox + x1, oy + y1); // let it settle
         }
         let mut problems = problems;
+        problems.extend(preset_problem);
         problems.extend(ships::add_scenario_ships(
             &mut server,
             &scenario,
@@ -704,6 +709,12 @@ impl Session {
                         server.handle(ClientMsg::Debug(cmd));
                     }
                 }
+                // Spike 1 M1 (C9): a preset from a guest counts like an F5 change: only if guests may change F5.
+                HostEvent::Message(_, m @ ClientMsg::SetTuning { .. }) => {
+                    if server.tuning.net.guests_can_debug {
+                        server.handle(m);
+                    }
+                }
                 HostEvent::Message(_, m) => server.handle(m),
             }
         }
@@ -809,7 +820,8 @@ impl Session {
             m @ (ServerMsg::Tuning { .. }
             | ServerMsg::Materials(_)
             | ServerMsg::Stats(_)
-            | ServerMsg::Seats(_)) => self.guest_extra(m),
+            | ServerMsg::Seats(_)
+            | ServerMsg::ShipHeat(_)) => self.guest_extra(m),
             // PlayerJoined: the new player shows up in the next `Players`. Chunk messages were applied above.
             _ => {}
         }

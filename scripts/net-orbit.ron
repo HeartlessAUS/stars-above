@@ -1,0 +1,78 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. `clients: 2` = this session hosts and client 1 joins it over renet's in-memory link (M7).
+// Run it:  cargo run -p sa_harness -- net-orbit     (no window, prints PASS/FAIL)
+// Spike 1 M1 run 3 (E2, P4 and P2): `launch-to-orbit`'s keys with a guest watching from the pad, then one lap, a
+// backwards burn, re-entry and a hard landing (see the comment at the landing for why it doesn't brake).
+#![enable(implicit_some)]
+(
+    title: "To orbit and back with a guest watching",
+    description: "Spike 1 M1 E2 (G-0022, P4 and P2): the host flies launch-to-orbit's keys while a guest stands on the pad and watches; one lap; a backwards burn; re-entry; a hard landing (no braking). The guest's window agrees with the server on the pad, at the edge of space, after the lap and once down; it sees the ship glow on the way down (ShipHeat); it is never sent more than 90,000 B in a second, 15,000 B/s on average from lift-off to landing; the ship lands whole with the crate aboard; nothing is made or lost.",
+    scenario: "launch-pad",
+    clients: 2,
+    steps: [
+        Debug(GuestSpawn(ScenarioStart)),
+        Wait(1),                        // the spawn setting applies on the first tick; then the guest joins
+        Join(1),
+        Wait(30),
+        WaitUntilAgree(600),            // the guest is caught up: the pad, the ship and the crate
+        Check(ClientsAgree),
+        Hold(Right), Wait(60), Release(Right),
+        Hold(Interact), Wait(1), Release(Interact), Wait(1),
+        Check(RidingShip(true)),
+        WaitUntilAgree(120),            // waypoint 1: on the pad, aboard
+        Check(ClientsAgree),
+        ShipControls(Mouse),
+        Aim(0, -500),
+        Mark("lift off"),
+        Hold(Thrust), Wait(240), Release(Thrust),
+        Aim(500, 0), Wait(60),
+        Hold(Thrust),
+        WaitUntil(OrbitLowest(min: 1650, max: 2000), 420),
+        Release(Thrust),
+        Check(OrbitLowest(min: 1600, max: 2000)),
+        WaitUntilAgree(120),            // waypoint 2: above the edge of space
+        Check(ClientsAgree),
+        Check(NearPiecesFresh(client: 1, radius: 12, max_age: 30)),
+        Wait(1140),                     // one lap (about 19 s)
+        Check(Laps(min: 1, max: 1)),
+        WaitUntilAgree(120),            // waypoint 3: after the lap
+        Check(ClientsAgree),
+        // Come home: turn to point backwards and a little down (2 s: mouse steering turns about 75° a second), burn
+        // until the path's lowest point is 800 px up (inside the air), point up again and fall.
+        Aim(-500, 300), Wait(120),
+        Hold(Thrust),
+        WaitUntil(OrbitLowest(min: -2000, max: 800), 600),   // measured: 9 ticks of thrust
+        Release(Thrust),
+        Aim(0, -500),
+        // Re-entry and a HARD landing (measured: down through the air at 880 px/s, heat 97%, hits the ground at about
+        // 670 px/s and stops; the ship stays whole, level and crewed, the crate aboard). WHY no braking: `ShipSpeed`
+        // includes the sideways speed, so a "thrust until slow" step can't tell up from down; every braking timing
+        // tried (run 3 probes) either still hit hard or, braking above the hold height where gravity fades, shot the
+        // ship up to the lost-above line. A pilot brakes by eye; a gentle scripted landing needs a vertical-speed check.
+        // Run 4 added that check (`ShipFallSpeed`; net-guest-orbit now lands gently with it), but here the ship still
+        // comes down moving sideways at 400-800 px/s, and the probe found no braking that holds up: braking straight
+        // up (from 400-900 px) ends far too high (the sideways speed holds it up) and it then lands hard anyway,
+        // tumbling; burning back-and-up until slow shot it up to the lost-above line again; a longer backwards burn
+        // first gave landings that change from upside down to gentle within a few ticks, and in 5 of 18 tries made
+        // the crate safety net fire. So this one keeps the hard landing (whole, crate aboard; no tilt check here).
+        WaitUntil(ShipSpeed(min: 0, max: 5), 1500),
+        Wait(120),
+        Check(SeesHeat(client: 1, min: 0.5, max: 1.0)),    // the guest saw the ship glow (the server's ShipHeat)
+        Check(ShipSpeed(min: 0, max: 5)),                  // down, and still
+        Check(ShipHeight(min: -200, max: 200)),            // on the ground
+        Check(Chipped(min: 0, max: 0)),
+        Check(Pieces(min: 2, max: 2)),
+        Check(PieceInside(inner: Crate, outer: Ship)),
+        Check(RidingShip(true)),
+        WaitUntilAgree(120),            // waypoint 4: landed
+        Check(ClientsAgree),
+        Check(ClientPiecesMatch),
+        Check(ClientMatchesServer),
+        // Since mark 'lift off': the whole flight, pad to landing.
+        Check(BytesPerSecond(client: 1, max: 90000)),
+        Check(BytesAverage(client: 1, max: 15000)),
+        Check(TickBudget(max_ms: 8)),
+        Check(PixelsConserved),
+        Check(MaterialTotal),
+    ],
+)

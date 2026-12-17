@@ -215,13 +215,12 @@ pub fn pixel_colour(
     [shade(r), shade(g), shade(b)]
 }
 
-/// Sky colour: space-dark at the top of the world (matching the background), through deep blue, to pale near
-/// the usual ground level.
+/// Sky colour: pale near the usual ground level, darkening as the air thins, reaching space-dark (the background)
+/// exactly at the edge of space. Spike 1 M1 run 3 (D1): by the air's density (`orbit_view::SkyRamp`, the default air
+/// numbers), the same ramp the band above the world's top edge uses, so the sky has no seam there. (Spike 0's sky
+/// reached space-dark already at the world's top edge, 986 px below the edge of space.)
 pub fn sky(wy: i64, height_px: i64) -> [u8; 3] {
-    let t = (wy as f32 / (height_px as f32 * 0.35)).clamp(0.0, 1.0);
-    let top = SPACE_RGB.map(f32::from);
-    let low = [150.0, 196.0, 236.0];
-    [0, 1, 2].map(|i: usize| (top[i] + (low[i] - top[i]) * t) as u8)
+    crate::orbit_view::SkyRamp::for_height(height_px).rgb(wy as f64)
 }
 
 #[cfg(test)]

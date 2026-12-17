@@ -30,6 +30,8 @@
 //!   refused), the simulation zone's size and how often far chunks move, and what the zone did last tick.
 //! - **Water** (Spike 1 M2, G-0023, `debug_panel/water_tab.rs`): which water rules run (Spike 1 or Spike 0), how fast
 //!   bodies level and the leveller's limits, falling water's speed-up, and what the water did last tick.
+//! - **Space** (Spike 1 M1 run 2, G-0022, `debug_panel/space_tab.rs`): gravity's hold height and fade, orbit maths,
+//!   the air, re-entry heat, thrust, getting out, driftmail, the substeps; "put my ship in orbit" buttons; presets.
 //!
 //! Every tuning change is sent to the server as a `DebugCmd` message (the same way a host will tune a multiplayer
 //! game), so what you feel is exactly what the server does. The tool choice is yours alone (each player picks their
@@ -53,6 +55,7 @@ use sa_server::SupportStats;
 mod groundwork_tab; // Spike 1 M0
 mod particles_tab;
 mod ship_tab; // M5
+mod space_tab; // Spike 1 M1 run 2
 mod water_tab; // Spike 1 M2
 
 /// What this player's buttons do (F5 "Tools" tab). Sent with every input, so the server applies it.
@@ -94,8 +97,9 @@ const LABEL_W: f32 = 255.0;
 /// its place (7), Particles is 8, Network 9, Ship 10. Spike 1 M0's Groundwork tab (11) makes twelve: two rows of six,
 /// 88 px each, so "Sand & water" (84 px) still fits and so does "Groundwork" (70 px). Spike 1 M2's Water tab (12)
 /// makes thirteen: THREE rows of five (105 px each again, room for 15), so M1's Space tab can join the third row
-/// without squeezing any label; the panel grew by one row (22 px) so the tabs' contents keep their room.
-const TABS: [&str; 13] = [
+/// without squeezing any label; the panel grew by one row (22 px) so the tabs' contents keep their room. Spike 1 M1
+/// run 2's Space tab (13) joins the third row as planned: fourteen tabs, the third row four wide.
+const TABS: [&str; 14] = [
     "Movement",
     "Mining",
     "Sand & water",
@@ -109,6 +113,7 @@ const TABS: [&str; 13] = [
     "Ship",
     "Groundwork",
     "Water",
+    "Space",
 ];
 
 /// How many tabs go in each row (three rows since Spike 1 M2).
@@ -147,6 +152,9 @@ pub fn show(
     });
     let pieces = session.crumble_stats();
     let particles = session.particle_stats();
+    // Spike 1 M1 run 2: the Space tab's counters and the presets' names (read only while its tab is open).
+    let space = (*tab == 13).then(|| (session.space_stats(), session.preset_names()));
+    let mut preset_action = None;
     let mut cmds: Vec<DebugCmd> = Vec::new();
     let mut reload = false;
     let mut world_action = None;
@@ -158,7 +166,7 @@ pub fn show(
             // A guest has no server of its own: the sliders show the host's numbers (read-only), but every count the
             // server keeps (support, pieces, particles, ships) reads 0 here. Say so once at the top of the tabs that
             // show counts, rather than leave zeros that look like "nothing happened" (found after M5, 17 Dec).
-            if session.role() == Role::Guest && matches!(*tab, 6 | 8 | 10 | 12) {
+            if session.role() == Role::Guest && matches!(*tab, 6 | 8 | 10 | 12 | 13) {
                 ui.label(
                     None,
                     "Guest window: the counts below are kept by the host (0 here).",
@@ -188,11 +196,19 @@ pub fn show(
                 9 => net_action = net.section(ui, &net_info, &t, &mut cmds),
                 10 => ship_tab::section(ui, &t, session.ship_stats(), &mut cmds), // M5
                 11 => groundwork_tab::section(ui, &t, session.sim_stats(), &mut cmds), // Spike 1 M0
-                _ => water_tab::section(ui, &t, session.water_stats(), &mut cmds), // Spike 1 M2 (12)
+                12 => water_tab::section(ui, &t, session.water_stats(), &mut cmds), // Spike 1 M2
+                _ => {
+                    // Spike 1 M1 run 2 (13)
+                    let (stats, names) = space.clone().unwrap_or_default();
+                    preset_action = space_tab::section(ui, &t, stats, &names, &mut cmds);
+                }
             }
         });
     for c in cmds {
         session.debug(c);
+    }
+    if let Some(a) = preset_action {
+        space_tab::act(a, session);
     }
     // Not a DebugCmd: the file is read where the built-in server lives (the session). The result shows in the
     // overlay's "Data:" line (and in red at the bottom if the file is broken).
@@ -960,7 +976,7 @@ fn pieces_section(
         ui,
         hash!(),
         "seam margin (px) for the physics",
-        (16, 1024),
+        (32, 1024), // Spike 1 M1 (B4): at least 2 × a piece's top speed per tick
         t.seam_margin_px as u32,
         cmds,
         |n| DebugCmd::SeamMargin(n as i64),

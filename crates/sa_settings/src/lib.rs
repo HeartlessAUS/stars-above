@@ -25,6 +25,8 @@ mod net;
 mod recover; // outside review SV-06: reading a damaged settings file line by line
 mod saves;
 mod ships;
+mod space; // Spike 1 M1 run 2 (G-0022)
+pub use space::SPACE_ZOOM_MINS;
 mod water; // Spike 1 M2 (G-0023)
 
 use serde::{Deserialize, Serialize};
@@ -473,7 +475,7 @@ pub fn spike0_defs() -> Vec<SettingDef> {
             key: "performance.zone_radius",
             category: "Performance",
             label: "Simulation zone size",
-            help: "How far around each player (in render tiles of 512 pixels, 8 chunks each) falling sand and flowing water are worked out every tick. Further away they move less often (see 'Sand and water far from everyone'). Every player has a zone, guests too.",
+            help: "How far to each side of each player (in render tiles of 512 pixels, 8 chunks each) falling sand and flowing water are worked out every tick, at any height above or below them (whole columns, so a falling column is never cut in two). Further away they move less often (see 'Sand and water far from everyone'). Every player has a zone, guests too.",
             default: Value::Int(4),
             range: Some((1.0, 16.0)),
             choices: &[],
@@ -569,6 +571,7 @@ pub fn spike0_defs() -> Vec<SettingDef> {
     .chain(ships::ship_defs()) // M5
     .chain(groundwork::groundwork_defs()) // Spike 1 M0
     .chain(water::water_defs()) // Spike 1 M2
+    .chain(space::space_defs()) // Spike 1 M1 run 2
     .collect()
 }
 

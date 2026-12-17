@@ -160,6 +160,9 @@ pub struct CrumbleStats {
     /// Pieces that fell more than [`LOST_BELOW_PX`] below the bottom of the world and were frozen at their last pose
     /// inside it (a safety net; review V-0010, H1). Should always stay 0: anything else is a bug, logged once.
     pub lost_pieces: u64,
+    /// Spike 1 M1 (B3, V-0012 #8): pieces with no rider that flew above the lost-above line (`space.lost_above_px`)
+    /// and were frozen there. Unlike `lost_pieces` this can happen in play (something thrown up fast enough).
+    pub lost_above: u64,
     /// The physics world's own numbers.
     pub physics: PhysicsStats,
     // ---- M4 slices 3–4: settling, chips, splashes ----
@@ -228,6 +231,12 @@ pub struct Crumble {
     settled_chunks: Vec<(u32, Vec<(i64, i64)>)>,
     /// Ticks since the start (seeds the dice of chips and splashes; "time from break-off to settled").
     ticks: u64,
+    /// Spike 1 M1 (B3): the ships someone rides this tick (`ship.rs` sets it before the step): at the lost-above line
+    /// they meet a ceiling instead of freezing.
+    ridden: BTreeSet<u32>,
+    /// Spike 1 M1 run 2 (C2): every ship's piece (`ship.rs` sets it before the step): with `space.drag_on` = ships
+    /// only, these are the pieces the air slows. Run 3: with the crates in each one's hold (slowed with it).
+    ships: BTreeMap<u32, Vec<u32>>,
     pub stats: CrumbleStats,
 }
 
@@ -257,6 +266,8 @@ impl Crumble {
             spawns: Vec::new(),
             settled_chunks: Vec::new(),
             ticks: 0,
+            ridden: BTreeSet::new(),
+            ships: BTreeMap::new(),
             stats: CrumbleStats::default(),
         };
         if t.support.on && t.break_off {
@@ -347,6 +358,17 @@ impl Crumble {
         }));
         physics.keep_seam_clear(&bodies, t.seam_margin_px as f64);
         physics.set_max_substeps(t.piece_substeps);
+        physics.set_ring_rule(t.ring_rule()); // Spike 1 M1 (B1): orbit maths on pieces (`physics/ring.rs`)
+        // Spike 1 M1 run 2 (PH-04): only pieces that can hit something set the substeps (`physics/reach.rs`).
+        physics
+            .set_substeps_by_reach(t.space.substeps_from == sa_net::SubstepsFrom::CanHitSomething);
+        // Spike 1 M1 (C2): air drag on every piece, or (space.drag_on = ships only, the default) on ships alone. Run 3:
+        // a ship and the crates in its hold are slowed TOGETHER (the hull's drag spread over all their mass), so the
+        // crate isn't pressed against the hull off-centre and the air never turns a level ship (`physics/ring.rs`
+        // `plan_group_drag`). A crate thrown out still belongs to its ship (the safety net puts it back).
+        let every_piece = t.space.drag_on == sa_net::DragOn::EveryPiece;
+        let groups = crate::physics::DragGroups::new(self.ships.clone());
+        physics.set_air(t.air(), every_piece, groups);
         physics.step_in(crate::TICK_DT, &|y| t.gravity_px_at(y)); // the one gravity function (Spike 1 M0)
 
         // New poses and footprints. WHY compare footprints, not poses: a piece settling can still creep by a
@@ -355,6 +377,7 @@ impl Crumble {
         let mut covered_changed = false;
         let mut wake: Vec<(i64, i64, i64, i64)> = Vec::new();
         let lost_below = self.size.height_px() as f64 + LOST_BELOW_PX;
+        let lost_above = t.lost_above_y(); // Spike 1 M1 (B3): the lost-above line (world y, px; far above the top)
         for p in self.pieces.values_mut() {
             if p.frozen {
                 continue;
@@ -374,6 +397,19 @@ impl Crumble {
                     "crumble: piece {} fell out of the bottom of the world; frozen at its last pose inside it ({:.0}, {:.0})",
                     p.id, pose.x, pose.y
                 );
+            } else if pose.y < lost_above {
+                // Spike 1 M1 (B3, V-0012 #8): above the lost-above line. A ridden ship meets a ceiling there (its
+                // upward speed removed, the rider keeps control); anything else is frozen there and counted. WHY
+                // `keep_body`: a frozen piece counts as resting, and settling it would write pixels far outside
+                // the world.
+                if self.ridden.contains(&p.id) {
+                    pose.y = lost_above;
+                    physics.hold_under(p.id, lost_above);
+                } else {
+                    physics.freeze_piece(p.id, pose);
+                    (p.frozen, p.asleep, p.keep_body) = (true, true, true);
+                    self.stats.lost_above += 1;
+                }
             } else if pose.y <= self.size.height_px() as f64 {
                 p.last_good = pose;
             }
@@ -905,6 +941,18 @@ impl Crumble {
             }
             None => false,
         }
+    }
+
+    /// Spike 1 M1 (B3): the ships someone rides this tick (at the lost-above line they meet a ceiling instead of
+    /// freezing). `ship.rs` sets it before every physics step.
+    pub(crate) fn set_ridden(&mut self, ships: BTreeSet<u32>) {
+        self.ridden = ships;
+    }
+
+    /// Spike 1 M1 run 2 (C2): every ship's piece with the crates in its hold (run 3), for air drag. `ship.rs` sets it
+    /// before every step.
+    pub(crate) fn set_ships(&mut self, ships: BTreeMap<u32, Vec<u32>>) {
+        self.ships = ships;
     }
 }
 

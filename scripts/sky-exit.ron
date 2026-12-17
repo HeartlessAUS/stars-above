@@ -1,0 +1,24 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:
+//   cargo run -p sa_harness -- sky-exit            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "Getting out in the sky: you fall to the ground",
+    description: "Spike 1 M1 run 2 (G-0022 C6, V-0012 #4): E now works anywhere below the edge of space (1,600 px), not only inside the world strip. Riding the tiny ship put still at 900 px up, E puts you beside it in the air; you fall and stand on the pad within 5 s, never inside rock.",
+    scenario: "orbit-lab",
+    steps: [
+        Wait(30),
+        Hold(Right), Wait(60), Release(Right),             // up against the hull
+        Hold(Interact), Wait(1), Release(Interact), Wait(1),
+        Check(RidingShip(true)),
+        Debug(Space(PlaceShip(900.0, 0.0, 0.0))),          // ship and rider 900 px up, still
+        Wait(1),
+        Mark("in the sky"),
+        Hold(Interact), Wait(1), Release(Interact), Wait(1),
+        Check(RidingShip(false)),
+        Check(InsideSolid(false)),
+        WaitUntil(OnGround(true), 300),                    // down on the pad within 5 s
+        Check(InsideSolid(false)),
+        Check(ExitRefused(min: 0, max: 0)),
+    ],
+)

@@ -369,3 +369,55 @@ New checks: `Springs`, `SpringsPeak`, `WaveHeightPeak`, `CurrentBlocks`, `Curren
 **Scenarios made for M3b:** `test-bench` (Hearty's bench: a stone room with sand, water and sand-under-water bays),
 `sand-depths` (sand leaning on both sides of you: 20 px left, 8 px right), `sand-bed` (40 px of loose sand),
 `sand-landing` (the same bed and a 120 px pillar to step off), `sand-burial` (a lump of sand drops on you).
+
+**Spike 1 M1 scripts** (plan G-0022, run 1 = slices A and B): `orbit-holds` (P5: `SetOrbit(2000, 3756)` puts the
+tiny ship on its orbit; ten laps later every lap's lowest and highest points are within 1% of the first lap's
+(`OrbitDrift`, measured 0.008%) and a lap takes 23.4–25.8 s (`LapTime`, 24.585 s); then with `OrbitMaths(false)` the
+same start falls back, `Laps(max: 0)`) · `lost-above` (with the lost-above line at its lowest, 4,000 px, an empty ship
+on an orbit rising to 5,000 px is frozen where it crosses and counted once: `LostAbove(1..1)`; a ridden ship meets a
+ceiling instead, unit test `a_ridden_ship_stops_at_the_lost_above_line`) · `orbit-sandfall` (outside review P-01:
+the only player rides a ship in orbit 2,000 px up while a sand column falls 920 px below; every quarter second no sand
+is beside the column in mid-air. Failed before the zone reached the whole column: up to 513 px shed sideways).
+New checks (`space_checks.rs`): `ShipHeight`, `Laps`, `LapTime`, `OrbitDrift`, `LostAbove`, `SeamFallbacks`; they look
+at the flown ship (the one ridden, else the first); put the `Mark` after a `SetOrbit`. Scenarios: `orbit-lab`
+(ship-pad's floor, the tiny ship with no crate), `orbit-sandfall` (a tall cleared cavern, a hanging sand column, the
+ship).
+
+**Spike 1 M1 run 2 scripts** (slice C, driftmail): `lost-above` now sets `LostToSpace(KeepFrozen)` (run 1's rule, the
+off switch) · `lost-above-driftmail` (the default: the empty ship crossing the 4,000 px line is written as one RON file
+into the script's own outbox, `target/agent/harness-saves/…/outbox/`, deleted after the run, and leaves the world:
+`Exported(1..1)`, `OutboxFiles(1..1)`, `Pieces(0..0)`, every tick `MaterialTotal`) · `reentry-glow` (the reference dip
+`SetOrbit(900, 2600)`: `HeatPeak(0.6..0.8)` (measured 0.700), cooled under 5% after landing, nothing made or lost;
+with `ReentryHeat(Off)` `HeatPeak(0..0)`) · `air-terminal` (dropped still from 1,400 px, 140 px above the pad: 895 px/s
+with air, 975 px/s with `AirDrag(0.0)`) · `sky-exit` (E at 900 px up puts you out; you land on the pad within 5 s) ·
+`sky-exit-refused` (at 2,400 px, above the edge of space, E is refused: `ExitRefused(1..1)`) · `preset-load` (the
+`thick-air` preset slows the drop; `spike1-defaults` puts it back). New checks: `Heat`, `HeatPeak` (hottest since the
+`Mark`, checked every tick), `Exported`, `OutboxFiles`, `ExitRefused`, `TopSpeedTicks`, `ShipSpeed`, `OrbitLowest`
+(the coasting path's lowest point). New step: `Preset("name")` (reads `presets/<name>.ron`; scripts never write
+presets). New flag: `--first '<Step>'` runs a step before every script's own (e.g.
+`--first 'Debug(Space(SubstepsFrom(FastestAnywhere)))'`), to prove which setting changed a fingerprint.
+
+**Spike 1 M1 run 3 scripts** (C10, slice D/E): `launch-to-orbit` (scenario `launch-pad`: walk to the ship, get in,
+4 s straight up, coast 1 s turning level, burn level until the path's lowest point is 1,650 px up: engine off 6.08 s
+after lift-off, orbit 1,674 × 2,761 px, never at the 960 px/s top speed; 25 s later it has lapped once with the same
+lowest point and the crate still in the hold. Key timings from a throwaway grid search of 48 launches, written up in
+the script's header). Scenario: `launch-pad` (ship-pad's floor and the tiny ship with its crate, for the try-it).
+`reentry-ride` (D4/D5: ride the reference dip `SetOrbit(900, 2600)` from the pad: the gauge, the glow and the path
+line in 4 screenshots; `HeatPeak` 0.6–0.8, measured 0.717) · `save-mid-orbit` (E1: save in orbit, load:
+`SameAsSaved`, same lowest point, a lap later still in orbit; heat isn't saved, see the header) · `net-orbit` (E2,
+2 clients: the host flies to orbit, a lap, a backwards burn and a hard landing while the guest watches; agreement at
+4 waypoints, `SeesHeat`, ≤ 90,000 B/s peak, ≤ 15,000 B/s average (measured 8,606 / 8,190), `TickBudget` 8 ms) ·
+`net-guest-orbit` (E2: the guest hops straight up past the edge of space and back; agreement at 3 waypoints,
+measured 8,610 / 8,300 B/s). New checks: `SeesHeat(client, min, max)` (hottest the flown ship looked to that
+window since the mark) and `BytesAverage(client, max)` (average payload B/s to that window since the mark).
+
+**Spike 1 M1 run 4** (full air, Hearty's Q-0025 option 1): three Spike 0 ship scripts had key timings made for a world
+without air, and their braking burns met the pad on a corner. Their INPUTS were re-timed with a throwaway grid probe;
+every tilt, lean and distance range is unchanged (a WHY comment beside each change gives the measurements and how wide
+the passing band is): `ship-lift-off` coasts 57 ticks before the braking burn (was 72) · `crate-in-hold` burns from the
+start of the hard left (24 ticks, was 16), then a 3-tick tap right and 10 ticks more (were 6 and 30), so the lean is
+made in the air · `ship-seam` leans right 36 ticks and brakes 20 per hop (were 30 and 30). New check:
+`ShipFallSpeed(min, max)` (the up-and-down part of the flown ship's speed only, px/s, falling +), so a script can brake
+by it: `net-guest-orbit` now brakes from 700 px up and touches down at about 160 px/s (`ShipFallSpeed(0..250)`,
+`ShipTilt(-10..10)`) instead of landing at 840 px/s on its side. `net-orbit` keeps its hard landing (it still moves
+sideways fast near the ground; its header says what was tried).

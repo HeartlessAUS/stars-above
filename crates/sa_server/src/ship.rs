@@ -50,7 +50,7 @@ use crate::player::{PLAYER_H, PLAYER_W, Player, box_blocked, box_in_piece};
 use crate::{Piece, Server, obstacle_of};
 use sa_net::{PlayerId, PlayerInput, PlayerState, ShipControls};
 use sa_world::{BLOCK_PX, shortest_dx};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::{PI, TAU};
 
 /// How far (px) a spot beside the ship may be lifted to find room for a player getting out: a block and a half, so
@@ -126,6 +126,29 @@ impl Ships {
             .iter()
             .find(|(_, r)| r.ship == ship)
             .map(|(&id, _)| id)
+    }
+
+    /// Spike 1 M1: the ship the F5 Space actions and the lap count are about: the first one someone rides (in
+    /// player order), else the first ship.
+    pub(crate) fn flown(&self) -> Option<u32> {
+        (self.riders.values().map(|r| r.ship).next()).or_else(|| self.ships.keys().next().copied())
+    }
+
+    /// Spike 1 M1: the loose crates whose hold is in ship `ship`.
+    pub(crate) fn crates_of(&self, ship: u32) -> Vec<u32> {
+        (self.crates.values().filter(|c| c.ship == ship))
+            .map(|c| c.id)
+            .collect()
+    }
+
+    /// Spike 1 M1 run 2 (driftmail): piece `id` has left the world. If it was a ship, it's no longer one (its crates
+    /// stop belonging to a hold: nothing can put them back into a ship that's gone); if a crate, it's no longer one.
+    /// Nobody rides it (only pieces nobody rides become driftmail).
+    pub(crate) fn forget_piece(&mut self, id: u32) {
+        self.ships.remove(&id);
+        self.crates.retain(|&c, k| c != id && k.ship != id);
+        self.stats.ships = self.ships.len();
+        self.stats.crates = self.crates.len();
     }
 
     /// Forget player `id` entirely (they left the game, or are being added afresh). True if they were riding.
@@ -252,6 +275,11 @@ impl Server {
         self.ships.stats
     }
 
+    /// Spike 1 M1 run 2 (driftmail): piece `id` left the world; if it was a ship or a crate, forget it as one.
+    pub(crate) fn ships_forget_piece(&mut self, id: u32) {
+        self.ships.forget_piece(id);
+    }
+
     /// The ship player `id` is riding (its piece id), or None while walking.
     pub fn riding(&self, id: PlayerId) -> Option<u32> {
         self.ships.riding(id)
@@ -337,6 +365,11 @@ impl Server {
             .and_then(|(s, p)| self.exit_spot(s, p));
         let Some((x, y)) = spot else {
             self.ships.stats.exits_refused += 1;
+            if let Some(p) = self.crumble.pieces().get(&r.ship)
+                && !self.tuning.can_leave_at(p.pose.y)
+            {
+                self.space.stats.exit_refused += 1; // Spike 1 M1 (C6): above the edge of space
+            }
             return;
         };
         let Some(mut r) = self.ships.riders.remove(&id) else {
@@ -368,7 +401,9 @@ impl Server {
             let (cx, cy) = to_world(p.pose, c);
             for lift in 0..=EXIT_LIFT_PX {
                 let (x, y) = ((cx - hw).round(), (cy - hh).round() - lift as f64);
-                let inside = y >= 0.0 && y + PLAYER_H as f64 <= height;
+                // Spike 1 M1 (C6): anywhere below the edge of space (you fall to the ground), not only inside the
+                // world (`space.exit_rule`; `Tuning::can_leave_at`).
+                let inside = self.tuning.can_leave_at(y) && y + PLAYER_H as f64 <= height;
                 if inside && !box_blocked(&self.world, x, y) && !box_in_piece(&mask, x, y) {
                     return Some((x, y));
                 }
@@ -389,7 +424,9 @@ impl Server {
             };
             let rider = self.ships.rider_of(s.id);
             let input = rider.and_then(|r| self.inputs.get(&r)).copied();
-            let (drive, thrusting) = drive_for(s, p, input, &t, self.tuning.gravity, width);
+            // Spike 1 M1 (A4): thrust × the ship's weight on this planet (or at 1 g), less above the edge of space.
+            let weight = self.tuning.thrust_weight_px(p.pose.y);
+            let (drive, thrusting) = drive_for(s, p, input, &t, weight, width);
             drives.push((s.id, rider, drive, thrusting));
         }
         for (id, rider, drive, thrusting) in drives {
@@ -403,6 +440,19 @@ impl Server {
         for c in crates {
             self.crumble.set_ccd(c, t.crate_ccd);
         }
+        // Spike 1 M1 (B3): a ridden ship meets a ceiling at the lost-above line instead of freezing there; run 2: so
+        // does the crate in its hold (it's going wherever the ship goes, not off as driftmail).
+        let mut ridden: BTreeSet<u32> = self.ships.riders.values().map(|r| r.ship).collect();
+        let held: Vec<u32> = (ridden.iter())
+            .flat_map(|&s| self.ships.crates_of(s))
+            .collect();
+        ridden.extend(held);
+        self.crumble.set_ridden(ridden);
+        // Run 2 (C2): which pieces are ships, for "air drag on ships only"; run 3: with their crates (slowed with them).
+        let groups = (self.ships.ships.keys())
+            .map(|&s| (s, self.ships.crates_of(s)))
+            .collect();
+        self.crumble.set_ships(groups);
     }
 
     /// Step 5 of the tick (see the file header): every rider's box to their ship's seat, moving with the ship. A
@@ -443,13 +493,14 @@ impl Server {
 }
 
 /// What a ship's rider asks of it this tick: the push and turn (see the file header), and whether the thruster
-/// fired. No rider (or no input yet): nothing, so last tick's push stops.
+/// fired. No rider (or no input yet): nothing, so last tick's push stops. `weight` is what the thrust number
+/// multiplies (px/s²): the ship's weight on this planet (Spike 1 M1, `Tuning::thrust_weight_px`).
 fn drive_for(
     s: &Ship,
     p: &Piece,
     input: Option<PlayerInput>,
     t: &ShipTuning,
-    one_g: f64,
+    weight: f64,
     width: f64,
 ) -> (Drive, bool) {
     let Some(input) = input else {
@@ -460,7 +511,7 @@ fn drive_for(
     let up = (pose.angle.sin(), -pose.angle.cos());
     let thrusting = input.thrust && t.thrust > 0.0;
     let push = if thrusting {
-        let a = t.thrust * one_g; // a multiple of the ship's weight at 1 g, as an acceleration
+        let a = t.thrust * weight; // a multiple of the ship's weight, as an acceleration
         (up.0 * a, up.1 * a)
     } else {
         (0.0, 0.0)

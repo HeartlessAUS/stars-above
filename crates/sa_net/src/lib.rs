@@ -12,6 +12,7 @@
 //! - `budget.rs`: the byte meter, the token bucket and the priority accumulator the outbox uses.
 //! - `link.rs`: the in-process [`LocalLink`] and the two lanes ([`Channel`]) messages travel in.
 //! - `particles.rs` (M4 slices 3–4): the F5 Particles tab's command and the flying-pixel dots of a `ParticleFrame`.
+//! - `space.rs` (Spike 1 M1): the F5 Space tab's command (orbits, fading gravity, the lost-above line).
 //!
 //! **Adding messages:** new variants go at the END of an enum and old ones are never renamed or reordered, because
 //! postcard writes a variant as its position (a build mismatch is caught by `Hello`, but parallel branches merge
@@ -40,9 +41,13 @@ use serde::{Deserialize, Serialize};
 /// 6: Spike 1 M0 (G-0020): `DebugCmd::PlaceIntoLiquid` / `ZoneRadius` / `FarChunks` (appended) and the matching new
 /// `Tuning` fields (`place_into_liquid`, `zone`), which change the `ServerMsg::Tuning` bytes.
 /// 7: Spike 1 M2 (G-0023): `DebugCmd::Water` (appended; its commands are in `water.rs`) and the new `Tuning.water`
-/// field, which changes the `ServerMsg::Tuning` bytes. (M1, built beside M2 and merged after it, takes 8.) M2's run 2
-/// stays on 7 (the branch hasn't merged yet): `ServerMsg::Waves` and the new `WaterCmd` variants are all appended.
-pub const PROTOCOL_VERSION: u32 = 7;
+/// field, which changes the `ServerMsg::Tuning` bytes. M2's run 2 stayed on 7 (the branch hadn't merged yet):
+/// `ServerMsg::Waves` and the new `WaterCmd` variants are all appended.
+/// 8: Spike 1 M1 (G-0022, built on branch `s1-m1` beside M2, merged after it): `DebugCmd::Space` (appended after
+/// M2's `Water`), `Tuning.space`, and the planet shape (`Tuning.planet`, never sent: each end sets it from its world).
+/// 9: Spike 1 M1 run 2: `ServerMsg::ShipHeat` and `ClientMsg::SetTuning` (both appended), and the new `SpaceCmd`
+/// settings (`LostToSpace`, `SubstepsFrom`) and `Tuning.space` fields, which change the `ServerMsg::Tuning` bytes.
+pub const PROTOCOL_VERSION: u32 = 9;
 
 mod particles;
 pub use particles::{ParticleCmd, ParticleDot, SplashAmount};
@@ -58,6 +63,13 @@ pub use water::{CurrentPush, LevellingSpeed, WaterCmd, WaterModel, WaveKick, Wav
 // M5 (G-0019): ships' input and F5 Ship tab messages.
 mod ship;
 pub use ship::{ShipCmd, ShipControls};
+
+// Spike 1 M1 (G-0022): the F5 Space tab's settings and actions (orbits, fading gravity, the lost-above line).
+mod space;
+pub use space::{
+    DragOn, ExitRule, GravityFade, LostToSpace, ReentryHeat, SidewaysPush, SpaceCmd, SubstepsFrom,
+    ThrustReference,
+};
 
 /// Which player. 0 is the local (or host) player.
 pub type PlayerId = u32;
@@ -367,6 +379,10 @@ pub enum DebugCmd {
     // ---- Spike 1 M2 "water that levels and waves" (G-0023; appended, so every number above stays put) ----
     /// One of the F5 Water tab's settings (see [`WaterCmd`]), e.g. `Debug(Water(Model(Spike0)))`.
     Water(WaterCmd),
+    // ---- Spike 1 M1 "Up and away" (G-0022; appended AFTER M2's `Water`, so main's and M2's numbers don't move) ----
+    /// One of the F5 Space tab's settings or actions (see [`SpaceCmd`]), e.g. `Debug(Space(HoldHeight(1000.0)))` or
+    /// `Debug(Space(SetOrbit(2000.0, 3756.0)))`.
+    Space(SpaceCmd),
 }
 
 /// Client → server. New variants go at the end (see the file header).
@@ -390,6 +406,10 @@ pub enum ClientMsg {
     /// would lose a click that lasted one tick; the next message carries it again. The host applies only the ticks
     /// it hasn't seen (`sa_link`'s `inputs.rs`), so nothing is pressed twice.
     Inputs { tick: u64, inputs: Vec<PlayerInput> },
+    /// Spike 1 M1 run 2 (C9, presets): use these feel numbers (postcard bytes of the server's `Tuning`, as in
+    /// `ServerMsg::Tuning`) from now on: the F5 "Load preset" button and a scenario's `preset`. Like `Debug`: from a
+    /// guest only when the host lets guests change F5 (`net.guests_can_debug`).
+    SetTuning { data: Vec<u8> },
 }
 
 /// One player's state, as the server sees it.
@@ -504,6 +524,11 @@ pub enum ServerMsg {
     /// on ticks with kicks, on the fast lane like particle frames: a guest gets them inside `burst_share`, and one
     /// older than 6 ticks is dropped (waves are looks).
     Waves { tick: u64, kicks: Vec<WaveKick> },
+    // ---- Spike 1 M1 run 2 (G-0022 C5) ----
+    /// Ships whose re-entry heat changed: (the ship's piece id, heat 0–255 = cold–as hot as it gets). Sent at most
+    /// every 6 ticks for the ships whose heat moved by 1/255 or more, and every hot ship to a guest that has just
+    /// joined. A guest draws the glow and the gauge from it (the host's window reads its server). World lane.
+    ShipHeat(Vec<(u32, u8)>),
 }
 
 /// What a guest's F3 shows about the host (M7 step C, `ServerMsg::Stats`): what the host's outbox is doing for

@@ -16,6 +16,10 @@
 //! - `net_window.rs` (M7): playing together on this PC: `--host`, `--join`, `--settings`, the window's title, the F5
 //!   Network tab with "Open a second window", and a guest's "Joining… %" / "The host has left".
 //! - `particle_view.rs` (M4 slices 3–4): the flying pixel particles (a guest draws the frames its host sends it).
+//! - `space_settings.rs` (Spike 1 M1 run 2): the space settings sent to the server, the camera zooming out as you
+//!   climb in a ship, and the F3 flight line.
+//! - `planet_view.rs` and `flight_hud.rs` (Spike 1 M1 run 3, slice D): the sky above the world, the edge-of-space
+//!   line and the placeholder planet below you in orbit; the path line, the heat gauge and glow, the flight numbers.
 //!
 //! Default keys (all changeable): A/D run, Space or W jump, left mouse dig, right mouse place, Q/E pick the block,
 //! F4 free camera, mouse wheel or +/- zoom, F3 overlay, F5 debug panel, F6 support view (M4: what holds each block
@@ -28,12 +32,15 @@
 
 mod agent;
 mod debug_panel;
+mod flight_hud; // Spike 1 M1 run 3 (D3-D4): the path line, heat gauge and glow, flight numbers
 mod groundwork; // Spike 1 M0: settings → server, F3 zone/picture lines, the "nothing made or lost" warning
 mod input;
 mod lab_view;
 mod net_window;
 mod particle_view;
+mod planet_view; // Spike 1 M1 run 3 (D1-D2): the sky above the world, the edge-of-space line, the placeholder planet
 mod ship_view;
+mod space_settings; // Spike 1 M1 run 2: space settings → server, the flying camera, the F3 flight line
 mod speed_log;
 mod water_settings; // Spike 1 M2: water settings → server, the F3 water line
 mod water_view; // Spike 1 M2 run 2: surface waves drawn (crests and troughs)
@@ -123,6 +130,8 @@ struct Game {
     groundwork: groundwork::Groundwork,
     /// Spike 1 M2: the water settings sent for this world. See water_settings.rs.
     water: water_settings::WaterSettings,
+    /// Spike 1 M1 run 2: the space settings sent for this world. See space_settings.rs.
+    space: space_settings::SpaceSettings,
 }
 
 #[macroquad::main(window_conf)]
@@ -204,6 +213,7 @@ async fn main() {
         net,
         groundwork: groundwork::Groundwork::default(),
         water: water_settings::WaterSettings::default(),
+        space: space_settings::SpaceSettings::default(),
     };
 
     loop {
@@ -306,6 +316,7 @@ fn play_frame(g: &mut Game) {
     g.groundwork
         .frame(&g.settings, &mut g.session, g.agent.is_some());
     (g.water).frame(&g.settings, &mut g.session, g.agent.is_some()); // Spike 1 M2: water.* → server
+    (g.space).frame(&g.settings, &mut g.session, g.agent.is_some()); // Spike 1 M1 run 2: space.* → server
     let s = &g.settings;
     if input::pressed(s, "keys.free_camera") {
         g.free_camera = !g.free_camera;
@@ -442,9 +453,13 @@ fn play_frame(g: &mut Game) {
             s.float("camera.look_ahead"),
         );
         g.cam.glide_to(target, width, dt, 12.0);
+        // Spike 1 M1 run 2 (C7): riding a ship, zoom out as you climb (`camera.rs`, `space_settings.rs`).
+        space_settings::follow_height(&mut g.cam, &g.session, s, centre, (sw, sh), width);
     }
     g.last_mouse = Some(mouse);
-    g.cam.clamp_y(height, 256.0);
+    // Spike 1 M1 run 2 (C7): no top limit but the lost-above line (Spike 0: 256 px above the world).
+    g.cam
+        .clamp_y_between(g.session.tuning().lost_above_y(), height + 256.0);
 
     // Draw.
     clear_background(Color::from_rgba(
@@ -461,14 +476,21 @@ fn play_frame(g: &mut Game) {
     let cam_at = (g.cam.wrapped_x(width), g.cam.y);
     g.view.sync(&mut g.session, budget, cam_at);
     let screen = Screen::new(&g.cam, width);
+    // Spike 1 M1 run 3 (D1): the sky above the world's top edge and the edge-of-space line, behind the world.
+    planet_view::draw_sky_above(&screen, &g.session);
+    planet_view::draw_edge_line(&screen, &g.session, &g.settings);
     g.view.draw(&screen);
     if g.support_on {
         draw_support(g, &screen);
     }
+    // Spike 1 M1 run 3 (D2, D3): the placeholder planet over the flat strip when you're high, then the path line.
+    planet_view::draw_planet(&screen, &g.session, &g.settings);
+    flight_hud::draw_path(&screen, &g.session, &g.settings);
     // Pieces after the F6 tint: they're not in the grid, so the support colours don't belong on them.
     g.pieces.sync(&g.session);
     g.pieces.draw(&screen, &g.session);
     ship_view::draw_ships(&screen, &g.session); // M5: seats and thruster flames
+    flight_hud::draw_glow(&screen, &g.session); // Spike 1 M1 run 3 (D4): a hot ship's leading side glows
     particle_view::draw_particles(&screen, &g.session); // flying pixels (M4 slices 3–4)
     water_view::draw_waves(&screen, &g.session); // Spike 1 M2: surface waves (looks only)
     draw_others(&screen, &g.session); // M7: everyone else, in another colour with their tag
@@ -484,6 +506,7 @@ fn play_frame(g: &mut Game) {
     }
     draw_overlay(g, width);
     ship_view::draw_hint(&g.session, &g.settings); // M5: "E: get in", or the flying keys
+    flight_hud::draw_hud(&g.session, &g.settings); // Spike 1 M1 run 3 (D4): heat gauge, flight numbers
     g.saves.draw_status();
     net_window::draw_banner(&g.session); // M7: a guest's "Joining… 63%" or "The host has left"
     g.net.frame(&g.session);
@@ -679,6 +702,7 @@ fn draw_overlay(g: &mut Game, width: f64) {
     // Spike 1 M0: the simulation zone and the picture budget.
     lines.extend(g.groundwork.f3_lines(&g.session, g.view.queue.stats));
     lines.push(water_settings::WaterSettings::f3_line(&g.session)); // Spike 1 M2
+    lines.extend(space_settings::f3_line(&g.session)); // Spike 1 M1 run 2: riding, the flight numbers
     lines.extend([
         data_line,
         format!(

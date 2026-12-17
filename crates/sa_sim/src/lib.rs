@@ -45,6 +45,9 @@ mod motion;
 pub mod regions;
 mod snapshot;
 pub mod support;
+// Spike 1 M1 (outside review P-01): the zone reaches the whole column; its tests.
+#[cfg(test)]
+mod zone_tests;
 // Spike 1 M2 (G-0023): bodies that level, and falling water that speeds up (behind the `water.model` switch).
 pub mod water;
 
@@ -196,7 +199,7 @@ pub struct SimStats {
 pub struct Zone {
     /// The chunk (cx, cy) each player is in (a player in the sky or in orbit counts where they are: cy < 0).
     pub centres: Vec<(i64, i64)>,
-    /// A chunk is near if, for some centre, its wrapped x distance AND its y distance are both at most this (chunks).
+    /// A chunk is near if, for some centre, its wrapped x distance is at most this (chunks), at ANY height.
     pub radius: i64,
     /// Do far chunks step this tick? (The server's choice: every tick, every 2nd, every 4th, or never.)
     pub far_due: bool,
@@ -204,10 +207,17 @@ pub struct Zone {
 
 impl Zone {
     /// Is chunk (cx, cy) near some player? `chunks_x` = the world's width in chunks (x wraps round).
-    pub fn near(&self, cx: i64, cy: i64, chunks_x: i64) -> bool {
-        self.centres.iter().any(|&(px, py)| {
+    ///
+    /// WHY the whole column, not a square (Spike 1 M1; outside review P-01): the sim steps the bottom row first so
+    /// what is below moves out of the way before what is above falls. If a square zone's bottom edge cut a falling
+    /// column, the far chunk under it would skip a tick while the near one above saw "solid below" and slid its sand
+    /// sideways in mid-air (333 of 1,280 px in the reviewer's probe, `zone_tests.rs`). A player in orbit 2,000 px up
+    /// put that edge just under the surface. Columns are what sand falls along, so near = within the radius across,
+    /// any height. (`cy` is kept so the zone can grow a vertical reach later without changing callers.)
+    pub fn near(&self, cx: i64, _cy: i64, chunks_x: i64) -> bool {
+        self.centres.iter().any(|&(px, _)| {
             let dx = (cx - px).rem_euclid(chunks_x);
-            dx.min(chunks_x - dx) <= self.radius && (cy - py).abs() <= self.radius
+            dx.min(chunks_x - dx) <= self.radius
         })
     }
 }

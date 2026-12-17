@@ -1,0 +1,39 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- save-mid-orbit     (no window, prints PASS/FAIL)
+// Spike 1 M1 run 3 (E1): does an orbit survive a save and load? The orbit is just the ship's place and speed, which
+// the M6 save already keeps (pieces' poses and speeds, exactly), so no new save section is needed. Heat is NOT saved
+// (WHY: it cools to nothing in seconds, and a new save section would be a format change for a glow; a world loaded
+// mid re-entry starts cold, which the plan allows). This script proves the first part and shows the second.
+#![enable(implicit_some)]
+(
+    title: "Save in orbit, load: still in the same orbit",
+    description: "Spike 1 M1 E1 (G-0022, P10): fly launch-to-orbit's keys into orbit, save, coast on 3 s, load the saved moment: everything is exactly as saved (the ship's and crate's poses and speeds), you're still in the seat, and the ship goes on round the same orbit (its lowest point stays above the edge of space) for a whole lap.",
+    scenario: "launch-pad",
+    steps: [
+        Wait(30),
+        Hold(Right), Wait(60), Release(Right),
+        Hold(Interact), Wait(1), Release(Interact), Wait(1),
+        ShipControls(Mouse),
+        Aim(0, -500),
+        Hold(Thrust), Wait(240), Release(Thrust),
+        Aim(500, 0), Wait(60),
+        Hold(Thrust),
+        WaitUntil(OrbitLowest(min: 1650, max: 2000), 420),
+        Release(Thrust),
+        Wait(60),
+        Save("in-orbit"),
+        Wait(180),                      // coast on a little, so the load has something to undo
+        Load("in-orbit"),
+        Check(SameAsSaved),
+        Check(RidingShip(true)),
+        Check(OrbitLowest(min: 1600, max: 2000)),          // the same orbit (measured 1,674 before the save)
+        Mark("loaded"),
+        Wait(1200),                     // a lap (about 19 s)
+        Check(Laps(min: 1, max: 2)),
+        Check(OrbitLowest(min: 1600, max: 2000)),
+        Check(ShipHeight(min: 1600, max: 3000)),
+        Check(PieceInside(inner: Crate, outer: Ship)),
+        Check(PixelsConserved),
+        Check(MaterialTotal),
+    ],
+)

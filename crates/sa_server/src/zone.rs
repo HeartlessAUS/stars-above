@@ -8,7 +8,8 @@
 //!
 //! ```text
 //!   every tick:  players (walking AND riding ships; guests too) ──► their chunks = the zone's centres
-//!                zone radius (render tiles × 8 chunks) ──► near: within it of SOME player (wrapped x, and y)
+//!                zone radius (render tiles × 8 chunks) ──► near: within it of SOME player across (wrapped x), at any
+//!                height: the whole column (Spike 1 M1, outside review P-01: `sa_sim::Zone::near` says why)
 //!                far chunks due? tick % every == 0 (never, for "asleep")
 //! ```
 //!

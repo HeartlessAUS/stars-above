@@ -1,0 +1,27 @@
+// A dev scenario: how a test session starts. Edit freely; every field is optional (see ship-pad.ron for the fields).
+// Start it with:  run.cmd --scenario orbit-lab
+//
+// ORBIT LAB (Spike 1 M1, G-0022): ship-pad's flat stone floor with the sky cleared, and the tiny ship 6 blocks to your
+// right with NO crate, for the orbit scripts (`orbit-holds`, `lost-above`): F5 Space tab "Put my ship in orbit" (or a
+// script's Debug(Space(SetOrbit(2000.0, 3756.0)))) puts it on an orbit straight away, without the climb.
+//
+//      HHHHHHH
+//      H..H..H
+//   @  H..H..H
+//   @  HS.H..H        S = the seat; the hold is empty
+//   ===HHHTHHH=====   stone floor
+#![enable(implicit_some)]
+(
+    title: "Orbit lab (the tiny ship, no crate, for orbit tests)",
+    description: "Ship pad's floor and sky with the tiny ship 6 blocks to your right and an empty hold. Use the F5 Space tab to put the ship in orbit without the climb, or get in with E and fly it up.",
+    seed: 1,
+    start_block_x: 512,
+    zoom: 3,
+    structures: [
+        (material: "air", x: -100, y: -80, w: 200, h: 80),   // clear the sky above the pad
+        (material: "stone", x: -100, y: 0, w: 200, h: 4),    // a flat stone floor
+    ],
+    ships: [
+        (x: 6, y: -5, with_crate: false),                     // the tiny ship, standing on the floor, hold empty
+    ],
+)

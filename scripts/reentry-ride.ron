@@ -1,0 +1,33 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:
+//   cargo run -p sa_harness -- reentry-ride            (no window, prints PASS/FAIL)
+//   agent window (to see the glow, the heat gauge and the path line):
+//   cargo run --profile play --target-dir target/agent -p mq_client -- --agent --script reentry-ride
+#![enable(implicit_some)]
+(
+    title: "Riding through re-entry: the glow, the gauge and the path line",
+    description: "Spike 1 M1 run 3 (G-0022 D4, D5): get into the ship on the launch pad and let the F5 Space tab put it on the reference dip, SetOrbit(900, 2600): 900 px up at 957 px/s, already in the air. Riding, you see the heat gauge climb and the ship glow on its leading side, and the path line (fainter inside the air) bends as drag slows you. It heats to the reference peak (60-80%), comes down, and nothing is made or lost; the crate stays aboard.",
+    scenario: "launch-pad",
+    steps: [
+        Wait(30),
+        Hold(Right), Wait(60), Release(Right),
+        Hold(Interact), Wait(1), Release(Interact), Wait(1),
+        Check(RidingShip(true)),
+        Debug(Space(SetOrbit(900.0, 2600.0))),      // the reference dip, at its lowest point, with us aboard
+        Mark("the dip"),
+        Wait(40),
+        Screenshot("heating up"),
+        Wait(40),
+        Screenshot("glowing"),
+        Check(Heat(min: 0.3, max: 1.0)),
+        Wait(80),
+        Screenshot("slowing down"),
+        Wait(600),                                  // down, and cooling
+        Check(HeatPeak(min: 0.6, max: 0.8)),        // the reference dip's peak, with a rider and the crate aboard
+        Check(RidingShip(true)),
+        Check(PieceInside(inner: Crate, outer: Ship)),
+        Check(PixelsConserved),
+        Check(MaterialTotal),
+        Screenshot("down again"),
+    ],
+)

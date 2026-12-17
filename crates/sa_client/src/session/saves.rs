@@ -625,6 +625,15 @@ mod tests {
             s.step(PlayerInput::default());
         }
         dig(&mut s, 40);
+        // WHY wait for flying particles (Spike 1 M1 run 2): a save lands them first (M4 slices 3–4), so the moment
+        // saved is "after they landed". With PH-04's substeps a chip from the dig is still in the air at this tick,
+        // and comparing with the moment before it landed failed although the save was exact. Same check, made explicit.
+        for _ in 0..600 {
+            if s.particle_stats().flying == 0 {
+                break;
+            }
+            s.step(PlayerInput::default());
+        }
         let dug = s.server_full_fingerprint();
         let (report, problems) = s.new_world(&dir, &SaveOptions::default()).unwrap();
         assert!(problems.is_empty() && report.chunks > 0);

@@ -19,8 +19,12 @@
 pub mod build_info;
 pub mod camera;
 pub mod git_head;
+// Spike 1 M1 run 3 (slice D): the view from orbit's maths: sky ramp, placeholder planet, path line, glow side.
+pub mod orbit_view;
 // Spike 1 M0 (D1, I-0074): at most N chunk pictures rebuilt a frame, nearest first, none starved.
 pub mod picture_queue;
+// Spike 1 M1 run 2 (C9, I-0049): F5 presets, a whole set of feel numbers in one file.
+pub mod presets;
 pub mod session;
 pub mod support_view;
 pub mod view;

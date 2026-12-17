@@ -6,6 +6,23 @@
 //!
 //! **Wrap:** `x` is never wrapped, so it can count laps round the planet; drawing uses [`ViewCamera::wrapped_x`].
 //! All screen distances here are in real ("physical") screen pixels.
+//!
+//! **Flying high (Spike 1 M1 run 2, C7, V-0012 #5).** Following you, the camera goes as high as the lost-above line
+//! ([`ViewCamera::clamp_y_between`]; Spike 0 stopped 256 px above the world). With "zoom out as you climb" on, the
+//! zoom you DRAW at ([`ViewCamera::zoom_index`]) follows your height: the closest step at which the ground below is
+//! still on screen, three-quarters of the way down, but never closer than the step you chose with the wheel
+//! ([`ViewCamera::chosen_index`]) and never further out than the floor (`camera.space_zoom_min`, default ¼: Hearty's
+//! choice, so only part of the planet is ever in view).
+//!
+//! ```text
+//!   how far the ground below is (the client's own world: first solid pixel straight down)
+//!        ──► height_zoom_index(chosen, floor, that distance, screen height) ──► zoom_index
+//!   e.g. chosen 3×, a 720 px screen: under 60 px your 3× · 60–90 px 2× · 90–180 px 1× · 180–360 px ½× · higher ¼×
+//! ```
+//!
+//! WHY whole steps, not the plan's continuous glide: crisp pixels need whole steps (above), and the plan's own
+//! fallback for in-between zooms (shimmer) is "whole zoom steps while the view is flat" — and the view stays flat
+//! until slice D's bent planet (run 3).
 
 /// The zoom steps: screen pixels per world pixel.
 pub const ZOOMS: [f64; 8] = [0.25, 0.5, 1.0, 2.0, 3.0, 4.0, 6.0, 8.0];
@@ -15,16 +32,22 @@ pub const ZOOMS: [f64; 8] = [0.25, 0.5, 1.0, 2.0, 3.0, 4.0, 6.0, 8.0];
 pub struct ViewCamera {
     pub x: f64,
     pub y: f64,
+    /// The zoom step drawn at now.
     pub zoom_index: usize,
+    /// Spike 1 M1 run 2 (C7): the step you chose with the wheel. "Zoom out as you climb" may draw further out than
+    /// this, never closer; with it off (or the free camera) the two are the same.
+    pub chosen_index: usize,
 }
 
 impl ViewCamera {
     /// A camera at (x, y) with the zoom step nearest `zoom`.
     pub fn new(x: f64, y: f64, zoom: f64) -> ViewCamera {
+        let zoom_index = nearest_zoom_index(zoom);
         ViewCamera {
             x,
             y,
-            zoom_index: nearest_zoom_index(zoom),
+            zoom_index,
+            chosen_index: zoom_index,
         }
     }
 
@@ -49,12 +72,13 @@ impl ViewCamera {
         self.y += dy / self.zoom();
     }
 
-    /// Zoom `steps` steps in (positive) or out (negative), never past `min_index`, keeping the world spot under
-    /// the pointer still. `pointer` is the pointer's offset from the screen centre, in screen pixels.
+    /// Zoom `steps` steps in (positive) or out (negative) from the step you chose, never past `min_index`, keeping the
+    /// world spot under the pointer still. `pointer` is the pointer's offset from the screen centre, in screen pixels.
+    /// The new step is both the chosen and the drawn one ("zoom out as you climb" may move the drawn one out again).
     pub fn zoom_steps(&mut self, steps: i32, min_index: usize, pointer: Option<(f64, f64)>) {
-        let new_index = (self.zoom_index as i32 + steps)
+        let new_index = (self.chosen_index as i32 + steps)
             .clamp(min_index as i32, ZOOMS.len() as i32 - 1) as usize;
-        if new_index == self.zoom_index {
+        if new_index == self.zoom_index && new_index == self.chosen_index {
             return;
         }
         let (old, new) = (self.zoom(), ZOOMS[new_index]);
@@ -64,11 +88,24 @@ impl ViewCamera {
             self.y += py / old - py / new;
         }
         self.zoom_index = new_index;
+        self.chosen_index = new_index;
     }
 
     /// Keep the camera within `margin` world pixels above and below the world.
     pub fn clamp_y(&mut self, height: f64, margin: f64) {
         self.y = self.y.clamp(-margin, height + margin);
+    }
+
+    /// Spike 1 M1 run 2 (C7): keep the camera between `top` (world y of the lost-above line: no margin above the world
+    /// any more) and `bottom` (world y).
+    pub fn clamp_y_between(&mut self, top: f64, bottom: f64) {
+        self.y = self.y.clamp(top.min(bottom), bottom);
+    }
+
+    /// Spike 1 M1 run 2 (C7): "zoom out as you climb". `height_px` = how far the ground is below the camera's centre;
+    /// `floor` = the furthest-out step allowed (the setting, and the strip's width limit). See [`height_zoom_index`].
+    pub fn follow_height(&mut self, height_px: f64, screen_h: f64, floor: usize) {
+        self.zoom_index = height_zoom_index(self.chosen_index, floor, height_px, screen_h);
     }
 
     /// A world position rounded to the screen-pixel grid. `screen_px` is the screen's size along that axis: an
@@ -112,6 +149,42 @@ pub fn nearest_zoom_index(z: f64) -> usize {
     (0..ZOOMS.len())
         .min_by(|&a, &b| (ZOOMS[a] - z).abs().total_cmp(&(ZOOMS[b] - z).abs()))
         .unwrap_or(4)
+}
+
+/// Spike 1 M1 run 2 (C7): the step to draw at when following someone `height_px` above the ground (see the file
+/// header): starting from `chosen`, step out while the ground would be more than a quarter of the screen's height
+/// below the centre (lower than three-quarters of the way down), but never past `floor`. If you chose a step further
+/// out than the floor yourself, yours stands.
+pub fn height_zoom_index(chosen: usize, floor: usize, height_px: f64, screen_h: f64) -> usize {
+    let room = screen_h / 4.0;
+    let mut i = chosen;
+    while i > floor && height_px.max(0.0) * ZOOMS[i] > room {
+        i -= 1;
+    }
+    i
+}
+
+/// The `camera.space_zoom_min` setting's word ("1/4", "1/2", "1") as a zoom step (unknown words: ¼, the default).
+pub fn space_zoom_floor(word: &str) -> usize {
+    let z = match word {
+        "1" => 1.0,
+        "1/2" => 0.5,
+        _ => 0.25,
+    };
+    nearest_zoom_index(z)
+}
+
+/// Spike 1 M1 run 2 (C7): how far (px) the first solid pixel straight down from (x, y) is, in this client's own copy
+/// of the world (above the world's top edge, counted from there down). The world's height if the column is empty.
+/// WHY the real ground, not the height above the average ground: on a hill the average ground is far below you, and
+/// the camera would zoom out while you stood still.
+pub fn ground_below(world: &sa_world::World, x: f64, y: f64) -> f64 {
+    let (xi, top) = (x.floor() as i64, y.max(0.0).floor() as i64);
+    let bottom = world.size().height_px();
+    let ground = (top..bottom)
+        .find(|&yy| world.get(xi, yy).is_solid())
+        .unwrap_or(bottom);
+    (ground as f64 - y).max(0.0)
 }
 
 /// The furthest zoom-out allowed. Each tile is drawn once, at its copy nearest the camera, so a tile's far edge
@@ -194,5 +267,99 @@ mod tests {
         assert_eq!(min_zoom_index(1280.0, 8192.0), 0);
         assert_eq!(min_zoom_index(3840.0, 8192.0), 1); // 4K screens stop at 0.5
         assert_eq!(min_zoom_index(3841.0, 8192.0), 2); // 1 pixel wider than 4K: 0.5 would show 7682 > 7680
+    }
+
+    /// C7: following a ship 4,000 px above the world's top edge keeps it on screen. Spike 0's clamp (256 px above the
+    /// world) would leave the camera 3,744 px below it, far off a 720 px screen: checked here too, as the fail-first
+    /// proof that this needed changing.
+    #[test]
+    fn camera_following_y_minus_4000_keeps_the_player_on_screen() {
+        let (width, height, screen_h) = (8192.0, 2048.0, 720.0);
+        let lost_above_y = 1304.0 - 20_000.0; // the planet's average ground y minus the default lost-above line
+        let player = (100.0, -4000.0);
+        let follow = |clamp: &dyn Fn(&mut ViewCamera)| {
+            let mut c = ViewCamera::new(100.0, 1000.0, 1.0);
+            for _ in 0..240 {
+                c.glide_to(player, width, 1.0 / 60.0, 12.0);
+                clamp(&mut c);
+            }
+            c
+        };
+        let on_screen = |c: &ViewCamera| (player.1 - c.y).abs() * c.zoom() < screen_h / 2.0;
+        let now = follow(&|c| c.clamp_y_between(lost_above_y, height + 256.0));
+        assert!(on_screen(&now), "camera at {:.1}", now.y);
+        let spike0 = follow(&|c| c.clamp_y(height, 256.0));
+        assert!(
+            !on_screen(&spike0),
+            "Spike 0's clamp: camera at {:.1}",
+            spike0.y
+        );
+        let mut c = ViewCamera::new(0.0, -30_000.0, 1.0);
+        c.clamp_y_between(lost_above_y, height + 256.0);
+        assert_eq!(c.y, lost_above_y, "never above the lost-above line");
+    }
+
+    /// C7: as you climb, the drawn zoom steps out one step at a time (never jumping two, never stepping back in on the
+    /// way up), stops at the floor, and is never closer than the step you chose; coming down it returns to your step.
+    #[test]
+    fn zoom_follows_height_is_smooth_and_stops_at_the_floor() {
+        let (screen_h, chosen) = (720.0, nearest_zoom_index(3.0));
+        let floor = space_zoom_floor("1/4");
+        assert_eq!(ZOOMS[floor], 0.25);
+        let mut last = chosen;
+        for h in (0..20_000).step_by(10) {
+            let i = height_zoom_index(chosen, floor, h as f64, screen_h);
+            assert!(i <= last && last - i <= 1, "at {h} px: step {last} → {i}");
+            assert!(i >= floor && i <= chosen);
+            last = i;
+        }
+        assert_eq!(last, floor, "high up it stops at the floor");
+        assert_eq!(
+            height_zoom_index(chosen, floor, 0.0, screen_h),
+            chosen,
+            "on the ground: your step"
+        );
+        assert_eq!(
+            height_zoom_index(chosen, floor, 50.0, screen_h),
+            chosen,
+            "50 px up: still yours"
+        );
+        // At 1/2 the floor is a step closer; a step you chose further out than the floor stands.
+        assert_eq!(
+            height_zoom_index(chosen, space_zoom_floor("1/2"), 1e6, screen_h),
+            1
+        );
+        assert_eq!(
+            height_zoom_index(0, space_zoom_floor("1"), 1e6, screen_h),
+            0
+        );
+        // The camera keeps the wheel's choice while drawing further out.
+        let mut c = ViewCamera::new(0.0, 0.0, 3.0);
+        c.follow_height(5000.0, screen_h, floor);
+        assert_eq!((c.zoom(), ZOOMS[c.chosen_index]), (0.25, 3.0));
+        c.zoom_steps(1, 0, None);
+        assert_eq!(
+            (c.zoom(), ZOOMS[c.chosen_index]),
+            (4.0, 4.0),
+            "the wheel moves from your step"
+        );
+    }
+
+    /// C7: the ground below is the first solid pixel straight down, counted from the world's top edge when above it.
+    #[test]
+    fn the_ground_below_is_the_first_solid_pixel_down() {
+        use sa_world::{Material, World, WorldSize};
+        let mut w = World::new_filled(WorldSize::SPIKE0, 0, Material::Air);
+        for x in 0..10 {
+            w.set(x, 300, Material::Stone);
+        }
+        assert_eq!(ground_below(&w, 5.0, 100.0), 200.0);
+        assert_eq!(
+            ground_below(&w, 5.0, -4000.0),
+            4300.0,
+            "from above the world"
+        );
+        let h = w.size().height_px() as f64;
+        assert_eq!(ground_below(&w, 50.0, 100.0), h - 100.0, "an empty column");
     }
 }

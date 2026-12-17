@@ -53,6 +53,8 @@ pub struct GuestLink {
     pub(super) host_stats: Option<HostStats>,
     /// Every ship's seat, as last sent (`Seats`; M5 + M7 merge): (ship piece id, seat in the ship's own frame).
     pub(super) seats: Vec<(u32, f64, f64)>,
+    /// Spike 1 M1 run 2 (C5): every hot ship's re-entry heat as last sent (`ShipHeat`): ship piece id → 0–255.
+    pub(super) heat: std::collections::BTreeMap<u32, u8>,
 }
 
 impl GuestLink {
@@ -70,6 +72,7 @@ impl GuestLink {
             input_tick: 0,
             host_stats: None,
             seats: Vec::new(),
+            heat: std::collections::BTreeMap::new(),
         }
     }
 
@@ -227,7 +230,10 @@ impl Session {
         }
         match m {
             ServerMsg::Tuning { data } => match codec::from_bytes::<sa_server::Tuning>(&data) {
-                Ok(t) => self.guest_tuning = t,
+                Ok(mut t) => {
+                    t.set_planet(self.world.size()); // Spike 1 M1: the planet's shape isn't sent; it's the world's
+                    self.guest_tuning = t;
+                }
                 // WHY not leave: `Hello` made sure both ends are the same build, so this can't really happen; the
                 // guest just keeps showing the numbers it had.
                 Err(e) => self.set_data_status(false, format!("the host's F5 numbers: {e}")),
@@ -252,6 +258,18 @@ impl Session {
                     g.seats = (list.into_iter())
                         .map(|(id, u, v)| (id, u as f64, v as f64))
                         .collect();
+                }
+            }
+            // Spike 1 M1 run 2 (C5): ships whose heat changed; 0 = cold again (`Session::ship_heat`).
+            ServerMsg::ShipHeat(list) => {
+                if let Some(g) = self.guest.as_mut() {
+                    for (id, b) in list {
+                        if b == 0 {
+                            g.heat.remove(&id);
+                        } else {
+                            g.heat.insert(id, b);
+                        }
+                    }
                 }
             }
             _ => {}

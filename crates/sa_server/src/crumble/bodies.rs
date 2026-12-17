@@ -119,9 +119,27 @@ impl Crumble {
             p.place_piece(id, pose, vel);
         }
     }
+
+    /// Spike 1 M1 run 2 (driftmail, `space/driftmail.rs`): take piece `id` out of the world entirely, body and all,
+    /// and tell the clients it's gone. Returns it (the caller writes its pixels down in the ledger as exported).
+    pub(crate) fn take_piece(&mut self, id: u32) -> Option<Piece> {
+        let piece = self.pieces.remove(&id)?;
+        if let Some(p) = self.physics.as_mut() {
+            p.remove_piece(id);
+        }
+        self.outbox.push(sa_net::ServerMsg::PieceRemoved { id });
+        self.rebuild_mask();
+        self.stats.pieces = self.pieces.len();
+        Some(piece)
+    }
 }
 
 impl Piece {
+    /// Spike 1 M1 run 2: frozen by a safety net (fell out of the bottom, or past the lost-above line)?
+    pub fn is_frozen(&self) -> bool {
+        self.frozen
+    }
+
     /// How it moved in the last physics step: speed in px/s (y down) and spin in radians/s (clockwise on screen).
     /// For ships (mouse steering) and the harness's ship checks.
     pub fn velocity(&self) -> (f64, f64, f64) {

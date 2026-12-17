@@ -1,0 +1,64 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Aim(x, y) is measured from the player's centre (a rider's moves with the ship), y DOWN.
+// Run it:  cargo run -p sa_harness -- launch-to-orbit            (no window, prints PASS/FAIL)
+//
+// HOW THE KEY TIMINGS WERE FOUND (run 3, C10): a throwaway grid search on the real server (like spike 001's
+// best_launch): straight-up burn 3, 4, 5 or 6 s; coast 0, 0.5 or 1 s while turning; then burn at 60, 70, 80 or 90°
+// right of straight up until the path's lowest point is 1,650 px up. 48 launches at full air (1x). Best: 4 s up,
+// 1 s coast turning level, then a level burn: engine off 6.1 s after lift-off, orbit 1,672 × 2,761 px, never at the
+// pieces' top speed. Its neighbours (80° level burn; a 5 s climb) also reach orbit; burning at an angle from the pad
+// (35-65°) never did: going sideways fast low down, the ring push lifts the ship into a steep climb, it hits the
+// 960 px/s top speed and the path dips back into the air.
+#![enable(implicit_some)]
+(
+    title: "Fly from the launch pad into orbit",
+    description: "Spike 1 M1 C10 (G-0022): walk to the ship, get in, and fly it into a real orbit with the crate aboard: 4 s straight up through the air, coast 1 s while turning level, then burn level until the path's lowest point clears the edge of space (1,600 px; the pilot lets go at 1,650). Experiment 1 said 5-7 s to orbit at 1.3 g; here the engine is off 6.1 s after lift-off. It then coasts more than a lap with no thrust: the orbit keeps its lowest point (no air up there), and the crate stays in the hold the whole way.",
+    scenario: "launch-pad",
+    steps: [
+        Wait(30),                       // the ship and its crate settle on the pad
+        Check(PieceInside(inner: Crate, outer: Ship)),
+        Hold(Right), Wait(60), Release(Right),
+        Hold(Interact), Wait(1), Release(Interact), Wait(1),
+        Check(RidingShip(true)),
+        // Mouse steering holds the ship at the angle you point (scripts come out the same each time; with keys the
+        // crate's weight tips a thrusting ship: ship-lift-off).
+        ShipControls(Mouse),
+        Aim(0, -500),                   // point straight up
+        Screenshot("on the pad"),
+        Mark("lift off"),
+        Hold(Thrust), Wait(240),        // 4 s straight up: through the thick air, past the hold height
+        Release(Thrust),
+        Check(ShipHeight(min: 1200, max: 1700)),            // measured 1,443 at the end of the burn
+        Aim(500, 0),                    // turn level (to the right) while coasting up 1 s
+        Wait(60),
+        Check(ShipHeight(min: 1700, max: 2200)),            // measured 1,954: above the edge of space
+        Screenshot("turned level"),
+        // Burn level until the path's lowest point clears the edge of space (with a margin: 1,650), as a pilot
+        // watching the path line would. At most 7 s more: the engine must be off within 12 s of lift-off (the
+        // plan's 4-12 s; measured: the burn took 65 ticks, so the engine is off 6.08 s after lift-off, 5.08 s of
+        // it burning).
+        Hold(Thrust),
+        WaitUntil(OrbitLowest(min: 1650, max: 2000), 420),
+        Release(Thrust),
+        Check(OrbitLowest(min: 1600, max: 2000)),           // measured 1,674
+        Check(TopSpeedTicks(min: 0, max: 0)),               // never held back by the 960 px/s top speed
+        Check(PieceInside(inner: Crate, outer: Ship)),
+        Check(CratesPutBack(min: 0, max: 0)),
+        Check(RidingShip(true)),
+        Screenshot("in orbit"),
+        Mark("in orbit"),
+        Wait(1500),                     // 25 s of coasting, no thrust: more than one lap (about 19 s)
+        Check(Laps(min: 1, max: 2)),
+        Check(OrbitLowest(min: 1600, max: 2000)),           // no air up here: the orbit keeps its lowest point
+        Check(ShipHeight(min: 1600, max: 3000)),            // never back in the air (highest point measured 2,761)
+        Check(TopSpeedTicks(min: 0, max: 0)),
+        Check(PieceInside(inner: Crate, outer: Ship)),      // the crate rode the whole way in the hold
+        Check(CratesPutBack(min: 0, max: 0)),
+        Check(Pieces(min: 2, max: 2)),                      // the ship and the crate: still bodies
+        Check(Chipped(min: 0, max: 0)),
+        Check(PixelsConserved),
+        Check(MaterialTotal),
+        Check(RidingShip(true)),
+        Screenshot("a lap later"),
+    ],
+)

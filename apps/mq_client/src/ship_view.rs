@@ -186,7 +186,9 @@ fn draw_flame(screen: &Screen, session: &Session, player: &PlayerState) {
     flame(2.5, 9.0, Color::from_rgba(255, 230, 120, 240)); // inner, yellow
 }
 
-/// One line at the bottom of the screen: how to get in by a seat, or the flying keys while riding.
+/// One line at the bottom of the screen: how to get in by a seat, or the flying keys while riding. Spike 1 M1 run 2
+/// (C6): above the edge of space the "get out" part says why E does nothing there; the client asks the same
+/// `Tuning::can_leave_at` the server does, so nothing is sent for it (P-05 rule 1).
 pub fn draw_hint(session: &Session, s: &Settings) {
     let me = session.me();
     let e = input::label(s, "keys.interact");
@@ -200,7 +202,12 @@ pub fn draw_hint(session: &Session, s: &Settings) {
                 input::label(s, "keys.tilt_right")
             ),
         };
-        format!("{thrust} thrust   {steer}   {e} get out")
+        let out = if session.tuning().can_leave_at(session.player_draw_pos().1) {
+            format!("{e} get out")
+        } else {
+            "Can't get out: above the edge of space".to_string()
+        };
+        format!("{thrust} thrust   {steer}   {out}")
     } else if me.can_board.is_some() {
         format!("{e}: get in")
     } else {

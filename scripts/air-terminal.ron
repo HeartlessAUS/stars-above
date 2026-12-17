@@ -1,0 +1,22 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:
+//   cargo run -p sa_harness -- air-terminal            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "Air: the empty tiny ship falls slower through the air than without it",
+    description: "Spike 1 M1 run 2 (G-0022 C1/C2): air drag 1.0x was sized so the tiny ship falls flat at 600 px/s in air of density 1 (the ground line; unit test in space/air.rs and the reference-dip probe: 598 px/s). Put still at 1,400 px up with no thrust, it falls through thickening air; 140 px above the pad it is moving at 895 px/s (measured, run 2), well under the 975 px/s of the same drop with AirDrag(0.0) (Spike 0: no air). WHY not the plan's 540-660 here: a 1,400 px drop is only about 3.5 scale heights, and the air is thin (density under 0.7) above 140 px, so the ship never gets near its falling speed before landing.",
+    scenario: "orbit-lab",
+    steps: [
+        Wait(30),                                   // the ship settles on the pad
+        Debug(Space(PlaceShip(1400.0, 0.0, 0.0))),  // 1,400 px up, still
+        Wait(1),                                    // the action happens on the next tick
+        WaitUntil(ShipHeight(min: -100, max: 150), 900),
+        Check(ShipSpeed(min: 850, max: 940)),       // measured 895 px/s (see the description)
+        Wait(120),
+        Debug(Space(AirDrag(0.0))),                 // no air: Spike 0
+        Debug(Space(PlaceShip(1400.0, 0.0, 0.0))),
+        Wait(1),
+        WaitUntil(ShipHeight(min: -100, max: 150), 900),
+        Check(ShipSpeed(min: 950, max: 5000)),      // measured 975 px/s
+    ],
+)

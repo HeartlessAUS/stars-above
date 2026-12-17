@@ -1,0 +1,23 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:
+//   cargo run -p sa_harness -- lost-above            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "A piece flying past the lost-above line is frozen there (keep frozen)",
+    description: "Spike 1 M1 (G-0022) B3, V-0012 #8, with run 2's off switch for driftmail: space.lost_to_space = keep frozen (run 1's rule). With the lost-above line at its lowest setting (4,000 px above the average ground), the empty tiny ship is put on an orbit that would rise to 5,000 px. It is frozen where it crosses the line and counted once (lost_above), and then nothing moves. (Driftmail, the default, is lost-above-driftmail; a ridden ship meets a ceiling there instead: unit test a_ridden_ship_stops_at_the_lost_above_line.)",
+    scenario: "orbit-lab",
+    steps: [
+        Wait(30),                                   // the ship settles on the pad
+        Debug(Space(LostAbove(4000.0))),            // the lowest the setting allows
+        Debug(Space(LostToSpace(KeepFrozen))),      // run 1's rule (run 2's default is driftmail)
+        Mark("thrown up"),
+        Debug(Space(SetOrbit(2000.0, 5000.0))),
+        Wait(1200),                                 // it crosses 4,000 px about 9 s in; the highest point is 15 s in
+        Check(LostAbove(min: 1, max: 1)),
+        Check(ShipHeight(min: 4000, max: 4050)),    // frozen just past the line
+        Check(PiecesAwake(min: 0, max: 0)),
+        Check(LostPieces(min: 0, max: 0)),
+        Check(Exported(min: 0, max: 0)),            // nothing posted
+        Check(OutboxFiles(min: 0, max: 0)),
+    ],
+)

@@ -19,9 +19,9 @@ use sa_net::ShipCmd;
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct ShipTuning {
-    /// The thruster's push, as a multiple of the ship's own weight at 1 g (Earth). 1.3 = lifts off at 1 g with 30% to
-    /// spare. ⚠ Under 1 a ship can't lift off at 1 g; on a heavier planet it needs more (2.5 g needs over 2.5).
-    /// 0 to 5.
+    /// The thruster's push, as a multiple of the ship's own weight on this planet's ground (Spike 1 M1; with the F5
+    /// Space tab's "thrust reference" at 1 g, its weight at 1 g, as in Spike 0). 1.3 = lifts off with 30% to spare.
+    /// ⚠ Under 1 a ship can't lift off. 0 to 5.
     pub thrust: f64,
     /// How hard the tilt keys turn the ship: radians per second, per second (6 ≈ 90° in about a second, with the
     /// spin damping below). 0 to 40.

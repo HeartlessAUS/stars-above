@@ -30,7 +30,8 @@ pub enum ShipControls {
 /// has the full help text for each).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ShipCmd {
-    /// Thruster force, as a multiple of the ship's weight at 1 g (1.3: lifts off at 1 g with 30% to spare).
+    /// Thruster force, as a multiple of the ship's weight on this planet (Spike 1 M1; at 1 g with the Space tab's
+    /// thrust reference set so). 1.3: lifts off with 30% to spare.
     Thrust(f64),
     /// How hard the tilt keys turn the ship (radians per second, per second).
     Tilt(f64),

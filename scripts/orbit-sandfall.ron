@@ -1,0 +1,59 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:
+//   cargo run -p sa_harness -- orbit-sandfall            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "Sand falls straight down while the only player is in orbit",
+    description: "Spike 1 M1, outside review P-01: get in the ship and go into a circular orbit 2,000 px up, so the simulation zone is centred up there and far chunks step only every 4th tick. A column of sand 8 px wide falls ~920 px through the cavern below, across where the zone's bottom edge used to be (y 704). Every quarter second, no sand is beside the column in mid-air (it used to shed sideways where the zone's edge cut it); at the end all 1,280 px of it are on the floor.",
+    scenario: "orbit-sandfall",
+    steps: [
+        Hold(Right), Wait(60), Release(Right),      // walk to the ship
+        Hold(Interact), Wait(1), Release(Interact), Wait(1),
+        Check(RidingShip(true)),
+        Debug(Space(SetOrbit(2000.0, 2000.0))),     // a circular orbit 2,000 px up: the zone goes with you
+        Wait(1),
+        Mark("in orbit"),
+        Check(ShipHeight(min: 1990, max: 2010)),
+        // The column is x -160..-153 from the start corner; beside it in mid-air (y -930..-60, above any pile on the
+        // floor): left x -231..-161, right x -152..-82. Checked every 15 ticks while it falls.
+        Wait(15),
+        Check(CountAround(what: Material("sand"), dx: -196, dy: -495, rx: 35, ry: 435, min: 0, max: 0, from: Start)),
+        Check(CountAround(what: Material("sand"), dx: -117, dy: -495, rx: 35, ry: 435, min: 0, max: 0, from: Start)),
+        Wait(15),
+        Check(CountAround(what: Material("sand"), dx: -196, dy: -495, rx: 35, ry: 435, min: 0, max: 0, from: Start)),
+        Check(CountAround(what: Material("sand"), dx: -117, dy: -495, rx: 35, ry: 435, min: 0, max: 0, from: Start)),
+        Wait(15),
+        Check(CountAround(what: Material("sand"), dx: -196, dy: -495, rx: 35, ry: 435, min: 0, max: 0, from: Start)),
+        Check(CountAround(what: Material("sand"), dx: -117, dy: -495, rx: 35, ry: 435, min: 0, max: 0, from: Start)),
+        Wait(15),
+        Check(CountAround(what: Material("sand"), dx: -196, dy: -495, rx: 35, ry: 435, min: 0, max: 0, from: Start)),
+        Check(CountAround(what: Material("sand"), dx: -117, dy: -495, rx: 35, ry: 435, min: 0, max: 0, from: Start)),
+        Wait(15),
+        Check(CountAround(what: Material("sand"), dx: -196, dy: -495, rx: 35, ry: 435, min: 0, max: 0, from: Start)),
+        Check(CountAround(what: Material("sand"), dx: -117, dy: -495, rx: 35, ry: 435, min: 0, max: 0, from: Start)),
+        Wait(15),
+        Check(CountAround(what: Material("sand"), dx: -196, dy: -495, rx: 35, ry: 435, min: 0, max: 0, from: Start)),
+        Check(CountAround(what: Material("sand"), dx: -117, dy: -495, rx: 35, ry: 435, min: 0, max: 0, from: Start)),
+        Wait(15),
+        Check(CountAround(what: Material("sand"), dx: -196, dy: -495, rx: 35, ry: 435, min: 0, max: 0, from: Start)),
+        Check(CountAround(what: Material("sand"), dx: -117, dy: -495, rx: 35, ry: 435, min: 0, max: 0, from: Start)),
+        Wait(15),
+        Check(CountAround(what: Material("sand"), dx: -196, dy: -495, rx: 35, ry: 435, min: 0, max: 0, from: Start)),
+        Check(CountAround(what: Material("sand"), dx: -117, dy: -495, rx: 35, ry: 435, min: 0, max: 0, from: Start)),
+        Wait(15),
+        Check(CountAround(what: Material("sand"), dx: -196, dy: -495, rx: 35, ry: 435, min: 0, max: 0, from: Start)),
+        Check(CountAround(what: Material("sand"), dx: -117, dy: -495, rx: 35, ry: 435, min: 0, max: 0, from: Start)),
+        Wait(15),
+        Check(CountAround(what: Material("sand"), dx: -196, dy: -495, rx: 35, ry: 435, min: 0, max: 0, from: Start)),
+        Check(CountAround(what: Material("sand"), dx: -117, dy: -495, rx: 35, ry: 435, min: 0, max: 0, from: Start)),
+        Wait(15),
+        Check(CountAround(what: Material("sand"), dx: -196, dy: -495, rx: 35, ry: 435, min: 0, max: 0, from: Start)),
+        Check(CountAround(what: Material("sand"), dx: -117, dy: -495, rx: 35, ry: 435, min: 0, max: 0, from: Start)),
+        Wait(15),
+        Check(CountAround(what: Material("sand"), dx: -196, dy: -495, rx: 35, ry: 435, min: 0, max: 0, from: Start)),
+        Check(CountAround(what: Material("sand"), dx: -117, dy: -495, rx: 35, ry: 435, min: 0, max: 0, from: Start)),
+        Wait(180),                                  // everything has landed
+        Check(CountAround(what: Material("sand"), dx: -156, dy: -930, rx: 4, ry: 80, min: 0, max: 0, from: Start)),  // it did fall
+        Check(CountAround(what: Material("sand"), dx: -156, dy: -40, rx: 100, ry: 40, min: 1280, max: 1280, from: Start)), // all on the floor
+    ],
+)

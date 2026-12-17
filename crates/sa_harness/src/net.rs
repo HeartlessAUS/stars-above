@@ -184,11 +184,16 @@ impl Guests {
             .collect()
     }
 
-    /// Client `c`'s session (None for the host's own client 0, or a client that isn't in).
-    fn get(&self, c: u32) -> Option<&Session> {
+    /// Client `c`'s session (None for the host's own client 0, or a client that isn't in). Run 3: also `heat_seen`.
+    pub(crate) fn get(&self, c: u32) -> Option<&Session> {
         (c as usize)
             .checked_sub(1)
             .and_then(|i| self.list.get(i)?.as_ref())
+    }
+
+    /// Spike 1 M1 run 3: how many guest places this run has (joined or not).
+    pub fn count(&self) -> usize {
+        self.list.len()
     }
 
     /// Client `n`'s place in the list, or why there's none.
@@ -313,13 +318,28 @@ pub fn peak_window(per_tick: &[u64]) -> u64 {
 /// A client's numbers from its bytes per tick.
 pub fn net_bytes(client: u32, per_tick: &[u64]) -> NetBytes {
     let total: u64 = per_tick.iter().sum();
-    let seconds = (per_tick.len() as f64 / SECOND as f64).max(1.0);
     NetBytes {
         client,
         total,
         peak_per_s: peak_window(per_tick),
-        avg_per_s: (total as f64 / seconds).round() as u64,
+        avg_per_s: average_per_second(per_tick),
     }
+}
+
+/// Spike 1 M1 run 3 (`BytesAverage`): the average bytes a second over these ticks (under a second counts as one).
+pub fn average_per_second(per_tick: &[u64]) -> u64 {
+    let total: u64 = per_tick.iter().sum();
+    let seconds = (per_tick.len() as f64 / SECOND as f64).max(1.0);
+    (total as f64 / seconds).round() as u64
+}
+
+/// Spike 1 M1 run 3 (`SeesHeat`): how hot ship `ship` looks to client `c` now (0 = the host's own window; a guest's
+/// comes from the server's `ShipHeat` news). 0 for a client that isn't in the game.
+pub fn heat_seen(guests: &Guests, host: &Session, c: u32, ship: u32) -> f64 {
+    if c == 0 {
+        return host.ship_heat(ship);
+    }
+    guests.get(c).map_or(0.0, |g| g.ship_heat(ship))
 }
 
 /// The PASS line's part for the bytes: `bytes P0 12345 B (peak 900 B/s, avg 300 B/s)`, one per client.

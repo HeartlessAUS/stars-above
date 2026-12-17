@@ -40,7 +40,15 @@
         Screenshot("flying"),
         // Coast to the top and fall a little, then brake with the thruster and let go just above the pad: a rough
         // landing (it hits the pad at a few metres a second).
-        Wait(72),
+        // WHY 57 ticks of coasting (was 72): air drag since Spike 1 M1 (Q-0025). The ship now climbs to about 467 px
+        // (648 with no air) and falls at close to its 600 px/s terminal speed, so a 72-tick coast started the brake
+        // only about 180 px up: the burn couldn't stop the fall, the ship struck the pad on a corner mid-burn and
+        // bounced off tipped 23° (it struck even with no air; the air's bounce tipped it past the 20° limit). Run 4's
+        // probe (one tick at a time): with 53-61 ticks the burn stops the fall in the air every time and lets go
+        // 137-23 px above the pad, tilted 4.6-4.7° (the same at 0.9x and 1.1x air); 57 sits in the middle (76 px).
+        // 62-69 ticks also pass, but only after a pad strike (a tilt anywhere from -16° to +3°); 52 or fewer let go
+        // too high, 70 or more tip past 20° or let go too high after the bounce.
+        Wait(57),
         Hold(Thrust),
         Wait(40),
         Hold(TiltLeft), Wait(2), Release(TiltLeft),

@@ -178,7 +178,25 @@ impl Saves {
             remove_files_in(&folder);
             let _ = std::fs::remove_dir(&folder);
         }
+        // Spike 1 M1 run 2: the script's driftmail (files only, then the empty folder; never anything recursive).
+        let outbox = self.outbox();
+        remove_files_in(&outbox);
+        let _ = std::fs::remove_dir(&outbox);
         let _ = std::fs::remove_dir(&self.dir);
+    }
+
+    /// Spike 1 M1 run 2 (driftmail): this script's `outbox/` (inside its own saves folder, never the game's).
+    pub(crate) fn outbox(&self) -> PathBuf {
+        self.dir.join("outbox")
+    }
+
+    /// The driftmail files written so far in this script's outbox.
+    pub(crate) fn outbox_files(&self) -> usize {
+        std::fs::read_dir(self.outbox()).map_or(0, |d| {
+            d.flatten()
+                .filter(|e| e.path().extension().is_some_and(|x| x == "ron"))
+                .count()
+        })
     }
 }
 

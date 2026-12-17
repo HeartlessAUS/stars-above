@@ -1,0 +1,28 @@
+// A dev scenario: how a test session starts. Edit freely; every field is optional (see ship-pad.ron for the fields).
+// Start it with:  run.cmd --scenario launch-pad
+//
+// LAUNCH PAD (Spike 1 M1, G-0022 C10): ship-pad's flat stone floor with the sky cleared, and the tiny ship 6 blocks to
+// your right with its crate in the hold. The try-it: walk right, E into the ship, hold W and lean right (D, or set
+// Ship controls to mouse and point up and right). The camera zooms out as you climb; let go of W when the path line's
+// lowest point clears the edge-of-space line, and you're in orbit. Script `launch-to-orbit` flies it.
+//
+//      HHHHHHH
+//      H..H..H
+//   @  H..H..H
+//   @  HS.HC.H        S = the seat, C = the crate in the hold, T = the thruster under the floor
+//   ===HHHTHHH=====   stone floor
+#![enable(implicit_some)]
+(
+    title: "Launch pad (fly the tiny ship to orbit)",
+    description: "Ship pad's floor and sky with the tiny ship 6 blocks to your right, crate aboard. Get in with E, hold W and lean right (D, or the mouse) to climb and turn; let go of W when the path's lowest point clears the edge of space, and you're in orbit. F5 Space tab: 'Put my ship in orbit' skips the climb.",
+    seed: 1,
+    start_block_x: 512,
+    zoom: 3,
+    structures: [
+        (material: "air", x: -100, y: -80, w: 200, h: 80),   // clear the sky above the pad
+        (material: "stone", x: -100, y: 0, w: 200, h: 4),    // a flat stone floor
+    ],
+    ships: [
+        (x: 6, y: -5),                                        // the tiny ship, standing on the floor, crate aboard
+    ],
+)

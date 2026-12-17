@@ -19,12 +19,20 @@
         Check(ShipTilt(min: 4, max: 30)),
         Check(PieceInside(inner: Crate, outer: Ship)),
         Screenshot("tilted right"),
-        Hold(TiltLeft), Wait(16), Release(TiltLeft),        // …hard left…
+        // WHY the burn now starts WITH the hard left, which is longer (24 ticks, was 16), and the right tap and the
+        // rest of the burn are shorter (3 and 10 ticks, were 6 and 30): air drag since Spike 1 M1 (Q-0025). The old
+        // order (hard left, wait, then burn) was made for no air and left the ship falling onto the pad just as the
+        // burn began: the lean then came from how it struck the pad (-9.9° with no air, -0.9° with air: chaos, not
+        // flying). Burning from the start of the hard left keeps the ship in the air until this lean check (about
+        // 64 px up), so the lean comes from the keys: -13.0° (the same at 0x, 0.9x and 1.1x air). Run 4's probe (375
+        // timings round this one): the lean moves smoothly with the timing and 77% of them pass (77% with no air too);
+        // what fails is mostly the landing (the crate doesn't slide, or ends jammed in the hull), not the lean.
+        Hold(Thrust),                                       // …a burn, and hard left under it…
+        Hold(TiltLeft), Wait(24), Release(TiltLeft),
         Wait(6),
         Check(PieceInside(inner: Crate, outer: Ship)),
-        Hold(Thrust),                                       // …and a burn, tipping further left
-        Hold(TiltRight), Wait(6), Release(TiltRight),
-        Wait(30),
+        Hold(TiltRight), Wait(3), Release(TiltRight),       // …a tap right stops the turn, still leaning left
+        Wait(10),
         Check(ShipTilt(min: -20, max: -2)),
         Check(PieceInside(inner: Crate, outer: Ship)),
         Screenshot("tilted left"),

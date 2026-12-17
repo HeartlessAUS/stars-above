@@ -1,0 +1,25 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:
+//   cargo run -p sa_harness -- reentry-glow            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "Re-entry heat: the reference dip glows to about 70% and cools",
+    description: "Spike 1 M1 run 2 (G-0022 C5, I-0078: glow and gauge, no damage). The empty tiny ship is put on the reference dip, SetOrbit(900, 2600): at its lowest point (900 px up, 957 px/s) it is already in the air, the drag brings it down, and it lands about 5 s later. Its heat peaks at 60-80% (the heat constant was measured so this dip peaks at 70%), it is back under 5% within 15 s of slowing below heat_from_speed, no pixel of the ship is lost (heat never damages), and nothing is made or lost. Then with ReentryHeat(Off) the same dip never heats at all.",
+    scenario: "orbit-lab",
+    steps: [
+        Wait(30),                                   // the ship settles on the pad
+        Debug(Space(SetOrbit(900.0, 2600.0))),      // the reference dip, at its lowest point
+        Mark("the reference dip"),
+        Wait(1500),                                 // 25 s: down in ~5 s, then 20 s to cool
+        Check(HeatPeak(min: 0.6, max: 0.8)),
+        Check(Heat(min: 0.0, max: 0.05)),           // cooled
+        Check(PixelsConserved),                     // heat never damages: nothing made or lost
+        Check(MaterialTotal),
+        Debug(Space(ReentryHeat(Off))),
+        Debug(Space(SetOrbit(900.0, 2600.0))),
+        Wait(1),                                    // heat off takes effect on the next tick
+        Mark("heat off"),
+        Wait(600),
+        Check(HeatPeak(min: 0.0, max: 0.0)),
+    ],
+)

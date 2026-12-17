@@ -13,29 +13,36 @@
         Check(RidingShip(true)),
         // Mouse steering holds the ship at the angle you point, so the hops come out the same each time (with keys
         // the crate's weight tips a thrusting ship and the pilot has to correct; ship-lift-off does that).
+        // WHY each hop leans right for 36 ticks and brakes for 20 (were 30 and 30): air drag since Spike 1 M1
+        // (Q-0025) slows the ship sideways while it coasts, so the old hops fell short (63, 133, 202 px; 75, 164, 250
+        // with no air). Leaning a little longer and braking less (the air does part of the braking) gives hops of 99,
+        // 206 and 310 px: the middle of each check's range, so the ranges (where the seam and the ship's width are)
+        // stay as they were. Run 4's probe: with a 20-tick brake every lean from 32 to 40 ticks passes, and with a
+        // 36-tick lean every brake from 12 to 28 ticks; 36/20 also passes at 0.9x and 1.1x air. But about 1 in 5
+        // timings a few ticks away fails on an odd landing bounce, so the band has holes: it isn't a wide one.
         ShipControls(Mouse),
         Aim(0, -500),
         Mark("start"),
         // Hop 1.
         Hold(Thrust), Wait(30),
-        Aim(250, -500), Wait(30),                           // lean right (about 25°) under thrust
+        Aim(250, -500), Wait(36),                           // lean right (about 25°) under thrust
         Aim(0, -500), Release(Thrust), Wait(30),
-        Aim(-250, -500), Hold(Thrust), Wait(30),            // lean back to brake
+        Aim(-250, -500), Hold(Thrust), Wait(20),            // lean back to brake
         Aim(0, -500), Release(Thrust), Wait(60),            // level, drop, land
         Check(ShipMovedX(min: 60, max: 140)),
         // Hop 2: the ship's left edge starts about 140 px short of the seam.
         Hold(Thrust), Wait(30),
-        Aim(250, -500), Wait(30),
+        Aim(250, -500), Wait(36),
         Aim(0, -500), Release(Thrust), Wait(30),
         Screenshot("over the seam"),
-        Aim(-250, -500), Hold(Thrust), Wait(30),
+        Aim(-250, -500), Hold(Thrust), Wait(20),
         Aim(0, -500), Release(Thrust), Wait(60),
         Check(ShipMovedX(min: 140, max: 280)),
         // Hop 3.
         Hold(Thrust), Wait(30),
-        Aim(250, -500), Wait(30),
+        Aim(250, -500), Wait(36),
         Aim(0, -500), Release(Thrust), Wait(30),
-        Aim(-250, -500), Hold(Thrust), Wait(30),
+        Aim(-250, -500), Hold(Thrust), Wait(20),
         Aim(0, -500), Release(Thrust), Wait(240),
         // Landed past the seam: the ship's left edge started 48 px right of the start and the seam is 192 px right
         // of it, so moving 200+ px puts the whole 56 px wide ship on the far side (the floor runs to 512 px).

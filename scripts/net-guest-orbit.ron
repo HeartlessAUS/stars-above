@@ -1,0 +1,68 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. `clients: 2` = this session hosts and client 1 joins it over renet's in-memory link (M7).
+// Run it:  cargo run -p sa_harness -- net-guest-orbit     (no window, prints PASS/FAIL)
+// Spike 1 M1 run 3 (E2, P4): `net-orbit` the other way round: the GUEST flies (its keys travel in its
+// `ClientMsg::Inputs`) straight up past the edge of space and falls back, while the host stands on the pad.
+// WHY straight up and not a full orbit: the plan's net-guest-orbit is "to the edge of space and back"; `net-orbit`
+// already covers the orbit and the lap. A straight hop also keeps the ship's speed purely up and down.
+#![enable(implicit_some)]
+(
+    title: "A guest flies to the edge of space and back",
+    description: "Spike 1 M1 E2 (G-0022, P4 and P2): the guest gets into the ship, points it straight up and burns 4 s; it coasts up past the edge of space (1,600 px), falls back through the air (warming up), brakes with the thruster from 700 px up and lands gently and upright (run 4: under 250 px/s, by the up-and-down speed alone). The host's server has the guest in the seat the whole way; both windows agree with the server on the pad, above the edge of space and once down; the guest is never sent more than 90,000 B in a second; nothing is made or lost.",
+    scenario: "launch-pad",
+    clients: 2,
+    steps: [
+        Debug(GuestSpawn(ScenarioStart)),
+        Wait(1),                        // the spawn setting applies on the first tick; then the guest joins
+        Join(1),
+        Wait(30),
+        WaitUntilAgree(600),            // the guest is caught up: the pad, the ship and the crate
+        Check(ClientsAgree),
+        As(1),                          // from here the keys are the guest's
+        Hold(Right), Wait(60), Release(Right),
+        Hold(Interact), Wait(1), Release(Interact), Wait(4),
+        Check(SeesRiding(client: 0, player: 1, riding: true)),   // the host's server put the guest in the seat
+        Check(SeesRiding(client: 1, player: 1, riding: true)),
+        WaitUntilAgree(120),            // waypoint 1: on the pad, aboard
+        Check(ClientsAgree),
+        ShipControls(Mouse),
+        Aim(0, -500),                   // straight up
+        Mark("lift off"),
+        Hold(Thrust), Wait(240), Release(Thrust),
+        WaitUntil(ShipHeight(min: 1650, max: 99999), 600),     // coasting up past the edge of space
+        WaitUntilAgree(120),            // waypoint 2: above the edge of space
+        Check(ClientsAgree),
+        Check(NearPiecesFresh(client: 1, radius: 12, max_age: 30)),
+        // And back: it falls through the air (warming up), then brakes with the thruster and lands gently.
+        // Run 4 (the new ShipFallSpeed check): until run 3 it landed HARD here (about 840 px/s; it ended on its side),
+        // as a script had no way to brake by the up-and-down speed alone. WHY brake from 700 px up: the ship falls
+        // at the pieces' top speed (about 965 px/s) until the air near the ground slows it, and a 1.3 g thruster
+        // needs about 700 px to bring that down to a gentle touchdown. Run 4's probe (start heights 400-900 px):
+        // from 400-800 px up it always lands upright with the crate aboard, touching down at 380 px/s (400 px up)
+        // falling smoothly to 63 px/s (800 px up); from 700 it touches down at about 160 px/s. From 850+ the burn
+        // stops the fall above the pad before reaching it (here the thruster would then lift it again, and the wait
+        // below runs out); from 900 a crate ended jammed in the hull once. So 700 sits in a band about 250 px wide.
+        WaitUntil(ShipHeight(min: -9999, max: 700), 1500),
+        Hold(Thrust),
+        WaitUntil(ShipHeight(min: -9999, max: -8), 300),    // still braking, about 6 px above the pad
+        Check(ShipFallSpeed(min: 0, max: 250)),            // touches down gently (measured 163 px/s; unbraked 840)
+        WaitUntil(ShipFallSpeed(min: -9999, max: 40), 60),  // down on the pad
+        Release(Thrust),
+        WaitUntil(ShipSpeed(min: 0, max: 5), 1500),
+        Wait(120),
+        Check(ShipTilt(min: -10, max: 10)),                // upright (the unbraked landing left it on its side)
+        Check(SeesHeat(client: 1, min: 0.3, max: 1.0)),    // the pilot saw the ship glow (the server's ShipHeat; braking lowers the peak)
+        Check(ShipHeight(min: -200, max: 200)),            // on the ground
+        Check(Chipped(min: 0, max: 0)),
+        Check(PieceInside(inner: Crate, outer: Ship)),
+        Check(SeesRiding(client: 0, player: 1, riding: true)),
+        WaitUntilAgree(120),            // waypoint 3: down
+        Check(ClientsAgree),
+        Check(ClientPiecesMatch),
+        Check(ClientMatchesServer),
+        Check(BytesPerSecond(client: 1, max: 90000)),      // the whole flight (since mark 'lift off')
+        Check(BytesAverage(client: 1, max: 15000)),
+        Check(PixelsConserved),
+        Check(MaterialTotal),
+    ],
+)

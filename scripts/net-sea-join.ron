@@ -17,8 +17,11 @@
         Check(Players(min: 2, max: 2)),
         Check(SeesPlayer(client: 1, player: 0)),
         // Measured (M2, A2): this join costs 2,220 B; the same scenario text without its `planet:` line (a dry beach)
-        // costs 2,195 B. The gate is that dry number ± 5% (2,086..2,304 B): the sea itself costs the guest ~0 bytes.
-        Check(BytesTotal(client: 1, min: 2086, max: 2304)),
+        // costs 2,195 B. The gate is that dry number ± 5%: the sea itself costs the guest ~0 bytes.
+        // Re-measured at the merge with Spike 1 M1 (its `Tuning.space` rides in every join's Tuning message, ~90 B
+        // more for a dry join and a sea join alike): dry beach 2,289 B, this sea join 2,321 B. Same rule, dry ± 5%:
+        // 2,175..2,403 B.
+        Check(BytesTotal(client: 1, min: 2175, max: 2403)),
         Check(WaterTotal),
         Check(ClientMatchesServer),
     ],

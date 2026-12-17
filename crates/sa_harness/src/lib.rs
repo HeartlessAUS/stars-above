@@ -53,6 +53,8 @@ mod wait_until; // outside review P-05 rule 4: `WaitUntil(check, ticks)`
 pub use ship_checks::Body;
 // Spike 1 M2: the water checks (`water_checks.rs`).
 mod water_checks;
+// Spike 1 M1: the orbit checks (`Laps`, `OrbitDrift`, `LostAbove`…).
+mod space_checks;
 
 // ------------------------------------------------------------------------------------------------------------
 // The script file
@@ -151,6 +153,8 @@ pub enum Step {
     Save(String),
     /// Load what `Save` wrote under this name, in place of the current world (M6).
     Load(String),
+    /// Spike 1 M1 run 2 (C9): use the F5 preset `presets/<name>.ron` from now on (as the F5 "Load preset" button).
+    Preset(String),
     // ---- Two clients (M7; scripts with `clients: 2`) ----
     /// The following `Hold`/`Release`/`Aim…`/`Select`/`…Tool` steps drive client n (`As(0)` = the host again).
     As(u32),
@@ -467,6 +471,49 @@ pub enum Check {
     WaveBytes { client: u32, max_per_s: u64 },
     /// Client `client`'s springs equal the server's, bit for bit, on every tick (the local window: always).
     WavesMatch { client: u32 },
+    // ---- Spike 1 M1: space (`space_checks.rs`). They look at the flown ship: the one ridden, else the first. ----
+    /// The flown ship's middle is this high now (px above the average ground).
+    ShipHeight { min: f64, max: f64 },
+    /// Laps the flown ship finished since the last `Mark` (one world width each, either way round). Put the `Mark`
+    /// after a `SetOrbit`: that starts the count again.
+    Laps { min: usize, max: usize },
+    /// Those laps' average time (s).
+    LapTime { min: f64, max: f64 },
+    /// Each of those laps' lowest and highest points stays within `max_pct` % of the first one's (P5: 1.0).
+    OrbitDrift { max_pct: f64 },
+    /// Pieces with no rider frozen at the lost-above line (`space.lost_above_px`) since the last `Mark`.
+    LostAbove { min: u64, max: u64 },
+    /// Times the seam window had to fall back to ghost terrain since the last `Mark` (`sa_server` `physics.rs`).
+    SeamFallbacks { min: u64, max: u64 },
+    // ---- Spike 1 M1 run 2: slice C and driftmail (`space_checks.rs`) ----
+    /// The flown ship's re-entry heat now, 0 (cold) – 1.
+    Heat { min: f64, max: f64 },
+    /// The hottest the flown ship has been since the last `Mark` (checked every tick).
+    HeatPeak { min: f64, max: f64 },
+    /// Pieces sent off as driftmail (written into the outbox and taken out of the world) since the last `Mark`.
+    Exported { min: u64, max: u64 },
+    /// Driftmail files in this script's own outbox (`target/agent/harness-saves/…/outbox/`), all told.
+    OutboxFiles { min: usize, max: usize },
+    /// Times E was pressed to get out above the edge of space (and refused) since the last `Mark`.
+    ExitRefused { min: u64, max: u64 },
+    /// Ticks the flown ship spent at the pieces' top speed since the last `Mark` (V-0012 #22).
+    TopSpeedTicks { min: u64, max: u64 },
+    /// The flown ship's speed now, px/s.
+    ShipSpeed { min: f64, max: f64 },
+    /// The lowest point of the flown ship's coasting path from here (px above the average ground; the ring maths'
+    /// apsides). A path that escapes passes.
+    OrbitLowest { min: f64, max: f64 },
+    // ---- Spike 1 M1 run 3: slice E (`space_checks.rs`, `lib.rs`) ----
+    /// The hottest the flown ship has looked to client `client` (0 = the host's window) since the last `Mark` (a
+    /// guest's comes from the server's `ShipHeat` news; checked every tick).
+    SeesHeat { client: u32, min: f64, max: f64 },
+    /// Average payload bytes per second sent to client `client` since the last `Mark` (P2: orbit flight ≤ 15,000).
+    BytesAverage { client: u32, max: u64 },
+    // ---- Spike 1 M1 run 4: gentle scripted landings (`space_checks.rs`) ----
+    /// How fast the flown ship is falling now, px/s: the up-and-down part of its speed only (down +, rising −),
+    /// whatever it does sideways. With `WaitUntil` a script brakes for a landing: thrust until
+    /// `ShipFallSpeed(min: -9999, max: 40)`. (`ShipSpeed` can't: it adds in the sideways speed.)
+    ShipFallSpeed { min: f64, max: f64 },
 }
 
 /// Which pixels a count looks for.
@@ -610,6 +657,8 @@ struct Mark {
     crumble: sa_server::CrumbleStats,
     /// M5: where the ship was and where its crate sat in it (`ship_checks.rs`).
     ship: ship_checks::ShipMark,
+    /// Spike 1 M1: the flown ship's laps so far (`space_checks.rs`).
+    space: space_checks::SpaceMark,
 }
 
 /// A labelled snapshot for the report.
@@ -922,6 +971,11 @@ impl Runner {
                 Ok(line) => self.log.push(line),
                 Err(e) => self.fail(format!("Load('{name}'): {e}")),
             },
+            // Spike 1 M1 run 2 (C9): use an F5 preset from `presets/` (read only; scripts never write presets).
+            Step::Preset(name) => match s.load_preset(&name) {
+                Ok(()) => self.log.push(format!("preset '{name}' loaded")),
+                Err(e) => self.fail(format!("Preset('{name}'): {e}")),
+            },
             Step::As(n) => match (n as usize) < self.ctl.len() {
                 true => self.driving = n as usize,
                 false => self.fail(format!(
@@ -1022,7 +1076,12 @@ impl Runner {
         }
         if let Some(mark) = self.mark.as_mut() {
             mark.top_y = mark.top_y.min(s.me().y);
+            space_checks::observe(&mut mark.space, s); // run 2: the hottest the flown ship has been since the mark
+            space_checks::observe_clients(&mut mark.space, s, &self.guests); // run 3: and as each client saw it
         }
+        // Spike 1 M1 run 2: driftmail goes into this script's own outbox (cheap: set only when it changes).
+        let outbox = self.saves.outbox();
+        s.post_driftmail_to(Some(&outbox));
         self.ticks += 1;
         self.ticks_left -= 1;
         if let Some((lo, hi, _)) = self.watching.as_mut() {
@@ -1628,6 +1687,36 @@ impl Runner {
                 let aim = self.input_for(me); // the host's own player's aim
                 ship_checks::check(c, s, &mark, &since, (aim.aim_x, aim.aim_y))
             }
+            // Spike 1 M1: space (`space_checks.rs`).
+            c @ (Check::ShipHeight { .. }
+            | Check::Laps { .. }
+            | Check::LapTime { .. }
+            | Check::OrbitDrift { .. }
+            | Check::LostAbove { .. }
+            | Check::SeamFallbacks { .. }
+            | Check::Heat { .. }
+            | Check::HeatPeak { .. }
+            | Check::Exported { .. }
+            | Check::ExitRefused { .. }
+            | Check::TopSpeedTicks { .. }
+            | Check::ShipSpeed { .. }
+            | Check::OrbitLowest { .. }
+            | Check::SeesHeat { .. }
+            | Check::ShipFallSpeed { .. }) => space_checks::check(c, s, &mark, &since),
+            // Spike 1 M1 run 3 (E2, P2): the average bytes a second to one client since the mark.
+            Check::BytesAverage { client, max } => {
+                let avg = net::average_per_second(self.bytes_since_mark(*client));
+                (
+                    avg <= *max,
+                    format!("BytesAverage(client {client}) ≤ {max}: {avg} B/s on average {since}"),
+                )
+            }
+            // Spike 1 M1 run 2: driftmail files in this script's own outbox (`saves.rs`).
+            Check::OutboxFiles { min, max } => {
+                let n = self.saves.outbox_files();
+                let ok = (*min..=*max).contains(&n);
+                (ok, format!("OutboxFiles {min}..{max}: {n} driftmail files"))
+            }
         };
         (ok, what)
     }
@@ -1791,6 +1880,7 @@ fn mark_now(s: &Session, name: &str) -> Mark {
         particles: s.particle_stats(),
         crumble: s.crumble_stats(),
         ship: ship_checks::mark(s),
+        space: space_checks::mark(s),
     }
 }
 

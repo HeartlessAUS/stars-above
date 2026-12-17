@@ -42,6 +42,11 @@ pub struct Scenario {
     /// a guest, and a save keeps) stays exactly as it was.
     #[serde(skip_serializing_if = "Planet::is_default")]
     pub planet: Planet,
+    /// Spike 1 M1 run 2 (C9, I-0049): an F5 preset (`presets/<name>.ron`) to use when this world starts, e.g.
+    /// `preset: "thick-air"`. None (the default) = the defaults. Left out of the text when None, so every older
+    /// scenario's text stays exactly as it was. A missing or broken preset is reported and the defaults stay.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preset: Option<String>,
 }
 
 /// The planet's own numbers (Spike 1 M2; idea I-0050 "planet recipe", whose other numbers arrive in Spike 2). The
@@ -152,6 +157,7 @@ impl Default for Scenario {
             structures: Vec::new(),
             ships: Vec::new(),
             planet: Planet::default(),
+            preset: None,
         }
     }
 }

@@ -1,0 +1,25 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:
+//   cargo run -p sa_harness -- preset-load            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "Presets: the thick-air preset makes the ship fall slower",
+    description: "Spike 1 M1 run 2 (G-0022 C9, I-0049): an F5 preset is a whole set of feel numbers in one file (presets/*.ron). The empty tiny ship dropped from 1,400 px with the defaults is moving at about 895 px/s 140 px above the pad (air-terminal); after Preset(\"thick-air\") (air drag 2x) the same drop is slower. Then Preset(\"spike1-defaults\") puts every number back and the drop is as fast as before.",
+    scenario: "orbit-lab",
+    steps: [
+        Wait(30),                                   // the ship settles on the pad
+        Preset("thick-air"),
+        Wait(1),
+        Debug(Space(PlaceShip(1400.0, 0.0, 0.0))),
+        Wait(1),
+        WaitUntil(ShipHeight(min: -100, max: 150), 900),
+        Check(ShipSpeed(min: 500, max: 850)),       // thick air: slower than the defaults' 895 px/s
+        Wait(120),
+        Preset("spike1-defaults"),
+        Wait(1),
+        Debug(Space(PlaceShip(1400.0, 0.0, 0.0))),
+        Wait(1),
+        WaitUntil(ShipHeight(min: -100, max: 150), 900),
+        Check(ShipSpeed(min: 850, max: 940)),       // the defaults again (air-terminal: 895 px/s)
+    ],
+)

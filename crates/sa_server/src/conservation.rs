@@ -7,8 +7,11 @@
 //! made +, removed −). Then, for every material and every tick:
 //!
 //! ```text
-//!   totals now (world + pieces + flying particles)  −  ledger  ==  totals at the start
+//!   totals now (world + pieces + flying particles)  −  ledger  −  exported  ==  totals at the start
 //! ```
+//!
+//! Spike 1 M1 run 2: pieces that fly past the lost-above line leave as driftmail (`space/driftmail.rs`); their pixels
+//! are written into their own ledger line, `exported`, so the check still adds up.
 //!
 //! Anything else that changes a total is a bug, and [`Server::conservation`] says which material and by how much.
 //!
@@ -70,6 +73,9 @@ pub(crate) struct Conservation {
     start: Option<[u64; MATERIAL_IDS]>,
     /// What tools made and removed since then.
     pub ledger: Ledger,
+    /// Spike 1 M1 run 2: pixels that left the world as driftmail (`space/driftmail.rs`), as removals (−). Its own
+    /// line, so the check can say "exported", not "a tool removed".
+    pub exported: Ledger,
 }
 
 /// One material whose total doesn't add up: `expected` = start + ledger, `actual` = now.
@@ -87,7 +93,9 @@ pub struct ConservationReport {
     pub totals: Vec<u64>,
     /// What tools made (+) and removed (−) since the start.
     pub ledger: Vec<i64>,
-    /// Every material (air aside) where `totals − ledger != start`. Empty = nothing made or lost.
+    /// Spike 1 M1 run 2: what left the world as driftmail (−) since the start.
+    pub exported: Vec<i64>,
+    /// Every material (air aside) where `totals − ledger − exported != start`. Empty = nothing made or lost.
     pub mismatches: Vec<Mismatch>,
 }
 
@@ -110,18 +118,20 @@ impl Server {
     pub fn conservation(&self) -> ConservationReport {
         let totals = self.material_totals();
         let ledger = self.conservation.ledger.0;
+        let exported = self.conservation.exported.0;
         let start = self.conservation.start.unwrap_or(totals);
         let mismatches = (1..MATERIAL_IDS)
-            .filter(|&i| totals[i] as i64 - ledger[i] != start[i] as i64)
+            .filter(|&i| totals[i] as i64 - ledger[i] - exported[i] != start[i] as i64)
             .map(|i| Mismatch {
                 material: Material::from_u8(i as u8),
-                expected: start[i] as i64 + ledger[i],
+                expected: start[i] as i64 + ledger[i] + exported[i],
                 actual: totals[i] as i64,
             })
             .collect();
         ConservationReport {
             totals: totals.to_vec(),
             ledger: ledger.to_vec(),
+            exported: exported.to_vec(),
             mismatches,
         }
     }

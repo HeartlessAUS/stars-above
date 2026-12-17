@@ -1,0 +1,30 @@
+// A dev scenario: how a test session starts. Edit freely; every field is optional (see ship-pad.ron for the fields).
+// Start it with:  run.cmd --scenario orbit-sandfall
+//
+// ORBIT SANDFALL (Spike 1 M1, outside review P-01): a tall cleared cavern (960 px from the top edge down to a stone
+// floor 346 px below the average ground), the tiny ship 6 blocks right of you, and an 8 px wide, 160 px tall column of
+// sand hanging near the top, 20 blocks left of you. The sand starts falling at once; it takes about 3.5 s to land.
+// Used by the script `orbit-sandfall`: get in, go into orbit 2,000 px up, and watch the column fall straight down
+// while the simulation zone is centred up in orbit (its edge used to cut the column and shed sand sideways).
+//
+//   y = 40 px     ▓  sand column (8 x 160 px)
+//                 ▓
+//   ...           (falls ~920 px; crosses the zone's old bottom edge at y = 704 on the way)
+//   y = 960 px  ==@=====HHHTHHH=====   stone floor; @ = you, the ship to your right
+#![enable(implicit_some)]
+(
+    title: "Orbit sandfall (a sand column falling while you are in orbit)",
+    description: "A tall cleared cavern with a column of sand hanging near the top and the tiny ship (no crate) to your right. Get in and use the F5 Space tab to go into orbit; the sand below should fall straight down, never shedding sideways in mid-air.",
+    seed: 1,
+    start_block_x: 512,
+    start_block_y: 120,
+    zoom: 3,
+    structures: [
+        (material: "air", x: -100, y: -120, w: 200, h: 120),  // clear from the top edge down to the floor
+        (material: "stone", x: -100, y: 0, w: 200, h: 4),     // a flat stone floor
+        (material: "sand", x: -20, y: -115, w: 1, h: 20),     // the sand column: 8 x 160 px, 40 px below the top edge
+    ],
+    ships: [
+        (x: 6, y: -5, with_crate: false),                     // the tiny ship, standing on the floor
+    ],
+)

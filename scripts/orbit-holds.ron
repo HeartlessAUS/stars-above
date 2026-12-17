@@ -1,0 +1,28 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:
+//   cargo run -p sa_harness -- orbit-holds            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "An orbit holds for ten laps (P5)",
+    description: "Spike 1 M1 (G-0022) B2, P5 real orbits: the tiny ship is put on the orbit whose lowest point is 2,000 px above the average ground and highest 3,756 px (1.1 x circular speed at its lowest point), no thrust, no rider. Over ten laps every lap's lowest and highest points stay within 1% of the first lap's, and a lap takes the maths' time (Kepler 24.59 s, within 5%). Then with orbit maths off the same start just falls back: no lap.",
+    scenario: "orbit-lab",
+    steps: [
+        Wait(30),                                   // the ship settles on the pad
+        Debug(Space(SetOrbit(2000.0, 3756.0))),     // at its lowest point, moving right
+        Wait(1),
+        Mark("in orbit"),
+        Check(ShipHeight(min: 1995, max: 2005)),
+        Wait(14800),                                // 10 laps = 14,754 ticks; the 11th would end at ~16,230
+        Check(Laps(min: 10, max: 10)),
+        Check(OrbitDrift(max_pct: 1.0)),            // P5
+        Check(LapTime(min: 23.4, max: 25.8)),       // P5: Kepler 24.59 s +- 5%
+        Check(LostAbove(min: 0, max: 0)),
+        Debug(Space(OrbitMaths(false))),            // the mutation, as a script: no ring push, no ratio
+        Debug(Space(SetOrbit(2000.0, 3756.0))),
+        Wait(1),
+        Mark("orbit maths off"),
+        Wait(1800),
+        Check(Laps(min: 0, max: 0)),                // it fell back before going round
+        Check(ShipHeight(min: -600, max: 600)),     // down on the planet again
+    ],
+)

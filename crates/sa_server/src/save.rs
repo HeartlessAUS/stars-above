@@ -147,6 +147,7 @@ impl Server {
         s.start_fingerprint = start_fingerprint;
         s.set_materials(materials);
         s.tuning = tuning;
+        s.tuning.set_planet(size); // Spike 1 M1: never saved; it always comes from the world
         // Server::new counted support with the built-in materials and default numbers; count again if either differs.
         if *s.materials() != MaterialTable::builtin() || tuning.support != Tuning::default().support
         {
@@ -542,7 +543,10 @@ mod tests {
         let mut file = Server::new(base.clone()).snapshot(false);
         file.tuning_ron = "(planet_g: banana".into();
         let (s, warnings) = Server::restore(base.clone(), MaterialTable::builtin(), &file).unwrap();
-        assert_eq!(s.tuning, Tuning::default());
+        // Spike 1 M1: the planet's shape isn't saved; it comes from the world's size on every load (`set_planet`).
+        let mut defaults = Tuning::default();
+        defaults.set_planet(base.size());
+        assert_eq!(s.tuning, defaults);
         assert_eq!(warnings.len(), 1, "{warnings:?}");
         // An old save without a newer number: that number takes its default, the rest are kept.
         file.tuning_ron = "(planet_g: 0.16, run_speed: 150.0)".into();

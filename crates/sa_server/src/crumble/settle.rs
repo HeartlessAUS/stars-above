@@ -111,21 +111,23 @@ impl Crumble {
             };
             // The pull where this piece is: the one gravity function (Spike 1 M0).
             let gravity = t.gravity_px_at(piece.pose.y);
+            // Spike 1 M1 (C3, V-0012 #9): everything else that changed its speed without touching anything (the ring
+            // push and ratio, air drag, a ship's push), as the physics step worked it out. Its speed without a hit is
+            // last tick's plus this (gravity is added below, as before). (0, 0) in Spike 0, so nothing changes there.
+            let expected = physics.expected_dv(piece.id);
+            let free = (piece.motion.vx + expected.0, piece.motion.vy + expected.1);
             // A LANDING: the speed it lost this tick (only if it was moving, so a resting piece's jitter never
             // counts), times its mass. WHY not the whole change of speed: a piece lying still is "stopped" from
             // gravity's pull every tick, which looked like a landing of a few kg·m/s per tick, for ever.
             let before = piece.motion.vx.hypot(piece.motion.vy);
-            let lost = (before - m.vx.hypot(m.vy)).max(0.0);
+            let lost = (free.0.hypot(free.1) - m.vx.hypot(m.vy)).max(0.0);
             let impulse = if before > p.rest_speed {
                 m.mass * lost / PX_PER_M
             } else {
                 0.0
             };
-            // Which way the hit pushed it: the change of speed gravity didn't cause.
-            let dv = (
-                m.vx - piece.motion.vx,
-                m.vy - (piece.motion.vy + gravity * TICK_DT),
-            );
+            // Which way the hit pushed it: the change of speed gravity (and C3's expected change) didn't cause.
+            let dv = (m.vx - free.0, m.vy - (free.1 + gravity * TICK_DT));
             self.stats.max_impulse = self.stats.max_impulse.max(impulse);
             if impulse > p.chip_impulse && p.chip_max_px > 0 && dv.0.hypot(dv.1) > 0.0 {
                 impacts.push(Impact {
