@@ -12,7 +12,7 @@
 //! ```
 
 use super::{Crate, Rider, Ship};
-use crate::Server;
+use crate::{BodyKind, Server};
 use sa_save::{CrateSave, ShipSave, ShipsSection};
 
 impl Server {
@@ -55,6 +55,8 @@ impl Server {
                     thruster: sh.thruster,
                 };
                 self.ships.ships.insert(sh.id, ship);
+                // Spike 1 M3 A4: the pieces section only said "kept body"; this names it (`crumble/kind.rs`).
+                self.crumble.set_kind(sh.id, BodyKind::Ship);
             } else {
                 warnings.push(format!(
                     "the save's ship {} has no piece; it was left out",
@@ -66,6 +68,7 @@ impl Server {
             if self.crumble.pieces().contains_key(&c.id) && self.ships.ships.contains_key(&c.ship) {
                 let (id, ship, home) = (c.id, c.ship, c.home);
                 self.ships.crates.insert(id, Crate { id, ship, home });
+                self.crumble.set_kind(id, BodyKind::Crate); // Spike 1 M3 A4, as for ships above
             }
         }
         for &(id, ship) in &save.riders {

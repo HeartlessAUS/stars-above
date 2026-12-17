@@ -6,15 +6,14 @@
 //! the authority. Numbers marked ⚠ can surprise (or cost) when pushed far.
 //!
 //! ```text
-//!  F5 Particles tab ──DebugCmd::Particles(cmd)──► Tuning::apply ──► Tuning::apply_particles (this file)
-//!                                                                     └─► tuning.particles.*  (and one sim switch)
+//!  F5 Particles tab ──DebugCmd::Particles(cmd) or Set──► Tuning::apply ──► the settings table (rows and ranges in
+//!                                                        `tuning_table/particles.rs`) ──► tuning.particles.*
 //! ```
 //!
 //! WHY its own file and struct: the Crumble tab was full, and keeping the slice 3–4 settings together means the
 //! code that uses them (`crumble/settle.rs`, `crumble/chips.rs`, `particles.rs`, `splash.rs`) has one place to look.
 
-use crate::tuning::Tuning;
-use sa_net::{ParticleCmd, SplashAmount};
+use sa_net::SplashAmount;
 
 /// The F5 Particles tab: settling, particles, chips and splashes. Defaults from the spec (G-0015) and A-0017.
 /// Saved with the world (M6) as part of [`Tuning`], so `#[serde(default)]` like it: a save from before a field
@@ -104,39 +103,11 @@ impl Default for ParticleTuning {
     }
 }
 
-impl Tuning {
-    /// Apply one F5 Particles tab change (`DebugCmd::Particles`), clamped to a sensible range. One of them,
-    /// `OnlyMiningCrumbsFade`, is a simulation switch (the crumb fading rule lives in `sa_sim`), so this is on
-    /// [`Tuning`], not on [`ParticleTuning`].
-    pub(crate) fn apply_particles(&mut self, c: ParticleCmd) {
-        let p = &mut self.particles;
-        match c {
-            ParticleCmd::Settle(on) => p.settle = on,
-            ParticleCmd::RestTicks(n) => p.rest_ticks = n.clamp(1, 600) as u32,
-            ParticleCmd::RestSpeed(v) => p.rest_speed = v.clamp(0.0, 200.0),
-            ParticleCmd::RestSpin(v) => p.rest_spin = v.clamp(0.0, 5.0),
-            ParticleCmd::SnapAngleDeg(d) => p.snap_angle_deg = d.clamp(0.0, 45.0),
-            ParticleCmd::SnapToBlocks(on) => p.snap_to_blocks = on,
-            ParticleCmd::MaxParticles(n) => p.max_particles = n.clamp(0, 50_000) as u32,
-            ParticleCmd::ChipImpulse(v) => p.chip_impulse = v.clamp(0.0, 100_000.0),
-            ParticleCmd::ChipMaxPx(n) => p.chip_max_px = n.clamp(0, 256) as u32,
-            ParticleCmd::CrumbsFly(on) => p.crumbs_fly = on,
-            ParticleCmd::SplashAmount(a) => p.splash = a,
-            ParticleCmd::SplashSpeed(v) => p.splash_speed = v.clamp(0.0, 2000.0),
-            ParticleCmd::ClashSpeed(v) => p.clash_speed = v.clamp(0.0, 600.0),
-            ParticleCmd::ChipSpeedShare(v) => p.chip_speed_share = v.clamp(0.0, 2.0),
-            ParticleCmd::SplashThrowShare(v) => p.splash_throw_share = v.clamp(0.0, 2.0),
-            ParticleCmd::ParticleWaterDrag(v) => p.water_drag = v.clamp(0.0, 1.0),
-            ParticleCmd::OnlyMiningCrumbsFade(on) => self.sim.only_mining_crumbs_fade = on,
-            ParticleCmd::SettlePxPerTick(n) => p.settle_px_per_tick = n.clamp(0, 100_000) as u32,
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sa_net::DebugCmd;
+    use crate::tuning::Tuning;
+    use sa_net::{DebugCmd, ParticleCmd};
 
     #[test]
     fn the_particles_tab_changes_its_numbers_within_limits() {

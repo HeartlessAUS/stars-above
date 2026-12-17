@@ -63,12 +63,15 @@ mod conservation;
 // Spike 1 M0 (G-0020, I-0075): the simulation zone, full speed near players and slower far away.
 mod crumble;
 mod edit;
+// Spike 1 M3 (G-0024): floating, flooding and walking aboard; slice A: the test bench (`floating.rs`).
+mod floating;
 mod guests;
 mod held;
 mod particle_tuning;
 mod particles;
 mod physics;
 mod piece;
+mod place;
 mod player;
 mod sand;
 mod save;
@@ -84,6 +87,9 @@ mod zone;
 mod ship;
 mod splash;
 mod tuning;
+// Spike 1 bridge (G-0025 T1–T3): every world setting as one row (key, F5 tab, label, help, ⚠, range), the one
+// place their ranges are enforced, and lenient reading of saved tunings.
+pub mod tuning_table;
 mod water;
 // Spike 1 M2 (G-0023): the water switches (`water_tuning.rs`) and the body-wide water step after the simulation
 // (`water_tick.rs`: bodies and the leveller).
@@ -99,6 +105,7 @@ pub use water_waves::from_wire as wave_kick_from_wire;
 pub use clients::{ClientNetStats, NewPiece, apply_chunk, player_chunk};
 pub use conservation::{ConservationReport, Ledger, Mismatch};
 pub use edit::{DIG_RADIUS_PX, Edits, REACH_PX, act_with, aim_point, mining_cells};
+pub use floating::FloatingTuning;
 pub use particle_tuning::ParticleTuning;
 pub use particles::{Burst, BurstKind, Particle, ParticleStats, Particles};
 pub use player::snapshot::saved_choices;
@@ -108,11 +115,11 @@ pub use ship::{Crate, Ship, ShipPlan, ShipStats, ShipTuning, TINY_SHIP, in_hollo
 pub use tuning::{
     DISPLACE_LIFT_MAX_PX, NET_BUDGET_MAX_KB, NET_BUDGET_MIN_KB, NetTuning, PLANET_G_MAX,
     PLANET_G_MIN, SUPPORT_BUDGET_MAX, Tuning, ZoneTuning,
-};
+}; // Spike 1 M3 (A5): `tuning.floating`
 
 use clients::{Clients, News};
 use crumble::Crumble;
-pub use crumble::{CrumbleStats, PUSH_REACH_PX, Piece};
+pub use crumble::{BodyKind, CrumbleStats, PUSH_REACH_PX, Piece};
 pub use physics::{PX_PER_M, PhysicsStats};
 pub use piece::{Bitmap, Pose as PieceAt};
 use sa_net::{
@@ -206,6 +213,9 @@ pub struct Server {
     laps: space::LapLog,
     /// Spike 1 M1 run 2: re-entry heat, driftmail's outbox and the space counters (`space/state.rs`).
     space: space::SpaceState,
+    // ---- Spike 1 M3 (G-0024) ----
+    /// Floating, flooding and walking aboard between ticks; slice A: the test bench's path (`floating.rs`).
+    floating: floating::FloatingState,
 }
 
 impl Server {
@@ -248,6 +258,7 @@ impl Server {
             water: water_tick::WaterState::default(),
             laps: space::LapLog::default(),
             space: space::SpaceState::default(),
+            floating: floating::FloatingState::default(),
         }
     }
 
@@ -396,7 +407,10 @@ impl Server {
         let s = p.state();
         // The same id again (a respawn): its old box leaves without walking away, so what rested on it may move now
         // (outside review WS-04). A new id has no old box, and nothing changes.
-        if let Some(old) = self.players.iter().find(|q| q.id == id).map(obstacle_of) {
+        let places = self.crumble.places();
+        if let Some(old) =
+            (self.players.iter().find(|q| q.id == id)).map(|q| obstacle_of(q, places))
+        {
             let grow = self.tuning.sim.water_spread.max(1);
             self.sim.player_gone(id, Some(old), grow);
         }
@@ -446,7 +460,8 @@ impl Server {
     /// piece step (`physics.rs` `set_players`). True if there was such a player.
     pub fn remove_player(&mut self, id: PlayerId) -> bool {
         // Its box leaves the world: sand resting on it, or water it held back, may move now (outside review WS-04).
-        let last_box = self.players.iter().find(|p| p.id == id).map(obstacle_of);
+        let places = self.crumble.places();
+        let last_box = (self.players.iter().find(|p| p.id == id)).map(|p| obstacle_of(p, places));
         let had = self.players.iter().any(|p| p.id == id) | self.ships.forget_player(id); // M5: or riding
         self.players.retain(|p| p.id != id);
         self.inputs.remove(&id);
@@ -567,12 +582,20 @@ impl Server {
             ClientMsg::Debug(DebugCmd::SupportFullSweep) => self.sweep_now = true,
             // Spike 1 M1: the F5 Space tab's actions (SetOrbit, PlaceShip) move a ship (`space/actions.rs`).
             ClientMsg::Debug(DebugCmd::Space(c)) if c.is_action() => self.space_action(c),
+            // Spike 1 M3 (A1): the floating test bench's actions (TestPath, PutOnDeck) wait for the next tick
+            // (`floating.rs`).
+            ClientMsg::Debug(DebugCmd::Floating(c)) if c.is_action() => self.floating_action(c),
             ClientMsg::Debug(cmd) => self.change_tuning(|t| t.apply(cmd)),
             // Spike 1 M1 run 2 (C9): a preset, the whole tuning at once. The planet's shape isn't in it: it always comes
-            // from this world.
+            // from this world. Spike 1 bridge (T3, GP-07): every number is held to its settings-table range first, so a
+            // guest's (or a hand-edited preset's) out-of-range or NaN numbers never reach the game.
             ClientMsg::SetTuning { data } => match sa_net::codec::from_bytes::<Tuning>(&data) {
                 Ok(new) => {
                     let size = self.world.size();
+                    let (new, warnings) = new.sanitized();
+                    for w in warnings {
+                        eprintln!("a preset's number was out of range: {w}");
+                    }
                     self.change_tuning(|t| {
                         *t = new;
                         t.set_planet(size);
@@ -584,30 +607,44 @@ impl Server {
     }
 
     /// Change the feel numbers (`change`: one F5 command, or a whole preset) and do what a change needs straight
-    /// away: let held sand go, count the physics terrain again for a new hold line, wake water round players.
+    /// away: let held sand go, count the physics terrain again for a new hold line, wake water round players. Which
+    /// settings need what is in the settings table (each row's `after`); the effects run in a fixed order.
     fn change_tuning(&mut self, change: impl FnOnce(&mut Tuning)) {
-        let pushed = self.tuning.sim.water_displace;
-        let hold = self.tuning.support.hold_px;
-        let held = self.tuning.held_sand;
+        let before = self.tuning;
         change(&mut self.tuning);
-        if held && !self.tuning.held_sand {
-            self.let_go_all_held(); // Q-0019 switched off: the planet's sand falls like before
+        for effect in tuning_table::effects_of_change(&before, &self.tuning) {
+            self.after_tuning_change(effect);
         }
-        if self.tuning.support.hold_px != hold {
-            // The hold line changed: the physics terrain counts blocks against it too. WHY not on switching
-            // crumble off or on (review V-0010, L4): the terrain keeps up with every changed chunk every tick
-            // whether crumble is on or not, so a rebuild (about 40 ms on the planet) bought nothing.
-            self.crumble
-                .rebuild_terrain(&self.world, &self.materials, &self.tuning);
-        }
-        if self.tuning.sim.water_displace != pushed {
-            // "Push water" changed, so a player's box now means something else to water: wake the water
-            // round every player, or a dry hole (switched off) would wait for someone to move (V-0007,
-            // finding 8). Switching it on doesn't need this (the next push moves the water and wakes where it
-            // went), but it does no harm.
-            let boxes: Vec<Obstacle> = self.players.iter().map(obstacle_of).collect();
-            self.sim
-                .wake_round(&boxes, self.tuning.sim.water_spread.max(1));
+    }
+
+    /// Carry out one effect of a setting change (see [`tuning_table::After`]).
+    fn after_tuning_change(&mut self, effect: tuning_table::After) {
+        use tuning_table::After;
+        match effect {
+            // Q-0019 switched off: the planet's sand falls like before (switching it on affects only new worlds).
+            After::LetGoHeldSand if !self.tuning.held_sand => self.let_go_all_held(),
+            After::RebuildTerrain => {
+                // The hold line changed: the physics terrain counts blocks against it too. WHY not on switching
+                // crumble off or on (review V-0010, L4): the terrain keeps up with every changed chunk every tick
+                // whether crumble is on or not, so a rebuild (about 40 ms on the planet) bought nothing.
+                self.crumble
+                    .rebuild_terrain(&self.world, &self.materials, &self.tuning);
+            }
+            After::WakeWaterRoundPlayers => {
+                // "Push water" changed, so a player's box now means something else to water: wake the water
+                // round every player, or a dry hole (switched off) would wait for someone to move (V-0007,
+                // finding 8). Switching it on doesn't need this (the next push moves the water and wakes where it
+                // went), but it does no harm.
+                let places = self.crumble.places();
+                let boxes: Vec<Obstacle> = self
+                    .players
+                    .iter()
+                    .map(|p| obstacle_of(p, places))
+                    .collect();
+                self.sim
+                    .wake_round(&boxes, self.tuning.sim.water_spread.max(1));
+            }
+            _ => {}
         }
     }
 
@@ -623,6 +660,7 @@ impl Server {
         let removed = self.move_players_and_edit();
         self.loosen_crumbs(&removed); // the crumb check (and, with F5 "crumbs fly", they fly: `particles.rs`)
         self.ships_drive(); // M5: riders' thrust and tilt, for this physics step
+        self.floating_test_bench(); // Spike 1 M3 (A1): a scripted ship path, if a script asked (`floating.rs`)
         self.crumble.step(
             &mut self.world,
             &self.materials,
@@ -631,6 +669,7 @@ impl Server {
             &self.tuning,
             &mut self.dirty,
         );
+        self.crumble.update_places(TICK_DT); // Spike 1 M3 (A3): every ship's frame after the step (`place.rs`)
         self.ships_after_physics(); // M5: riders move with their ships; a crate thrown out of its hold goes back
         self.space_after_physics(); // Spike 1 M1: the flown ship's laps (`space/flight.rs`)
         self.step_particles(); // chips, splashes and crumbs join the flying particles; they all fly a tick
@@ -756,12 +795,12 @@ impl Server {
             // water this player pushes aside never lands inside one (V-0007, finding 3).
             let others: Vec<(i64, i64)> = (self.players.iter().enumerate())
                 .filter(|&(j, _)| j != i)
-                .map(|(_, q)| q.pixel())
+                .map(|(_, q)| q.world_box(self.crumble.places()))
                 .collect();
             let p = &mut self.players[i];
             p.pieces = pieces.clone();
             let input = self.inputs.get(&p.id).copied().unwrap_or_default();
-            let was = obstacle_of(p);
+            let was = obstacle_of(p, self.crumble.places());
             p.step_with(
                 &mut self.world,
                 &self.materials,
@@ -770,7 +809,7 @@ impl Server {
                 TICK_DT,
                 &others,
             );
-            let now = obstacle_of(p);
+            let now = obstacle_of(p, self.crumble.places());
             if (was.x, was.y) != (now.x, now.y) {
                 // Sand or water that was resting against THIS player may be able to move now (only round them).
                 self.sim
@@ -783,7 +822,9 @@ impl Server {
             // Every player's box where it is NOW (this player has just moved; earlier ones too). WHY not the boxes
             // from before anyone moved (outside review GP-03): a player could then place a block into the space they
             // had just jumped into, and the next tick's unstick lifted them up through the rock above.
-            let boxes: Vec<(f64, f64)> = self.players.iter().map(|q| (q.x, q.y)).collect();
+            let boxes: Vec<(f64, f64)> = (self.players.iter())
+                .map(|q| q.world_pos(self.crumble.places()))
+                .collect();
             let p = &mut self.players[i];
             let e = edit::act_with(
                 &mut self.world,
@@ -829,7 +870,12 @@ impl Server {
         } else {
             self.tuning.sim_speed
         };
-        let obstacles: Vec<Obstacle> = self.players.iter().map(obstacle_of).collect();
+        let places = self.crumble.places();
+        let obstacles: Vec<Obstacle> = self
+            .players
+            .iter()
+            .map(|p| obstacle_of(p, places))
+            .collect();
         let sim_tick = |server_tick: u64, k: u32| server_tick * 4 + k as u64; // a fresh random seed per step
         // Sand falls with the planet's gravity (M3b): the simulation gets the same g as the players.
         self.tuning.sim.gravity_g = self.tuning.planet_g;
@@ -885,12 +931,14 @@ impl Server {
     }
 }
 
-/// A player's box as the simulation sees it: whose it is, and the whole pixels it covers.
-fn obstacle_of(p: &Player) -> Obstacle {
+/// A player's box as the simulation sees it: whose it is, and the whole WORLD pixels it covers (wherever the player
+/// is: Spike 1 M3 A3, `place.rs`).
+fn obstacle_of(p: &Player, places: &place::Places) -> Obstacle {
+    let (x, y) = p.world_box(places);
     Obstacle {
         id: p.id,
-        x: p.x.floor() as i64,
-        y: p.y.floor() as i64,
+        x,
+        y,
         w: PLAYER_W,
         h: PLAYER_H,
     }
@@ -1286,6 +1334,33 @@ mod tests {
             water,
             "nothing made or lost"
         );
+    }
+
+    /// Spike 1 bridge T2: switching push-water off through the settings table's `Set` wakes the water round you
+    /// exactly as the old command did (the row's `after` effect): the two worlds stay identical.
+    #[test]
+    fn switching_push_water_off_through_set_does_the_same() {
+        let (world, _) = pool_world(160);
+        let mut old = Server::new(world.clone());
+        let mut new = Server::new(world);
+        for s in [&mut old, &mut new] {
+            s.add_player(0, 120.0, 170.0);
+            for _ in 0..600 {
+                s.tick();
+            }
+        }
+        old.handle(ClientMsg::Debug(DebugCmd::WaterDisplace(false)));
+        new.handle(ClientMsg::Debug(DebugCmd::Set {
+            key: "sim.water_displace".into(),
+            value: sa_net::TuneValue::Bool(false),
+        }));
+        assert!(new.active_chunk_count() > 0, "the water round you woke");
+        assert_eq!(new.active_chunk_count(), old.active_chunk_count());
+        for _ in 0..120 {
+            old.tick();
+            new.tick();
+        }
+        assert_eq!(old.world().fingerprint(), new.world().fingerprint());
     }
 
     /// Hold (or don't hold) jump for `ticks` ticks; return the highest the player's feet got, in px above the

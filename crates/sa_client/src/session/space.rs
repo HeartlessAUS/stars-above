@@ -83,11 +83,13 @@ impl Session {
     }
 
     /// Run 2 (C9): load preset `name` from `presets/` (next to `scenarios/`) and use it (the F5 "Load preset" button,
-    /// the harness's `Preset("…")` step). A missing or broken preset changes nothing and says why.
-    pub fn load_preset(&mut self, name: &str) -> Result<(), String> {
-        let t = crate::presets::load(&crate::presets::presets_dir(&self.scenario_dir), name)?;
+    /// the harness's `Preset("…")` step). A missing or unreadable preset changes nothing and says why. Spike 1 bridge
+    /// (T3): returns the warnings for numbers that were reset or held to their range (usually none).
+    pub fn load_preset(&mut self, name: &str) -> Result<Vec<String>, String> {
+        let (t, warnings) =
+            crate::presets::load(&crate::presets::presets_dir(&self.scenario_dir), name)?;
         self.use_tuning(&t);
-        Ok(())
+        Ok(warnings)
     }
 
     /// Run 2 (C9): the presets in `presets/`, by name (for the F5 list).
@@ -104,11 +106,12 @@ impl Session {
     ) -> Option<String> {
         let name = scenario.preset.as_deref()?;
         match crate::presets::load(&crate::presets::presets_dir(&self.scenario_dir), name) {
-            Ok(t) => {
+            Ok((t, warnings)) => {
                 server.handle(ClientMsg::SetTuning {
                     data: sa_net::codec::to_bytes(&t),
                 });
-                None
+                // Spike 1 bridge (T3): numbers reset or held to their range are reported, but the preset is used.
+                (!warnings.is_empty()).then(|| format!("preset '{name}': {}", warnings.join("; ")))
             }
             Err(e) => Some(format!("preset '{name}': {e}")),
         }

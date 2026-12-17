@@ -4,8 +4,9 @@
 //! a crate tumbles in its hold". Controls (Q-0018): "Both, picked in settings, keys by default (W thrust, A/D tilt;
 //! or ship faces the mouse); E to get in/out".
 //!
-//! **A ship is a falling piece that never settles** (`keep_body`, M4 slice 3), built from a picture of letters
-//! (`ship/layout.rs`) and put into the world by `crumble/bodies.rs`. So everything pieces already do, a ship does:
+//! **A ship is a falling piece that never settles** (body kind `Ship`, `crumble/kind.rs`; M4 slice 3), built from a
+//! picture of letters (`ship/layout.rs`) and put into the world by `crumble/bodies.rs`. So everything pieces already
+//! do, a ship does:
 //! Rapier moves it, sand and water flow round it, you can stand on it, it crosses the wrap seam, saves keep it, and
 //! clients are sent it as piece poses. The crate is the same, one block of planks loose in the hold. This file adds
 //! only what is new: boarding and leaving, the rider, and the pushes that fly it.
@@ -47,7 +48,7 @@ pub use tuning::ShipTuning;
 use crate::physics::Drive;
 use crate::piece::Pose;
 use crate::player::{PLAYER_H, PLAYER_W, Player, box_blocked, box_in_piece};
-use crate::{Piece, Server, obstacle_of};
+use crate::{BodyKind, Piece, Server, obstacle_of};
 use sa_net::{PlayerId, PlayerInput, PlayerState, ShipControls};
 use sa_world::{BLOCK_PX, shortest_dx};
 use std::collections::{BTreeMap, BTreeSet};
@@ -218,7 +219,7 @@ impl Server {
         let id = self.crumble.add_body(
             shape.bitmap,
             plan.top_left,
-            true,
+            BodyKind::Ship,
             &self.materials,
             &self.tuning,
             &self.world,
@@ -237,7 +238,7 @@ impl Server {
             let c = (self.crumble).add_body(
                 crate_bitmap(),
                 at,
-                true,
+                BodyKind::Crate,
                 &self.materials,
                 &self.tuning,
                 &self.world,
@@ -296,9 +297,10 @@ impl Server {
         let width = self.world.size().width_px() as f64;
         let reach = self.tuning.ship.board_reach;
         let pieces = self.crumble.pieces();
+        let places = self.crumble.places();
         let walking = self.players.iter().map(|p| PlayerState {
-            can_board: self.ships.seat_near(p.centre(), pieces, reach, width),
-            ..p.state()
+            can_board: (self.ships).seat_near(p.world_centre(places), pieces, reach, width),
+            ..p.world_state(places)
         });
         walking.chain(self.ships.rider_states()).collect()
     }
@@ -333,14 +335,15 @@ impl Server {
         };
         let width = self.world.size().width_px() as f64;
         let reach = self.tuning.ship.board_reach;
-        let centre = self.players[i].centre();
+        let centre = self.players[i].world_centre(self.crumble.places());
         let Some(ship) = (self.ships).seat_near(centre, self.crumble.pieces(), reach, width) else {
             return;
         };
         let player = self.players.remove(i);
         // The box leaves the world: sand or water resting against it may move now.
         let spread = self.tuning.sim.water_spread.max(1);
-        self.sim.wake_round(&[obstacle_of(&player)], spread);
+        self.sim
+            .wake_round(&[obstacle_of(&player, self.crumble.places())], spread);
         self.ships.riders.insert(
             id,
             Rider {
@@ -574,3 +577,6 @@ pub fn to_local(pose: Pose, (x, y): (f64, f64), width: f64) -> (f64, f64) {
 
 #[cfg(test)]
 mod tests;
+// fix-crate-jam: hard, tilted landings keep the crate in the hold (`physics/cargo.rs`).
+#[cfg(test)]
+mod landing_tests;

@@ -127,7 +127,8 @@ and, for Spike 1's water (M2, G-0023; `water_checks.rs`; "since the last `Mark`"
   fall peak, rescans and levelling µs per tick, the worst tick and the full build of the bodies.
 - `--water-model spike0` (e.g. `cargo run -p sa_harness -- --all --water-model spike0`) runs every script with
   Spike 0's water (water-lite): it adds `Debug(Water(Model(Spike0)))` before the first step. With it, all 85 of the
-  scripts from before M2 print exactly their old fingerprints.
+  scripts from before M2 print exactly their old fingerprints. `--floating-model spike0` does the same for Spike 1
+  M3's floating rules (`Debug(Floating(Model(Spike0)))`).
 - `Debug(Water(...))` changes the F5 Water tab: `Model(Spike0)`, `Levelling(Off | Slow | Medium | Fast)`,
   `RescansPerTick(24)`, `LevelTolerancePx(2)`, `FallingSpeedsUp(false)`, `FallTopSpeed(600)`, `FallAccel(900)`,
   `LevelMaxPerBody(64)`, `LevelMaxPerTick(256)`, `LevelKeepAwayPx(8)`.
@@ -166,6 +167,24 @@ says "now"; `Debug(Ship(...))` changes the F5 Ship tab: `Thrust(1.4)`, `Tilt(6.0
   collision is on · `CratesPutBack(min: 0, max: 0)` times the crate safety net had to put a crate thrown out of its
   ship back in the hold (should never fire).
 - Two clients: `SeesRiding(client: 1, player: 0, riding: true)` client 1 shows player 0 riding (`PlayerState.riding`).
+
+and, for walking aboard (Spike 1 M3, G-0024; player 0's feet in the scenario's FIRST ship's own frame: u along the
+deck, right +; "since the last `Mark`"):
+- `FeetSlip(max_px_s: 1.0)` in every still second (no keys held) the feet slid at most this fast along the deck ·
+  `OnGroundShare(min_pct: 95.0)` on the ground at least this share of the ticks · `FeetMoved(min: 15.0, max: 19.0)`
+  the feet moved this far along the deck (walking 12 ticks covers 15–19 px on still ground).
+- The test bench (no pilot needed): `Debug(Floating(TestPath(SlideRoll(lift_px: 80.0, speed: 300.0, roll_deg: 20.0,
+  period_s: 2.0))))` drives the first ship along spike 004's path (also `Hover(lift_px)`, `Tilt(lift_px, roll_deg)`,
+  `Off`); `Debug(Floating(PutOnDeck(ship: 0, u: 0.0)))` puts player 0 on its roof, u px from the middle.
+- `Debug(Floating(Model(Spike0)))` (or `--floating-model spike0` for every script) switches every M3 rule off; with it
+  every script from before M3 must print exactly its old fingerprint.
+
+**Fail-first scripts (`expect_fail`, Spike 1 M3).** A script written before the feature it checks can carry
+`expect_fail: (until: "M3 slice B (…)", checks: ["FeetSlip", "OnGroundShare"])` next to `scenario:`. Its line then says
+**XFAIL** and doesn't count as a failure, as long as only the named checks fail; any OTHER failure is a FAIL, and so is
+the script passing (the feature has landed: delete the `expect_fail` line). WHY a marker rather than leaving the
+script out of `--all`: it still runs every time, so its numbers stay in view, and it can't be forgotten once the
+feature works. `walk-on-moving-ship` is the first (until M3 slice B).
 
 **Two clients (M7, G-0017).** Add `clients: 2` next to `scenario:` and the script's session **hosts**: client 1 joins
 it through renet's in-memory pair (no sockets, no clock, so the same bytes every run). One tick is always: the guest
@@ -288,6 +307,7 @@ A failed check is written down and the script carries on, so one run shows every
 | `save-load-ship` | M5 + M6: save while flying with the thruster firing; land; load: exactly the saved moment (SameAsSaved), still riding, still flying; it lands upright again, crate inside with continuous collision back on, conserved; E gets you out |
 | `net-ship` | M5 + M7 (2 clients): a guest watches the host get in, fly and land: it sees the host riding, agrees with the server mid-flight (0 ticks' wait) and after landing, near pieces never wait; ≤ 95,000 B/s to the guest (peak 8,580) |
 | `net-guest-flies` | M5 + M7 merge (2 clients): the GUEST walks to the ship, E gets it in (its keys travel in `Inputs`, the last 3 ticks each), W lifts the host's ship ≥ 60 px (measured 127), it lands and gets out; host and guest both see it riding, then not; agrees mid-flight and after landing; ≤ 95,000 B/s (peak 9,245) |
+| `walk-on-moving-ship` | Spike 1 M3 A1, **fail-first (XFAIL until M3 slice B)**: on the `aboard-pad` scenario the test bench lifts the tiny ship 80 px and drives spike 004's path (hover 1 s, slide right at 300 px/s, then slide and roll ±20°) with you on its roof; P8 wants slip < 1 px/s, on the ground ≥ 95%, 12 ticks of walking = 15–19 px. Today (as spike 004's "today" row): hover 0.00 px/s and 100%; slide 300.03 px/s and 87.1% (off the roof 7 ticks into the slide); roll 350.30 px/s; walking +35.70 / +27.03 px. Conserved, never inside rock |
 
 **Slices 3–4 and the slice 2 scripts.** `overhang-breaks`, `piece-on-sand`, `piece-into-water`, `standing-under`,
 `seam-collapse`, `seam-crowded`, `fringe-on-head` and `walk-into-piece` test pieces as pieces, so they start with
@@ -298,6 +318,10 @@ since the merge (it follows the slab on the floor after each load).
 **Scenarios made for M5:** `ship-pad` (a flat stone floor 200 blocks wide with the sky cleared, and the tiny ship 6
 blocks right of the start with a loose crate in its hold), `ship-seam` (the same pad 24 blocks short of the planet's
 wrap seam, the floor running across it).
+
+**Scenario made for Spike 1 M3:** `aboard-pad` (spike 004's walk-aboard pad: `ship-pad`'s floor with the sky cleared
+400 blocks to the right, so the test bench can slide the tiny ship 2,400 px, and one-block stone steps up to a ledge
+level with the ship's roof, for slice B's walk-off-the-ledge-onto-the-roof script).
 
 **Scenarios made for M4 slices 3–4:** `tilt-lab` (a slab that comes to rest about 30° off level on a ledge's corner),
 `chandelier` (a slab hanging over the player's start), `fall-lab` (a pillar with a slab hanging off each side: one

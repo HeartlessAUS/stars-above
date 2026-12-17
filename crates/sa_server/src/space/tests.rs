@@ -290,7 +290,14 @@ fn a_rock_piece_slowing_in_thick_air_never_chips() {
         slab.set(x, y, Material::Stone as u8);
     }
     let t = s.tuning;
-    let id = (s.crumble).add_body(slab, (4000, 900), false, &s.materials, &t, &s.world);
+    let id = (s.crumble).add_body(
+        slab,
+        (4000, 900),
+        crate::BodyKind::Debris,
+        &s.materials,
+        &t,
+        &s.world,
+    );
     s.tick();
     let pose = s.pieces()[&id].pose;
     s.crumble.place(id, pose, (900.0, 0.0, 0.0));

@@ -1,0 +1,37 @@
+// A dev scenario: how a test session starts. Edit freely; every field is optional.
+// Fields: title, description, seed, start_block_x, start_block_y (blocks from the top; leave out = on the
+// ground), zoom (0.25, 0.5, 1, 2, 3, 4, 6, 8), gravity (in g, 1.0 = Earth), structures (M3), ships (M5).
+// Start it with:  run.cmd --scenario aboard-pad
+//
+// ABOARD PAD (Spike 1 M3, plan G-0024, A1): spike 004's walk-aboard pad (spikes/004-walk-aboard/run/scenarios/),
+// made a real scenario. ship-pad's flat stone floor, with the sky cleared 400 blocks to the right so the tiny ship
+// can slide 2,400 px along a scripted path (`Debug(Floating(TestPath(...)))`), and stone steps up to a ledge level
+// with the ship's roof just left of it (for slice B's handover script: walk off the ledge onto the roof). Each step
+// is one block (8 px): a jump gets you up it (a 5-block wall would be too tall to jump).
+//
+//            L.HHHHHHH
+//   @       LL.H..H..H      L = stone steps up to the ledge (blocks 2..4; the top one level with the roof),
+//   @      LLL.H..H..H          then a 1-block gap (blocks 5), then the tiny ship (blocks 6..12)
+//          LLL.HS.HC.H
+//   =======LLL.HHHTHHH=====   stone floor
+//
+// The walk-aboard scripts (`walk-on-moving-ship`) lift the ship 80 px with a test path and put you on its roof
+// (`PutOnDeck`), so the steps are far below them while the ship moves.
+#![enable(implicit_some)]
+(
+    title: "Aboard pad (walking on a moving ship)",
+    description: "A flat stone floor with a long cleared sky to the right, the tiny ship 6 blocks right of the start with a crate in its hold, and stone steps up to a ledge level with its roof just left of it. The M3 walk-aboard scripts drive the ship along a scripted path and put you on its roof; by hand, jump up the steps and walk across onto the roof.",
+    seed: 1,
+    start_block_x: 512,
+    zoom: 1,
+    structures: [
+        (material: "air", x: -20, y: -80, w: 400, h: 80),    // clear a long, tall sky to the right
+        (material: "stone", x: -20, y: 0, w: 400, h: 4),     // a flat stone floor
+        (material: "stone", x: 2, y: -3, w: 1, h: 3),        // the steps: 3, 4 and 5 blocks tall...
+        (material: "stone", x: 3, y: -4, w: 1, h: 4),
+        (material: "stone", x: 4, y: -5, w: 1, h: 5),        // ...the top one level with the ship's roof
+    ],
+    ships: [
+        (x: 6, y: -5),                                        // the tiny ship, standing on the floor, crate aboard
+    ],
+)

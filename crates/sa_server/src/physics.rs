@@ -51,6 +51,9 @@ mod ring;
 pub use ring::{DragGroups, RingRule};
 // Spike 1 M1 run 2 (outside review PH-04): substeps only from pieces that can hit something: `physics/reach.rs`.
 mod reach;
+// fix-crate-jam: a crate in a ship's hold is carried back with its hull when Rapier's CCD holds the hull back:
+// `physics/cargo.rs`.
+mod cargo;
 
 /// World pixels per metre: a block (8 px) is 0.5 m, as in the physics bench.
 pub const PX_PER_M: f64 = 16.0;
@@ -88,6 +91,9 @@ pub struct PhysicsStats {
     /// Times the whole terrain was built (1 at load; again only when the hold line or the materials change, review
     /// V-0010 L4).
     pub terrain_builds: u64,
+    /// fix-crate-jam: times a crate was carried back with its ship because Rapier's continuous collision held the
+    /// ship back (`physics/cargo.rs`). Counts hard landings; 0 in ordinary flight.
+    pub crates_carried: u64,
 }
 
 /// The Rapier world: terrain, pieces and player boxes (see the file header).
@@ -131,6 +137,9 @@ pub struct Physics {
     /// Spike 1 M1 run 2 (PH-04): true = only pieces that can reach something this tick set the substep count
     /// (`physics/reach.rs`, the default); false = the fastest piece anywhere (Spike 0).
     substeps_by_reach: bool,
+    /// fix-crate-jam: true (the default) = a ship that Rapier's CCD holds back carries the crates in its hold back
+    /// with it (`physics/cargo.rs`); false only in tests (the mutation check).
+    carry_cargo: bool,
     pub stats: PhysicsStats,
 }
 
@@ -165,6 +174,7 @@ impl Physics {
             mass_stale: BTreeSet::new(),
             ring: ring::RingPass::default(),
             substeps_by_reach: true,
+            carry_cargo: true,
             stats: PhysicsStats::default(),
         };
         p.build_terrain(world);
@@ -756,7 +766,9 @@ impl Physics {
             if k > 0 {
                 self.ring_refresh(gravity_at); // Spike 1 M1 (B1): weight and ring push at each substep's height
             }
+            let hulls = self.hulls_before(); // fix-crate-jam: ships with crates, before the substep
             self.world.step();
+            self.carry_crates(&hulls); // fix-crate-jam: a hull CCD held back carries its crates (physics/cargo.rs)
         }
         self.ring_after_step(); // Spike 1 M1 (B1): ground speed × (r_before ÷ r_after)², angular momentum kept
         self.stats.substeps = n;

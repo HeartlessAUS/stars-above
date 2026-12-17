@@ -6,7 +6,7 @@
 //! a plain [`sa_sim::WaterRules`] for the simulation, the way M0 hands it a `Zone`:
 //!
 //! ```text
-//!   WaterCmd ──apply()──► WaterTuning (clamped) ──rules()──► sa_sim::WaterRules (whole numbers, 1/256 px)
+//!   WaterCmd / Set ──settings table (ranges: tuning_table/water.rs)──► WaterTuning ──rules()──► sa_sim::WaterRules
 //! ```
 //!
 //! Defaults: Spike 1's water, medium levelling (chosen from B0's screenshots: see the plan's report), 24 rescans a
@@ -112,37 +112,20 @@ impl Default for WaterTuning {
 const CURRENT_DAMPING: i64 = 12;
 
 impl WaterTuning {
-    /// Apply one Water tab change, clamped to the ranges above.
+    /// Apply one Water tab change. The range checks live in the settings table (`tuning_table/water.rs`), so this
+    /// goes through it on a whole tuning and keeps the water part (used by tests and the client's settings check).
     pub fn apply(&mut self, cmd: WaterCmd) {
-        match cmd {
-            WaterCmd::Model(m) => self.model = m,
-            WaterCmd::Levelling(l) => self.levelling = l,
-            WaterCmd::RescansPerTick(n) => self.rescans_per_tick = n.clamp(8, 128) as u32,
-            WaterCmd::LevelTolerancePx(px) => self.level_tolerance_px = px.clamp(1, 8),
-            WaterCmd::LevelMaxPerBody(n) => self.level_max_per_body = n.clamp(1, 256),
-            WaterCmd::LevelMaxPerTick(n) => self.level_max_per_tick = n.clamp(1, 4096),
-            WaterCmd::FallingSpeedsUp(on) => self.falling_speeds_up = on,
-            WaterCmd::FallTopSpeed(v) => self.fall_top_speed = v.clamp(210, 1200),
-            WaterCmd::FallAccel(v) => self.fall_accel = v.clamp(100, 3600),
-            WaterCmd::LevelKeepAwayPx(px) => self.level_keep_away_px = px.clamp(0, 64),
-            WaterCmd::Waves(w) => self.set_waves(w),
-            WaterCmd::WaveStiffness(v) => self.wave_stiffness = v.clamp(1, 64),
-            WaterCmd::WaveDamping(v) => self.wave_damping = v.clamp(0, 64),
-            WaterCmd::WaveSpread(v) => self.wave_spread = v.clamp(0, 96),
-            WaterCmd::KickSpeed(v) => self.kick_speed = v.clamp(0, 600),
-            WaterCmd::KickShare(v) => self.kick_share = v.clamp(0, 100),
-            WaterCmd::Currents(on) => self.currents = on,
-            WaterCmd::CurrentsPush(p) => self.currents_push = p,
-            WaterCmd::CurrentDamping(v) => self.current_damping = v.clamp(1, 128),
-            WaterCmd::WakeShare(v) => self.wake_share = v.clamp(0, 256),
-            WaterCmd::CurrentSteer(v) => self.current_steer = v.clamp(1, 64),
-            WaterCmd::SurgeUnits(v) => self.surge_units = v.clamp(1, 64),
-            WaterCmd::SplashDepthPx(v) => self.splash_depth_px = v.clamp(1, 64),
-        }
+        let mut t = crate::Tuning {
+            water: *self,
+            ..Default::default()
+        };
+        t.apply(sa_net::DebugCmd::Water(cmd));
+        *self = t.water;
     }
 
-    /// Choose a waves preset: off, or calm / lively with their spring numbers (`sa_sim` `springs.rs`).
-    fn set_waves(&mut self, w: WavesPreset) {
+    /// Choose a waves preset: off, or calm / lively with their spring numbers (`sa_sim` `springs.rs`). The settings
+    /// table's `water.waves` row calls this, so one setting sets four fields.
+    pub(crate) fn set_waves(&mut self, w: WavesPreset) {
         self.waves = w;
         let p = match w {
             WavesPreset::Lively => sa_sim::water::springs::LIVELY,

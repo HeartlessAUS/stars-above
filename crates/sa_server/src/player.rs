@@ -43,8 +43,16 @@
 //!   dig yourself out).
 //!
 //! x wraps round the planet like everything else; y is the top of the box, growing downward.
+//!
+//! **One terrain** (Spike 1 M3 A2, outside review GP-05): the controller never reads the world's pixels directly.
+//! It asks a [`Terrain`] (`player/terrain.rs`): is this box blocked, is that pixel firm, which rows are wet, does x
+//! wrap. On the planet that's [`WorldTerrain`] (the world plus the falling pieces: exactly the old reads), so
+//! nothing changes today; from M3 slice B a player aboard a ship walks on the ship's own cells the same way. The
+//! sand rules, pushing water aside and splashes change the world, so they run only where the terrain has one
+//! (`Terrain::world_mut`): never in a ship's frame.
 
 use crate::particles::Particle;
+use crate::place::Place;
 use crate::sand::{self, Burial};
 use crate::splash::{self, SplashRule};
 use crate::tuning::Tuning;
@@ -56,6 +64,9 @@ use std::sync::Arc;
 
 // Saving and loading a player (M6): `player/snapshot.rs`.
 pub(crate) mod snapshot;
+// Spike 1 M3 (A2): what the controller collides with (`player/terrain.rs`).
+mod terrain;
+pub(crate) use terrain::{Terrain, WorldTerrain};
 
 /// Player box size in pixels.
 pub const PLAYER_W: i64 = 10;
@@ -120,6 +131,12 @@ pub struct Player {
     /// Water this player's body threw out this tick as splash particles (M4 slice 4, `splash.rs`): the server takes
     /// them after the step and flies them.
     pub(crate) splashed: Vec<Particle>,
+    /// Where the player is (Spike 1 M3 A3, `place.rs`): on the planet (`x`/`y` in world pixels) or aboard a ship
+    /// (`x`/`y` in the ship's own pixels). Changed only by `place::transfer`. Always the planet in slice A.
+    pub place: Place,
+    /// A push from outside the controller, px/s² (Spike 1 M3 A3): added to the speed before the move each tick.
+    /// Slice B: a speeding-up ship's push on a player aboard; M4: wind. (0, 0) = none (every player today).
+    pub extra_accel: (f64, f64),
 }
 
 /// Does a player box with its top-left at (x, y) overlap any solid pixel? The box covers whole pixels from
@@ -193,24 +210,9 @@ impl Player {
             swam_up: false,
             pieces: None,
             splashed: Vec::new(),
+            place: Place::Planet,
+            extra_accel: (0.0, 0.0),
         }
-    }
-
-    /// Is the box at (x, y) blocked by solid ground OR a falling piece? (Moving uses this; `unstick` only looks at
-    /// the ground, because the server moves a player out of a piece itself, to the nearest free spot.)
-    fn blocked(&self, world: &World, x: f64, y: f64) -> bool {
-        box_blocked(world, x, y) || self.pieces.as_ref().is_some_and(|m| box_in_piece(m, x, y))
-    }
-
-    /// Is world pixel (x, y) part of a falling piece right now?
-    fn piece_at(&self, x: i64, y: i64) -> bool {
-        self.pieces.as_ref().is_some_and(|m| m.contains(x, y))
-    }
-
-    /// Is the pixel at (x, y) firm for the sand rules: rock-like in the world, or part of a piece? (Review V-0010, H4:
-    /// the feet push, plough, sink and struggle used to see a piece as air, because its pixels aren't in the world.)
-    fn firm_at(&self, world: &World, table: &MaterialTable, x: i64, y: i64) -> bool {
-        sand::is_firm(table, world.get_cell(x, y)) || self.piece_at(x, y)
     }
 
     pub fn state(&self) -> PlayerState {
@@ -241,8 +243,15 @@ impl Player {
 
     /// If the box is inside solid ground (e.g. at spawn), move it straight up until it's free (at most 256 px).
     pub fn unstick(&mut self, world: &World) {
+        self.rise_until_free(|x, y| box_blocked(world, x, y));
+    }
+
+    /// `unstick` against any ground: while the box at its position is `blocked`, move it up a pixel (at most 256).
+    /// (The controller passes its terrain's ground alone, not pieces: the server moves a player out of a piece
+    /// itself, to the nearest free spot.)
+    fn rise_until_free(&mut self, blocked: impl Fn(f64, f64) -> bool) {
         for _ in 0..256 {
-            if !box_blocked(world, self.x, self.y) {
+            if !blocked(self.x, self.y) {
                 return;
             }
             self.y -= 1.0;
@@ -250,23 +259,33 @@ impl Player {
     }
 
     /// Is the box more than half in water (and swimming switched on)? How deep is measured in `water.rs`.
-    pub fn in_water(&self, world: &World, table: &MaterialTable, t: &Tuning) -> bool {
+    pub(crate) fn in_water<T: Terrain>(
+        &self,
+        terrain: &T,
+        table: &MaterialTable,
+        t: &Tuning,
+    ) -> bool {
         let (x0, y0) = self.pixel();
-        t.swimming && water::submerged(world, table, x0, y0, t.sim.water_displace) > 0.5
+        t.swimming && terrain.submerged(table, x0, y0, t.sim.water_displace) > 0.5
     }
 
     /// The water round the box this tick (rows under, feet wet, swimming), from `water.rs`. All empty with swimming
     /// off.
-    fn water_contact(&self, world: &World, table: &MaterialTable, t: &Tuning) -> WaterContact {
+    fn water_contact<T: Terrain>(
+        &self,
+        terrain: &T,
+        table: &MaterialTable,
+        t: &Tuning,
+    ) -> WaterContact {
         if !t.swimming {
             return WaterContact::default();
         }
         let (x0, y0) = self.pixel();
-        let rows = water::wet_rows(world, table, x0, y0, t.sim.water_displace);
+        let rows = terrain.wet_rows(table, x0, y0, t.sim.water_displace);
         WaterContact {
             rows: rows.iter().filter(|&&w| w).count() as i64,
             feet: rows[PLAYER_H as usize - 1],
-            swimming: self.in_water(world, table, t),
+            swimming: self.in_water(terrain, table, t),
         }
     }
 
@@ -288,9 +307,9 @@ impl Player {
     ///
     /// Off: the old rule only (more than half under + jump held = swim up), for comparing.
     #[allow(clippy::too_many_arguments)]
-    fn surface(
+    fn surface<T: Terrain>(
         &mut self,
-        world: &World,
+        terrain: &T,
         table: &MaterialTable,
         t: &Tuning,
         input: &PlayerInput,
@@ -311,7 +330,7 @@ impl Player {
         }
         if self.exit_armed && self.swam_up && !water.feet {
             // Your feet just left the water while you swam up: the exit jump.
-            self.sit_on_water(world, table, t, dt);
+            self.sit_on_water(terrain, table, t, dt);
             self.vy = -t.water_exit_jump * t.jump_speed;
             self.exit_armed = false;
             self.swam_up = false;
@@ -343,13 +362,19 @@ impl Player {
     ///
     /// WHY: swimming moves you 2 px a tick, so your feet leave the water anywhere from 0 to 2 px above the surface.
     /// Starting the jump from exactly the surface makes every exit jump the same height (the script checks ±1 px).
-    fn sit_on_water(&mut self, world: &World, table: &MaterialTable, t: &Tuning, dt: f64) {
+    fn sit_on_water<T: Terrain>(
+        &mut self,
+        terrain: &T,
+        table: &MaterialTable,
+        t: &Tuning,
+        dt: f64,
+    ) {
         self.y = self.y.floor();
         let most = (t.swim_speed * dt).ceil().max(0.0) as i64;
         for _ in 0..most {
             let (x0, y0) = self.pixel();
-            let lower = water::wet_rows(world, table, x0, y0 + 1, t.sim.water_displace);
-            if lower[PLAYER_H as usize - 1] || self.blocked(world, self.x, self.y + 1.0) {
+            let lower = terrain.wet_rows(table, x0, y0 + 1, t.sim.water_displace);
+            if lower[PLAYER_H as usize - 1] || terrain.blocked(self.x, self.y + 1.0) {
                 break;
             }
             self.y += 1.0;
@@ -364,7 +389,8 @@ impl Player {
     /// One tick of movement. `table` says which pixels are water and which are loose powder. `others` are the
     /// top-left pixels of every other player's box (water this body pushes aside never lands inside one). The world
     /// is changed only where the player's body pushes sand or water (each change is a swap; positions listed in
-    /// `touched`).
+    /// `touched`). On the planet: the world plus this tick's falling pieces ([`WorldTerrain`]), then
+    /// [`Player::step_on`].
     pub fn step_with(
         &mut self,
         world: &mut World,
@@ -374,18 +400,41 @@ impl Player {
         dt: f64,
         others: &[(i64, i64)],
     ) {
-        self.unstick(world);
+        // A second handle on this tick's piece mask (cheap: it's shared), so the terrain can borrow it while the
+        // controller changes the player.
+        let pieces = self.pieces.clone();
+        let mut terrain = WorldTerrain {
+            world,
+            pieces: pieces.as_deref(),
+        };
+        self.step_on(&mut terrain, table, input, t, dt, others);
+    }
+
+    /// One tick of movement on any [`Terrain`] (Spike 1 M3 A2): the planet's (through [`Player::step_with`]) or, from
+    /// M3 slice B, a ship's own frame. The steps are the file header's; the sand rules, pushing water aside and
+    /// splashes happen only where the terrain has a world to change ([`Terrain::world_mut`]).
+    pub(crate) fn step_on<T: Terrain>(
+        &mut self,
+        terrain: &mut T,
+        table: &MaterialTable,
+        input: &PlayerInput,
+        t: &Tuning,
+        dt: f64,
+        others: &[(i64, i64)],
+    ) {
+        self.rise_until_free(|x, y| terrain.ground_blocked(x, y)); // unstick
         let start = self.pixel(); // where the box was, for which way water is pushed (step 6)
-        let water = self.water_contact(world, table, t);
+        let water = self.water_contact(terrain, table, t);
         let swimming = water.swimming;
         // In water everything is slower: running, gravity's pull and the top falling speed.
         let drag = if swimming { t.water_drag } else { 1.0 };
-        // Sand rules are on unless "sand buries you" makes sand act like rock to your body.
-        let sand = (!t.sand_buries_player).then_some(table);
+        // Sand rules are on unless "sand buries you" makes sand act like rock to your body; and only where there's
+        // a world to push sand about in (a ship's frame has none).
+        let sand = (!t.sand_buries_player && terrain.world().is_some()).then_some(table);
         let (x0, y0) = self.pixel();
-        let mut around = match sand {
-            Some(table) => sand::burial(world, table, x0, y0),
-            None => Burial::default(),
+        let mut around = match (sand, terrain.world()) {
+            (Some(table), Some(world)) => sand::burial(world, table, x0, y0),
+            _ => Burial::default(),
         };
         // Your own footprint doesn't hold you: the side depths count from where your feet were before they sank.
         // (Without this, sinking 3 px into a sand bed plus the little heaps it pushed up made a wall round you.)
@@ -441,7 +490,7 @@ impl Player {
 
         // 2b. The water's surface (Hearty's play-test, X-0017): the exit jump, treading water, the dunk. See
         //     `surface` for the rules; it decides what holding jump does in water this tick.
-        let swim = self.surface(world, table, t, input, water, grounded, dt);
+        let swim = self.surface(terrain, table, t, input, water, grounded, dt);
 
         // 3. Gravity (scaled by this planet's g). Standing on the ground, gravity is skipped: otherwise it drags
         //    the box a fraction of a pixel into the ground every tick and the collision pushes it back out, a tiny
@@ -456,10 +505,18 @@ impl Player {
             self.vy = (self.vy + t.gravity_px_at(self.y) * drag * dt).min(t.max_fall * drag);
         }
 
-        // 3b. Buried and holding jump: struggle up in bursts.
-        match sand {
-            Some(table) if buried && input.jump && self.on_ground => {
-                self.struggle(world, table, t, around, dt);
+        // 3a. A push from outside (`extra_accel`: slice B's speeding-up ship, M4's wind), before the move.
+        //     WHY only when there is one: adding 0.0 turns a −0.0 speed into +0.0, and a sign check later could then
+        //     go the other way; skipping it keeps today's numbers identical to the last bit.
+        if self.extra_accel != (0.0, 0.0) {
+            self.vx += self.extra_accel.0 * dt;
+            self.vy += self.extra_accel.1 * dt;
+        }
+
+        // 3b. Buried and holding jump: struggle up in bursts (sand rules on means there's a world to struggle in).
+        match (sand, terrain.world_mut()) {
+            (Some(table), Some(mut w)) if buried && input.jump && self.on_ground => {
+                self.struggle(&mut w, table, t, around, dt);
                 self.struggled = true;
             }
             _ => {
@@ -473,10 +530,12 @@ impl Player {
             Some(_) if !self.on_ground && self.vy > 0.0 => self.landing_cushion(t),
             _ => 0,
         };
-        self.move_x(world, sand, t, self.vx * dt);
-        self.move_y(world, sand, self.vy * dt, cushion);
-        self.x = self.x.rem_euclid(world.size().width_px() as f64);
-        self.on_ground = self.blocked(world, self.x, self.y + 1.0);
+        self.move_x(terrain, sand, t, self.vx * dt);
+        self.move_y(terrain, sand, self.vy * dt, cushion);
+        if let Some(width) = terrain.wraps() {
+            self.x = self.x.rem_euclid(width as f64);
+        }
+        self.on_ground = terrain.blocked(self.x, self.y + 1.0);
 
         // 5. Feet sink into sand you stand on. Not with sand over your head (then you're under the sand, not
         //    standing on it), and not while struggling: sinking undid each struggle burst straight away (found by
@@ -487,65 +546,86 @@ impl Player {
         } else if let Some(table) = sand
             && around.above == 0
             && !struggling
+            && let Some(mut w) = terrain.world_mut()
         {
-            self.sink_feet(world, table, t, dt);
+            self.sink_feet(&mut w, table, t, dt);
         }
 
         // 6. Water-lite (G-0014): push the water out of the space the body now fills, so the pool rises round you.
         //    Never ahead of the body (see water::displace), so it needs this tick's move; never into another
-        //    player's box.
-        if t.sim.water_displace {
-            let (x1, y1) = self.pixel();
-            let width = world.size().width_px();
-            let mut dx = x1 - start.0;
-            if dx.abs() > width / 2 {
-                dx -= width * dx.signum(); // crossed the wrap seam: the short way round
-            }
-            // Splash (M4 slice 4, `splash.rs`): moving fast, part of the water the box now fills flies out instead.
-            let speed = (dx as f64 / dt, (y1 - start.1) as f64 / dt);
-            let rule = SplashRule::new(&t.particles, ((x1 as u64) << 32) ^ (y1 as u64))
-                .with_depth(t.water.splash_depth()); // Spike 1: only near the surface (GP-04)
-            let drops =
-                splash::from_player_box(world, table, &rule, (x1, y1), speed, &mut self.touched);
-            self.splashed.extend(drops);
-            let body = water::Body {
-                corner: (x1, y1),
-                moved: (dx, y1 - start.1),
-                reach: t.displace_lift_px,
-                others,
-                pieces: self.pieces.as_deref(),
-            };
-            water::displace(world, table, &body, &mut self.touched);
+        //    player's box. Only where there's a world to change.
+        if t.sim.water_displace
+            && let Some(mut w) = terrain.world_mut()
+        {
+            self.push_water_aside(&mut w, table, t, start, dt, others);
         }
+    }
+
+    /// Step 6 of the tick on the planet: splash (moving fast, part of the water the box now fills flies out), then
+    /// push the rest of it aside. `start` is where the box was at the start of the tick (which way it moved).
+    fn push_water_aside(
+        &mut self,
+        w: &mut WorldTerrain<'_>,
+        table: &MaterialTable,
+        t: &Tuning,
+        start: (i64, i64),
+        dt: f64,
+        others: &[(i64, i64)],
+    ) {
+        let (x1, y1) = self.pixel();
+        let width = w.world.size().width_px();
+        let mut dx = x1 - start.0;
+        if dx.abs() > width / 2 {
+            dx -= width * dx.signum(); // crossed the wrap seam: the short way round
+        }
+        // Splash (M4 slice 4, `splash.rs`): moving fast, part of the water the box now fills flies out instead.
+        let speed = (dx as f64 / dt, (y1 - start.1) as f64 / dt);
+        let rule = SplashRule::new(&t.particles, ((x1 as u64) << 32) ^ (y1 as u64))
+            .with_depth(t.water.splash_depth()); // Spike 1: only near the surface (GP-04)
+        let drops =
+            splash::from_player_box(w.world, table, &rule, (x1, y1), speed, &mut self.touched);
+        self.splashed.extend(drops);
+        let body = water::Body {
+            corner: (x1, y1),
+            moved: (dx, y1 - start.1),
+            reach: t.displace_lift_px,
+            others,
+            pieces: w.pieces,
+        };
+        water::displace(w.world, table, &body, &mut self.touched);
     }
 
     /// Move sideways by `dx`, one pixel at most per check. With sand rules on (`sand` = the material table), sand
     /// in the way is pushed aside by your feet, or ploughed through slowly, unless it's wall-deep.
-    fn move_x(&mut self, world: &mut World, sand: Option<&MaterialTable>, t: &Tuning, dx: f64) {
+    fn move_x<T: Terrain>(
+        &mut self,
+        terrain: &mut T,
+        sand: Option<&MaterialTable>,
+        t: &Tuning,
+        dx: f64,
+    ) {
         let n = dx.abs().ceil().max(1.0);
         let step = dx / n;
         for _ in 0..n as i64 {
             let nx = self.x + step;
-            if !self.blocked(world, nx, self.y) {
+            if !terrain.blocked(nx, self.y) {
                 self.x = nx;
                 continue;
             }
             // Sand at your feet (up to the feet depth, or one pixel up a sand slope): push it, full speed. This
             // comes before stepping up, so walking on sand doesn't climb on top of it every pixel (that bobbed).
             // Never into a falling piece, though.
-            let piece_ahead = self
-                .pieces
-                .as_ref()
-                .is_some_and(|m| box_in_piece(m, nx, self.y));
+            let piece_ahead = terrain.in_piece(nx, self.y);
             if let Some(table) = sand
                 && !piece_ahead
-                && self.push_with_feet(world, table, t, nx)
+                && let Some(mut w) = terrain.world_mut()
+                && self.push_with_feet(&mut w, table, t, nx)
             {
                 continue;
             }
             // A small firm bump: step up onto it if we're on the ground and there's room.
             let up = if self.on_ground {
-                (1..=t.step_up_px).find(|s| !self.blocked(world, nx, self.y - *s as f64))
+                (1..=t.step_up_px).find(|s| !terrain.blocked(nx, self.y - *s as f64))
             } else {
                 None
             };
@@ -563,7 +643,8 @@ impl Player {
             }
             // Deeper sand: plough through it (the speed was already cut by its depth) unless it's wall-deep.
             if let Some(table) = sand
-                && self.plough(world, table, t, nx)
+                && let Some(mut w) = terrain.world_mut()
+                && self.plough(&mut w, table, t, nx)
             {
                 continue;
             }
@@ -588,7 +669,7 @@ impl Player {
     /// ground). That powder goes to the same rows of the column just left, so sand closes in behind you.
     fn push_with_feet(
         &mut self,
-        world: &mut World,
+        w: &mut WorldTerrain<'_>,
         table: &MaterialTable,
         t: &Tuning,
         nx: f64,
@@ -602,24 +683,23 @@ impl Player {
             let top = y0 - lift;
             // Lifting: the row above the head must be clear all the way across.
             if lift > 0
-                && (world.any_solid(nx0, top, nx0 + PLAYER_W, y0)
-                    || (nx0..nx0 + PLAYER_W).any(|x| self.piece_at(x, top)))
+                && (w.world.any_solid(nx0, top, nx0 + PLAYER_W, y0)
+                    || (nx0..nx0 + PLAYER_W).any(|x| w.piece_at(x, top)))
             {
                 continue;
             }
             let rows = top..top + PLAYER_H;
             let first_foot_row = top + PLAYER_H - feet;
             let ok = rows.clone().all(|r| {
-                let c = world.get_cell(enter, r);
-                !self.firm_at(world, table, enter, r)
-                    && (r >= first_foot_row || !sand::is_powder(table, c))
+                let c = w.world.get_cell(enter, r);
+                !w.firm_at(table, enter, r) && (r >= first_foot_row || !sand::is_powder(table, c))
             });
             if !ok {
                 continue;
             }
             for r in rows {
-                if sand::is_powder(table, world.get_cell(enter, r)) {
-                    sand::swap(world, (enter, r), (leave, r), &mut self.touched);
+                if sand::is_powder(table, w.world.get_cell(enter, r)) {
+                    sand::swap(w.world, (enter, r), (leave, r), &mut self.touched);
                 }
             }
             self.x = nx;
@@ -631,20 +711,27 @@ impl Player {
 
     /// Plough sideways into deeper sand: the column entered holds powder and nothing firm, and its depth (from
     /// the feet up) is less than the wall depth. All its powder goes to the column just left.
-    fn plough(&mut self, world: &mut World, table: &MaterialTable, t: &Tuning, nx: f64) -> bool {
+    fn plough(
+        &mut self,
+        w: &mut WorldTerrain<'_>,
+        table: &MaterialTable,
+        t: &Tuning,
+        nx: f64,
+    ) -> bool {
         let (enter, leave) = self.columns_for(nx);
         let (_, y0) = self.pixel();
         let rows = y0..y0 + PLAYER_H;
-        if rows.clone().any(|r| self.firm_at(world, table, enter, r)) {
+        if rows.clone().any(|r| w.firm_at(table, enter, r)) {
             return false;
         }
-        let depth = sand::depth_up(world, table, enter, y0 + PLAYER_H - 1, PLAYER_H) - self.sunk_px;
+        let depth =
+            sand::depth_up(w.world, table, enter, y0 + PLAYER_H - 1, PLAYER_H) - self.sunk_px;
         if depth >= t.sand_wall_px {
             return false; // wall-deep: sideways is impossible (your own footprint doesn't count)
         }
         for r in rows {
-            if sand::is_powder(table, world.get_cell(enter, r)) {
-                sand::swap(world, (enter, r), (leave, r), &mut self.touched);
+            if sand::is_powder(table, w.world.get_cell(enter, r)) {
+                sand::swap(w.world, (enter, r), (leave, r), &mut self.touched);
             }
         }
         self.x = nx;
@@ -653,25 +740,29 @@ impl Player {
 
     /// Move up or down by `dy`, one pixel at most per check. Going up, sand is a ceiling (only struggling gets
     /// through it). Landing on sand with a `cushion` sinks up to that many pixels into it at once.
-    fn move_y(&mut self, world: &mut World, sand: Option<&MaterialTable>, dy: f64, cushion: i64) {
+    fn move_y<T: Terrain>(
+        &mut self,
+        terrain: &mut T,
+        sand: Option<&MaterialTable>,
+        dy: f64,
+        cushion: i64,
+    ) {
         let n = dy.abs().ceil().max(1.0);
         let step = dy / n;
         for _ in 0..n as i64 {
             let ny = self.y + step;
-            if !self.blocked(world, self.x, ny) {
+            if !terrain.blocked(self.x, ny) {
                 self.y = ny;
                 continue;
             }
             if step > 0.0 {
                 self.y = self.y.floor(); // landed: sit exactly on the pixel grid
-                let on_piece = self
-                    .pieces
-                    .as_ref()
-                    .is_some_and(|m| box_in_piece(m, self.x, ny));
+                let on_piece = terrain.in_piece(self.x, ny);
                 if let Some(table) = sand
                     && !on_piece
+                    && let Some(mut w) = terrain.world_mut()
                 {
-                    self.sink(world, table, cushion, cushion);
+                    self.sink(&mut w, table, cushion, cushion);
                 }
             }
             self.vy = 0.0;
@@ -692,21 +783,20 @@ impl Player {
     ///
     /// WHY the surface limit: without it, every landing sank you afresh, so hopping on the spot dug you a few
     /// pixels deeper each time until you were buried. Now a second landing in your own footprint sinks no further.
-    fn sink(&mut self, world: &mut World, table: &MaterialTable, px: i64, deepest: i64) -> i64 {
+    fn sink(
+        &mut self,
+        w: &mut WorldTerrain<'_>,
+        table: &MaterialTable,
+        px: i64,
+        deepest: i64,
+    ) -> i64 {
         let mut sank = 0;
         while sank < px {
             let (x0, y0) = self.pixel();
             let below = y0 + PLAYER_H;
-            if sand::surround_depth(world, table, x0, y0) >= deepest
-                || (x0..x0 + PLAYER_W).any(|x| self.piece_at(x, below))
-                || !sand::clear_row_below(
-                    world,
-                    table,
-                    self.pieces.as_deref(),
-                    x0,
-                    y0,
-                    &mut self.touched,
-                )
+            if sand::surround_depth(w.world, table, x0, y0) >= deepest
+                || (x0..x0 + PLAYER_W).any(|x| w.piece_at(x, below))
+                || !sand::clear_row_below(w.world, table, w.pieces, x0, y0, &mut self.touched)
             {
                 break;
             }
@@ -719,9 +809,9 @@ impl Player {
 
     /// Feet sink into sand while you stand (or walk) on it: at `sink_speed` × g, down to `feet_sink_px` × g
     /// (rounded; never as deep as the wall depth). Only onto loose powder: anything firm under you stops it.
-    fn sink_feet(&mut self, world: &mut World, table: &MaterialTable, t: &Tuning, dt: f64) {
+    fn sink_feet(&mut self, w: &mut WorldTerrain<'_>, table: &MaterialTable, t: &Tuning, dt: f64) {
         let (x0, y0) = self.pixel();
-        if (x0..x0 + PLAYER_W).any(|x| self.firm_at(world, table, x, y0 + PLAYER_H)) {
+        if (x0..x0 + PLAYER_W).any(|x| w.firm_at(table, x, y0 + PLAYER_H)) {
             self.sunk_px = 0; // standing on something firm: a fresh start when you next stand on sand
             self.sink_progress = 0.0;
             return;
@@ -736,7 +826,7 @@ impl Player {
         let whole = (self.sink_progress.floor() as i64).min(limit - self.sunk_px);
         if whole > 0 {
             self.sink_progress -= whole as f64;
-            if self.sink(world, table, whole, limit) < whole {
+            if self.sink(w, table, whole, limit) < whole {
                 self.sink_progress = 0.0; // couldn't go further (rock below, or walled in)
             }
         }
@@ -746,7 +836,7 @@ impl Player {
     /// random), then a random pause: about `struggle_gap_s`, times the planet's gravity, longer the deeper you are.
     fn struggle(
         &mut self,
-        world: &mut World,
+        w: &mut WorldTerrain<'_>,
         table: &MaterialTable,
         t: &Tuning,
         around: Burial,
@@ -762,7 +852,7 @@ impl Player {
         let roll = |k: i64| hash01(count, id, k);
         let burst = 1 + (roll(1) * t.struggle_burst_px.max(1) as f64) as i64;
         for _ in 0..burst {
-            if !self.struggle_up_one(world, table) {
+            if !self.struggle_up_one(w, table) {
                 break;
             }
         }
@@ -775,29 +865,29 @@ impl Player {
     /// Climb one pixel up out of sand. Sand over the head goes down to the row under the feet (it flows round
     /// you). With nothing over the head, the top pixel of the sand beside you on each side goes under your feet
     /// instead, so you have something to stand on. False if rock is over your head or there's no sand to use.
-    fn struggle_up_one(&mut self, world: &mut World, table: &MaterialTable) -> bool {
+    fn struggle_up_one(&mut self, w: &mut WorldTerrain<'_>, table: &MaterialTable) -> bool {
         let (x0, y0) = self.pixel();
         let (above, bottom) = (y0 - 1, y0 + PLAYER_H - 1);
         let row: Vec<u8> = (x0..x0 + PLAYER_W)
-            .map(|x| world.get_cell(x, above))
+            .map(|x| w.world.get_cell(x, above))
             .collect();
-        if (x0..x0 + PLAYER_W).any(|x| self.firm_at(world, table, x, above)) {
+        if (x0..x0 + PLAYER_W).any(|x| w.firm_at(table, x, above)) {
             return false;
         }
         if row.iter().any(|&c| sand::is_powder(table, c)) {
             for (i, &c) in row.iter().enumerate() {
                 if sand::is_powder(table, c) {
                     let x = x0 + i as i64;
-                    sand::swap(world, (x, above), (x, bottom), &mut self.touched);
+                    sand::swap(w.world, (x, above), (x, bottom), &mut self.touched);
                 }
             }
         } else {
             let mut found = false;
             for (side, under) in [(x0 - 1, x0), (x0 + PLAYER_W, x0 + PLAYER_W - 1)] {
-                let d = sand::depth_up(world, table, side, bottom, PLAYER_H);
+                let d = sand::depth_up(w.world, table, side, bottom, PLAYER_H);
                 if d > 0 {
                     sand::swap(
-                        world,
+                        w.world,
                         (side, bottom - d + 1),
                         (under, bottom),
                         &mut self.touched,

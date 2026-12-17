@@ -309,7 +309,9 @@ impl Session {
             problems,
         } = self.base_world(&scenario);
         warnings.extend(problems);
-        let (server, more) = Server::restore(world, self.materials.clone(), file)?;
+        // Spike 1 bridge (T3, SV-05): if the save's gravity can't be read, the world gets its scenario's gravity.
+        let g = Some(super::scenario_gravity(scenario.gravity));
+        let (server, more) = Server::restore_with_gravity(world, self.materials.clone(), file, g)?;
         warnings.extend(more);
         Ok(ReadyLoad {
             scenario,

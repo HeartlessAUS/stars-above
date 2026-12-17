@@ -4,12 +4,12 @@
 //! fade, orbit maths, the air (edge of space, how fast it thins, drag), re-entry heat, thrust, getting out, what flies
 //! off into space (driftmail), and which pieces decide the physics substeps. Two buttons put your ship somewhere
 //! without the climb, the derived numbers say what the settings mean (the ring's radius, the pieces' top speed, a lap's
-//! time), and **presets** keep a set of numbers to load again with one click. Each control sends
-//! `DebugCmd::Space(SpaceCmd::...)` to the server, which owns the numbers (`sa_server` `space/tuning.rs`, with the full
-//! help text). Labels marked (!) can surprise.
+//! time), and **presets** keep a set of numbers to load again with one click. The server owns the numbers (`sa_server`
+//! `space/tuning.rs`); each setting's control is drawn from its settings-table row (`tuning_table/space.rs`: label,
+//! range, help) and sends `DebugCmd::Set`. Labels marked (!) can surprise.
 //!
 //! ```text
-//!   Space tab ──SpaceCmd──► server Tuning.space ──► gravity, ring, air, heat, exits, driftmail, substeps
+//!   Space tab ──Set "space.…"──► server Tuning.space ──► gravity, ring, air, heat, exits, driftmail, substeps
 //!   "orbit at [h]" / "place at [h]" ──SetOrbit(h, h) / PlaceShip(h, 0, 0)──► the ship you ride (else the first)
 //!   presets: [list] Load ──Session::load_preset──► ClientMsg::SetTuning     "Save as [name]" ──► presets/<name>.ron
 //!   last lines: derived numbers, then what space did (heat, exits refused, driftmail, ticks at top speed)
@@ -20,14 +20,11 @@
 //! are called fresh each frame and macroquad's widgets need somewhere to keep what you typed; the game loop is one
 //! thread, so one small cell is the simplest home (no new parameter through `main.rs`).
 
-use super::{number, switch};
+use super::rows::{row, row_box};
 use macroquad::hash;
 use macroquad::ui::Ui;
 use sa_client::session::Session;
-use sa_net::{
-    DebugCmd, DragOn, ExitRule, GravityFade, LostToSpace, ReentryHeat, SidewaysPush, SpaceCmd,
-    SubstepsFrom, ThrustReference,
-};
+use sa_net::{DebugCmd, SpaceCmd};
 use sa_server::Tuning;
 use sa_server::space::SpaceStats;
 use std::cell::RefCell;
@@ -89,7 +86,9 @@ pub(super) fn section(
 pub(super) fn act(a: PresetAction, session: &mut Session) {
     let msg = match a {
         PresetAction::Load(name) => match session.load_preset(&name) {
-            Ok(()) => format!("loaded preset '{name}'"),
+            Ok(w) if w.is_empty() => format!("loaded preset '{name}'"),
+            // Spike 1 bridge (T3): some numbers were reset or held to their range; say which.
+            Ok(w) => format!("loaded preset '{name}' ({})", w.join("; ")),
             Err(e) => format!("couldn't load '{name}': {e}"),
         },
         PresetAction::Save(name) => {
@@ -149,238 +148,35 @@ fn place_rows(ui: &mut Ui, cmds: &mut Vec<DebugCmd>) {
     });
 }
 
-/// A drop-down for one choice; if it changed, queue the matching command.
-fn choice<T: Copy + PartialEq>(
-    ui: &mut Ui,
-    id: u64,
-    label: &str,
-    (all, name): (&[T], fn(T) -> &'static str),
-    now: T,
-    cmds: &mut Vec<DebugCmd>,
-    make: fn(T) -> SpaceCmd,
-) {
-    let names: Vec<&str> = all.iter().map(|c| name(*c)).collect();
-    let mut i = all.iter().position(|c| *c == now).unwrap_or(0);
-    ui.combo_box(id, label, &names, &mut i);
-    let chosen = all[i.min(all.len() - 1)];
-    if chosen != now {
-        cmds.push(cmd(make(chosen)));
-    }
-}
-
 /// Gravity: the hold height, how it fades, orbit maths and the sideways push.
 fn gravity_rows(ui: &mut Ui, t: &Tuning, cmds: &mut Vec<DebugCmd>) {
-    let s = t.space;
-    number(
-        ui,
-        hash!(),
-        "gravity holds up to (px)",
-        0.0..4000.0,
-        s.hold_height_px,
-        cmds,
-        |v| cmd(SpaceCmd::HoldHeight(v)),
-    );
-    let fade = (
-        &GravityFade::ALL[..],
-        GravityFade::name as fn(GravityFade) -> &'static str,
-    );
-    choice(
-        ui,
-        hash!(),
-        "then it fades",
-        fade,
-        s.gravity_fade,
-        cmds,
-        SpaceCmd::GravityFade,
-    );
-    number(
-        ui,
-        hash!(),
-        "straight line: gone after (px)",
-        1000.0..20_000.0,
-        s.straight_fade_px,
-        cmds,
-        |v| cmd(SpaceCmd::StraightFadePx(v)),
-    );
-    switch(
-        ui,
-        hash!(),
-        "orbit maths (!) off: no orbits",
-        s.orbit_maths,
-        cmds,
-        |v| cmd(SpaceCmd::OrbitMaths(v)),
-    );
-    let push = (
-        &SidewaysPush::ALL[..],
-        SidewaysPush::name as fn(SidewaysPush) -> &'static str,
-    );
-    choice(
-        ui,
-        hash!(),
-        "sideways push high up",
-        push,
-        s.sideways_push,
-        cmds,
-        SpaceCmd::SidewaysPush,
-    );
+    row(ui, t, "space.hold_height_px", cmds);
+    row(ui, t, "space.gravity_fade", cmds);
+    row(ui, t, "space.straight_fade_px", cmds);
+    row(ui, t, "space.orbit_maths", cmds);
+    row(ui, t, "space.sideways_push", cmds);
 }
 
 /// The air: the edge of space, how fast it thins, drag, and re-entry heat.
 fn air_rows(ui: &mut Ui, t: &Tuning, cmds: &mut Vec<DebugCmd>) {
-    let s = t.space;
-    number(
-        ui,
-        hash!(),
-        "edge of space (px)",
-        0.0..8000.0,
-        s.atmosphere_top_px,
-        cmds,
-        |v| cmd(SpaceCmd::AtmosphereTop(v)),
-    );
-    number(
-        ui,
-        hash!(),
-        "air thins every (px)",
-        50.0..2000.0,
-        s.scale_height_px,
-        cmds,
-        |v| cmd(SpaceCmd::ScaleHeight(v)),
-    );
-    number(
-        ui,
-        hash!(),
-        "air drag (x) 0 = none",
-        0.0..3.0,
-        s.air_drag,
-        cmds,
-        |v| cmd(SpaceCmd::AirDrag(v)),
-    );
-    let on = (&DragOn::ALL[..], DragOn::name as fn(DragOn) -> &'static str);
-    choice(
-        ui,
-        hash!(),
-        "drag slows (!) every piece",
-        on,
-        s.drag_on,
-        cmds,
-        SpaceCmd::DragOn,
-    );
-    let heat = (
-        &ReentryHeat::ALL[..],
-        ReentryHeat::name as fn(ReentryHeat) -> &'static str,
-    );
-    choice(
-        ui,
-        hash!(),
-        "re-entry heat",
-        heat,
-        s.reentry_heat,
-        cmds,
-        SpaceCmd::ReentryHeat,
-    );
-    number(
-        ui,
-        hash!(),
-        "heating (x)",
-        0.0..5.0,
-        s.heat_rate,
-        cmds,
-        |v| cmd(SpaceCmd::HeatRate(v)),
-    );
-    number(
-        ui,
-        hash!(),
-        "heats above (px/s)",
-        0.0..1500.0,
-        s.heat_from_speed,
-        cmds,
-        |v| cmd(SpaceCmd::HeatFromSpeed(v)),
-    );
-    number(
-        ui,
-        hash!(),
-        "cools (share a second)",
-        0.05..2.0,
-        s.cool_rate,
-        cmds,
-        |v| cmd(SpaceCmd::CoolRate(v)),
-    );
+    row(ui, t, "space.atmosphere_top_px", cmds);
+    row(ui, t, "space.scale_height_px", cmds);
+    row(ui, t, "space.air_drag", cmds);
+    row(ui, t, "space.drag_on", cmds);
+    row(ui, t, "space.reentry_heat", cmds);
+    row(ui, t, "space.heat_rate", cmds);
+    row(ui, t, "space.heat_from_speed", cmds);
+    row(ui, t, "space.cool_rate", cmds);
 }
 
 /// Thrust, getting out, the lost-above line, driftmail and the substeps.
 fn ship_rows(ui: &mut Ui, t: &Tuning, cmds: &mut Vec<DebugCmd>) {
-    let s = t.space;
-    let thrust = (
-        &ThrustReference::ALL[..],
-        ThrustReference::name as fn(ThrustReference) -> &'static str,
-    );
-    choice(
-        ui,
-        hash!(),
-        "thrust is",
-        thrust,
-        s.thrust_reference,
-        cmds,
-        SpaceCmd::ThrustReference,
-    );
-    number(
-        ui,
-        hash!(),
-        "thrust in space (x)",
-        0.1..1.0,
-        s.thrust_in_space,
-        cmds,
-        |v| cmd(SpaceCmd::ThrustInSpace(v)),
-    );
-    let exit = (
-        &ExitRule::ALL[..],
-        ExitRule::name as fn(ExitRule) -> &'static str,
-    );
-    choice(
-        ui,
-        hash!(),
-        "E gets you out",
-        exit,
-        s.exit_rule,
-        cmds,
-        SpaceCmd::ExitRule,
-    );
-    let mut lost = s.lost_above_px as u32;
-    ui.drag(
-        hash!(),
-        "lost-above line (px) (!) low: ceiling",
-        Some((4000, 100_000)),
-        &mut lost,
-    );
-    if lost as f64 != s.lost_above_px.round() {
-        cmds.push(cmd(SpaceCmd::LostAbove(lost.clamp(4000, 100_000) as f64)));
-    }
-    let gone = (
-        &LostToSpace::ALL[..],
-        LostToSpace::name as fn(LostToSpace) -> &'static str,
-    );
-    choice(
-        ui,
-        hash!(),
-        "past the line",
-        gone,
-        s.lost_to_space,
-        cmds,
-        SpaceCmd::LostToSpace,
-    );
-    let sub = (
-        &SubstepsFrom::ALL[..],
-        SubstepsFrom::name as fn(SubstepsFrom) -> &'static str,
-    );
-    choice(
-        ui,
-        hash!(),
-        "substeps from",
-        sub,
-        s.substeps_from,
-        cmds,
-        SpaceCmd::SubstepsFrom,
-    );
+    row(ui, t, "space.thrust_reference", cmds);
+    row(ui, t, "space.thrust_in_space", cmds);
+    row(ui, t, "space.exit_rule", cmds);
+    row_box(ui, t, "space.lost_above_px", cmds);
+    row(ui, t, "space.lost_to_space", cmds);
+    row(ui, t, "space.substeps_from", cmds);
 }
 
 /// What the settings mean: the ring's radius, the pieces' top speed, and a circular lap's time at the hold height and

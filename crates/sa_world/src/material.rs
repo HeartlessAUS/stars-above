@@ -146,6 +146,36 @@ pub fn is_held(cell: u8) -> bool {
 mod tests {
     use super::*;
 
+    /// Spike 1 bridge E2 (outside review P-09): material ids are frozen. Chunks, saves and the network store the
+    /// byte; data files (`materials.ron`, driftmail) use the name. Inserting, reordering or renaming a material would
+    /// turn every saved world's stone into something else, so the committed list below may only grow at the end.
+    #[test]
+    fn material_ids_are_frozen() {
+        const FROZEN: [(u8, &str, &str); 10] = [
+            (0, "Air", "air"),
+            (1, "Grass", "grass"),
+            (2, "Dirt", "dirt"),
+            (3, "Stone", "stone"),
+            (4, "Sand", "sand"),
+            (5, "Bedrock", "bedrock"),
+            (6, "Water", "water"),
+            (7, "Gravel", "gravel"),
+            (8, "Hull", "hull"),
+            (9, "Crate", "crate"),
+        ];
+        for (i, (byte, debug, name)) in FROZEN.iter().enumerate() {
+            let m = *Material::ALL.get(i).expect("a material was removed");
+            assert_eq!(
+                (m as u8, format!("{m:?}").as_str(), m.name()),
+                (*byte, *debug, *name),
+                "material {i}: only append new materials (never insert, reorder or rename)"
+            );
+        }
+        for (i, m) in Material::ALL.iter().enumerate().skip(FROZEN.len()) {
+            assert_eq!(*m as usize, i, "a new material goes at the end");
+        }
+    }
+
     #[test]
     fn bytes_round_trip_and_unknown_bytes_are_air() {
         for m in Material::ALL {

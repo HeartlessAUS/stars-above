@@ -48,7 +48,12 @@ pub(crate) struct WaveState {
 impl Server {
     /// Before players move (one call in `tick`): currents carry swimmers, and every box's place is remembered.
     pub(crate) fn water_before_players(&mut self) {
-        self.water.waves.before = self.players.iter().map(obstacle_of).collect();
+        let places = self.crumble.places();
+        self.water.waves.before = self
+            .players
+            .iter()
+            .map(|p| obstacle_of(p, places))
+            .collect();
         let share = self.tuning.water.push_share();
         if !self.tuning.water.currents_on() || share == 0.0 || self.sim.currents().is_empty() {
             return;
@@ -63,7 +68,7 @@ impl Server {
     /// drift of the position and not a push on the speed: the controller pulls the speed back toward what the keys
     /// ask every tick (400 px/s² in water), which swallowed any gentle push whole.
     fn drift_with_current(&mut self, i: usize, share: f64) {
-        let b = obstacle_of(&self.players[i]);
+        let b = obstacle_of(&self.players[i], self.crumble.places());
         if !self.wet(b) {
             return;
         }
@@ -152,7 +157,7 @@ impl Server {
             let Some(p) = self.players.get(i) else {
                 continue;
             };
-            let now = obstacle_of(p);
+            let now = obstacle_of(p, self.crumble.places());
             if (was.x, was.y) == (now.x, now.y) || !self.wet(now) {
                 continue;
             }
@@ -216,7 +221,7 @@ impl Server {
             if p.vy.abs() < w.kick_speed as f64 {
                 continue;
             }
-            let now = obstacle_of(p);
+            let now = obstacle_of(p, self.crumble.places());
             let was = self.water.waves.before.get(i).copied().unwrap_or(now);
             let (top, bottom) = (was.y.min(now.y) - 4, was.y.max(now.y) + PLAYER_H + 4);
             let (x0, x1) = (now.x - 3, now.x + PLAYER_W + 3);

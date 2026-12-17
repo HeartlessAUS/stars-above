@@ -489,6 +489,21 @@ fn switching_crumble_off_and_on_does_not_rebuild_the_physics_terrain() {
     assert_eq!(builds(&s), 1, "toggling crumble");
     s.handle(ClientMsg::Debug(DebugCmd::SupportHoldPx(16)));
     assert_eq!(builds(&s), 2, "a new hold line counts every block again");
+    // Spike 1 bridge T2: the same through the settings table's `Set` (the row's `after` effect).
+    s.handle(ClientMsg::Debug(DebugCmd::Set {
+        key: "support.hold_px".into(),
+        value: sa_net::TuneValue::Int(24),
+    }));
+    assert_eq!(builds(&s), 3, "Set rebuilds for a new hold line too");
+    s.handle(ClientMsg::Debug(DebugCmd::Set {
+        key: "support.hold_px".into(),
+        value: sa_net::TuneValue::Int(24),
+    }));
+    assert_eq!(
+        builds(&s),
+        3,
+        "the same hold line again: nothing to rebuild"
+    );
 }
 
 /// Hearty's Q-0019 test (review V-0010, L6): seed 1 with break-off at load (the game's default), 3,600 ticks. With

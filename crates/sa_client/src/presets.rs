@@ -46,8 +46,11 @@ pub fn valid_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
-/// Read preset `name` from `dir`. A missing or broken file gives the reason (the caller keeps today's numbers).
-pub fn load(dir: &Path, name: &str) -> Result<Tuning, String> {
+/// Read preset `name` from `dir`. A missing file, or one that isn't a tuning at all, gives the reason (the caller
+/// keeps today's numbers). Spike 1 bridge (T3): otherwise the text is read leniently, so a preset with one unreadable
+/// or out-of-range number still loads, that number reset or held to its range; the warnings say which. Returns the
+/// tuning and those warnings.
+pub fn load(dir: &Path, name: &str) -> Result<(Tuning, Vec<String>), String> {
     if !valid_name(name) {
         return Err(format!(
             "'{name}' isn't a preset name (letters, digits, - and _)"
@@ -55,7 +58,14 @@ pub fn load(dir: &Path, name: &str) -> Result<Tuning, String> {
     }
     let path = dir.join(format!("{name}.ron"));
     let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    ron::from_str::<Tuning>(&text).map_err(|e| format!("{}: {e}", path.display()))
+    let (tuning, dropped, warnings) = Tuning::read_lenient(&text);
+    if dropped.iter().any(|k| k == "*") {
+        return Err(format!("{}: {}", path.display(), warnings.join("; ")));
+    }
+    let warnings = (warnings.into_iter())
+        .map(|w| format!("{}: {w}", path.display()))
+        .collect();
+    Ok((tuning, warnings))
 }
 
 /// Write `t` as preset `name` into `dir` (made if missing): a .tmp first, then renamed, so a crash never leaves half
@@ -106,10 +116,11 @@ mod tests {
         t.space.air_drag = 2.0;
         t.planet_g = 0.38;
         save(&dir, "thick", &t).unwrap();
-        let back = load(&dir, "thick").unwrap();
+        let (back, warnings) = load(&dir, "thick").unwrap();
         let names = list(&dir);
         tidy(&dir, &["thick"]);
         assert_eq!(back, t);
+        assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(names, vec!["thick".to_string()]);
     }
 
@@ -124,37 +135,66 @@ mod tests {
         let thin = load(&dir, "thin");
         let none = load(&dir, "none");
         tidy(&dir, &["thin", "none"]);
-        let thin = thin.unwrap();
+        let thin = thin.unwrap().0;
         assert_eq!(thin.space.air_drag, 2.0);
         assert_eq!(
             thin.space.hold_height_px, 1000.0,
             "the rest of space: defaults"
         );
         assert_eq!(
-            none.unwrap().space,
+            none.unwrap().0.space,
             sa_server::space::SpaceTuning::default()
         );
     }
 
-    /// A broken or missing file says why and changes nothing; a bad name is refused before touching the disk.
+    /// A missing file, or one that isn't a tuning at all, says why and changes nothing; a bad name is refused before
+    /// touching the disk. Spike 1 bridge (T3): a preset with ONE unreadable number loads, that number at its default,
+    /// with a warning naming it (before the bridge the whole preset was refused).
     #[test]
     fn a_broken_preset_says_why() {
         let dir = test_dir("broken");
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("bad.ron"), "(space: (air_drag: \"lots\"))").unwrap();
+        std::fs::write(
+            dir.join("bad.ron"),
+            "(space: (air_drag: \"lots\"), planet_g: 0.5)",
+        )
+        .unwrap();
+        std::fs::write(dir.join("junk.ron"), "this isn't a preset").unwrap();
         let bad = load(&dir, "bad");
-        tidy(&dir, &["bad"]);
-        assert!(bad.unwrap_err().contains("bad.ron"));
+        let junk = load(&dir, "junk");
+        tidy(&dir, &["bad", "junk"]);
+        let (bad, warnings) = bad.unwrap();
+        assert_eq!((bad.planet_g, bad.space.air_drag), (0.5, 1.0));
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("bad.ron") && warnings[0].contains("space.air_drag"));
+        assert!(junk.unwrap_err().contains("junk.ron"));
         assert!(load(&dir, "missing").is_err());
         assert!(load(&dir, "../x").is_err());
         assert!(save(&dir, "a b", &Tuning::default()).is_err());
+    }
+
+    /// Spike 1 bridge T3 (fail-first: before the bridge the preset's 9.0 went straight to the server): a preset's
+    /// number outside its F5 range loads held to the range, with a warning.
+    #[test]
+    fn a_preset_number_outside_its_range_is_held_to_it() {
+        let dir = test_dir("wild");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("wild.ron"), "(space: (air_drag: 9.0))").unwrap();
+        let wild = load(&dir, "wild");
+        tidy(&dir, &["wild"]);
+        let (t, warnings) = wild.unwrap();
+        assert_eq!(t.space.air_drag, 3.0);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
     }
 
     /// The two shipped presets read: spike1-defaults is the defaults, thick-air is 2× air drag.
     #[test]
     fn the_shipped_presets_read() {
         let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../presets");
-        assert_eq!(load(&dir, "spike1-defaults").unwrap(), Tuning::default());
-        assert_eq!(load(&dir, "thick-air").unwrap().space.air_drag, 2.0);
+        assert_eq!(
+            load(&dir, "spike1-defaults").unwrap(),
+            (Tuning::default(), vec![])
+        );
+        assert_eq!(load(&dir, "thick-air").unwrap().0.space.air_drag, 2.0);
     }
 }

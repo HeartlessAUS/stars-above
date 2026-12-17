@@ -277,6 +277,12 @@ impl RingPass {
     pub(crate) fn expected(&self, id: u32) -> (f64, f64) {
         self.expected.get(&id).copied().unwrap_or((0.0, 0.0))
     }
+
+    /// Each ship → the crates in its hold (the same groups the air slows together; `physics/cargo.rs` carries the
+    /// crates when CCD holds their hull back).
+    pub(super) fn holds(&self) -> &BTreeMap<u32, Vec<u32>> {
+        &self.drag_groups.crates_of
+    }
 }
 
 /// The air's own drag on one body (px/s², y down): its speed and its width across the motion, spread over `mass` kg

@@ -37,6 +37,12 @@
 //! game), so what you feel is exactly what the server does. The tool choice is yours alone (each player picks their
 //! own), so it travels with your input instead ([`Tools`]).
 //!
+//! **Since the Spike 1 bridge (G-0025 T4)** every control that changes a world setting is drawn from the settings
+//! table (`sa_server` `tuning_table.rs`) by [`rows`]: the tabs below only say which setting goes where (their
+//! hand-made layout); the label, range, (!) warning and help come from the table, and a change is sent as
+//! `DebugCmd::Set`. A setting with no place in a tab's layout appears under **More** at the bottom of its tab, and the
+//! help of the setting you changed last shows at the very bottom.
+//!
 //! Uses macroquad's built-in UI (small and plain, which suits a developer panel). The real settings menu will use
 //! egui later (D-0016). Its sliders only leave 100 px for their label by default, which cut most labels off
 //! ("landing cushi…", review V-0006), so every slider here goes through [`slider`] with a label column half the
@@ -48,12 +54,14 @@ use crate::net_window::NetWindow;
 use crate::world_saves::{WorldAction, WorldInfo, world_section};
 use macroquad::prelude::*;
 use macroquad::ui::{Ui, hash, root_ui, widgets};
+use rows::{row, row_box};
 use sa_client::session::{Role, Session};
-use sa_net::{DebugCmd, MiningMode, MiningOrder, PlaceTool, RemoveTool};
+use sa_net::{DebugCmd, PlaceTool, RemoveTool};
 use sa_server::SupportStats;
 
 mod groundwork_tab; // Spike 1 M0
 mod particles_tab;
+pub(crate) mod rows; // Spike 1 bridge (G-0025 T4): every setting's widget, drawn from the settings table
 mod ship_tab; // M5
 mod space_tab; // Spike 1 M1 run 2
 mod water_tab; // Spike 1 M2
@@ -158,6 +166,7 @@ pub fn show(
     let mut cmds: Vec<DebugCmd> = Vec::new();
     let mut reload = false;
     let mut world_action = None;
+    rows::start_frame();
     widgets::Window::new(hash!(), panel_pos(), PANEL_SIZE)
         .label("Debug (F5)")
         .movable(false)
@@ -203,6 +212,10 @@ pub fn show(
                     preset_action = space_tab::section(ui, &t, stats, &names, &mut cmds);
                 }
             }
+            // Spike 1 bridge (T4): this tab's settings with no hand-made place, then the last change's help.
+            let name = TABS[(*tab as usize).min(TABS.len() - 1)];
+            rows::more(ui, &t, name, &mut cmds);
+            rows::footer(ui, name);
         });
     for c in cmds {
         session.debug(c);
@@ -256,86 +269,8 @@ pub(crate) fn slider(ui: &mut Ui, id: u64, label: &str, range: std::ops::Range<f
         .ui(ui, v);
 }
 
-/// A slider for one number; if it moved, queue the matching command.
-fn number(
-    ui: &mut Ui,
-    id: u64,
-    label: &str,
-    range: std::ops::Range<f32>,
-    now: f64,
-    cmds: &mut Vec<DebugCmd>,
-    make: fn(f64) -> DebugCmd,
-) {
-    let mut v = now as f32;
-    slider(ui, id, label, range, &mut v);
-    if (v as f64 - now).abs() > 1e-3 * now.abs().max(1.0) {
-        cmds.push(make(v as f64));
-    }
-}
-
-/// A slider for a whole number; if it moved, queue the matching command.
-pub(crate) fn whole(
-    ui: &mut Ui,
-    id: u64,
-    label: &str,
-    range: std::ops::Range<f32>,
-    now: i64,
-    cmds: &mut Vec<DebugCmd>,
-    make: fn(i64) -> DebugCmd,
-) {
-    let mut v = now as f32;
-    slider(ui, id, label, range, &mut v);
-    if v.round() as i64 != now {
-        cmds.push(make(v.round() as i64));
-    }
-}
-
-/// A whole number too big for a slider's 50 px value box (it showed "20000.0" cut off): macroquad's drag box, which
-/// shows the plain whole number across half the panel. Drag it sideways to nudge it, or hold Ctrl and click it to
-/// type a number (Enter to finish). If it changed, queue the matching command.
-fn big_whole(
-    ui: &mut Ui,
-    id: u64,
-    label: &str,
-    (lo, hi): (u32, u32),
-    now: u32,
-    cmds: &mut Vec<DebugCmd>,
-    make: fn(u32) -> DebugCmd,
-) {
-    let mut v = now;
-    ui.drag(id, label, Some((lo, hi)), &mut v);
-    if v != now {
-        cmds.push(make(v.clamp(lo, hi)));
-    }
-}
-
-/// A tick box; if it changed, queue the matching command.
-pub(crate) fn switch(
-    ui: &mut Ui,
-    id: u64,
-    label: &str,
-    now: bool,
-    cmds: &mut Vec<DebugCmd>,
-    make: fn(bool) -> DebugCmd,
-) {
-    let mut v = now;
-    ui.checkbox(id, label, &mut v);
-    if v != now {
-        cmds.push(make(v));
-    }
-}
-
 fn gravity_section(ui: &mut Ui, t: &sa_server::Tuning, cmds: &mut Vec<DebugCmd>) {
-    number(
-        ui,
-        hash!(),
-        "gravity (g)",
-        // The server's own limits (scenarios are held to them too).
-        sa_server::PLANET_G_MIN as f32..sa_server::PLANET_G_MAX as f32,
-        t.planet_g,
-        cmds,
-        DebugCmd::Gravity,
-    );
+    row(ui, t, "planet_g", cmds); // the server's own limits (scenarios are held to them too)
     for (i, (label, value)) in GRAVITY_PRESETS.iter().enumerate() {
         if i > 0 {
             ui.same_line(0.0); // the preset buttons sit in one row
@@ -348,425 +283,87 @@ fn gravity_section(ui: &mut Ui, t: &sa_server::Tuning, cmds: &mut Vec<DebugCmd>)
 }
 
 fn movement_section(ui: &mut Ui, t: &sa_server::Tuning, cmds: &mut Vec<DebugCmd>) {
-    let mut step = t.step_up_px as f32;
-    slider(ui, hash!(), "step-up (px)", 0.0..16.0, &mut step);
-    if step.round() as i64 != t.step_up_px {
-        cmds.push(DebugCmd::StepUp(step.round() as i64));
-    }
-    number(
-        ui,
-        hash!(),
-        "run (px/s)",
-        10.0..600.0,
-        t.run_speed,
-        cmds,
-        DebugCmd::RunSpeed,
-    );
-    number(
-        ui,
-        hash!(),
-        "jump (px/s)",
-        10.0..800.0,
-        t.jump_speed,
-        cmds,
-        DebugCmd::JumpSpeed,
-    );
+    row(ui, t, "step_up_px", cmds);
+    row(ui, t, "run_speed", cmds);
+    row(ui, t, "jump_speed", cmds);
     ui.separator();
 }
 
 fn mining_section(ui: &mut Ui, t: &sa_server::Tuning, cmds: &mut Vec<DebugCmd>) {
-    let mut mode = (t.mining_mode == MiningMode::Circle) as usize;
-    ui.combo_box(
-        hash!(),
-        "mining",
-        &["Block (takes time)", "Circle (instant, old)"],
-        &mut mode,
-    );
-    let new_mode = if mode == 0 {
-        MiningMode::Block
-    } else {
-        MiningMode::Circle
-    };
-    if new_mode != t.mining_mode {
-        cmds.push(DebugCmd::MiningMode(new_mode));
-    }
-    const ORDERS: [MiningOrder; 3] = [
-        MiningOrder::FromAir,
-        MiningOrder::FromCentre,
-        MiningOrder::FromCursor,
-    ];
-    let mut order = ORDERS
-        .iter()
-        .position(|o| *o == t.mining_order)
-        .unwrap_or(0);
-    ui.combo_box(
-        hash!(),
-        "order",
-        &["Nearest air first", "From the centre", "From the cursor"],
-        &mut order,
-    );
-    if ORDERS[order.min(2)] != t.mining_order {
-        cmds.push(DebugCmd::MiningOrder(ORDERS[order.min(2)]));
-    }
-    number(
-        ui,
-        hash!(),
-        "mine (px/s)",
-        5.0..1000.0,
-        t.mining_speed,
-        cmds,
-        DebugCmd::MiningSpeed,
-    );
+    row(ui, t, "mining_mode", cmds);
+    row(ui, t, "mining_order", cmds);
+    row(ui, t, "mining_speed", cmds);
     // 0 = always one block; 4 = always four. Near a block's edge its neighbour joins in; near a corner, all four.
-    number(
-        ui,
-        hash!(),
-        "multi-block edge (px)",
-        0.0..4.0,
-        t.mining_edge_px,
-        cmds,
-        DebugCmd::MiningEdge,
-    );
-    let mut split = t.mining_split_speed;
-    ui.checkbox(hash!(), "share speed between blocks", &mut split);
-    if split != t.mining_split_speed {
-        cmds.push(DebugCmd::MiningSplitSpeed(split));
-    }
+    row(ui, t, "mining_edge_px", cmds);
+    row(ui, t, "mining_split_speed", cmds);
 }
 
 fn sand_and_water_section(ui: &mut Ui, t: &sa_server::Tuning, cmds: &mut Vec<DebugCmd>) {
     // Pause, single step, speed.
-    switch(
-        ui,
-        hash!(),
-        "pause simulation",
-        t.sim_paused,
-        cmds,
-        DebugCmd::SimPause,
-    );
+    row(ui, t, "sim_paused", cmds);
     // On its own row: after `same_line`, the button landed off the right edge, because the tick box above is as
     // wide as the panel (V-0006).
     if ui.button(None, "step one tick (while paused)") {
         cmds.push(DebugCmd::SimStep);
     }
-    whole(
-        ui,
-        hash!(),
-        "sim steps per tick",
-        0.0..4.0,
-        t.sim_speed as i64,
-        cmds,
-        |n| DebugCmd::SimSpeed(n.max(0) as u32),
-    );
-    whole(
-        ui,
-        hash!(),
-        "fall (px/tick at 1 g)",
-        1.0..16.0,
-        t.sim.fall_px,
-        cmds,
-        DebugCmd::FallPx,
-    );
-    whole(
-        ui,
-        hash!(),
-        "water flow (px/tick)",
-        0.0..32.0,
-        t.sim.water_spread,
-        cmds,
-        DebugCmd::WaterSpread,
-    );
-    whole(
-        ui,
-        hash!(),
-        "water looks (px)",
-        0.0..512.0,
-        t.sim.water_search_px,
-        cmds,
-        DebugCmd::WaterSearch,
-    );
+    row(ui, t, "sim_speed", cmds);
+    row(ui, t, "sim.fall_px", cmds);
+    row(ui, t, "sim.water_spread", cmds);
+    row(ui, t, "sim.water_search_px", cmds);
     ui.separator();
     // Water and the player (Q-0014 B1).
-    switch(
-        ui,
-        hash!(),
-        "swimming (water slows; hold jump)",
-        t.swimming,
-        cmds,
-        DebugCmd::Swimming,
-    );
-    number(
-        ui,
-        hash!(),
-        "water drag (x)",
-        0.05..1.0,
-        t.water_drag,
-        cmds,
-        DebugCmd::WaterDrag,
-    );
-    number(
-        ui,
-        hash!(),
-        "swim up (px/s)",
-        0.0..600.0,
-        t.swim_speed,
-        cmds,
-        DebugCmd::SwimSpeed,
-    );
+    row(ui, t, "swimming", cmds);
+    row(ui, t, "water_drag", cmds);
+    row(ui, t, "swim_speed", cmds);
     // Leaving the water (Hearty's play-test, X-0017): a normal jump's height the moment your feet leave the water,
     // then dunk (go fully under) before the next one. Off = the old surface bobbing, to compare.
-    number(
-        ui,
-        hash!(),
-        "exit jump (x a normal jump)",
-        0.0..2.0,
-        t.water_exit_jump,
-        cmds,
-        DebugCmd::WaterExitJump,
-    );
-    switch(
-        ui,
-        hash!(),
-        "dunk to re-arm the exit jump",
-        t.dunk_to_rearm,
-        cmds,
-        DebugCmd::DunkToRearm,
-    );
+    row(ui, t, "water_exit_jump", cmds);
+    row(ui, t, "dunk_to_rearm", cmds);
     // Water-lite (G-0014): switch either off to compare with the old water.
-    switch(
-        ui,
-        hash!(),
-        "push water (pools rise round you)",
-        t.sim.water_displace,
-        cmds,
-        DebugCmd::WaterDisplace,
-    );
-    whole(
-        ui,
-        hash!(),
-        "push reach (px)",
-        1.0..sa_server::DISPLACE_LIFT_MAX_PX as f32, // the server clamps to the same limit (V-0007, finding 7)
-        t.displace_lift_px,
-        cmds,
-        DebugCmd::DisplaceLiftPx,
-    );
-    switch(
-        ui,
-        hash!(),
-        "water flow follows gravity",
-        t.sim.water_follows_gravity,
-        cmds,
-        DebugCmd::WaterFollowsGravity,
-    );
+    row(ui, t, "sim.water_displace", cmds);
+    row(ui, t, "displace_lift_px", cmds); // the server clamps to the same limit (V-0007, finding 7)
+    row(ui, t, "sim.water_follows_gravity", cmds);
     ui.separator();
     // Sand and the player (Q-0014 A and C).
-    switch(
-        ui,
-        hash!(),
-        "sand buries you (you must dig out)",
-        t.sand_buries_player,
-        cmds,
-        DebugCmd::SandBuriesPlayer,
-    );
-    switch(
-        ui,
-        hash!(),
-        "placed sand falls",
-        t.placed_sand_falls,
-        cmds,
-        DebugCmd::PlacedSandFalls,
-    );
+    row(ui, t, "sand_buries_player", cmds);
+    row(ui, t, "placed_sand_falls", cmds);
     // Generated sand, fixed until disturbed (Hearty, Q-0019). Off lets every held pixel go at once.
-    switch(
-        ui,
-        hash!(),
-        "generated sand is fixed until disturbed",
-        t.held_sand,
-        cmds,
-        DebugCmd::HeldSand,
-    );
-    whole(
-        ui,
-        hash!(),
-        "disturb distance px (!) big = more falls",
-        0.0..64.0,
-        t.disturb_px,
-        cmds,
-        DebugCmd::DisturbPx,
-    );
-    switch(
-        ui,
-        hash!(),
-        "loosening spreads with falling sand (!)",
-        t.held_spreads,
-        cmds,
-        DebugCmd::HeldSpreads,
-    );
+    row(ui, t, "held_sand", cmds);
+    row(ui, t, "disturb_px", cmds);
+    row(ui, t, "held_spreads", cmds);
 }
 
 fn crumbs_section(ui: &mut Ui, t: &sa_server::Tuning, cmds: &mut Vec<DebugCmd>) {
-    switch(
-        ui,
-        hash!(),
-        "crumbs (stray pixels fall)",
-        t.sim.crumbs,
-        cmds,
-        DebugCmd::Crumbs,
-    );
-    whole(
-        ui,
-        hash!(),
-        "largest crumb island (px)",
-        0.0..32.0,
-        t.sim.crumb_max_px as i64,
-        cmds,
-        DebugCmd::CrumbMaxPx,
-    );
-    switch(
-        ui,
-        hash!(),
-        "corner contact holds",
-        t.sim.crumb_diagonal_holds,
-        cmds,
-        DebugCmd::CrumbDiagonalHolds,
-    );
-    whole(
-        ui,
-        hash!(),
-        "pack at (of 64)",
-        1.0..64.0,
-        t.sim.pack_px as i64,
-        cmds,
-        DebugCmd::PackPx,
-    );
+    row(ui, t, "sim.crumbs", cmds);
+    row(ui, t, "sim.crumb_max_px", cmds);
+    row(ui, t, "sim.crumb_diagonal_holds", cmds);
+    row(ui, t, "sim.pack_px", cmds);
     // Hearty (Q-0019): packing firms crumbs where they lie. Labelled (!): the old M3 rule fills the cell's air and
     // water with the material, so it makes pixels.
-    switch(
-        ui,
-        hash!(),
-        "packing fills the cell (!) makes pixels",
-        t.sim.pack_fills_cell,
-        cmds,
-        DebugCmd::PackFillsCell,
-    );
+    row(ui, t, "sim.pack_fills_cell", cmds);
     // 0 = never fade (the world slowly fills with dust).
-    number(
-        ui,
-        hash!(),
-        "fade after (s, 0 = never)",
-        0.0..300.0,
-        t.sim.crumb_fade_s,
-        cmds,
-        DebugCmd::CrumbFadeS,
-    );
-    whole(
-        ui,
-        hash!(),
-        "check every (ticks)",
-        1.0..120.0,
-        t.sim.crumb_check_ticks as i64,
-        cmds,
-        DebugCmd::CrumbCheckTicks,
-    );
+    row(ui, t, "sim.crumb_fade_s", cmds);
+    row(ui, t, "sim.crumb_check_ticks", cmds);
     // M4 slice 3: settle rubble and landed debris never fade. Labelled (!): off = the M3 rule, rubble can vanish.
-    switch(
-        ui,
-        hash!(),
-        "only mining crumbs fade (!)",
-        t.sim.only_mining_crumbs_fade,
-        cmds,
-        |v| DebugCmd::Particles(sa_net::ParticleCmd::OnlyMiningCrumbsFade(v)),
-    );
+    row(ui, t, "sim.only_mining_crumbs_fade", cmds);
 }
 
 /// The player's body in sand (M3b plan, G-0013). "Depth" = rows of loose sand pressing on the side you move
 /// towards, from your feet up.
 fn in_sand_section(ui: &mut Ui, t: &sa_server::Tuning, cmds: &mut Vec<DebugCmd>) {
     // Sideways: full speed up to the feet depth, slower down to nothing at the wall depth.
-    whole(
-        ui,
-        hash!(),
-        "feet push aside (px deep)",
-        0.0..21.0,
-        t.sand_feet_px,
-        cmds,
-        DebugCmd::SandFeetPx,
-    );
-    whole(
-        ui,
-        hash!(),
-        "wall: can't move (px deep)",
-        1.0..23.0,
-        t.sand_wall_px,
-        cmds,
-        DebugCmd::SandWallPx,
-    );
+    row(ui, t, "sand_feet_px", cmds);
+    row(ui, t, "sand_wall_px", cmds);
     // Feet sink (both times the planet's gravity; 0 = feet don't sink).
-    whole(
-        ui,
-        hash!(),
-        "feet sink (px at 1 g)",
-        0.0..21.0,
-        t.feet_sink_px,
-        cmds,
-        DebugCmd::FeetSinkPx,
-    );
-    number(
-        ui,
-        hash!(),
-        "sink speed (px/s at 1 g)",
-        0.0..600.0,
-        t.sink_speed,
-        cmds,
-        DebugCmd::SinkSpeed,
-    );
-    number(
-        ui,
-        hash!(),
-        "landing cushion (px)",
-        0.0..22.0,
-        t.landing_cushion_px,
-        cmds,
-        DebugCmd::LandingCushionPx,
-    );
+    row(ui, t, "feet_sink_px", cmds);
+    row(ui, t, "sink_speed", cmds);
+    row(ui, t, "landing_cushion_px", cmds);
     ui.separator();
     // Getting up out of sand: always possible, but rough.
-    number(
-        ui,
-        hash!(),
-        "jump lost in sand (0-1)",
-        0.0..1.0,
-        t.sand_jump_loss,
-        cmds,
-        DebugCmd::SandJumpLoss,
-    );
-    whole(
-        ui,
-        hash!(),
-        "struggle burst (px)",
-        1.0..22.0,
-        t.struggle_burst_px,
-        cmds,
-        DebugCmd::StruggleBurstPx,
-    );
-    number(
-        ui,
-        hash!(),
-        "struggle pause (s)",
-        0.0..2.0,
-        t.struggle_gap_s,
-        cmds,
-        DebugCmd::StruggleGapS,
-    );
-    number(
-        ui,
-        hash!(),
-        "slower per (px of sand)",
-        1.0..256.0,
-        t.struggle_depth_px,
-        cmds,
-        DebugCmd::StruggleDepthPx,
-    );
+    row(ui, t, "sand_jump_loss", cmds);
+    row(ui, t, "struggle_burst_px", cmds);
+    row(ui, t, "struggle_gap_s", cmds);
+    row(ui, t, "struggle_depth_px", cmds);
 }
 
 /// The test bench tools (M3b plan section 4). The two choices are this player's own (sent with the input); the
@@ -801,42 +398,10 @@ fn tools_section(ui: &mut Ui, t: &sa_server::Tuning, tools: &mut Tools, cmds: &m
         "Pour uses the selected block (Q/E). Vacuum never takes rock.",
     );
     ui.separator();
-    number(
-        ui,
-        hash!(),
-        "pour radius (px)",
-        0.0..24.0,
-        t.pour_radius_px,
-        cmds,
-        DebugCmd::PourRadius,
-    );
-    number(
-        ui,
-        hash!(),
-        "pour rate (px/s)",
-        1.0..5000.0,
-        t.pour_rate,
-        cmds,
-        DebugCmd::PourRate,
-    );
-    number(
-        ui,
-        hash!(),
-        "vacuum radius (px)",
-        0.0..32.0,
-        t.vacuum_radius_px,
-        cmds,
-        DebugCmd::VacuumRadius,
-    );
-    number(
-        ui,
-        hash!(),
-        "vacuum rate (px/s)",
-        1.0..10000.0,
-        t.vacuum_rate,
-        cmds,
-        DebugCmd::VacuumRate,
-    );
+    row(ui, t, "pour_radius_px", cmds);
+    row(ui, t, "pour_rate", cmds);
+    row(ui, t, "vacuum_radius_px", cmds);
+    row(ui, t, "vacuum_rate", cmds);
 }
 
 /// The support rule (M4 slice 1, G-0015): which blocks something holds up. Changing a number makes the server work
@@ -848,66 +413,19 @@ fn crumble_section(
     found: (Option<usize>, SupportStats),
     cmds: &mut Vec<DebugCmd>,
 ) {
-    let s = t.support;
-    switch(
-        ui,
-        hash!(),
-        "crumble (track what holds blocks)",
-        s.on,
-        cmds,
-        DebugCmd::Crumble,
-    );
+    row(ui, t, "support.on", cmds);
     // B1 (Q-0015 / Q-0016): 32 of 64 rock pixels to hold; 2 pixels facing across an edge to pass support on.
     // Labelled (!) (review V-0010, M8): 1 makes a block with a single rock pixel hold things up, so every chipped
     // fringe pixel becomes its own piece when it falls (143 on seed 1) and the tick slows down.
-    whole(
-        ui,
-        hash!(),
-        "hold: rock px a block needs (!) low = many pieces",
-        1.0..64.0,
-        s.hold_px as i64,
-        cmds,
-        DebugCmd::SupportHoldPx,
-    );
-    whole(
-        ui,
-        hash!(),
-        "touch: px facing to pass support",
-        1.0..8.0,
-        s.touch_px as i64,
-        cmds,
-        DebugCmd::SupportTouchPx,
-    );
+    row(ui, t, "support.hold_px", cmds);
+    row(ui, t, "support.touch_px", cmds);
     // A-0015: sand and gravel hold up what rests on them, from below only.
-    switch(
-        ui,
-        hash!(),
-        "sand holds what rests on it",
-        s.heap_holds,
-        cmds,
-        DebugCmd::HeapHolds,
-    );
+    row(ui, t, "support.heap_holds", cmds);
     // Only the F6 view uses it: blocks held up only through blocks under this many rock pixels show yellow.
-    whole(
-        ui,
-        hash!(),
-        "yellow line: hold px (F6 view)",
-        1.0..64.0,
-        s.warn_px as i64,
-        cmds,
-        DebugCmd::SupportWarnPx,
-    );
+    row(ui, t, "support.warn_px", cmds);
     // Labelled (!): a low budget makes ordinary ticks run full sweeps (a few ms each on the whole planet). A whole
     // number box instead of a slider: the slider's value box is 50 px wide and showed "20000.0" cut off.
-    big_whole(
-        ui,
-        hash!(),
-        "search budget (!) low = more sweeps",
-        (0, sa_server::SUPPORT_BUDGET_MAX),
-        s.search_budget,
-        cmds,
-        |n| DebugCmd::SupportBudget(n as i64),
-    );
+    row_box(ui, t, "support.search_budget", cmds);
     if ui.button(None, "full sweep now") {
         cmds.push(DebugCmd::SupportFullSweep);
     }
@@ -946,63 +464,16 @@ fn pieces_section(
     cmds: &mut Vec<DebugCmd>,
 ) {
     ui.separator();
-    switch(
-        ui,
-        hash!(),
-        "break off (unsupported blocks fall)",
-        t.break_off,
-        cmds,
-        DebugCmd::BreakOff,
-    );
-    whole(
-        ui,
-        hash!(),
-        "grace ticks before falling (6 = 0.1 s)",
-        0.0..60.0,
-        t.grace_ticks as i64,
-        cmds,
-        DebugCmd::GraceTicks,
-    );
-    big_whole(
-        ui,
-        hash!(),
-        "max pieces (!) low = blocks wait",
-        (0, 2000),
-        t.max_pieces,
-        cmds,
-        |n| DebugCmd::MaxPieces(n as i64),
-    );
-    big_whole(
-        ui,
-        hash!(),
-        "seam margin (px) for the physics",
-        (32, 1024), // Spike 1 M1 (B4): at least 2 × a piece's top speed per tick
-        t.seam_margin_px as u32,
-        cmds,
-        |n| DebugCmd::SeamMargin(n as i64),
-    );
+    row(ui, t, "break_off", cmds);
+    row(ui, t, "grace_ticks", cmds);
+    row_box(ui, t, "max_pieces", cmds);
+    row_box(ui, t, "seam_margin_px", cmds); // Spike 1 M1 (B4): at least 2 × a piece's top speed per tick
     // V-0010 M6: fast pieces' physics step is split so they can't pass through each other. Labelled (!): 1 turns it
     // off (stacked pieces swap places at high gravity); high values cost a whole physics step each.
-    whole(
-        ui,
-        hash!(),
-        "most physics substeps a tick (!) 1 = off",
-        1.0..16.0,
-        t.piece_substeps as i64,
-        cmds,
-        DebugCmd::PieceSubsteps,
-    );
+    row(ui, t, "piece_substeps", cmds);
     // V-0010 M3: what a piece covers and can't push out within 64 px goes to the nearest free spots found by one
     // search. Labelled (!): low = sand and water stay hidden inside big pieces.
-    big_whole(
-        ui,
-        hash!(),
-        "push-aside search cells (!) low = hides",
-        (0, 1_000_000),
-        t.push_search_cells,
-        cmds,
-        |n| DebugCmd::PushSearchCells(n as i64),
-    );
+    row_box(ui, t, "push_search_cells", cmds);
     ui.checkbox(hash!(), "show colliders (debug drawing)", show_colliders);
     ui.label(
         None,

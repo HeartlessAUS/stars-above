@@ -6,7 +6,8 @@
 //! from the world's size ([`PlanetShape`], kept in `tuning.planet`).
 //!
 //! ```text
-//!  F5 Space tab ──DebugCmd::Space(cmd)──► Tuning::apply ──► Tuning::apply_space (this file) ──► tuning.space.*
+//!  F5 Space tab ──DebugCmd::Space(cmd) or Set──► Tuning::apply ──► the settings table (rows in
+//!                                                 `tuning_table/space.rs`, ranges there) ──► tuning.space.*
 //!  everyone who needs gravity ──► Tuning::gravity_px_at(y) ──► Tuning::ring() (this file) ──► space/ring.rs
 //! ```
 //!
@@ -18,7 +19,7 @@ use super::ring::{Fade, PlanetShape, Ring};
 use crate::physics::RingRule;
 use crate::tuning::Tuning;
 use sa_net::{
-    DragOn, ExitRule, GravityFade, LostToSpace, ReentryHeat, SidewaysPush, SpaceCmd, SubstepsFrom,
+    DragOn, ExitRule, GravityFade, LostToSpace, ReentryHeat, SidewaysPush, SubstepsFrom,
     ThrustReference,
 };
 
@@ -115,35 +116,6 @@ impl Default for SpaceTuning {
 }
 
 impl Tuning {
-    /// Apply one F5 Space tab setting (`DebugCmd::Space`), clamped to the ranges above. The two actions
-    /// (`SetOrbit`, `PlaceShip`) aren't settings: the server carries them out (`space/actions.rs`), so they do
-    /// nothing here.
-    pub(crate) fn apply_space(&mut self, c: SpaceCmd) {
-        let s = &mut self.space;
-        match c {
-            SpaceCmd::HoldHeight(v) => s.hold_height_px = v.clamp(0.0, 4000.0),
-            SpaceCmd::GravityFade(f) => s.gravity_fade = f,
-            SpaceCmd::StraightFadePx(v) => s.straight_fade_px = v.clamp(1000.0, 20_000.0),
-            SpaceCmd::OrbitMaths(on) => s.orbit_maths = on,
-            SpaceCmd::SidewaysPush(p) => s.sideways_push = p,
-            SpaceCmd::AtmosphereTop(v) => s.atmosphere_top_px = v.clamp(0.0, 8000.0),
-            SpaceCmd::ScaleHeight(v) => s.scale_height_px = v.clamp(50.0, 2000.0),
-            SpaceCmd::AirDrag(v) => s.air_drag = v.clamp(0.0, 3.0),
-            SpaceCmd::DragOn(d) => s.drag_on = d,
-            SpaceCmd::ReentryHeat(h) => s.reentry_heat = h,
-            SpaceCmd::HeatRate(v) => s.heat_rate = v.clamp(0.0, 5.0),
-            SpaceCmd::HeatFromSpeed(v) => s.heat_from_speed = v.clamp(0.0, 1500.0),
-            SpaceCmd::CoolRate(v) => s.cool_rate = v.clamp(0.05, 2.0),
-            SpaceCmd::ThrustReference(r) => s.thrust_reference = r,
-            SpaceCmd::ThrustInSpace(v) => s.thrust_in_space = v.clamp(0.1, 1.0),
-            SpaceCmd::LostAbove(v) => s.lost_above_px = v.clamp(4000.0, 100_000.0),
-            SpaceCmd::ExitRule(r) => s.exit_rule = r,
-            SpaceCmd::LostToSpace(l) => s.lost_to_space = l,
-            SpaceCmd::SubstepsFrom(f) => s.substeps_from = f,
-            SpaceCmd::SetOrbit(..) | SpaceCmd::PlaceShip(..) => {} // actions: the server does them
-        }
-    }
-
     /// This planet as orbit maths sees it: its shape (from the world size), its gravity up to the hold height (1 g ×
     /// `planet_g`, the same product Spike 0 used, so gravity below the hold height is bit for bit unchanged) and how
     /// it fades above.
@@ -211,7 +183,7 @@ impl Tuning {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sa_net::DebugCmd;
+    use sa_net::{DebugCmd, SpaceCmd};
     use sa_world::WorldSize;
 
     /// Every Space setting: its default, its clamps at both ends, and the setting surviving a RON round trip (how the

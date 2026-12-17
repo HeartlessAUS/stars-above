@@ -5,14 +5,12 @@
 //! world. Which keys you fly with, and keys versus mouse, are YOUR settings (`sa_settings` `ships.rs`), not these.
 //!
 //! ```text
-//!  F5 Ship tab ──DebugCmd::Ship(cmd)──► Tuning::apply ──► Tuning::apply_ship (this file) ──► tuning.ship.*
+//!  F5 Ship tab ──DebugCmd::Ship(cmd) or Set──► Tuning::apply ──► the settings table (rows and ranges in
+//!                                              `tuning_table/ship.rs`) ──► tuning.ship.*
 //! ```
 //!
 //! The defaults are the agent's first guesses (Hearty's feel decides): a thruster that lifts the ship at 1 g with 30%
 //! to spare, a tilt that turns it about 90° in a second, spin that dies down in about a third of a second.
-
-use crate::tuning::Tuning;
-use sa_net::ShipCmd;
 
 /// The F5 Ship tab. Saved with the world as part of [`Tuning`], so `#[serde(default)]` like it: a save from before
 /// M5 loads with these defaults.
@@ -56,26 +54,11 @@ impl Default for ShipTuning {
     }
 }
 
-impl Tuning {
-    /// Apply one F5 Ship tab change (`DebugCmd::Ship`), clamped to the ranges above.
-    pub(crate) fn apply_ship(&mut self, c: ShipCmd) {
-        let s = &mut self.ship;
-        match c {
-            ShipCmd::Thrust(v) => s.thrust = v.clamp(0.0, 5.0),
-            ShipCmd::Tilt(v) => s.tilt = v.clamp(0.0, 40.0),
-            ShipCmd::SpinDamping(v) => s.spin_damping = v.clamp(0.0, 20.0),
-            ShipCmd::AimStrength(v) => s.aim_strength = v.clamp(0.0, 200.0),
-            ShipCmd::BoardReach(v) => s.board_reach = v.clamp(0.0, 256.0),
-            ShipCmd::CrateCcd(on) => s.crate_ccd = on,
-            ShipCmd::NetWeight(v) => s.net_weight = v.clamp(1.0, 20.0),
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sa_net::DebugCmd;
+    use crate::tuning::Tuning;
+    use sa_net::{DebugCmd, ShipCmd};
 
     #[test]
     fn the_ship_tab_changes_its_numbers_within_limits() {

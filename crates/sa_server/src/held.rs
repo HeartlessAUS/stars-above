@@ -293,6 +293,25 @@ mod tests {
         assert!(in_cave > 5000, "the ceiling fell: {in_cave} px in the cave");
     }
 
+    /// Spike 1 bridge T2: the same switch through the settings table's `Set` lets the sand go too (the row's `after`
+    /// effect fires as it did for the old command), and the two worlds stay identical tick for tick.
+    #[test]
+    fn switching_held_sand_off_through_set_does_the_same() {
+        let mut old = Server::new(cave_under_sand());
+        let mut new = Server::new(cave_under_sand());
+        old.handle(ClientMsg::Debug(DebugCmd::HeldSand(false)));
+        new.handle(ClientMsg::Debug(DebugCmd::Set {
+            key: "held_sand".into(),
+            value: sa_net::TuneValue::Bool(false),
+        }));
+        assert_eq!(held_in(new.world(), 0, 0, 1024, 512), 0, "all let go");
+        for _ in 0..60 {
+            old.tick();
+            new.tick();
+        }
+        assert_eq!(old.world().fingerprint(), new.world().fingerprint());
+    }
+
     /// With "loosening spreads with falling sand" on, sand falling past held sand lets it go too: one dig brings the
     /// whole ceiling down (the old cave sandfall, pixel by pixel).
     #[test]

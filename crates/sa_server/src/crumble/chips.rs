@@ -43,10 +43,9 @@ impl Crumble {
             let Some(p) = self.pieces.get(&hit.id) else {
                 continue;
             };
-            // M5: a body that never settles (a ship's hull, its crate) never chips either. WHY: a ship's thruster
-            // changes its speed in a way gravity didn't, which this file would read as a hit, and a hull worn away
-            // pixel by pixel on every landing isn't what Hearty's plan asks for (damage is I-0012, later).
-            if p.keep_body {
+            // M5: a body that never settles (a ship's hull, its crate) never chips either: the rule and its WHY are
+            // `BodyKind::can_chip` (`crumble/kind.rs`).
+            if !p.kind.can_chip() {
                 continue;
             }
             let n = chip_count(

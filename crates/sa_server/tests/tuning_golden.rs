@@ -1,0 +1,674 @@
+//! # The settings table's "no value changes" proof (Spike 1 bridge, plan G-0025 T0 and T2)
+//!
+//! **What it's for.** The bridge moves every F5 setting's range from hand-written `clamp(…)` calls into one table
+//! (`sa_server` `tuning_table.rs`). Hearty's rule for that refactor: **no value changes**. This file is the measure.
+//!
+//! T0 (written BEFORE the refactor, from untouched code): for every old ("legacy") setting command, a list of probe
+//! values (below the minimum, the minimum, the default, the maximum, above the maximum, NaN for floats, plus a fixed
+//! sweep that crosses every range's ends) is applied to `Tuning::default()`, and a 64-bit hash of the whole result
+//! (its postcard bytes, so every field and every bit counts) goes into the committed golden file
+//! `tests/fixtures/tuning_apply_golden.txt`, one line per probe: `<command> <hash>`.
+//!
+//! ```text
+//!   Tuning::default() ──apply(Gravity(-1e9))──► postcard bytes ──FNV-1a 64──► "Gravity(-1000000000.0) 9c1e…"
+//! ```
+//!
+//! WHY a hash of the whole tuning rather than the one field: it needs no table (the table didn't exist when the
+//! golden was written), and it also catches side effects (a waves preset sets four fields).
+//!
+//! Write it once with `SA_WRITE_TUNING_GOLDEN=1 cargo test -p sa_server --test tuning_golden` (it refuses to
+//! overwrite an existing file). The same run can save today's default tuning as RON for the end-of-run check:
+//! `SA_WRITE_TUNING_DEFAULT=<path>`.
+
+use sa_net::{
+    ChunkEncoding, CurrentPush, DebugCmd, DragOn, ExitRule, FarChunks, FloatingCmd, FloatingModel,
+    GravityFade, GuestSpawn, JoinMode, LevellingSpeed, LostToSpace, MiningMode, MiningOrder,
+    ParticleCmd, PlaceIntoLiquid, ReentryHeat, ShipCmd, SidewaysPush, SpaceCmd, SplashAmount,
+    SubstepsFrom, ThrustReference, WaterCmd, WaterModel, WavesPreset,
+};
+use sa_server::tuning_table::{from_legacy, row, rows};
+use sa_server::{DISPLACE_LIFT_MAX_PX, PLANET_G_MAX, PLANET_G_MIN, SUPPORT_BUDGET_MAX, Tuning};
+use std::path::PathBuf;
+
+/// The committed golden file (relative to this crate).
+fn golden_path() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tuning_apply_golden.txt")
+}
+
+/// A fixed sweep of floats that crosses both ends of every float range in the game (and 0).
+const FLOAT_SWEEP: [f64; 13] = [
+    -1e9, -1.0, 0.0, 0.01, 0.5, 1.0, 2.5, 7.0, 33.0, 300.0, 1999.0, 5000.0, 1e9,
+];
+/// A fixed sweep of whole numbers that crosses both ends of every whole-number range in the game.
+const INT_SWEEP: [i64; 16] = [
+    i64::MIN,
+    -1_000_000,
+    -1,
+    0,
+    1,
+    2,
+    7,
+    16,
+    33,
+    65,
+    600,
+    1000,
+    5000,
+    300_001,
+    2_000_000,
+    i64::MAX,
+];
+
+/// Collects the probes for one run, skipping repeats (a range's minimum is often also in the sweep).
+#[derive(Default)]
+struct Probes {
+    cmds: Vec<DebugCmd>,
+    seen: std::collections::BTreeSet<String>,
+}
+
+impl Probes {
+    fn push(&mut self, c: DebugCmd) {
+        if self.seen.insert(format!("{c:?}")) {
+            self.cmds.push(c);
+        }
+    }
+
+    /// A float setting: its range (as the clamp has it), its default, below and above, NaN, and the sweep.
+    fn float(&mut self, make: fn(f64) -> DebugCmd, (lo, hi): (f64, f64), default: f64) {
+        let span = hi - lo;
+        for v in [
+            lo - span * 0.5 - 1.0,
+            lo,
+            default,
+            hi,
+            hi + span + 1.0,
+            f64::NAN,
+        ] {
+            self.push(make(v));
+        }
+        for v in FLOAT_SWEEP {
+            self.push(make(v));
+        }
+    }
+
+    /// A whole-number setting: its range, its default, one below and one above, and the sweep.
+    fn int(&mut self, make: fn(i64) -> DebugCmd, (lo, hi): (i64, i64), default: i64) {
+        for v in [lo.saturating_sub(1), lo, default, hi, hi.saturating_add(1)] {
+            self.push(make(v));
+        }
+        for v in INT_SWEEP {
+            self.push(make(v));
+        }
+    }
+
+    /// A switch: both ways.
+    fn bool(&mut self, make: fn(bool) -> DebugCmd) {
+        self.push(make(false));
+        self.push(make(true));
+    }
+
+    /// A choice: every option.
+    fn choice<C: Copy>(&mut self, make: fn(C) -> DebugCmd, all: &[C]) {
+        for c in all {
+            self.push(make(*c));
+        }
+    }
+}
+
+/// Every legacy setting command with its probe values (actions such as `SimStep` and `SetOrbit` aren't settings).
+/// The ranges are copied from today's `apply` clamps; the sweep covers them even if one were copied wrong.
+pub fn probes() -> Vec<DebugCmd> {
+    let d = Tuning::default();
+    let mut p = Probes::default();
+    // ---- Top-level DebugCmd settings (tuning.rs `apply`) ----
+    p.float(DebugCmd::Gravity, (PLANET_G_MIN, PLANET_G_MAX), d.planet_g);
+    p.int(DebugCmd::StepUp, (0, 16), d.step_up_px);
+    p.float(DebugCmd::RunSpeed, (10.0, 600.0), d.run_speed);
+    p.float(DebugCmd::JumpSpeed, (10.0, 800.0), d.jump_speed);
+    p.choice(
+        DebugCmd::MiningMode,
+        &[MiningMode::Block, MiningMode::Circle],
+    );
+    let orders = [
+        MiningOrder::FromAir,
+        MiningOrder::FromCentre,
+        MiningOrder::FromCursor,
+    ];
+    p.choice(DebugCmd::MiningOrder, &orders);
+    p.float(DebugCmd::MiningSpeed, (1.0, 2000.0), d.mining_speed);
+    p.float(DebugCmd::MiningEdge, (0.0, 4.0), d.mining_edge_px);
+    p.bool(DebugCmd::MiningSplitSpeed);
+    p.bool(DebugCmd::SimPause);
+    for n in [0, 1, 4, 5, 9, u32::MAX] {
+        p.push(DebugCmd::SimSpeed(n));
+    }
+    p.int(DebugCmd::FallPx, (1, 16), d.sim.fall_px);
+    p.int(DebugCmd::WaterSpread, (0, 32), d.sim.water_spread);
+    p.int(DebugCmd::WaterSearch, (0, 512), d.sim.water_search_px);
+    p.bool(DebugCmd::Crumbs);
+    p.int(DebugCmd::CrumbMaxPx, (0, 32), d.sim.crumb_max_px as i64);
+    p.bool(DebugCmd::CrumbDiagonalHolds);
+    p.int(DebugCmd::PackPx, (1, 64), d.sim.pack_px as i64);
+    p.float(DebugCmd::CrumbFadeS, (0.0, 3600.0), d.sim.crumb_fade_s);
+    p.int(
+        DebugCmd::CrumbCheckTicks,
+        (1, 600),
+        d.sim.crumb_check_ticks as i64,
+    );
+    p.float(DebugCmd::WaterDrag, (0.05, 1.0), d.water_drag);
+    p.float(DebugCmd::SwimSpeed, (0.0, 600.0), d.swim_speed);
+    p.float(DebugCmd::WaterExitJump, (0.0, 2.0), d.water_exit_jump);
+    p.bool(DebugCmd::DunkToRearm);
+    p.bool(DebugCmd::Swimming);
+    p.bool(DebugCmd::WaterDisplace);
+    let lift = (1, DISPLACE_LIFT_MAX_PX);
+    p.int(DebugCmd::DisplaceLiftPx, lift, d.displace_lift_px);
+    p.bool(DebugCmd::WaterFollowsGravity);
+    p.bool(DebugCmd::SandBuriesPlayer);
+    p.bool(DebugCmd::PlacedSandFalls);
+    p.bool(DebugCmd::HeldSand);
+    p.int(DebugCmd::DisturbPx, (0, 64), d.disturb_px);
+    p.bool(DebugCmd::HeldSpreads);
+    p.int(DebugCmd::SandFeetPx, (0, 21), d.sand_feet_px);
+    p.int(DebugCmd::SandWallPx, (1, 23), d.sand_wall_px);
+    p.int(DebugCmd::FeetSinkPx, (0, 21), d.feet_sink_px);
+    p.float(DebugCmd::SinkSpeed, (0.0, 600.0), d.sink_speed);
+    p.float(DebugCmd::SandJumpLoss, (0.0, 1.0), d.sand_jump_loss);
+    p.int(DebugCmd::StruggleBurstPx, (1, 22), d.struggle_burst_px);
+    p.float(DebugCmd::StruggleGapS, (0.0, 5.0), d.struggle_gap_s);
+    p.float(DebugCmd::StruggleDepthPx, (1.0, 512.0), d.struggle_depth_px);
+    p.float(
+        DebugCmd::LandingCushionPx,
+        (0.0, 22.0),
+        d.landing_cushion_px,
+    );
+    p.float(DebugCmd::PourRadius, (0.0, 24.0), d.pour_radius_px);
+    p.float(DebugCmd::PourRate, (1.0, 5000.0), d.pour_rate);
+    p.float(DebugCmd::VacuumRadius, (0.0, 32.0), d.vacuum_radius_px);
+    p.float(DebugCmd::VacuumRate, (1.0, 10000.0), d.vacuum_rate);
+    p.bool(DebugCmd::Crumble);
+    p.int(DebugCmd::SupportHoldPx, (1, 64), d.support.hold_px as i64);
+    p.int(DebugCmd::SupportTouchPx, (1, 8), d.support.touch_px as i64);
+    p.bool(DebugCmd::HeapHolds);
+    p.int(DebugCmd::SupportWarnPx, (1, 64), d.support.warn_px as i64);
+    let budget = (0, SUPPORT_BUDGET_MAX as i64);
+    p.int(
+        DebugCmd::SupportBudget,
+        budget,
+        d.support.search_budget as i64,
+    );
+    p.bool(DebugCmd::BreakOff);
+    p.int(DebugCmd::GraceTicks, (0, 60), d.grace_ticks as i64);
+    p.int(DebugCmd::MaxPieces, (0, 2000), d.max_pieces as i64);
+    p.int(DebugCmd::SeamMargin, (32, 1024), d.seam_margin_px);
+    p.bool(DebugCmd::BreakOffAtLoad);
+    p.int(DebugCmd::PieceSubsteps, (1, 16), d.piece_substeps as i64);
+    let cells = (0, 1_000_000);
+    p.int(DebugCmd::PushSearchCells, cells, d.push_search_cells as i64);
+    p.bool(DebugCmd::PackFillsCell);
+    // ---- Network (NetTuning::apply) ----
+    let kb = (d.net.budget_bytes_per_s / 1000) as i64;
+    p.int(DebugCmd::NetBudget, (10, 1000), kb);
+    p.int(DebugCmd::ChunkGap, (1, 30), d.net.chunk_gap as i64);
+    p.int(DebugCmd::NearRadius, (2, 64), d.net.near_radius as i64);
+    p.int(DebugCmd::PoseGap, (1, 10), d.net.pose_gap as i64);
+    p.float(DebugCmd::BurstShare, (0.0, 0.5), d.net.burst_share);
+    let encodings = [ChunkEncoding::WholeOnly, ChunkEncoding::SmallerOf];
+    p.choice(DebugCmd::ChunkEncoding, &encodings);
+    p.bool(DebugCmd::BudgetOwnView);
+    p.bool(DebugCmd::GuestsCanDebug);
+    p.choice(
+        DebugCmd::JoinMode,
+        &[JoinMode::Rebuild, JoinMode::StreamAll],
+    );
+    let spawns = [GuestSpawn::NextToHost, GuestSpawn::ScenarioStart];
+    p.choice(DebugCmd::GuestSpawn, &spawns);
+    p.int(DebugCmd::MaxPlayers, (1, 8), d.net.max_players as i64);
+    p.int(DebugCmd::StatsEvery, (10, 600), d.net.stats_every as i64);
+    particle_probes(&mut p, &d);
+    ship_probes(&mut p, &d);
+    // ---- Spike 1 M0 (groundwork) ----
+    let liquid = [PlaceIntoLiquid::PushAside, PlaceIntoLiquid::Refused];
+    p.choice(DebugCmd::PlaceIntoLiquid, &liquid);
+    p.int(DebugCmd::ZoneRadius, (1, 16), d.zone.radius_tiles as i64);
+    p.choice(DebugCmd::FarChunks, &FarChunks::ALL);
+    water_probes(&mut p, &d);
+    space_probes(&mut p, &d);
+    // ---- Spike 1 M3 slice A ----
+    p.choice(
+        |m| DebugCmd::Floating(FloatingCmd::Model(m)),
+        &FloatingModel::ALL,
+    );
+    p.cmds
+}
+
+/// The F5 Particles tab (`particle_tuning.rs` `apply_particles`).
+fn particle_probes(p: &mut Probes, d: &Tuning) {
+    let q = d.particles;
+    p.bool(|v| DebugCmd::Particles(ParticleCmd::Settle(v)));
+    p.int(
+        |v| DebugCmd::Particles(ParticleCmd::RestTicks(v)),
+        (1, 600),
+        q.rest_ticks as i64,
+    );
+    p.float(
+        |v| DebugCmd::Particles(ParticleCmd::RestSpeed(v)),
+        (0.0, 200.0),
+        q.rest_speed,
+    );
+    p.float(
+        |v| DebugCmd::Particles(ParticleCmd::RestSpin(v)),
+        (0.0, 5.0),
+        q.rest_spin,
+    );
+    let snap = q.snap_angle_deg;
+    p.float(
+        |v| DebugCmd::Particles(ParticleCmd::SnapAngleDeg(v)),
+        (0.0, 45.0),
+        snap,
+    );
+    p.bool(|v| DebugCmd::Particles(ParticleCmd::SnapToBlocks(v)));
+    let most = q.max_particles as i64;
+    p.int(
+        |v| DebugCmd::Particles(ParticleCmd::MaxParticles(v)),
+        (0, 50_000),
+        most,
+    );
+    let imp = q.chip_impulse;
+    p.float(
+        |v| DebugCmd::Particles(ParticleCmd::ChipImpulse(v)),
+        (0.0, 100_000.0),
+        imp,
+    );
+    let chips = q.chip_max_px as i64;
+    p.int(
+        |v| DebugCmd::Particles(ParticleCmd::ChipMaxPx(v)),
+        (0, 256),
+        chips,
+    );
+    p.bool(|v| DebugCmd::Particles(ParticleCmd::CrumbsFly(v)));
+    let amounts = [
+        SplashAmount::Off,
+        SplashAmount::Low,
+        SplashAmount::Medium,
+        SplashAmount::High,
+    ];
+    p.choice(
+        |a| DebugCmd::Particles(ParticleCmd::SplashAmount(a)),
+        &amounts,
+    );
+    let speed = q.splash_speed;
+    p.float(
+        |v| DebugCmd::Particles(ParticleCmd::SplashSpeed(v)),
+        (0.0, 2000.0),
+        speed,
+    );
+    let clash = q.clash_speed;
+    p.float(
+        |v| DebugCmd::Particles(ParticleCmd::ClashSpeed(v)),
+        (0.0, 600.0),
+        clash,
+    );
+    let share = q.chip_speed_share;
+    p.float(
+        |v| DebugCmd::Particles(ParticleCmd::ChipSpeedShare(v)),
+        (0.0, 2.0),
+        share,
+    );
+    let throw = q.splash_throw_share;
+    p.float(
+        |v| DebugCmd::Particles(ParticleCmd::SplashThrowShare(v)),
+        (0.0, 2.0),
+        throw,
+    );
+    let drag = q.water_drag;
+    p.float(
+        |v| DebugCmd::Particles(ParticleCmd::ParticleWaterDrag(v)),
+        (0.0, 1.0),
+        drag,
+    );
+    p.bool(|v| DebugCmd::Particles(ParticleCmd::OnlyMiningCrumbsFade(v)));
+    let budget = q.settle_px_per_tick as i64;
+    p.int(
+        |v| DebugCmd::Particles(ParticleCmd::SettlePxPerTick(v)),
+        (0, 100_000),
+        budget,
+    );
+}
+
+/// The F5 Ship tab (`ship/tuning.rs` `apply_ship`).
+fn ship_probes(p: &mut Probes, d: &Tuning) {
+    let s = d.ship;
+    p.float(|v| DebugCmd::Ship(ShipCmd::Thrust(v)), (0.0, 5.0), s.thrust);
+    p.float(|v| DebugCmd::Ship(ShipCmd::Tilt(v)), (0.0, 40.0), s.tilt);
+    p.float(
+        |v| DebugCmd::Ship(ShipCmd::SpinDamping(v)),
+        (0.0, 20.0),
+        s.spin_damping,
+    );
+    p.float(
+        |v| DebugCmd::Ship(ShipCmd::AimStrength(v)),
+        (0.0, 200.0),
+        s.aim_strength,
+    );
+    p.float(
+        |v| DebugCmd::Ship(ShipCmd::BoardReach(v)),
+        (0.0, 256.0),
+        s.board_reach,
+    );
+    p.bool(|v| DebugCmd::Ship(ShipCmd::CrateCcd(v)));
+    p.float(
+        |v| DebugCmd::Ship(ShipCmd::NetWeight(v)),
+        (1.0, 20.0),
+        s.net_weight,
+    );
+}
+
+/// The F5 Water tab (`water_tuning.rs` `WaterTuning::apply`).
+fn water_probes(p: &mut Probes, d: &Tuning) {
+    let w = d.water;
+    p.choice(|m| DebugCmd::Water(WaterCmd::Model(m)), &WaterModel::ALL);
+    p.choice(
+        |l| DebugCmd::Water(WaterCmd::Levelling(l)),
+        &LevellingSpeed::ALL,
+    );
+    let rescans = w.rescans_per_tick as i64;
+    p.int(
+        |v| DebugCmd::Water(WaterCmd::RescansPerTick(v)),
+        (8, 128),
+        rescans,
+    );
+    let tol = w.level_tolerance_px;
+    p.int(
+        |v| DebugCmd::Water(WaterCmd::LevelTolerancePx(v)),
+        (1, 8),
+        tol,
+    );
+    let body = w.level_max_per_body;
+    p.int(
+        |v| DebugCmd::Water(WaterCmd::LevelMaxPerBody(v)),
+        (1, 256),
+        body,
+    );
+    let tick = w.level_max_per_tick;
+    p.int(
+        |v| DebugCmd::Water(WaterCmd::LevelMaxPerTick(v)),
+        (1, 4096),
+        tick,
+    );
+    p.bool(|v| DebugCmd::Water(WaterCmd::FallingSpeedsUp(v)));
+    let top = w.fall_top_speed;
+    p.int(
+        |v| DebugCmd::Water(WaterCmd::FallTopSpeed(v)),
+        (210, 1200),
+        top,
+    );
+    let accel = w.fall_accel;
+    p.int(
+        |v| DebugCmd::Water(WaterCmd::FallAccel(v)),
+        (100, 3600),
+        accel,
+    );
+    let away = w.level_keep_away_px;
+    p.int(
+        |v| DebugCmd::Water(WaterCmd::LevelKeepAwayPx(v)),
+        (0, 64),
+        away,
+    );
+    p.choice(|x| DebugCmd::Water(WaterCmd::Waves(x)), &WavesPreset::ALL);
+    let stiff = w.wave_stiffness;
+    p.int(
+        |v| DebugCmd::Water(WaterCmd::WaveStiffness(v)),
+        (1, 64),
+        stiff,
+    );
+    let damp = w.wave_damping;
+    p.int(|v| DebugCmd::Water(WaterCmd::WaveDamping(v)), (0, 64), damp);
+    let spread = w.wave_spread;
+    p.int(
+        |v| DebugCmd::Water(WaterCmd::WaveSpread(v)),
+        (0, 96),
+        spread,
+    );
+    let kick = w.kick_speed;
+    p.int(|v| DebugCmd::Water(WaterCmd::KickSpeed(v)), (0, 600), kick);
+    let ks = w.kick_share;
+    p.int(|v| DebugCmd::Water(WaterCmd::KickShare(v)), (0, 100), ks);
+    p.bool(|v| DebugCmd::Water(WaterCmd::Currents(v)));
+    p.choice(
+        |c| DebugCmd::Water(WaterCmd::CurrentsPush(c)),
+        &CurrentPush::ALL,
+    );
+    let cd = w.current_damping;
+    p.int(
+        |v| DebugCmd::Water(WaterCmd::CurrentDamping(v)),
+        (1, 128),
+        cd,
+    );
+    let wake = w.wake_share;
+    p.int(|v| DebugCmd::Water(WaterCmd::WakeShare(v)), (0, 256), wake);
+    let steer = w.current_steer;
+    p.int(
+        |v| DebugCmd::Water(WaterCmd::CurrentSteer(v)),
+        (1, 64),
+        steer,
+    );
+    let surge = w.surge_units;
+    p.int(|v| DebugCmd::Water(WaterCmd::SurgeUnits(v)), (1, 64), surge);
+    let depth = w.splash_depth_px;
+    p.int(
+        |v| DebugCmd::Water(WaterCmd::SplashDepthPx(v)),
+        (1, 64),
+        depth,
+    );
+}
+
+/// The F5 Space tab (`space/tuning.rs` `apply_space`; `SetOrbit` and `PlaceShip` are actions).
+fn space_probes(p: &mut Probes, d: &Tuning) {
+    let s = d.space;
+    p.float(
+        |v| sp(SpaceCmd::HoldHeight(v)),
+        (0.0, 4000.0),
+        s.hold_height_px,
+    );
+    p.choice(|f| sp(SpaceCmd::GravityFade(f)), &GravityFade::ALL);
+    let fade = s.straight_fade_px;
+    p.float(
+        |v| sp(SpaceCmd::StraightFadePx(v)),
+        (1000.0, 20_000.0),
+        fade,
+    );
+    p.bool(|v| sp(SpaceCmd::OrbitMaths(v)));
+    p.choice(|x| sp(SpaceCmd::SidewaysPush(x)), &SidewaysPush::ALL);
+    let top = s.atmosphere_top_px;
+    p.float(|v| sp(SpaceCmd::AtmosphereTop(v)), (0.0, 8000.0), top);
+    let scale = s.scale_height_px;
+    p.float(|v| sp(SpaceCmd::ScaleHeight(v)), (50.0, 2000.0), scale);
+    p.float(|v| sp(SpaceCmd::AirDrag(v)), (0.0, 3.0), s.air_drag);
+    p.choice(|x| sp(SpaceCmd::DragOn(x)), &DragOn::ALL);
+    p.choice(|x| sp(SpaceCmd::ReentryHeat(x)), &ReentryHeat::ALL);
+    p.float(|v| sp(SpaceCmd::HeatRate(v)), (0.0, 5.0), s.heat_rate);
+    let from = s.heat_from_speed;
+    p.float(|v| sp(SpaceCmd::HeatFromSpeed(v)), (0.0, 1500.0), from);
+    p.float(|v| sp(SpaceCmd::CoolRate(v)), (0.05, 2.0), s.cool_rate);
+    p.choice(|x| sp(SpaceCmd::ThrustReference(x)), &ThrustReference::ALL);
+    let brake = s.thrust_in_space;
+    p.float(|v| sp(SpaceCmd::ThrustInSpace(v)), (0.1, 1.0), brake);
+    let lost = s.lost_above_px;
+    p.float(|v| sp(SpaceCmd::LostAbove(v)), (4000.0, 100_000.0), lost);
+    p.choice(|x| sp(SpaceCmd::ExitRule(x)), &ExitRule::ALL);
+    p.choice(|x| sp(SpaceCmd::LostToSpace(x)), &LostToSpace::ALL);
+    p.choice(|x| sp(SpaceCmd::SubstepsFrom(x)), &SubstepsFrom::ALL);
+}
+
+/// One Space tab command as a `DebugCmd` (a plain function, so the probes' closures capture nothing).
+fn sp(c: SpaceCmd) -> DebugCmd {
+    DebugCmd::Space(c)
+}
+
+/// FNV-1a, 64 bits: a small, dependency-free hash of a tuning's bytes (only for comparing, never stored in saves).
+fn fnv64(bytes: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in bytes {
+        h ^= *b as u64;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
+}
+
+/// The hash of a whole tuning (postcard bytes: every field, every bit).
+fn hash(t: &Tuning) -> u64 {
+    fnv64(&sa_net::codec::to_bytes(t))
+}
+
+/// Today's result for every probe: `<command> <hash>` lines.
+fn lines_now() -> Vec<String> {
+    probes()
+        .into_iter()
+        .map(|c| {
+            let text = format!("{c:?}");
+            let mut t = Tuning::default();
+            t.apply(c);
+            format!("{text} {:016x}", hash(&t))
+        })
+        .collect()
+}
+
+/// The golden file's probe lines (comments and blank lines skipped).
+fn golden_lines() -> Vec<String> {
+    let text = std::fs::read_to_string(golden_path()).expect("the golden file (T0) is committed");
+    text.lines()
+        .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// T0: write the golden file once (only with `SA_WRITE_TUNING_GOLDEN=1`, never over an existing one), and save
+/// today's default tuning as RON where `SA_WRITE_TUNING_DEFAULT` says. `SA_DUMP_TUNING_TABLE=<path>` writes the
+/// settings table as one line per row (key, tab, kind and range, label, legacy command), for reviews and reports.
+#[test]
+fn write_the_golden_once_when_asked() {
+    if let Ok(path) = std::env::var("SA_WRITE_TUNING_DEFAULT") {
+        std::fs::write(path, ron::to_string(&Tuning::default()).unwrap()).unwrap();
+    }
+    if let Ok(path) = std::env::var("SA_DUMP_TUNING_TABLE") {
+        let lines: Vec<String> = rows()
+            .iter()
+            .map(|r| {
+                let risk = if r.risk.is_some() { " (!)" } else { "" };
+                let yours = r.yours.unwrap_or("-");
+                let kind = format!("{:?}", r.kind);
+                format!(
+                    "{} | {} | {kind} | {}{risk} | {} | {yours}",
+                    r.key, r.tab, r.label, r.legacy
+                )
+            })
+            .collect();
+        std::fs::write(path, lines.join("\n") + "\n").unwrap();
+    }
+    if std::env::var("SA_WRITE_TUNING_GOLDEN").as_deref() != Ok("1") {
+        return;
+    }
+    let path = golden_path();
+    assert!(
+        !path.exists(),
+        "the golden file exists: it is never rewritten"
+    );
+    let lines = lines_now();
+    let mut text = String::from(
+        "# Spike 1 bridge T0: every legacy setting command at its probe values, applied to Tuning::default(),\n\
+         # written from the untouched code (main 3c56ca0) before the settings table. `<command> <FNV-1a 64 of the\n\
+         # tuning's postcard bytes>`. Never regenerated: `tests/tuning_golden.rs` compares against it.\n",
+    );
+    text.push_str(&format!("# {} probes\n", lines.len()));
+    for l in lines {
+        text.push_str(&l);
+        text.push('\n');
+    }
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, text).unwrap();
+}
+
+/// T0/T2: every legacy command at every probe value gives exactly the golden result, and `Set` with the same key and
+/// value gives exactly what the legacy command gives. The one deliberate difference from the golden (GP-07): a NaN
+/// float now gives the setting's default (the golden recorded NaN passing straight through), so for a NaN probe the
+/// result must be the default tuning and the golden must NOT be (proving it really was the NaN case).
+#[test]
+fn every_legacy_command_gives_the_golden_result() {
+    let golden = golden_lines();
+    let probes = probes();
+    assert_eq!(probes.len(), golden.len(), "the probe list changed");
+    let default_hash = format!("{:016x}", hash(&Tuning::default()));
+    let mut wrong = Vec::new();
+    for (cmd, g) in probes.into_iter().zip(&golden) {
+        let mut legacy = Tuning::default();
+        legacy.apply(cmd.clone());
+        let (text, golden_hash) = g.rsplit_once(' ').expect("`<command> <hash>`");
+        assert_eq!(text, format!("{cmd:?}"), "the golden's probe order");
+        let now = format!("{:016x}", hash(&legacy));
+        let expect = if text.contains("NaN") {
+            assert_ne!(
+                golden_hash, default_hash,
+                "{text}: today NaN passed through"
+            );
+            default_hash.as_str()
+        } else {
+            golden_hash
+        };
+        if now != expect {
+            wrong.push(format!("{text}: now {now}, expected {expect}"));
+        }
+        let (key, value) = from_legacy(&cmd).expect("a setting command");
+        let mut set = Tuning::default();
+        set.apply(DebugCmd::Set {
+            key: key.into(),
+            value,
+        });
+        if set != legacy && !text.contains("NaN") {
+            wrong.push(format!(
+                "{text}: Set({key}) differs from the legacy command"
+            ));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} differ:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+}
+
+/// The legacy name a row records for a command: `Gravity`, or `Space(AirDrag)` for the grouped tabs.
+fn legacy_name(cmd: &DebugCmd) -> String {
+    let text = format!("{cmd:?}");
+    let outer: String = text.chars().take_while(|c| c.is_alphanumeric()).collect();
+    match outer.as_str() {
+        "Particles" | "Ship" | "Water" | "Space" | "Floating" => {
+            let inner: String = text[outer.len() + 1..]
+                .chars()
+                .take_while(|c| c.is_alphanumeric())
+                .collect();
+            format!("{outer}({inner})")
+        }
+        _ => outer,
+    }
+}
+
+/// T1: every legacy setting command has exactly one row (the row whose `legacy` names it), and every row is reached
+/// by exactly one legacy command.
+#[test]
+fn every_legacy_command_has_exactly_one_row() {
+    let mut by_legacy: std::collections::BTreeMap<String, &'static str> = Default::default();
+    for cmd in probes() {
+        let (key, _) = from_legacy(&cmd).expect("a setting command");
+        let name = legacy_name(&cmd);
+        let row = row(key).unwrap_or_else(|| panic!("{name}: no row '{key}'"));
+        assert_eq!(row.legacy, name, "{key}");
+        let first = by_legacy.entry(name.clone()).or_insert(key);
+        assert_eq!(*first, key, "{name} maps to two keys");
+    }
+    let keys: std::collections::BTreeSet<&str> = by_legacy.values().copied().collect();
+    assert_eq!(keys.len(), by_legacy.len(), "two commands share a row");
+    assert_eq!(keys.len(), rows().len(), "a row no legacy command reaches");
+    assert_eq!(rows().len(), 143);
+}

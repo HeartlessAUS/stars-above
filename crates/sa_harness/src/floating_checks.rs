@@ -1,0 +1,183 @@
+//! # The harness's floating checks (Spike 1 M3, plan G-0024)
+//!
+//! **What it's for.** The script checks that look at a player standing on a ship (P8: "walking aboard"):
+//! `FeetSlip`, `OnGroundShare` and `FeetMoved` (their meanings are on the [`Check`] variants in `lib.rs`). They look
+//! at player 0's feet (the middle of the box's bottom edge) in the scenario's FIRST ship's own frame: u along the
+//! deck from the ship's middle (right +), v across it (down +; the tiny ship's roof is v = −20). Every tick after a
+//! `Mark` adds one sample; "since the last `Mark`" means those samples.
+//!
+//! ```text
+//!   lib.rs mark_now ──► mark() here: the feet in the ship's frame now (FeetMoved measures from it)
+//!   lib.rs Runner::tick ──► observe() here: one sample a tick (feet u and v, on the ground?, a move key held?)
+//!   lib.rs Runner::check ──(one of the floating checks)──► check() here ──► (passed?, one line for the log)
+//! ```
+//!
+//! The numbers are spike 004's (`spikes/004-walk-aboard/analyse.py`): slip = how far the feet moved along the deck
+//! in a whole second (60 ticks) in which no move key was held, so on a deck that carries you properly it is 0 and on
+//! today's game, where the ship slides out from under you at 300 px/s, it is 300.
+//!
+//! WHY its own file: `lib.rs` is shared with every track; keeping the new checks here keeps that file's change to
+//! one block of variants, one match arm, one `Mark` field and one line in the tick.
+
+use crate::{Check, Mark};
+use sa_client::session::Session;
+use sa_server::{PLAYER_H, PLAYER_W, to_local};
+
+/// Ticks in the 1 s window `FeetSlip` measures over.
+const WINDOW: usize = 60;
+
+/// One tick's sample: the feet in the first ship's frame (None: no ship), standing on something?, and a move key
+/// held by the script that tick?
+#[derive(Clone, Copy, Debug)]
+struct Sample {
+    feet: Option<(f64, f64)>,
+    on_ground: bool,
+    moving: bool,
+}
+
+/// What the floating checks remember from a `Mark` on: where the feet were in the ship's frame then, and one
+/// [`Sample`] for every tick since.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct FloatMark {
+    feet_at_mark: Option<(f64, f64)>,
+    samples: Vec<Sample>,
+}
+
+/// Player 0's feet in the scenario's first ship's own frame now (None: no ship).
+fn feet_on_ship(s: &Session) -> Option<(f64, f64)> {
+    let id = s.server_ships().first()?.id;
+    let pose = s.server_pieces().get(&id)?.pose;
+    let me = s.me();
+    let feet = (me.x + PLAYER_W as f64 / 2.0, me.y + PLAYER_H as f64);
+    Some(to_local(pose, feet, s.world.size().width_px() as f64))
+}
+
+/// What a `Mark` remembers for the floating checks.
+pub(crate) fn mark(s: &Session) -> FloatMark {
+    FloatMark {
+        feet_at_mark: feet_on_ship(s),
+        samples: Vec::new(),
+    }
+}
+
+/// Every tick after a `Mark`: one sample. `moving` = the script held Left or Right for player 0 this tick.
+pub(crate) fn observe(mark: &mut FloatMark, s: &Session, moving: bool) {
+    mark.samples.push(Sample {
+        feet: feet_on_ship(s),
+        on_ground: s.me().on_ground,
+        moving,
+    });
+}
+
+/// The worst slip along the deck (px/s) over any whole second since the mark with no move key held, or None if
+/// there was no still stretch of two ticks or more (or no ship). A still stretch shorter than a second counts by
+/// its own average speed (spike 004's `analyse.py` did the same for its 50-tick hover).
+fn worst_slip(samples: &[Sample]) -> Option<f64> {
+    still_stretches(samples)
+        .into_iter()
+        .filter_map(|run| {
+            let us: Vec<f64> = run.iter().filter_map(|x| x.feet.map(|f| f.0)).collect();
+            if us.len() > WINDOW {
+                // Every whole second in the stretch: px moved in 60 ticks = px/s.
+                (us.windows(WINDOW + 1))
+                    .map(|w| (w[WINDOW] - w[0]).abs())
+                    .reduce(f64::max)
+            } else if us.len() >= 2 {
+                Some((us[us.len() - 1] - us[0]).abs() * WINDOW as f64 / (us.len() - 1) as f64)
+            } else {
+                None
+            }
+        })
+        .reduce(f64::max)
+}
+
+/// The runs of samples in a row with no move key held and the ship there.
+fn still_stretches(samples: &[Sample]) -> Vec<&[Sample]> {
+    samples
+        .split(|x| x.moving || x.feet.is_none())
+        .filter(|run| !run.is_empty())
+        .collect()
+}
+
+/// A share of the samples, in percent (0 with none).
+fn share(samples: &[Sample], keep: impl Fn(&Sample) -> bool) -> f64 {
+    let n = samples.iter().filter(|x| keep(x)).count();
+    100.0 * n as f64 / samples.len().max(1) as f64
+}
+
+/// Evaluate one floating check. `since` is the "since mark '…'" phrase.
+pub(crate) fn check(c: &Check, s: &Session, mark: &Mark, since: &str) -> (bool, String) {
+    let m = &mark.floating;
+    let ticks = m.samples.len();
+    match c {
+        Check::FeetSlip { max_px_s } => match worst_slip(&m.samples) {
+            Some(slip) => (
+                slip <= *max_px_s,
+                format!(
+                    "FeetSlip ≤ {max_px_s}: the feet slid {slip:.2} px/s along the deck in the worst still second ({ticks} ticks {since})"
+                ),
+            ),
+            None => (
+                false,
+                format!(
+                    "FeetSlip ≤ {max_px_s}: no still stretch of 2 ticks or more (or no ship) {since}"
+                ),
+            ),
+        },
+        Check::OnGroundShare { min_pct } => {
+            let pct = share(&m.samples, |x| x.on_ground);
+            (
+                pct >= *min_pct,
+                format!(
+                    "OnGroundShare ≥ {min_pct}%: on the ground {pct:.1}% of {ticks} ticks {since}"
+                ),
+            )
+        }
+        Check::FeetMoved { min, max } => {
+            let (Some(a), Some(b)) = (m.feet_at_mark, feet_on_ship(s)) else {
+                return (false, "FeetMoved: no ship now or at the mark".into());
+            };
+            let du = b.0 - a.0;
+            (
+                (*min..=*max).contains(&du),
+                format!(
+                    "FeetMoved {min}..{max}: the feet moved {du:.2} px along the deck (right +) {since}"
+                ),
+            )
+        }
+        _ => (false, format!("{c:?} isn't a floating check")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn samples(us: &[f64], moving_from: usize) -> Vec<Sample> {
+        (us.iter().enumerate())
+            .map(|(i, &u)| Sample {
+                feet: Some((u, -20.0)),
+                on_ground: i % 2 == 0,
+                moving: i >= moving_from,
+            })
+            .collect()
+    }
+
+    /// Slip is px per whole still second: 5 px a tick = 300 px/s; ticks with a move key held split the stretches, and
+    /// a still stretch shorter than a second counts by its average speed.
+    #[test]
+    fn slip_is_measured_over_whole_still_seconds() {
+        let sliding: Vec<f64> = (0..120).map(|i| -5.0 * i as f64).collect();
+        assert_eq!(worst_slip(&samples(&sliding, 999)), Some(300.0));
+        let still = vec![1.0; 120];
+        assert_eq!(worst_slip(&samples(&still, 999)), Some(0.0));
+        let short = worst_slip(&samples(&sliding, 30)).unwrap(); // 30 still ticks, then walking
+        assert!((short - 300.0).abs() < 1e-9, "{short}");
+        assert_eq!(
+            worst_slip(&samples(&sliding, 1)),
+            None,
+            "one still tick: no speed"
+        );
+        assert_eq!(share(&samples(&still, 999), |x| x.on_ground), 50.0);
+    }
+}

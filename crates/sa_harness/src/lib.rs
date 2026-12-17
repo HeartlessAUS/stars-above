@@ -55,6 +55,8 @@ pub use ship_checks::Body;
 mod water_checks;
 // Spike 1 M1: the orbit checks (`Laps`, `OrbitDrift`, `LostAbove`…).
 mod space_checks;
+// Spike 1 M3: the walking-aboard checks (`FeetSlip`, `OnGroundShare`, `FeetMoved`…).
+mod floating_checks;
 
 // ------------------------------------------------------------------------------------------------------------
 // The script file
@@ -77,6 +79,24 @@ pub struct Script {
     #[serde(default = "one_client")]
     pub clients: u32,
     pub steps: Vec<Step>,
+    /// Spike 1 M3: a script written fail-first, before the feature it checks exists, says so here (see
+    /// [`ExpectFail`]); None (the default) for every other script.
+    #[serde(default)]
+    pub expect_fail: Option<ExpectFail>,
+}
+
+/// A script that is EXPECTED to fail for now (Spike 1 M3: `walk-on-moving-ship` fails on today's game until slice B
+/// simulates a player aboard in the ship's own frame). Its run counts as expected (`XFAIL`, not a failure of
+/// `--all` or `cargo test`) only if it fails, and only on the checks named here. Any other failure (nothing made or
+/// lost, a check not listed, a broken scenario) is a real `FAIL`. And if it PASSES, that is a `FAIL` too, saying
+/// "remove `expect_fail`": the marker can't quietly outlive the feature. WHY not leave the script out of `--all`:
+/// then nobody would see its numbers move, or notice the day it starts to pass.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+pub struct ExpectFail {
+    /// Until when, in words: "M3 slice B (walking aboard in the ship's own frame)".
+    pub until: String,
+    /// The checks allowed to fail, by name (each failure line starts with its check's name): `["FeetSlip"]`.
+    pub checks: Vec<String>,
 }
 
 /// Scripts run one client unless they say otherwise.
@@ -514,6 +534,16 @@ pub enum Check {
     /// whatever it does sideways. With `WaitUntil` a script brakes for a landing: thrust until
     /// `ShipFallSpeed(min: -9999, max: 40)`. (`ShipSpeed` can't: it adds in the sideways speed.)
     ShipFallSpeed { min: f64, max: f64 },
+    // ---- Spike 1 M3: walking aboard (`floating_checks.rs`). Player 0's feet in the scenario's FIRST ship's own
+    //      frame (u along the deck, right +); "since the last `Mark`" unless it says now. ----
+    /// The worst whole second (60 ticks) with no move key held in which the feet slid along the deck, px/s (P8: under
+    /// 1; a still stretch shorter than a second counts by its average). Today's game, on a ship sliding at 300 px/s:
+    /// 300 (the ship slides out from under you).
+    FeetSlip { max_px_s: f64 },
+    /// The share of ticks the player stood on something, percent (P8: at least 95).
+    OnGroundShare { min_pct: f64 },
+    /// How far the feet moved along the deck, px (right +): 12 ticks of walking cover 15–19 px (spike 004: 16.3–17.6).
+    FeetMoved { min: f64, max: f64 },
 }
 
 /// Which pixels a count looks for.
@@ -659,6 +689,8 @@ struct Mark {
     ship: ship_checks::ShipMark,
     /// Spike 1 M1: the flown ship's laps so far (`space_checks.rs`).
     space: space_checks::SpaceMark,
+    /// Spike 1 M3: player 0's feet on the first ship at the mark, and every tick's sample since (`floating_checks.rs`).
+    floating: floating_checks::FloatMark,
 }
 
 /// A labelled snapshot for the report.
@@ -973,7 +1005,10 @@ impl Runner {
             },
             // Spike 1 M1 run 2 (C9): use an F5 preset from `presets/` (read only; scripts never write presets).
             Step::Preset(name) => match s.load_preset(&name) {
-                Ok(()) => self.log.push(format!("preset '{name}' loaded")),
+                Ok(warnings) => {
+                    self.log.push(format!("preset '{name}' loaded"));
+                    self.log.extend(warnings); // Spike 1 bridge (T3): numbers reset or held, if any
+                }
                 Err(e) => self.fail(format!("Preset('{name}'): {e}")),
             },
             Step::As(n) => match (n as usize) < self.ctl.len() {
@@ -1030,6 +1065,7 @@ impl Runner {
     /// input, the host ticks and sends, the guests apply (`net.rs`).
     fn tick(&mut self, s: &mut Session) {
         let input = self.input_for(s.me());
+        let moving = input.move_x != 0; // Spike 1 M3: a move key held for player 0 this tick (`FeetSlip`)
         let guest_inputs: Vec<PlayerInput> = (1..self.ctl.len())
             .map(|c| self.input_of(c, self.guests.me(c as u32)))
             .collect();
@@ -1078,6 +1114,7 @@ impl Runner {
             mark.top_y = mark.top_y.min(s.me().y);
             space_checks::observe(&mut mark.space, s); // run 2: the hottest the flown ship has been since the mark
             space_checks::observe_clients(&mut mark.space, s, &self.guests); // run 3: and as each client saw it
+            floating_checks::observe(&mut mark.floating, s, moving); // Spike 1 M3: the feet on the deck this tick
         }
         // Spike 1 M1 run 2: driftmail goes into this script's own outbox (cheap: set only when it changes).
         let outbox = self.saves.outbox();
@@ -1703,6 +1740,11 @@ impl Runner {
             | Check::OrbitLowest { .. }
             | Check::SeesHeat { .. }
             | Check::ShipFallSpeed { .. }) => space_checks::check(c, s, &mark, &since),
+            // Spike 1 M3: walking aboard (`floating_checks.rs`).
+            c
+            @ (Check::FeetSlip { .. } | Check::OnGroundShare { .. } | Check::FeetMoved { .. }) => {
+                floating_checks::check(c, s, &mark, &since)
+            }
             // Spike 1 M1 run 3 (E2, P2): the average bytes a second to one client since the mark.
             Check::BytesAverage { client, max } => {
                 let avg = net::average_per_second(self.bytes_since_mark(*client));
@@ -1862,6 +1904,7 @@ impl Runner {
             snapshots: self.snapshots.clone(),
             saves: self.saves.lines.clone(),
             log: self.log.clone(),
+            expect_fail: self.script.expect_fail.clone(), // Spike 1 M3
         }
     }
 }
@@ -1881,6 +1924,7 @@ fn mark_now(s: &Session, name: &str) -> Mark {
         crumble: s.crumble_stats(),
         ship: ship_checks::mark(s),
         space: space_checks::mark(s),
+        floating: floating_checks::mark(s),
     }
 }
 
@@ -2090,6 +2134,52 @@ pub struct Report {
     /// Every `Save` and `Load` (M6): size, chunks, pieces and time. The PASS line shows them too.
     pub saves: Vec<String>,
     pub log: Vec<String>,
+    /// Spike 1 M3: the script's `expect_fail` (a fail-first script written before its feature), if it has one.
+    pub expect_fail: Option<ExpectFail>,
+}
+
+impl Report {
+    /// PASS, FAIL, or XFAIL for a fail-first script that failed exactly as its `expect_fail` allows (only on the
+    /// checks it names). A fail-first script that PASSES is a FAIL: its marker must go (see [`ExpectFail`]).
+    pub fn verdict(&self) -> &'static str {
+        verdict_of(self.passed, &self.failures, self.expect_fail.as_ref())
+    }
+
+    /// Did the run come out as it should: passed, or failed only as its `expect_fail` allows? `--all` and the
+    /// `every_script_passes` test count this, not `passed` (which stays the plain truth: every check passed).
+    pub fn ok(&self) -> bool {
+        matches!(self.verdict(), "PASS" | "XFAIL")
+    }
+
+    /// The end of the summary line for a fail-first script: why it may fail, or why its pass is a problem.
+    fn expect_text(&self) -> String {
+        match (&self.expect_fail, self.verdict()) {
+            (None, _) => String::new(),
+            (Some(x), "XFAIL") => format!(" | expected to fail until {}", x.until),
+            (Some(x), _) if self.passed => format!(
+                " | it PASSES but is marked expected to fail until {}: remove `expect_fail` from the script",
+                x.until
+            ),
+            (Some(x), _) => format!(
+                " | expected to fail until {}, but only on {:?}: another check failed",
+                x.until, x.checks
+            ),
+        }
+    }
+}
+
+/// [`Report::verdict`]'s rule on its own (so it can be tested without a whole report): PASS / FAIL as before for an
+/// ordinary script; for a fail-first one, XFAIL only if it failed and every failure is one of the checks it names.
+fn verdict_of(passed: bool, failures: &[String], expect: Option<&ExpectFail>) -> &'static str {
+    let Some(x) = expect else {
+        return if passed { "PASS" } else { "FAIL" };
+    };
+    let allowed = |f: &String| x.checks.iter().any(|c| f.starts_with(c.as_str()));
+    if !passed && failures.iter().all(allowed) {
+        "XFAIL"
+    } else {
+        "FAIL"
+    }
 }
 
 impl Report {
@@ -2104,8 +2194,8 @@ impl Report {
             format!(" | {}", self.saves.join(" | "))
         };
         format!(
-            "{} {name}: {} checks passed, {} failed, {} ticks, tick avg {:.0} µs / max {} µs, sim avg {:.0} µs / max {} µs, up to {} active chunks, {} chunk steps, support avg {:.0} µs / max {} µs, {} support visits, {} full sweeps, {} pieces broke off (max {} at once), pieces avg {:.0} µs / max {} µs, physics max {} µs, {} piece bytes, {} settled (slowest {} ticks after breaking off; settle tick max {} µs, settling max {} µs), particles peak {}, {} particle bytes (max {} a tick), bytes {}, outbox avg {:.0} µs / max {} µs{}{}{}, fingerprint {}{saves}",
-            if self.passed { "PASS" } else { "FAIL" },
+            "{} {name}: {} checks passed, {} failed, {} ticks, tick avg {:.0} µs / max {} µs, sim avg {:.0} µs / max {} µs, up to {} active chunks, {} chunk steps, support avg {:.0} µs / max {} µs, {} support visits, {} full sweeps, {} pieces broke off (max {} at once), pieces avg {:.0} µs / max {} µs, physics max {} µs, {} piece bytes, {} settled (slowest {} ticks after breaking off; settle tick max {} µs, settling max {} µs), particles peak {}, {} particle bytes (max {} a tick), bytes {}, outbox avg {:.0} µs / max {} µs{}{}{}, fingerprint {}{saves}{}",
+            self.verdict(), // PASS / FAIL, or XFAIL for a fail-first script (Spike 1 M3)
             self.checks_passed,
             self.failures.len(),
             self.ticks,
@@ -2138,7 +2228,8 @@ impl Report {
             agree_text(&self.agree_ticks),
             wait_until::waited_text(&self.waited), // outside review P-05 rule 4 (fix-saves)
             self.water,                            // Spike 1 M2 ("" on Spike 0's water)
-            self.fingerprint
+            self.fingerprint,
+            self.expect_text() // Spike 1 M3: "" unless the script is a fail-first one
         )
     }
 
@@ -2187,7 +2278,35 @@ mod tests {
         (root.join("scripts"), root.join("scenarios"))
     }
 
-    /// Every script in `scripts/` must pass. This is how bug-repro scripts become regression tests.
+    /// Spike 1 M3: a fail-first script counts as expected (XFAIL) only when it fails on the checks it names; any other
+    /// failure, or passing, is a FAIL (so `expect_fail` can't hide a real problem or outlive its feature).
+    #[test]
+    fn a_fail_first_script_may_fail_only_on_the_checks_it_names() {
+        let x = ExpectFail {
+            until: "M3 slice B".into(),
+            checks: vec!["FeetSlip".into(), "OnGroundShare".into()],
+        };
+        let f = |lines: &[&str]| lines.iter().map(|l| l.to_string()).collect::<Vec<_>>();
+        assert_eq!(verdict_of(true, &[], None), "PASS");
+        assert_eq!(verdict_of(false, &f(&["FeetSlip ≤ 1: 300"]), None), "FAIL");
+        let slip = f(&["FeetSlip ≤ 1: 300", "OnGroundShare ≥ 95%: 12%"]);
+        assert_eq!(verdict_of(false, &slip, Some(&x)), "XFAIL");
+        let other = f(&["FeetSlip ≤ 1: 300", "Conservation: water 1536 → 1535"]);
+        assert_eq!(
+            verdict_of(false, &other, Some(&x)),
+            "FAIL",
+            "not a named check"
+        );
+        assert_eq!(
+            verdict_of(true, &[], Some(&x)),
+            "FAIL",
+            "passes: the marker must go"
+        );
+    }
+
+    /// Every script in `scripts/` must pass. This is how bug-repro scripts become regression tests. A fail-first
+    /// script (Spike 1 M3's `expect_fail`) must fail exactly as it says, and only until its feature lands
+    /// ([`Report::ok`]).
     #[test]
     fn every_script_passes() {
         let (scripts, scenarios) = dirs();
@@ -2200,7 +2319,7 @@ mod tests {
         for name in names {
             let (report, _) = run_headless(&scripts, &scenarios, &name).unwrap();
             assert!(
-                report.passed,
+                report.ok(),
                 "{}\n{}",
                 report.summary(&name),
                 report.log.join("\n")

@@ -10,7 +10,8 @@
 //!                                      any of it above the world's top edge (y < 0)? ── yes ──► stays a piece
 //!                                                     │ no                      (Spike 1 M0: nowhere to write it)
 //!                                                     ▼
-//!                                      keep_body (M5 ship or crate)? ── yes ──► stays a body
+//!                                      a kind that can't settle (`crumble/kind.rs`: M5 ship or crate, lost
+//!                                      above the world)? ── yes ──► stays a body
 //!                                                     │ no
 //!                                                     ▼
 //!        settle pose: within snap_angle_deg of a quarter turn → that quarter turn exactly;
@@ -178,7 +179,10 @@ impl Crumble {
             return;
         }
         let started = std::time::Instant::now();
-        let boxes: Vec<(i64, i64)> = players.iter().map(Player::pixel).collect();
+        let boxes: Vec<(i64, i64)> = players
+            .iter()
+            .map(|pl| pl.world_box(&self.places))
+            .collect();
         let mut written = Vec::new();
         let budget = p.settle_px_per_tick as usize;
         let mut used = 0;
@@ -204,8 +208,9 @@ impl Crumble {
         self.stats.max_settle_us = self.stats.max_settle_us.max(us);
     }
 
-    /// The pieces at rest long enough to settle (and allowed to: not M5's `keep_body` ones), in the order the settle
-    /// budget takes them: **lowest first** (the bottom of its footprint), then **nearest a player** (the larger of
+    /// The pieces at rest long enough to settle (and allowed to: only debris, `BodyKind::can_settle`; slice A passes
+    /// "not afloat" for all of them), in the order the settle budget takes them: **lowest first** (the bottom of its
+    /// footprint), then **nearest a player** (the larger of
     /// across, the short way round the planet, and up/down, from the piece's centre to the nearest player's centre,
     /// in whole pixels), then by id, so runs repeat exactly.
     /// WHY lowest first: a piece resting on another piece must not settle before it. Settled on top of a piece, its
@@ -217,12 +222,12 @@ impl Crumble {
         let width = self.size.width_px();
         let centres: Vec<(f64, f64)> = players
             .iter()
-            .map(|pl| (pl.x + PLAYER_W as f64 / 2.0, pl.y + PLAYER_H as f64 / 2.0))
+            .map(|pl| pl.world_centre(&self.places))
             .collect();
         let mut ready: Vec<(std::cmp::Reverse<i64>, i64, u32)> = self
             .pieces
             .values()
-            .filter(|pc| !pc.keep_body && pc.motion.slow_ticks >= p.rest_ticks)
+            .filter(|pc| pc.kind.can_settle(false) && pc.motion.slow_ticks >= p.rest_ticks)
             // Spike 1 M0 (C2): a piece reaching above the top edge never settles: there are no cells up there to
             // write those pixels into (it would all turn to clash particles). It stays a piece until it comes down.
             .filter(|pc| pc.bounds().1 >= 0)
@@ -557,7 +562,14 @@ mod tests {
             }
         }
         let t = s.tuning;
-        let id = (s.crumble).add_body(rock, (200, -300), false, &s.materials, &t, &s.world);
+        let id = (s.crumble).add_body(
+            rock,
+            (200, -300),
+            crate::BodyKind::Debris,
+            &s.materials,
+            &t,
+            &s.world,
+        );
         let before = s.material_totals();
         for _ in 0..60 {
             s.tick();

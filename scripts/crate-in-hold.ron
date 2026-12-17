@@ -27,6 +27,10 @@
         // 64 px up), so the lean comes from the keys: -13.0° (the same at 0x, 0.9x and 1.1x air). Run 4's probe (375
         // timings round this one): the lean moves smoothly with the timing and 77% of them pass (77% with no air too);
         // what fails is mostly the landing (the crate doesn't slide, or ends jammed in the hull), not the lean.
+        // fix-crate-jam (physics/cargo.rs): no timing jams the crate now (the crate's middle in the hull: 92 of 375
+        // timings → 0; safety net 5 → 0; with no air 98 → 0, 8 → 0). The crate slides 3 px in fewer of them (that
+        // check fails in 105 of 375, was 42; this timing: 7.0 px). Those aren't the timings that used to jam (22 of
+        // the 84 new failures did, about the same share as the rest), so it isn't the sinking being counted as sliding.
         Hold(Thrust),                                       // …a burn, and hard left under it…
         Hold(TiltLeft), Wait(24), Release(TiltLeft),
         Wait(6),

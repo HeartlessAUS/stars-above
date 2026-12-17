@@ -2,10 +2,10 @@
 //!
 //! **What it's for.** Every other piece breaks off the ground (`crumble.rs`, `make_piece`). A ship and its crate are
 //! built from a picture instead (`ship/layout.rs`) and dropped into the world as pieces that never settle
-//! (`keep_body`). After that they are ordinary pieces: Rapier moves them, sand and water flow round their footprints,
-//! players stand on them, the seam window keeps clear of them, saves keep them (`pieces` section) and every client
-//! is told about them (`PieceAdded`, then poses). This file is the small door in: [`Crumble::add_body`], plus the
-//! handles `ship.rs` steers them with.
+//! (body kind `Ship` or `Crate`, `crumble/kind.rs`). After that they are ordinary pieces: Rapier moves them, sand and
+//! water flow round their footprints, players stand on them, the seam window keeps clear of them, saves keep them
+//! (`pieces` section) and every client is told about them (`PieceAdded`, then poses). This file is the small door
+//! in: [`Crumble::add_body`], plus the handles `ship.rs` steers them with.
 //!
 //! ```text
 //!  ship/layout.rs picture ──► add_body: a Rapier body like any piece's (merged-rect collider, mass from the
@@ -15,7 +15,7 @@
 //!
 //! A child of `crumble.rs` (so it can see the private fields) to keep the hook there to one line.
 
-use super::{Crumble, MASS_PER_DENSITY, Motion, Piece, average_density};
+use super::{BodyKind, Crumble, MASS_PER_DENSITY, Motion, Piece, average_density};
 use crate::physics::{Drive, Physics};
 use crate::piece::{Bitmap, Pose, footprint};
 use crate::tuning::Tuning;
@@ -25,14 +25,14 @@ use std::sync::Arc;
 
 impl Crumble {
     /// Put a body made from `bitmap` into the world with its picture's top-left at world pixel `top_left`, level and
-    /// still, and return its piece id. `keep_body` = it never settles back into pixels (ships and crates). Its pixels
-    /// are new (they weren't in the ground), so every material's total goes up by the picture's pixels. Builds the
-    /// physics world first if there isn't one yet (F5 break-off off).
+    /// still, and return its piece id. `kind` = what it is (`crumble/kind.rs`): ships and crates never settle back
+    /// into pixels. Its pixels are new (they weren't in the ground), so every material's total goes up by the
+    /// picture's pixels. Builds the physics world first if there isn't one yet (F5 break-off off).
     pub(crate) fn add_body(
         &mut self,
         bitmap: Bitmap,
         top_left: (i64, i64),
-        keep_body: bool,
+        kind: BodyKind,
         table: &MaterialTable,
         t: &Tuning,
         world: &sa_world::World,
@@ -62,7 +62,7 @@ impl Crumble {
             moved: false, // its pose goes out with PieceAdded
             last_good: pose,
             frozen: false,
-            keep_body,
+            kind,
             motion: Motion {
                 born: self.ticks,
                 ..Motion::default()
@@ -117,6 +117,15 @@ impl Crumble {
     pub(crate) fn place(&mut self, id: u32, pose: Pose, vel: (f64, f64, f64)) {
         if let Some(p) = self.physics.as_mut() {
             p.place_piece(id, pose, vel);
+        }
+    }
+
+    /// fix-crate-jam, tests only: switch off "a crate rides its hull's CCD stop" (`physics/cargo.rs`), to show the
+    /// jam it prevents (`ship/landing_tests.rs`).
+    #[cfg(test)]
+    pub(crate) fn set_carry_cargo(&mut self, on: bool) {
+        if let Some(p) = self.physics.as_mut() {
+            p.set_carry_cargo(on);
         }
     }
 

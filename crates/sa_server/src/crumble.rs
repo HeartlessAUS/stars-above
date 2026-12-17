@@ -36,6 +36,7 @@
 use crate::particles::{Particle, Spawn};
 use crate::physics::{Physics, PhysicsStats, SeamBody};
 use crate::piece::{Bitmap, Pose, bounds, footprint};
+use crate::place::Places;
 use crate::player::{PLAYER_H, PLAYER_W, Player, box_blocked, box_in_piece};
 use crate::splash::SplashRule;
 use crate::tuning::Tuning;
@@ -59,6 +60,9 @@ mod settle;
 mod snapshot;
 // Bodies built whole rather than broken off: M5's ship and crate (`crumble/bodies.rs`).
 mod bodies;
+// What a piece is and what it may do (Spike 1 M3 A4): `crumble/kind.rs`.
+mod kind;
+pub use kind::BodyKind;
 
 pub(crate) use settle::Motion;
 
@@ -99,9 +103,10 @@ pub struct Piece {
     /// net ([`LOST_BELOW_PX`]).
     last_good: Pose,
     frozen: bool,
-    /// Never settles back into pixels (M4 slice 3): for M5's ship and crate, which stay bodies however long they
-    /// rest. False for every piece that breaks off. See [`Crumble::set_keep_body`].
-    pub keep_body: bool,
+    /// What it is (Spike 1 M3 A4, `crumble/kind.rs`): debris settles back into pixels once it rests; M5's ships and
+    /// crates, and pieces lost above the world, stay bodies however long they rest. Debris for every piece that
+    /// breaks off. See [`Crumble::set_kind`].
+    pub(crate) kind: BodyKind,
     /// How it moved last tick and how long it has been slow (the rest check, chips, splashes; `crumble/settle.rs`).
     pub(crate) motion: Motion,
 }
@@ -237,6 +242,9 @@ pub struct Crumble {
     /// Spike 1 M1 run 2 (C2): every ship's piece (`ship.rs` sets it before the step): with `space.drag_on` = ships
     /// only, these are the pieces the air slows. Run 3: with the crates in each one's hold (slowed with it).
     ships: BTreeMap<u32, Vec<u32>>,
+    /// Spike 1 M3 (A3): every ship's frame (pose, speed, spin, accelerations) after the last physics step, so a
+    /// player can be aboard one (`place.rs`). Updated by [`Crumble::update_places`].
+    places: Places,
     pub stats: CrumbleStats,
 }
 
@@ -268,6 +276,7 @@ impl Crumble {
             ticks: 0,
             ridden: BTreeSet::new(),
             ships: BTreeMap::new(),
+            places: Places::new(world.size().width_px() as f64),
             stats: CrumbleStats::default(),
         };
         if t.support.on && t.break_off {
@@ -287,6 +296,19 @@ impl Crumble {
     /// The pieces, by id.
     pub fn pieces(&self) -> &BTreeMap<u32, Piece> {
         &self.pieces
+    }
+
+    /// Spike 1 M3 (A3): where players can be (the planet, and every ship's frame) as of the last physics step.
+    pub(crate) fn places(&self) -> &Places {
+        &self.places
+    }
+
+    /// Spike 1 M3 (A3): measure every ship's frame after this tick's physics step (`dt` s): the ships are the pieces
+    /// `ship.rs` listed before the step. Only reads the pieces; nothing moves.
+    pub(crate) fn update_places(&mut self, dt: f64) {
+        let ships = &self.ships;
+        self.places
+            .update(&self.pieces, |p| ships.contains_key(&p.id), dt);
     }
 
     /// The physics world (None until break-off has been on).
@@ -330,7 +352,10 @@ impl Crumble {
         // not, so the box is never stale when the next piece appears (review V-0010, M7).
         let boxes: Vec<(u32, f64, f64)> = players
             .iter()
-            .map(|p| (p.id, p.x.floor(), p.y.floor()))
+            .map(|p| {
+                let (x, y) = p.world_box(&self.places);
+                (p.id, x as f64, y as f64)
+            })
             .collect();
         physics.set_players(&boxes, PLAYER_W as f64, PLAYER_H as f64);
         if self.pieces.is_empty() {
@@ -400,14 +425,17 @@ impl Crumble {
             } else if pose.y < lost_above {
                 // Spike 1 M1 (B3, V-0012 #8): above the lost-above line. A ridden ship meets a ceiling there (its
                 // upward speed removed, the rider keeps control); anything else is frozen there and counted. WHY
-                // `keep_body`: a frozen piece counts as resting, and settling it would write pixels far outside
+                // `BodyKind::Lost`: a frozen piece counts as resting, and settling it would write pixels far outside
                 // the world.
                 if self.ridden.contains(&p.id) {
                     pose.y = lost_above;
                     physics.hold_under(p.id, lost_above);
                 } else {
                     physics.freeze_piece(p.id, pose);
-                    (p.frozen, p.asleep, p.keep_body) = (true, true, true);
+                    (p.frozen, p.asleep) = (true, true);
+                    if p.kind == BodyKind::Debris {
+                        p.kind = BodyKind::Lost; // a ship or crate stays what it is (kept either way)
+                    }
                     self.stats.lost_above += 1;
                 }
             } else if pose.y <= self.size.height_px() as f64 {
@@ -493,7 +521,8 @@ impl Crumble {
                 Unstick::Clear => {}
                 Unstick::Moved => self.stats.players_moved += 1,
                 Unstick::Trapped => {
-                    let boxes: Vec<(i64, i64)> = players.iter().map(Player::pixel).collect();
+                    let boxes: Vec<(i64, i64)> =
+                        players.iter().map(|p| p.world_box(&self.places)).collect();
                     self.crush_box(world, table, sim, &boxes, boxes[i], hold_px, dirty);
                 }
             }
@@ -523,10 +552,7 @@ impl Crumble {
         search_cells: usize,
         splash: &SplashRule,
     ) {
-        let boxes: Vec<(i64, i64)> = players
-            .iter()
-            .map(|p| (p.x.floor() as i64, p.y.floor() as i64))
-            .collect();
+        let boxes: Vec<(i64, i64)> = players.iter().map(|p| p.world_box(&self.places)).collect();
         let physics = self.physics.as_ref();
         let width = world.size().width_px() as f64;
         let mut overlap = 0;
@@ -862,7 +888,7 @@ impl Crumble {
             moved: false, // its pose goes out with PieceAdded
             last_good: pose,
             frozen: false,
-            keep_body: false,
+            kind: BodyKind::Debris,
             motion: Motion {
                 born: self.ticks,
                 ..Motion::default()
@@ -929,18 +955,6 @@ impl Crumble {
     /// client is only told a piece is gone once those chunks have reached it, `clients.rs` `Gone`).
     pub(crate) fn take_settled_chunks(&mut self) -> Vec<(u32, Vec<(i64, i64)>)> {
         std::mem::take(&mut self.settled_chunks)
-    }
-
-    /// Mark piece `id` as one that never settles back into pixels (M5's ship and crate stay bodies). Returns false if
-    /// there's no such piece.
-    pub fn set_keep_body(&mut self, id: u32, keep: bool) -> bool {
-        match self.pieces.get_mut(&id) {
-            Some(p) => {
-                p.keep_body = keep;
-                true
-            }
-            None => false,
-        }
     }
 
     /// Spike 1 M1 (B3): the ships someone rides this tick (at the lost-above line they meet a ceiling instead of
@@ -1538,7 +1552,14 @@ mod tests {
             }
         }
         let t = s.tuning;
-        let id = (s.crumble).add_body(deck, (100, -100), true, &s.materials, &t, &s.world);
+        let id = (s.crumble).add_body(
+            deck,
+            (100, -100),
+            BodyKind::Ship,
+            &s.materials,
+            &t,
+            &s.world,
+        );
         // Hold the deck still (as the lost-piece safety net does), so only the player can move.
         let piece = s.crumble.pieces.get_mut(&id).unwrap();
         piece.frozen = true;

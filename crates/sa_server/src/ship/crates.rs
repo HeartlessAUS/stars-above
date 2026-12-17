@@ -1,9 +1,9 @@
 //! # Loose crates: they ride in a ship's hold (M5-2, plan G-0019)
 //!
-//! **What it's for.** The crate is a 1-block piece that never settles (`keep_body`), loose in a ship's hold, with
-//! continuous collision on (F5 Ship "crate CCD") so it can't slip through the hull's 1-block walls however fast it
-//! goes. Rapier does all the tumbling; this file only remembers which ship each crate belongs to, and holds the one
-//! safety net.
+//! **What it's for.** The crate is a 1-block piece that never settles (body kind `Crate`), loose in a ship's hold,
+//! with continuous collision on (F5 Ship "crate CCD") so it can't slip through the hull's 1-block walls however fast
+//! it goes. Rapier does all the tumbling; this file only remembers which ship each crate belongs to, and holds the
+//! one safety net.
 //!
 //! ```text
 //!  after each physics step:  is the crate's middle still inside its ship's picture (its rectangle)?
@@ -17,6 +17,10 @@
 //! hits the ground at top speed and spins sweeps its walls round faster than Rapier's substeps can follow, and the
 //! light crate can end up outside. Like the lost-piece net (`crumble.rs`, review V-0010 H1) it should never fire in
 //! ordinary flying, and the harness's `CratesPutBack` check says so.
+//!
+//! fix-crate-jam: until then it also fired after hard, tilted landings at 60–300 px/s, where Rapier's continuous
+//! collision held the HULL back at the ground and the crate went on into the floor. Now a held-back hull carries its
+//! crates with it (`physics/cargo.rs`), and the net didn't fire in any of 375 + 375 + 360 test landings.
 
 use super::to_local;
 use crate::piece::Pose;

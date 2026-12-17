@@ -27,7 +27,8 @@
 //! A child of `crumble.rs` (so it can see the private fields) to keep the hook there to one line.
 
 use super::{
-    Crumble, MASS_PER_DENSITY, Motion, Piece, area_fingerprint, average_density, bitmap_blocks,
+    BodyKind, Crumble, MASS_PER_DENSITY, Motion, Piece, area_fingerprint, average_density,
+    bitmap_blocks,
 };
 use crate::physics::Physics;
 use crate::piece::{Bitmap, Pose, footprint};
@@ -62,7 +63,7 @@ impl Crumble {
                     body: physics.and_then(|ph| ph.body_save(p.id)),
                     last_good: (p.last_good.x, p.last_good.y, p.last_good.angle),
                     frozen: p.frozen,
-                    keep_body: p.keep_body,
+                    keep_body: p.kind.keep_body(), // Spike 1 M3 A4: the kind, as the flag it always was
                     motion: Some(MotionSave {
                         vx: p.motion.vx,
                         vy: p.motion.vy,
@@ -283,7 +284,9 @@ impl Crumble {
             moved: false,
             last_good,
             frozen: ps.frozen,
-            keep_body: ps.keep_body,
+            // Spike 1 M3 A4: a kept body is `Lost` until the ships section names it a ship or a crate
+            // (`ship/snapshot.rs`; `crumble/kind.rs` explains).
+            kind: BodyKind::from_keep_body(ps.keep_body),
             motion,
         };
         piece.set_footprint(footprint(&piece.bitmap, pose));

@@ -26,8 +26,9 @@
 //! the held-sand change list (`held_changes`) is empty between ticks, so there is nothing of it to save.
 //!
 //! **Flying particles** (M4 slices 3–4) are never saved: [`Server::snapshot`] lands them first (nothing made or lost).
-//! What a loaded world does need from slices 3–4 is saved: each piece's `keep_body` flag and rest check (`pieces`
-//! version 3) and which crumbs mining made, the only ones that may fade (`sim` version 2). The particle tuning is
+//! What a loaded world does need from slices 3–4 is saved: each piece's body kind (as a "never settles" flag,
+//! `crumble/kind.rs`) and rest check (`pieces` version 3) and which crumbs mining made, the only ones that may fade
+//! (`sim` version 2). The particle tuning is
 //! part of [`Tuning`] (RON with `#[serde(default)]`, so older saves load with the defaults).
 
 use crate::player::Player;
@@ -123,9 +124,21 @@ impl Server {
     /// tuning text couldn't be read, a piece was damaged…). A save for a different planet size or with a damaged
     /// chunk is an error, and nothing is built.
     pub fn restore(
+        base: World,
+        materials: MaterialTable,
+        save: &SaveFile,
+    ) -> Result<(Server, Vec<String>), String> {
+        Self::restore_with_gravity(base, materials, save, None)
+    }
+
+    /// [`Server::restore`], knowing the scenario's gravity (`scenario_g`, already held to the F5 range): if the save's
+    /// gravity can't be read, the world gets its scenario's gravity back instead of 1 g (outside review SV-05: a Moon
+    /// world came back at 1 g).
+    pub fn restore_with_gravity(
         mut base: World,
         materials: MaterialTable,
         save: &SaveFile,
+        scenario_g: Option<f64>,
     ) -> Result<(Server, Vec<String>), String> {
         let size = base.size();
         if (save.world.chunks_x, save.world.chunks_y) != (size.chunks_x, size.chunks_y) {
@@ -141,7 +154,11 @@ impl Server {
         let start_fingerprint = base.fingerprint();
         lay_chunks(&mut base, &save.chunks)?;
         let mut warnings = Vec::new();
-        let tuning = read_tuning(&save.tuning_ron, &mut warnings);
+        let (mut tuning, dropped) = read_tuning(&save.tuning_ron, &mut warnings);
+        if let Some(g) = scenario_g.filter(|_| dropped.iter().any(|k| k == "planet_g" || k == "*"))
+        {
+            tuning.planet_g = g; // the scenario's own gravity, not 1 g
+        }
         let mut s = Server::new(base);
         s.base_versions = base_versions;
         s.start_fingerprint = start_fingerprint;
@@ -218,19 +235,15 @@ fn lay_chunks(world: &mut World, chunks: &[ChunkSave]) -> Result<(), String> {
     Ok(())
 }
 
-/// The saved tuning (RON text). Empty means the defaults; text that can't be read also gives the defaults, with a
-/// warning. Missing numbers (a save older than them) take their defaults; numbers this game no longer has are
-/// ignored.
-fn read_tuning(text: &str, warnings: &mut Vec<String>) -> Tuning {
-    if text.trim().is_empty() {
-        return Tuning::default();
-    }
-    ron::from_str(text).unwrap_or_else(|e| {
-        warnings.push(format!(
-            "the save's F5 numbers couldn't be read ({e}); using the defaults"
-        ));
-        Tuning::default()
-    })
+/// The saved tuning (RON text), read leniently (Spike 1 bridge T3, outside review SV-05 and GP-07): the whole text
+/// the old way first; only if that fails, field by field, so one unreadable number costs only that number (it keeps
+/// its default, with a warning). Then every number is brought inside its settings-table range (a NaN becomes the
+/// default), one warning per change. Empty text means the defaults. Missing numbers (a save older than them) take
+/// their defaults; numbers this game no longer has are ignored. Returns the tuning and the keys that were dropped.
+fn read_tuning(text: &str, warnings: &mut Vec<String>) -> (Tuning, Vec<String>) {
+    let (tuning, dropped, more) = Tuning::read_lenient(text);
+    warnings.extend(more);
+    (tuning, dropped)
 }
 
 #[cfg(test)]
@@ -428,7 +441,7 @@ mod tests {
     /// "never settles" flag, so after loading the check carries on (it settles within 2 ticks of when it would have,
     /// not `rest_ticks` later) and a kept body never settles.
     #[test]
-    fn a_resting_piece_carries_on_its_rest_check_after_loading_and_keep_body_is_kept() {
+    fn a_resting_piece_carries_on_its_rest_check_after_loading_and_its_body_kind_is_kept() {
         let mut world = flat_world();
         for (bx, by) in [(30, 10), (31, 10), (30, 11), (31, 11), (40, 10), (41, 10)] {
             world.fill_block(bx, by, Material::Stone);
@@ -443,7 +456,7 @@ mod tests {
                 && let Some(&id) = s.pieces().keys().max()
                 && s.pieces().len() == 2
             {
-                assert!(s.set_keep_body(id, true));
+                assert!(s.set_body_kind(id, crate::BodyKind::Lost));
                 kept = Some(id);
             }
             // Save once both have landed and one is part-way through its rest check.
@@ -462,7 +475,7 @@ mod tests {
         let mut loaded = round_trip(&mut s, &base);
         for (id, p) in s.crumble.pieces() {
             let q = &loaded.crumble.pieces()[id];
-            assert_eq!(q.keep_body, p.keep_body, "piece {id}: keep_body");
+            assert_eq!(q.kind(), p.kind(), "piece {id}: body kind");
             assert_eq!(q.motion, p.motion, "piece {id}: speed and rest check");
         }
         let totals = s.material_totals();
@@ -554,5 +567,62 @@ mod tests {
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!((s.tuning.planet_g, s.tuning.run_speed), (0.16, 150.0));
         assert_eq!(s.tuning.jump_speed, Tuning::default().jump_speed);
+    }
+
+    /// Spike 1 bridge T3 (outside review GP-07; fail-first: before the bridge the NaN and the wild numbers loaded as
+    /// they were): a saved tuning with NaN gravity, 4 billion pieces and 0 substeps loads finite and in range, with
+    /// one warning each.
+    #[test]
+    fn a_save_with_nan_and_wild_numbers_loads_clamped() {
+        let base = flat_world();
+        let mut file = Server::new(base.clone()).snapshot(false);
+        file.tuning_ron = "(planet_g: NaN, max_pieces: 4000000000, piece_substeps: 0)".into();
+        let (s, warnings) = Server::restore(base, MaterialTable::builtin(), &file).unwrap();
+        assert!(
+            s.tuning.planet_g.is_finite(),
+            "gravity {}",
+            s.tuning.planet_g
+        );
+        assert_eq!((s.tuning.max_pieces, s.tuning.piece_substeps), (2000, 1));
+        assert_eq!(warnings.len(), 3, "{warnings:?}");
+    }
+
+    /// Spike 1 bridge T3 (outside review SV-05; fail-first: before the bridge one unreadable number reset every
+    /// number, gravity included): only the unreadable number takes its default; a dropped `planet_g` takes the
+    /// scenario's gravity when the caller knows it, not 1 g.
+    #[test]
+    fn one_unreadable_saved_number_resets_only_itself() {
+        let base = flat_world();
+        let mut file = Server::new(base.clone()).snapshot(false);
+        file.tuning_ron = "(planet_g: 0.16, step_up_px: \"five\", run_speed: 150.0)".into();
+        let (s, warnings) = Server::restore(base.clone(), MaterialTable::builtin(), &file).unwrap();
+        assert_eq!((s.tuning.planet_g, s.tuning.run_speed), (0.16, 150.0));
+        assert_eq!(s.tuning.step_up_px, Tuning::default().step_up_px);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("step_up_px"), "{warnings:?}");
+        // The gravity itself unreadable: the scenario's gravity, when the caller knows it, not 1 g.
+        file.tuning_ron = "(planet_g: \"low\", run_speed: 150.0)".into();
+        let mats = MaterialTable::builtin();
+        let (s, _) = Server::restore_with_gravity(base, mats, &file, Some(0.38)).unwrap();
+        assert_eq!((s.tuning.planet_g, s.tuning.run_speed), (0.38, 150.0));
+    }
+
+    /// Spike 1 bridge T3: the committed save fixtures load to exactly the tuning they loaded to before the bridge
+    /// (their text reads whole, and every number is inside its range), with no warnings.
+    #[test]
+    fn the_committed_fixtures_load_their_tuning_exactly() {
+        let dir =
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../sa_save/tests/fixtures");
+        for name in ["v1-drop-lab.sav", "f1-pieces3-sim2-ships1-ship-pad.sav"] {
+            let bytes = std::fs::read(dir.join(name)).unwrap();
+            let (file, _) = SaveFile::from_bytes(&bytes).unwrap();
+            let before: Tuning = ron::from_str(&file.tuning_ron).unwrap();
+            let (now, dropped, warnings) = Tuning::read_lenient(&file.tuning_ron);
+            assert_eq!(now, before, "{name}");
+            assert!(
+                warnings.is_empty() && dropped.is_empty(),
+                "{name}: {warnings:?}"
+            );
+        }
     }
 }

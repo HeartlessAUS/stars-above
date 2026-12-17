@@ -9,6 +9,7 @@
 //! (fading gravity, orbits, the edge of space, the lost-above line) in [`SpaceTuning`], inside `space` (Spike 1 M1,
 //! F5 "Space" tab).
 
+use crate::floating::FloatingTuning;
 use crate::particle_tuning::ParticleTuning;
 use crate::space::{PlanetShape, SpaceTuning};
 use sa_net::{
@@ -228,6 +229,10 @@ pub struct Tuning {
     /// C), thrust in space, the lost-above line (see `space/tuning.rs`). A save from before M1 loads with the
     /// defaults.
     pub space: SpaceTuning,
+    // ---- Spike 1 M3 "Floating, flooding, walking aboard" (G-0024; appended LAST before the unsaved `planet`) ----
+    /// M3's world settings (`floating/tuning.rs`): slice A has only `model` (Spike 1 · ⚠ Spike 0). A save from before
+    /// M3 loads with the defaults.
+    pub floating: FloatingTuning,
     /// The planet's shape (average ground, ring radius), from the world's size. NOT saved or sent (`serde(skip)`):
     /// the server sets it for every new or loaded world and a guest after decoding this struct
     /// ([`Tuning::set_planet`]). WHY here: so [`Tuning::gravity_px_at`] stays a function of the height alone.
@@ -325,124 +330,22 @@ impl Default for NetTuning {
     }
 }
 
-impl NetTuning {
-    /// Apply a network debug command, clamped to the ranges above. Other commands are ignored.
-    pub fn apply(&mut self, cmd: DebugCmd) {
-        match cmd {
-            DebugCmd::NetBudget(kb) => {
-                self.budget_bytes_per_s =
-                    (kb.clamp(NET_BUDGET_MIN_KB, NET_BUDGET_MAX_KB) * 1000) as u32
-            }
-            DebugCmd::ChunkGap(n) => self.chunk_gap = n.clamp(1, 30) as u32,
-            DebugCmd::NearRadius(n) => self.near_radius = n.clamp(2, 64) as u32,
-            DebugCmd::PoseGap(n) => self.pose_gap = n.clamp(1, 10) as u32,
-            DebugCmd::BurstShare(s) => self.burst_share = s.clamp(0.0, 0.5),
-            DebugCmd::ChunkEncoding(e) => self.chunk_encoding = e,
-            DebugCmd::BudgetOwnView(on) => self.budget_own_view = on,
-            DebugCmd::GuestsCanDebug(on) => self.guests_can_debug = on,
-            DebugCmd::JoinMode(m) => self.join_mode = m,
-            DebugCmd::GuestSpawn(s) => self.guest_spawn = s,
-            DebugCmd::MaxPlayers(n) => self.max_players = n.clamp(1, 8) as u32,
-            DebugCmd::StatsEvery(n) => self.stats_every = n.clamp(10, 600) as u32,
-            _ => {}
-        }
-    }
-}
-
 impl Tuning {
-    /// Apply a debug-panel change. Every number is clamped to a sensible range. (`SimStep` is handled by the
-    /// server itself: it's an action, not a setting.)
+    /// Apply a debug-panel change: an old setting command (`Gravity(0.38)`…) or `Set { key, value }`. Every value
+    /// goes through the settings table (`tuning_table.rs`), which clamps it to its row's range: the old commands are
+    /// just keys there (`tuning_table/legacy.rs`, no clamps of their own). Actions (`SimStep`, `SupportFullSweep`,
+    /// `SetOrbit`…) are handled by the server itself and change nothing here. A refused `Set` (unknown key, wrong
+    /// kind of value) is printed and changes nothing.
     pub fn apply(&mut self, cmd: DebugCmd) {
-        match cmd {
-            DebugCmd::Gravity(g) => self.planet_g = g.clamp(PLANET_G_MIN, PLANET_G_MAX),
-            DebugCmd::StepUp(px) => self.step_up_px = px.clamp(0, 16),
-            DebugCmd::RunSpeed(v) => self.run_speed = v.clamp(10.0, 600.0),
-            DebugCmd::JumpSpeed(v) => self.jump_speed = v.clamp(10.0, 800.0),
-            DebugCmd::MiningMode(m) => self.mining_mode = m,
-            DebugCmd::MiningOrder(o) => self.mining_order = o,
-            DebugCmd::MiningSpeed(v) => self.mining_speed = v.clamp(1.0, 2000.0),
-            DebugCmd::MiningEdge(px) => self.mining_edge_px = px.clamp(0.0, 4.0),
-            DebugCmd::MiningSplitSpeed(on) => self.mining_split_speed = on,
-            DebugCmd::SimPause(on) => self.sim_paused = on,
-            DebugCmd::SimStep => {}
-            DebugCmd::SimSpeed(n) => self.sim_speed = n.min(4),
-            DebugCmd::FallPx(px) => self.sim.fall_px = px.clamp(1, 16),
-            DebugCmd::WaterSpread(px) => self.sim.water_spread = px.clamp(0, 32),
-            DebugCmd::WaterSearch(px) => self.sim.water_search_px = px.clamp(0, 512),
-            DebugCmd::Crumbs(on) => self.sim.crumbs = on,
-            DebugCmd::CrumbMaxPx(px) => self.sim.crumb_max_px = px.clamp(0, 32) as usize,
-            DebugCmd::CrumbDiagonalHolds(on) => self.sim.crumb_diagonal_holds = on,
-            DebugCmd::PackPx(px) => self.sim.pack_px = px.clamp(1, 64) as usize,
-            DebugCmd::CrumbFadeS(s) => self.sim.crumb_fade_s = s.clamp(0.0, 3600.0),
-            DebugCmd::CrumbCheckTicks(n) => self.sim.crumb_check_ticks = n.clamp(1, 600) as u64,
-            DebugCmd::WaterDrag(v) => self.water_drag = v.clamp(0.05, 1.0),
-            DebugCmd::SwimSpeed(v) => self.swim_speed = v.clamp(0.0, 600.0),
-            DebugCmd::WaterExitJump(v) => self.water_exit_jump = v.clamp(0.0, 2.0),
-            DebugCmd::DunkToRearm(on) => self.dunk_to_rearm = on,
-            DebugCmd::Swimming(on) => self.swimming = on,
-            DebugCmd::WaterDisplace(on) => self.sim.water_displace = on,
-            // At most 256, where the F5 slider stops. WHY a limit at all: water with nowhere to go (a sealed tank,
-            // deep water) is looked for along each line round the box up to this far, every tick (V-0007, finding 7).
-            DebugCmd::DisplaceLiftPx(px) => {
-                self.displace_lift_px = px.clamp(1, DISPLACE_LIFT_MAX_PX)
-            }
-            DebugCmd::WaterFollowsGravity(on) => self.sim.water_follows_gravity = on,
-            DebugCmd::SandBuriesPlayer(on) => self.sand_buries_player = on,
-            DebugCmd::PlacedSandFalls(on) => self.placed_sand_falls = on,
-            DebugCmd::HeldSand(on) => self.held_sand = on,
-            DebugCmd::DisturbPx(px) => self.disturb_px = px.clamp(0, 64),
-            DebugCmd::HeldSpreads(on) => self.held_spreads = on,
-            DebugCmd::SandFeetPx(px) => self.sand_feet_px = px.clamp(0, 21),
-            DebugCmd::SandWallPx(px) => self.sand_wall_px = px.clamp(1, 23),
-            DebugCmd::FeetSinkPx(px) => self.feet_sink_px = px.clamp(0, 21),
-            DebugCmd::SinkSpeed(v) => self.sink_speed = v.clamp(0.0, 600.0),
-            DebugCmd::SandJumpLoss(v) => self.sand_jump_loss = v.clamp(0.0, 1.0),
-            DebugCmd::StruggleBurstPx(px) => self.struggle_burst_px = px.clamp(1, 22),
-            DebugCmd::StruggleGapS(s) => self.struggle_gap_s = s.clamp(0.0, 5.0),
-            DebugCmd::StruggleDepthPx(px) => self.struggle_depth_px = px.clamp(1.0, 512.0),
-            DebugCmd::LandingCushionPx(px) => self.landing_cushion_px = px.clamp(0.0, 22.0),
-            DebugCmd::PourRadius(r) => self.pour_radius_px = r.clamp(0.0, 24.0),
-            DebugCmd::PourRate(v) => self.pour_rate = v.clamp(1.0, 5000.0),
-            DebugCmd::VacuumRadius(r) => self.vacuum_radius_px = r.clamp(0.0, 32.0),
-            DebugCmd::VacuumRate(v) => self.vacuum_rate = v.clamp(1.0, 10000.0),
-            DebugCmd::Crumble(on) => self.support.on = on,
-            DebugCmd::SupportHoldPx(px) => self.support.hold_px = px.clamp(1, 64) as u32,
-            DebugCmd::SupportTouchPx(px) => self.support.touch_px = px.clamp(1, 8) as u32,
-            DebugCmd::HeapHolds(on) => self.support.heap_holds = on,
-            DebugCmd::SupportWarnPx(px) => self.support.warn_px = px.clamp(1, 64) as u32,
-            DebugCmd::SupportBudget(n) => {
-                self.support.search_budget = n.clamp(0, SUPPORT_BUDGET_MAX as i64) as u32
-            }
-            DebugCmd::SupportFullSweep => {} // an action: the server runs it
-            DebugCmd::BreakOff(on) => self.break_off = on,
-            DebugCmd::GraceTicks(n) => self.grace_ticks = n.clamp(0, 60) as u32,
-            DebugCmd::MaxPieces(n) => self.max_pieces = n.clamp(0, 2000) as u32,
-            // Spike 1 M1 (B4): at least 32 px = 2 × a piece's top speed per tick (16 px), so a piece can't cross the
-            // whole margin in one tick and reach the seam before the window moves (it was 16).
-            DebugCmd::SeamMargin(px) => self.seam_margin_px = px.clamp(32, 1024),
-            DebugCmd::BreakOffAtLoad(on) => self.break_off_at_load = on,
-            DebugCmd::PieceSubsteps(n) => self.piece_substeps = n.clamp(1, 16) as u32,
-            DebugCmd::PushSearchCells(n) => self.push_search_cells = n.clamp(0, 1_000_000) as u32,
-            DebugCmd::PackFillsCell(on) => self.sim.pack_fills_cell = on,
-            cmd @ (DebugCmd::NetBudget(_)
-            | DebugCmd::ChunkGap(_)
-            | DebugCmd::NearRadius(_)
-            | DebugCmd::PoseGap(_)
-            | DebugCmd::BurstShare(_)
-            | DebugCmd::ChunkEncoding(_)
-            | DebugCmd::BudgetOwnView(_)
-            | DebugCmd::GuestsCanDebug(_)
-            | DebugCmd::JoinMode(_)
-            | DebugCmd::GuestSpawn(_)
-            | DebugCmd::MaxPlayers(_)
-            | DebugCmd::StatsEvery(_)) => self.net.apply(cmd),
-            DebugCmd::Particles(c) => self.apply_particles(c),
-            DebugCmd::Ship(c) => self.apply_ship(c),
-            DebugCmd::PlaceIntoLiquid(p) => self.place_into_liquid = p,
-            DebugCmd::ZoneRadius(n) => self.zone.radius_tiles = n.clamp(1, 16) as u32,
-            DebugCmd::FarChunks(f) => self.zone.far = f,
-            DebugCmd::Water(c) => self.water.apply(c), // Spike 1 M2 (`water_tuning.rs`)
-            DebugCmd::Space(c) => self.apply_space(c), // Spike 1 M1: `space/tuning.rs`
+        let (key, value) = match cmd {
+            DebugCmd::Set { key, value } => (key, value),
+            other => match crate::tuning_table::from_legacy(&other) {
+                Some((key, value)) => (key.to_string(), value),
+                None => return, // an action
+            },
+        };
+        if let Err(e) = self.set_key(&key, value) {
+            eprintln!("setting refused: {e}");
         }
     }
 
@@ -521,6 +424,7 @@ impl Default for Tuning {
             zone: ZoneTuning::default(),
             water: crate::WaterTuning::default(),
             space: SpaceTuning::default(),
+            floating: FloatingTuning::default(),
             planet: PlanetShape::default(),
         }
     }

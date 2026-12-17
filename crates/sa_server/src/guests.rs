@@ -52,14 +52,24 @@ impl Server {
         self.tell_guests(ServerMsg::Materials(text));
     }
 
-    /// End of a tick: if any feel number changed since the guests were last told, tell them now.
+    /// End of a tick: if any feel number changed since the guests were last told, tell them now. WHY compare the
+    /// bytes when the values differ (outside review GP-07): a NaN is never equal to itself, so with a NaN anywhere in
+    /// the tuning the plain comparison sent a must-send `Tuning` message every tick for ever. The bytes of the same
+    /// NaN are the same.
     pub(crate) fn send_tuning_if_changed(&mut self) {
-        if self.extras.tuning_sent == Some(self.tuning) {
+        if self.tuning_already_sent() {
             return;
         }
         self.extras.tuning_sent = Some(self.tuning);
         let msg = self.tuning_message();
         self.tell_guests(msg);
+    }
+
+    /// Have the guests already been sent exactly this tuning (bit for bit)?
+    fn tuning_already_sent(&self) -> bool {
+        self.extras.tuning_sent.is_some_and(|sent| {
+            sent == self.tuning || codec::to_bytes(&sent) == codec::to_bytes(&self.tuning)
+        })
     }
 
     /// Every ship's seat for the guests (M5 + M7 merge, `ServerMsg::Seats`). WHY a message: a guest has no server, so
@@ -91,7 +101,7 @@ impl Server {
         } else {
             self.send_seats_if_changed(); // every guest is told now, the new one included
         }
-        if self.extras.tuning_sent != Some(self.tuning) {
+        if !self.tuning_already_sent() {
             self.send_tuning_if_changed(); // every guest is told now, the new one included
             return;
         }
@@ -168,6 +178,26 @@ mod tests {
     fn sent(s: &mut Server, id: PlayerId) -> Vec<ServerMsg> {
         s.tick();
         s.messages_for(id, &mut |_: Channel, _| true)
+    }
+
+    /// Spike 1 bridge T3 (outside review GP-07; fail-first: before the bridge `tuning_sent == Some(tuning)` was never
+    /// true with a NaN inside, so every guest got a must-send `Tuning` message EVERY tick): a NaN set straight into
+    /// the host's tuning goes out once, then not again until something changes.
+    #[test]
+    fn a_nan_in_the_tuning_is_sent_once_per_change_not_every_tick() {
+        let mut s = server_with_a_guest();
+        let count = |msgs: &[ServerMsg]| {
+            (msgs.iter())
+                .filter(|m| matches!(m, ServerMsg::Tuning { .. }))
+                .count()
+        };
+        let _ = sent(&mut s, 1); // the join's copy
+        s.tuning.planet_g = f64::NAN;
+        let mut total = 0;
+        for _ in 0..10 {
+            total += count(&sent(&mut s, 1));
+        }
+        assert_eq!(total, 1, "one message for one change");
     }
 
     #[test]

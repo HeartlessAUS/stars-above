@@ -16,7 +16,10 @@
 //!
 //! **Adding messages:** new variants go at the END of an enum and old ones are never renamed or reordered, because
 //! postcard writes a variant as its position (a build mismatch is caught by `Hello`, but parallel branches merge
-//! more easily this way too).
+//! more easily this way too). Spike 1 bridge (E1): `tests/enum_order.rs` checks this against the committed
+//! `tests/enum_order.txt` and names any variant that moved; a new variant needs one appended line there.
+//! `#[serde(default)]` on a message field does NOT let an older message shape be read: postcard isn't
+//! self-describing, so only RON text (saves, presets, scripts) benefits (outside review NT-13).
 //!
 //! Units: world pixels, y down (as in `sa_world`).
 
@@ -47,7 +50,11 @@ use serde::{Deserialize, Serialize};
 /// M2's `Water`), `Tuning.space`, and the planet shape (`Tuning.planet`, never sent: each end sets it from its world).
 /// 9: Spike 1 M1 run 2: `ServerMsg::ShipHeat` and `ClientMsg::SetTuning` (both appended), and the new `SpaceCmd`
 /// settings (`LostToSpace`, `SubstepsFrom`) and `Tuning.space` fields, which change the `ServerMsg::Tuning` bytes.
-pub const PROTOCOL_VERSION: u32 = 9;
+/// 10: Spike 1 M3 (G-0024, branch `s1-m3`) slice A: `DebugCmd::Floating` (appended after M1's `Space`; its commands
+/// are in `floating.rs`) and the new `Tuning.floating` field, which changes the `ServerMsg::Tuning` bytes.
+/// 11: Spike 1 bridge run 1 (G-0025 T2): `DebugCmd::Set { key, value }` (appended after M3's `Floating`; its value
+/// type is in `tune.rs`), the one command every world setting goes through from now on.
+pub const PROTOCOL_VERSION: u32 = 11;
 
 mod particles;
 pub use particles::{ParticleCmd, ParticleDot, SplashAmount};
@@ -70,6 +77,15 @@ pub use space::{
     DragOn, ExitRule, GravityFade, LostToSpace, ReentryHeat, SidewaysPush, SpaceCmd, SubstepsFrom,
     ThrustReference,
 };
+
+// Spike 1 M3 (G-0024): floating, flooding and walking aboard; slice A: the test bench (a scripted ship path).
+mod floating;
+pub use floating::{FloatingCmd, FloatingModel, TestPath};
+
+// Spike 1 bridge (G-0025 T1–T2): one setting's value for `DebugCmd::Set`, and the choice lists the settings table and
+// the F5 panel share.
+mod tune;
+pub use tune::{Choices, TuneValue};
 
 /// Which player. 0 is the local (or host) player.
 pub type PlayerId = u32;
@@ -94,7 +110,8 @@ pub struct PlayerInput {
     pub place_tool: PlaceTool,
     /// What "dig" does: mine (default) or vacuum up loose sand, gravel, water and crumbs (M3b test bench).
     pub remove_tool: RemoveTool,
-    // ---- M5: ships (G-0019). Appended with serde defaults, so an older message shape reads as "not pressed". ----
+    // ---- M5: ships (G-0019). Appended. `#[serde(default)]` only helps RON readers (text): on the wire postcard
+    //      refuses an older message shape (it isn't self-describing; NT-13), and `Hello` keeps builds apart. ----
     /// Interact pressed (E): get into a ship whose seat is within reach, or out of the one you're riding. The server
     /// acts on the press, not on holding it.
     #[serde(default)]
@@ -186,8 +203,8 @@ pub enum GuestSpawn {
 }
 
 /// Developer commands from the debug panel (F5). Change how the game feels while playing. In multiplayer only
-/// the host will be allowed to send these.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+/// the host will be allowed to send these. Not `Copy` since the bridge (G-0025): `Set` carries a key as text.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum DebugCmd {
     /// This planet's gravity, in g (1.0 = Earth).
     Gravity(f64),
@@ -383,6 +400,20 @@ pub enum DebugCmd {
     /// One of the F5 Space tab's settings or actions (see [`SpaceCmd`]), e.g. `Debug(Space(HoldHeight(1000.0)))` or
     /// `Debug(Space(SetOrbit(2000.0, 3756.0)))`.
     Space(SpaceCmd),
+    // ---- Spike 1 M3 "floating, flooding, walking aboard" (G-0024; appended AFTER M1's `Space`, so every number
+    //      above stays put) ----
+    /// One of M3's floating commands (see [`FloatingCmd`]): the test bench's actions now, e.g.
+    /// `Debug(Floating(PutOnDeck(ship: 0, u: 0.0)))`, and the floating settings until the settings table takes them.
+    Floating(FloatingCmd),
+    // ---- Spike 1 bridge run 1 (G-0025 T2; appended AFTER M3's `Floating`, so every number above stays put) ----
+    /// Set any world setting by its key, its path in the tuning's RON: e.g.
+    /// `Debug(Set(key: "space.air_drag", value: Float(2.0)))`. The server clamps it to the settings table's range
+    /// (`sa_server` `tuning_table.rs`); an unknown key or a value of the wrong kind is refused with the reason. Every
+    /// variant above that sets one number is the same thing under an older name (scripts keep using them).
+    Set {
+        key: String,
+        value: TuneValue,
+    },
 }
 
 /// Client → server. New variants go at the end (see the file header).
@@ -424,7 +455,8 @@ pub struct PlayerState {
     pub on_ground: bool,
     /// +1 facing right, −1 left.
     pub facing: i8,
-    // ---- M5: ships (G-0019). Appended with serde defaults. ----
+    // ---- M5: ships (G-0019). Appended. `#[serde(default)]` matters only for RON; on the wire an older shape is
+    //      refused (postcard; NT-13), and `Hello` refuses other builds anyway. ----
     /// The ship this player is riding (its piece id), or None while walking. A rider's box is out of the world: `x`,
     /// `y` are where the seat is (so cameras follow the ship), and clients draw the rider in the seat.
     #[serde(default)]

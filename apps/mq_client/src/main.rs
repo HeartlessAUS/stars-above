@@ -33,16 +33,17 @@
 mod agent;
 mod debug_panel;
 mod flight_hud; // Spike 1 M1 run 3 (D3-D4): the path line, heat gauge and glow, flight numbers
-mod groundwork; // Spike 1 M0: settings → server, F3 zone/picture lines, the "nothing made or lost" warning
+mod groundwork; // Spike 1 M0: F3 zone/picture lines, the "nothing made or lost" warning
 mod input;
 mod lab_view;
 mod net_window;
 mod particle_view;
 mod planet_view; // Spike 1 M1 run 3 (D1-D2): the sky above the world, the edge-of-space line, the placeholder planet
+mod seed_world; // Spike 1 bridge (T5): your settings that seed a new world, one loop over the settings table
 mod ship_view;
-mod space_settings; // Spike 1 M1 run 2: space settings → server, the flying camera, the F3 flight line
+mod space_settings; // Spike 1 M1 run 2: the flying camera, the F3 flight line
 mod speed_log;
-mod water_settings; // Spike 1 M2: water settings → server, the F3 water line
+mod water_settings; // Spike 1 M2: the F3 water line
 mod water_view; // Spike 1 M2 run 2: surface waves drawn (crests and troughs)
 mod world_saves;
 mod world_view;
@@ -126,12 +127,10 @@ struct Game {
     saves: world_saves::WorldSaves,
     /// Playing together (M7): hosting, the second window, the F5 Network tab. See net_window.rs.
     net: net_window::NetWindow,
-    /// Spike 1 M0: the server settings sent for this world, and the "nothing made or lost" check. See groundwork.rs.
+    /// Spike 1 M0: the "nothing made or lost" check. See groundwork.rs.
     groundwork: groundwork::Groundwork,
-    /// Spike 1 M2: the water settings sent for this world. See water_settings.rs.
-    water: water_settings::WaterSettings,
-    /// Spike 1 M1 run 2: the space settings sent for this world. See space_settings.rs.
-    space: space_settings::SpaceSettings,
+    /// Spike 1 bridge (T5): your settings that seed a new world, sent once per world. See seed_world.rs.
+    seed: seed_world::SeedWorld,
 }
 
 #[macroquad::main(window_conf)]
@@ -212,8 +211,7 @@ async fn main() {
         saves,
         net,
         groundwork: groundwork::Groundwork::default(),
-        water: water_settings::WaterSettings::default(),
-        space: space_settings::SpaceSettings::default(),
+        seed: seed_world::SeedWorld::default(),
     };
 
     loop {
@@ -312,11 +310,9 @@ fn play_frame(g: &mut Game) {
         world_saves::take_choices(&mut g.saves, &mut g.material, &mut g.tools);
     }
     g.saves.tick(dt, &mut g.session, s);
-    // Spike 1 M0: a new world gets the server settings (place into water, the simulation zone) as F5 commands.
-    g.groundwork
-        .frame(&g.settings, &mut g.session, g.agent.is_some());
-    (g.water).frame(&g.settings, &mut g.session, g.agent.is_some()); // Spike 1 M2: water.* → server
-    (g.space).frame(&g.settings, &mut g.session, g.agent.is_some()); // Spike 1 M1 run 2: space.* → server
+    // A new world gets your settings that seed it (place into water, the zone, water.*, space.*) as F5 changes
+    // (Spike 1 bridge T5: one loop over the settings table, `seed_world.rs`).
+    (g.seed).frame(&g.settings, &mut g.session, g.agent.is_some());
     let s = &g.settings;
     if input::pressed(s, "keys.free_camera") {
         g.free_camera = !g.free_camera;
@@ -701,7 +697,7 @@ fn draw_overlay(g: &mut Game, width: f64) {
     ];
     // Spike 1 M0: the simulation zone and the picture budget.
     lines.extend(g.groundwork.f3_lines(&g.session, g.view.queue.stats));
-    lines.push(water_settings::WaterSettings::f3_line(&g.session)); // Spike 1 M2
+    lines.push(water_settings::f3_line(&g.session)); // Spike 1 M2
     lines.extend(space_settings::f3_line(&g.session)); // Spike 1 M1 run 2: riding, the flight numbers
     lines.extend([
         data_line,

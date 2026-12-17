@@ -24,11 +24,11 @@
 //! A guest's window shows "Joining… 63%" while it catches up, and "The host has left" if the host closes
 //! ([`draw_banner`]); Esc quits as always. A guest never saves (the world is the host's; `world_saves.rs`).
 
-use crate::debug_panel::{switch, whole};
+use crate::debug_panel::rows::{row, row_scaled};
 use macroquad::prelude::*;
-use macroquad::ui::{Ui, hash};
+use macroquad::ui::Ui;
 use sa_client::session::{GuestRow, Role, Session};
-use sa_net::{ChunkEncoding, DebugCmd, GuestSpawn, HostStats, JoinMode, PlayerId};
+use sa_net::{DebugCmd, HostStats, PlayerId};
 use sa_settings::Settings;
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
@@ -381,121 +381,23 @@ fn host_stats_line(h: &HostStats) -> String {
     )
 }
 
-/// The host's network numbers (plan "Settings"). Labelled (!) where a value can surprise.
+/// The host's network numbers (plan "Settings"), drawn from their settings-table rows (`tuning_table/network.rs`).
+/// Labelled (!) where a value can surprise. WHY the budget is scaled: the row keeps bytes a second (what the server
+/// uses), the slider shows KB a second as before (the old `NetBudget` command's unit).
 fn net_settings(ui: &mut Ui, t: &sa_server::Tuning, cmds: &mut Vec<DebugCmd>) {
-    let n = &t.net;
-    let kb = (n.budget_bytes_per_s / 1000) as i64;
-    let range = sa_server::NET_BUDGET_MIN_KB as f32..sa_server::NET_BUDGET_MAX_KB as f32;
-    let budget = "budget KB/s per guest (!) >100 misses target";
-    whole(ui, hash!(), budget, range, kb, cmds, DebugCmd::NetBudget);
-    let gap = "chunk resent at most every N ticks (!) 1 = 3x bytes";
-    whole(
-        ui,
-        hash!(),
-        gap,
-        1.0..30.0,
-        n.chunk_gap as i64,
-        cmds,
-        DebugCmd::ChunkGap,
-    );
-    let near = n.near_radius as i64;
-    whole(
-        ui,
-        hash!(),
-        "near radius (chunks)",
-        2.0..64.0,
-        near,
-        cmds,
-        DebugCmd::NearRadius,
-    );
-    let pose = "piece poses every N ticks (!) high = jerky";
-    whole(
-        ui,
-        hash!(),
-        pose,
-        1.0..10.0,
-        n.pose_gap as i64,
-        cmds,
-        DebugCmd::PoseGap,
-    );
-    let mut share = n.burst_share as f32;
-    crate::debug_panel::slider(
-        ui,
-        hash!(),
-        "burst share (!) more = splashes crowd",
-        0.0..0.5,
-        &mut share,
-    );
-    if (share as f64 - n.burst_share).abs() > 1e-3 {
-        cmds.push(DebugCmd::BurstShare(share as f64));
-    }
-    let most = n.max_players as i64;
-    whole(
-        ui,
-        hash!(),
-        "most players (!) above 2 untested",
-        1.0..8.0,
-        most,
-        cmds,
-        DebugCmd::MaxPlayers,
-    );
-    let every = n.stats_every as i64;
-    let stats = "host numbers to guests every N ticks (!) low = bytes";
-    whole(
-        ui,
-        hash!(),
-        stats,
-        10.0..600.0,
-        every,
-        cmds,
-        DebugCmd::StatsEvery,
-    );
-    choices(ui, n, cmds);
-    let own = n.budget_own_view;
-    switch(
-        ui,
-        hash!(),
-        "budget my own view too (debug)",
-        own,
-        cmds,
-        DebugCmd::BudgetOwnView,
-    );
-    let can = n.guests_can_debug;
-    let label = "guests can use F5 (!) they change your game";
-    switch(ui, hash!(), label, can, cmds, DebugCmd::GuestsCanDebug);
-}
-
-/// The three either/or network settings, as drop-down lists.
-fn choices(ui: &mut Ui, n: &sa_server::NetTuning, cmds: &mut Vec<DebugCmd>) {
-    let mut enc = (n.chunk_encoding == ChunkEncoding::WholeOnly) as usize;
-    ui.combo_box(
-        hash!(),
-        "chunks sent as",
-        &["smaller of whole / XOR", "whole only"],
-        &mut enc,
-    );
-    let enc = [ChunkEncoding::SmallerOf, ChunkEncoding::WholeOnly][enc];
-    if enc != n.chunk_encoding {
-        cmds.push(DebugCmd::ChunkEncoding(enc));
-    }
-    let mut join = (n.join_mode == JoinMode::StreamAll) as usize;
-    let options = ["rebuild, then changes", "stream every chunk (slower)"];
-    ui.combo_box(hash!(), "joining", &options, &mut join);
-    let join = [JoinMode::Rebuild, JoinMode::StreamAll][join];
-    if join != n.join_mode {
-        cmds.push(DebugCmd::JoinMode(join));
-    }
-    let mut spawn = (n.guest_spawn == GuestSpawn::ScenarioStart) as usize;
-    ui.combo_box(
-        hash!(),
-        "guests appear",
-        &["next to the host", "at the start"],
-        &mut spawn,
-    );
-    let spawn = [GuestSpawn::NextToHost, GuestSpawn::ScenarioStart][spawn];
-    if spawn != n.guest_spawn {
-        cmds.push(DebugCmd::GuestSpawn(spawn));
-    }
+    row_scaled(ui, t, "net.budget_bytes_per_s", 1000, cmds);
+    row(ui, t, "net.chunk_gap", cmds);
+    row(ui, t, "net.near_radius", cmds);
+    row(ui, t, "net.pose_gap", cmds);
+    row(ui, t, "net.burst_share", cmds);
+    row(ui, t, "net.max_players", cmds);
+    row(ui, t, "net.stats_every", cmds);
+    // The three either/or network settings, as drop-down lists.
+    row(ui, t, "net.chunk_encoding", cmds);
+    row(ui, t, "net.join_mode", cmds);
+    row(ui, t, "net.guest_spawn", cmds);
+    row(ui, t, "net.budget_own_view", cmds);
+    row(ui, t, "net.guests_can_debug", cmds);
 }
 
 /// A guest's "Joining… 63%" or "The host has left" (with "Esc quits"), big in the middle of the window.

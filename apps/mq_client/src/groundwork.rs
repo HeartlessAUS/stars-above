@@ -1,20 +1,19 @@
 //! # Spike 1 M0 "Groundwork" in the game window (plan G-0020)
 //!
-//! Three small jobs, kept out of `main.rs`:
-//! - **Settings → server.** `editing.place_into_liquid`, `performance.zone_radius` and `performance.far_chunks` are
-//!   the server's choices, so when a world starts (a new world, a load, a scenario) they're sent as F5 commands
-//!   (`DebugCmd`), exactly as if you'd changed them in the F5 Groundwork tab. Not for a guest (the host decides) and
-//!   not in agent mode (a test script sets what it needs itself, so the window plays exactly like the headless run).
+//! Two small jobs, kept out of `main.rs`:
 //! - **F3 lines.** What the simulation zone did (chunks moved near and far, and far ones waiting), and the picture
 //!   budget (pictures rebuilt this frame, and waiting).
 //! - **Nothing made or lost** (`debug.conservation_check` = F3 warning): every frame the server's totals are checked
 //!   against the tools' ledger (cheap), and every 10 s the world's running counts against a count of every pixel
 //!   (a few ms). Anything wrong shows as a red line.
+//!
+//! (Before the Spike 1 bridge this file also sent `editing.place_into_liquid`, `performance.zone_radius` and
+//! `performance.far_chunks` to the server when a world started; that is now one loop for every seeding setting,
+//! `seed_world.rs`.)
 
 use macroquad::prelude::*;
 use sa_client::picture_queue::PictureStats;
-use sa_client::session::{Role, Session};
-use sa_net::{DebugCmd, FarChunks, PlaceIntoLiquid};
+use sa_client::session::Session;
 use sa_settings::Settings;
 use std::time::{Duration, Instant};
 
@@ -25,24 +24,11 @@ const FULL_SCAN_EVERY: Duration = Duration::from_secs(10);
 /// What this window remembers between frames.
 #[derive(Default)]
 pub struct Groundwork {
-    /// The world (session generation) the settings were last sent for.
-    sent_for: Option<u32>,
     /// When the slow full count last ran, and whether it agreed.
     last_scan: Option<(Instant, bool)>,
 }
 
 impl Groundwork {
-    /// Once per frame, before the tick: send the server settings if this is a new world (see the file header).
-    pub fn frame(&mut self, settings: &Settings, session: &mut Session, agent: bool) {
-        if agent || session.role() == Role::Guest || self.sent_for == Some(session.generation) {
-            return;
-        }
-        self.sent_for = Some(session.generation);
-        for cmd in server_commands(settings) {
-            session.debug(cmd);
-        }
-    }
-
     /// The F3 overlay's lines: the zone, the pictures, and (with the check on and all well) "nothing made or lost".
     pub fn f3_lines(&self, session: &Session, pictures: PictureStats) -> Vec<String> {
         let st = session.sim_stats();
@@ -95,49 +81,5 @@ impl Groundwork {
     }
 }
 
-/// The three server settings as F5 commands (unknown words fall back to the defaults).
-fn server_commands(settings: &Settings) -> [DebugCmd; 3] {
-    let place = settings.choice("editing.place_into_liquid");
-    let far = settings.choice("performance.far_chunks");
-    [
-        DebugCmd::PlaceIntoLiquid(
-            (PlaceIntoLiquid::ALL.into_iter())
-                .find(|p| p.name() == place)
-                .unwrap_or_default(),
-        ),
-        DebugCmd::ZoneRadius(settings.int("performance.zone_radius")),
-        DebugCmd::FarChunks(
-            (FarChunks::ALL.into_iter())
-                .find(|f| f.name() == far)
-                .unwrap_or_default(),
-        ),
-    ]
-}
-
 /// The red line colour (the same as the overlay's other warnings).
 pub const WARNING: Color = Color::new(1.0, 0.45, 0.45, 1.0);
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Every choice word in the settings matches a server choice's name, so no setting is silently ignored.
-    #[test]
-    fn every_setting_word_names_a_server_choice() {
-        let defs = sa_settings::spike0_defs();
-        let def = |k: &str| defs.iter().find(|d| d.key == k).unwrap().choices.to_vec();
-        let place: Vec<&str> = PlaceIntoLiquid::ALL.iter().map(|p| p.name()).collect();
-        let far: Vec<&str> = FarChunks::ALL.iter().map(|f| f.name()).collect();
-        assert_eq!(def("editing.place_into_liquid"), place);
-        assert_eq!(def("performance.far_chunks"), far);
-        let cmds = server_commands(&Settings::new(defs.clone()));
-        assert!(matches!(
-            cmds,
-            [
-                DebugCmd::PlaceIntoLiquid(PlaceIntoLiquid::PushAside),
-                DebugCmd::ZoneRadius(4),
-                DebugCmd::FarChunks(FarChunks::Every4th)
-            ]
-        ));
-    }
-}

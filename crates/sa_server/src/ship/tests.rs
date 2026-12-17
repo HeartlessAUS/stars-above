@@ -142,7 +142,7 @@ fn thrust_lifts_the_ship_and_it_lands_again_whole_never_settling_or_chipping() {
         "no chips off the hull"
     );
     assert!(
-        s.pieces()[&ship].keep_body && s.pieces().contains_key(&crate_id),
+        s.pieces()[&ship].kind() == crate::BodyKind::Ship && s.pieces().contains_key(&crate_id),
         "never settles"
     );
     assert!(
@@ -265,6 +265,10 @@ fn a_save_made_in_flight_loads_exactly_with_the_rider_in_the_seat_and_lands() {
     assert!(warnings.is_empty(), "{warnings:?}");
     assert_eq!(back.riding(0), Some(ship));
     assert_eq!(back.crates(), vec![crate_id]);
+    // Spike 1 M3 A4: the save only says "kept body"; the ships section names the ship and its crate again.
+    let kinds = |s: &Server| (s.pieces()[&ship].kind(), s.pieces()[&crate_id].kind());
+    assert_eq!(kinds(&back), (BodyKind::Ship, BodyKind::Crate));
+    assert_eq!(kinds(&back), kinds(&s));
     assert_eq!(back.fingerprint(), s.fingerprint(), "pixels, poses: exact");
     assert_eq!(back.players(), s.players(), "the rider in the same seat");
     // WHY not tick-for-tick the same from here: Rapier's memory of which bodies touched isn't saved

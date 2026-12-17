@@ -1,0 +1,129 @@
+//! # Spike 1 M3 "floating, flooding, walking aboard": the commands the F5 Floating tab and scripts send (plan G-0024)
+//!
+//! **What it's for.** M3 lets a player stand and walk on a moving, rolling ship, makes things float or sink, and
+//! lets ships' rooms flood. Like M1's Space tab and M2's Water tab, everything M3 changes on the server travels as
+//! ONE appended debug command, [`crate::DebugCmd::Floating`]`(`[`FloatingCmd`]`)`, so the wire shape of every older
+//! command stays put. This file holds that command and its choice types; the server side lives in `sa_server`'s
+//! `floating/` folder.
+//!
+//! ```text
+//!  a script's Debug(Floating(...)) / (later) the F5 Floating tab ──DebugCmd::Floating(FloatingCmd)──► server
+//!     an action (TestPath, PutOnDeck)  ──► the server moves a ship or a player (sa_server floating/test_path.rs)
+//!     a setting (Model)                ──► Tuning::apply ──► tuning.floating (sa_server floating/tuning.rs)
+//! ```
+//!
+//! **Slice A (groundwork) adds only the test bench and the model switch**; nothing behaves differently yet. The
+//! test bench drives the scenario's first ship along a scripted path (spike 004's `path()`), so a script can check
+//! walking on a deck that slides and rolls without needing a pilot. A script writes, for example,
+//! `Debug(Floating(TestPath(SlideRoll(lift_px: 80.0, speed: 300.0, roll_deg: 20.0, period_s: 2.0))))` and
+//! `Debug(Floating(PutOnDeck(ship: 0, u: 0.0)))`.
+
+use serde::{Deserialize, Serialize};
+
+/// A scripted path for the scenario's first ship (the M3 test bench, A1). While one runs, the server sets the
+/// ship's pose AND speed every tick just before the physics step, so the ship moves exactly along it whatever
+/// stands on it. Every shape first lifts the ship straight up by `lift_px` from where it was when the path started
+/// and holds it there for 1 s. Angles are degrees, clockwise +; speeds px/s.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub enum TestPath {
+    /// No path: the ship is left to the physics (and to its rider) again from the next tick.
+    #[default]
+    Off,
+    /// Hover `lift_px` above the start, level, for ever (the baseline for walking on a still deck).
+    Hover { lift_px: f64 },
+    /// Hover 1 s, then turn steadily to `roll_deg` over 0.5 s and hold that tilt, not moving (walking on a tilted
+    /// deck).
+    Tilt { lift_px: f64, roll_deg: f64 },
+    /// Spike 004's full path: hover 1 s; slide right at `speed` for 4 s; then keep sliding while rolling
+    /// ±`roll_deg`, one roll (there and back) every `period_s` seconds, for ever.
+    SlideRoll {
+        lift_px: f64,
+        speed: f64,
+        roll_deg: f64,
+        period_s: f64,
+    },
+}
+
+/// Which rules floating things follow (Spike 1 M3, A-0018: an F5 switch, so Hearty can compare). Setting
+/// `floating.model`; sent as `DebugCmd::Floating(FloatingCmd::Model(...))`, stored in the server's `tuning.floating`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FloatingModel {
+    /// Spike 1 (M3): walking aboard in the ship's own frame, buoyancy from the water a body pushes aside, rooms that
+    /// flood (slices B–E; in slice A it changes nothing yet).
+    #[default]
+    Spike1,
+    /// ⚠ Spike 0: everything M3 adds is off, so the game runs exactly as it did before M3 (a moving ship slides out
+    /// from under you, for one). For comparing, and for testing the old behaviour.
+    Spike0,
+}
+
+impl FloatingModel {
+    /// Every model, in settings order.
+    pub const ALL: [FloatingModel; 2] = [FloatingModel::Spike1, FloatingModel::Spike0];
+
+    /// The model's name in settings files and the harness flag (`--floating-model spike0`).
+    pub fn name(self) -> &'static str {
+        match self {
+            FloatingModel::Spike1 => "spike1",
+            FloatingModel::Spike0 => "spike0",
+        }
+    }
+
+    /// The model with this [`FloatingModel::name`], if any.
+    pub fn from_name(name: &str) -> Option<FloatingModel> {
+        FloatingModel::ALL.into_iter().find(|m| m.name() == name)
+    }
+}
+
+/// The floating commands (Spike 1 M3). Sent as `DebugCmd::Floating(...)`. Actions are done once by the server;
+/// settings are stored in `tuning.floating` (sa_server `floating/tuning.rs`). New ones go at the END (the wire
+/// numbers of the older ones must not move).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum FloatingCmd {
+    /// An action: start (or stop, with `Off`) a scripted path for the scenario's first ship (see [`TestPath`]).
+    TestPath(TestPath),
+    /// An action: put player 0 on the roof of ship number `ship` (0 = the scenario's first), `u` px along the deck
+    /// from its middle (right +), standing still. Done in the next tick just after any test path has placed the
+    /// ship, so the player lands on the roof where the ship IS, not where it was.
+    PutOnDeck { ship: u32, u: f64 },
+    /// A setting (A5): which rules floating things follow (see [`FloatingModel`]).
+    Model(FloatingModel),
+}
+
+impl FloatingCmd {
+    /// Is this an action the server carries out (true), rather than a setting it stores (false)?
+    pub fn is_action(&self) -> bool {
+        matches!(
+            self,
+            FloatingCmd::TestPath(_) | FloatingCmd::PutOnDeck { .. }
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_test_bench_commands_are_actions() {
+        assert!(FloatingCmd::TestPath(TestPath::Off).is_action());
+        assert!(FloatingCmd::PutOnDeck { ship: 0, u: 0.0 }.is_action());
+        assert!(
+            !FloatingCmd::Model(FloatingModel::Spike0).is_action(),
+            "a setting"
+        );
+        assert_eq!(TestPath::default(), TestPath::Off);
+        // (Scripts name these in RON: `sa_server` `floating/test_path.rs` tests reading them, as space.rs does.)
+    }
+
+    /// Every model's name reads back as that model (the settings file and the harness flag use the names), and the
+    /// default is Spike 1.
+    #[test]
+    fn every_model_name_round_trips() {
+        for m in FloatingModel::ALL {
+            assert_eq!(FloatingModel::from_name(m.name()), Some(m));
+        }
+        assert_eq!(FloatingModel::from_name("spike2"), None);
+        assert_eq!(FloatingModel::default(), FloatingModel::Spike1);
+    }
+}

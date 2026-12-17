@@ -1,8 +1,8 @@
 //! # Ships: their messages (M5, plan G-0019)
 //!
 //! **What it's for.** M5 adds a tiny ship you get into with **E** and fly, and a loose crate that tumbles in its
-//! hold. Both are falling pieces that never settle (`keep_body`), so their pixels and poses already travel as
-//! pieces (`PieceAdded`, `PiecePoses`). This file holds only what is new on the wire:
+//! hold. Both are falling pieces that never settle (body kinds `Ship` and `Crate` on the server), so their pixels
+//! and poses already travel as pieces (`PieceAdded`, `PiecePoses`). This file holds only what is new on the wire:
 //! - [`ShipControls`]: how this player steers (Hearty, Q-0018: "keys by default (W thrust, A/D tilt; or ship faces
 //!   the mouse)"). Each player picks their own in the settings, so it travels with their input (`PlayerInput`).
 //! - [`ShipCmd`]: the F5 **Ship** tab's numbers, sent as `DebugCmd::Ship(...)` so the server stays the authority.

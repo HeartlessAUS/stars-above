@@ -164,7 +164,12 @@ impl Server {
             return;
         };
         let started = Instant::now();
-        let boxes: Vec<Obstacle> = self.players.iter().map(obstacle_of).collect();
+        let places = self.crumble.places();
+        let boxes: Vec<Obstacle> = self
+            .players
+            .iter()
+            .map(|p| obstacle_of(p, places))
+            .collect();
         let g = gravity_q10(self.tuning.planet_g);
         let r = level(
             &mut self.sim,

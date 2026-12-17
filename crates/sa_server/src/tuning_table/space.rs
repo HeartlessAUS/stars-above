@@ -1,0 +1,120 @@
+//! The F5 **Space** tab's settings: flying to space (Spike 1 M1, G-0022; `space/tuning.rs`). Ranges = the old clamps
+//! exactly. Heights are px above the average ground. Five are seeded from your `space.*` settings.
+
+use super::{TuningRow, choice_row};
+use sa_net::{
+    DragOn, ExitRule, GravityFade, LostToSpace, ReentryHeat, SidewaysPush, SubstepsFrom,
+    ThrustReference,
+};
+
+/// The rows, in the tab's order.
+pub(super) fn rows() -> Vec<TuningRow> {
+    let mut rows = gravity();
+    rows.extend(air());
+    rows.extend(ships());
+    rows
+}
+
+/// Gravity: the hold height, how it fades, orbit maths and the sideways push.
+fn gravity() -> Vec<TuningRow> {
+    vec![
+        TuningRow::float("space.hold_height_px", 0.0, 4000.0, |t| &mut t.space.hold_height_px)
+            .label("gravity holds up to (px)")
+            .help("Where gravity starts to fade (px above the average ground). Below it, full gravity; above it, less and less.")
+            .legacy("Space(HoldHeight)"),
+        choice_row!("space.gravity_fade", GravityFade, space.gravity_fade)
+            .label("then it fades")
+            .help("How gravity fades above the hold height: distance squared (a real planet, default) or a straight line.")
+            .risk("never fades = the same pull however high: no orbits and no escape")
+            .legacy("Space(GravityFade)"),
+        TuningRow::float("space.straight_fade_px", 1000.0, 20_000.0, |t| &mut t.space.straight_fade_px)
+            .label("straight line: gone after (px)")
+            .help("Straight-line fading only: how far above the hold height gravity reaches 0 (px).")
+            .legacy("Space(StraightFadePx)"),
+        TuningRow::switch("space.orbit_maths", |t| &mut t.space.orbit_maths)
+            .label("orbit maths (!) off: no orbits")
+            .help("Orbit maths (the ring push and the sideways scaling) on pieces: on (default).")
+            .risk("off: going sideways fast never makes an orbit; pieces fly as in Spike 0")
+            .legacy("Space(OrbitMaths)"),
+        choice_row!("space.sideways_push", SidewaysPush, space.sideways_push)
+            .label("sideways push high up")
+            .help("How a sideways push changes a piece's speed high up: scaled by R / (R + h) (default, keeps orbits' energy).")
+            .risk("raw: launches are about 10% quicker, but orbits can gain or lose energy")
+            .legacy("Space(SidewaysPush)"),
+    ]
+}
+
+/// The air: the edge of space, how fast it thins, drag, and re-entry heat.
+fn air() -> Vec<TuningRow> {
+    vec![
+        TuningRow::float("space.atmosphere_top_px", 0.0, 8000.0, |t| &mut t.space.atmosphere_top_px)
+            .label("edge of space (px)")
+            .help("The edge of space (px above the average ground): no air, drag or heat above it, and no getting out.")
+            .legacy("Space(AtmosphereTop)"),
+        TuningRow::float("space.scale_height_px", 50.0, 2000.0, |t| &mut t.space.scale_height_px)
+            .label("air thins every (px)")
+            .help("How fast the air thins with height: its density is e^(-h / this).")
+            .legacy("Space(ScaleHeight)"),
+        TuningRow::float("space.air_drag", 0.0, 3.0, |t| &mut t.space.air_drag)
+            .label("air drag (x) 0 = none")
+            .help("Air drag, times the default: 1 = the M5 ship falls at 600 px/s at the ground; 0 = no air (Spike 0).")
+            .legacy("Space(AirDrag)"),
+        choice_row!("space.drag_on", DragOn, space.drag_on)
+            .label("drag slows (!) every piece")
+            .help("Which pieces feel air drag: ships only (default; a crate in the hold slows with its ship) or every piece.")
+            .risk("every piece: falling rock's paths change, and the lowest-hold-line stress test lost a piece")
+            .legacy("Space(DragOn)")
+            .yours("space.drag_on"),
+        choice_row!("space.reentry_heat", ReentryHeat, space.reentry_heat)
+            .label("re-entry heat")
+            .help("Re-entry heat: a glow and a gauge (default), or off. It never damages anything yet.")
+            .legacy("Space(ReentryHeat)")
+            .yours("space.reentry_heat"),
+        TuningRow::float("space.heat_rate", 0.0, 5.0, |t| &mut t.space.heat_rate)
+            .label("heating (x)")
+            .help("How fast ships heat up, times the default (1 = the reference dip peaks at 70%).")
+            .legacy("Space(HeatRate)"),
+        TuningRow::float("space.heat_from_speed", 0.0, 1500.0, |t| &mut t.space.heat_from_speed)
+            .label("heats above (px/s)")
+            .help("Slower than this (px/s), no heating. 650 so a long fall at 600 px/s doesn't glow.")
+            .legacy("Space(HeatFromSpeed)"),
+        TuningRow::float("space.cool_rate", 0.05, 2.0, |t| &mut t.space.cool_rate)
+            .label("cools (share a second)")
+            .help("How fast a hot ship cools: this share of its heat per second.")
+            .legacy("Space(CoolRate)"),
+    ]
+}
+
+/// Thrust, getting out, the lost-above line, driftmail and the substeps.
+fn ships() -> Vec<TuningRow> {
+    vec![
+        choice_row!("space.thrust_reference", ThrustReference, space.thrust_reference)
+            .label("thrust is")
+            .help("What a ship's thrust is a multiple of: its weight on this planet's ground (default) or at 1 g (Spike 0).")
+            .legacy("Space(ThrustReference)"),
+        TuningRow::float("space.thrust_in_space", 0.1, 1.0, |t| &mut t.space.thrust_in_space)
+            .label("thrust in space (x)")
+            .help("Thrust above the edge of space, times this (a launch brake). 1 = no brake (default).")
+            .legacy("Space(ThrustInSpace)"),
+        choice_row!("space.exit_rule", ExitRule, space.exit_rule)
+            .label("E gets you out")
+            .help("Where E may get you out of a ship: anywhere below the edge of space (default) or only inside the world.")
+            .legacy("Space(ExitRule)")
+            .yours("space.exit_rule"),
+        TuningRow::float("space.lost_above_px", 4000.0, 100_000.0, |t| &mut t.space.lost_above_px)
+            .label("lost-above line (px) (!) low: ceiling")
+            .help("The lost-above line (px above the average ground): pieces nobody rides leave there; ridden ships meet a ceiling.")
+            .risk("low: ridden ships hit the ceiling sooner")
+            .legacy("Space(LostAbove)"),
+        choice_row!("space.lost_to_space", LostToSpace, space.lost_to_space)
+            .label("past the line")
+            .help("A piece nobody rides past the lost-above line: driftmail (a file in outbox/, default) or kept frozen there.")
+            .legacy("Space(LostToSpace)")
+            .yours("space.lost_to_space"),
+        choice_row!("space.substeps_from", SubstepsFrom, space.substeps_from)
+            .label("substeps from")
+            .help("Which pieces decide the physics substeps: those that can hit something this tick (default) or the fastest anywhere.")
+            .legacy("Space(SubstepsFrom)")
+            .yours("space.substeps_from"),
+    ]
+}

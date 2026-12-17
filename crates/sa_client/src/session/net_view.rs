@@ -230,7 +230,10 @@ impl Session {
         }
         match m {
             ServerMsg::Tuning { data } => match codec::from_bytes::<sa_server::Tuning>(&data) {
-                Ok(mut t) => {
+                Ok(t) => {
+                    // Spike 1 bridge (T3, GP-07): held to the settings-table ranges, so a host's NaN or wild number
+                    // never reaches this guest's prediction.
+                    let (mut t, _held) = t.sanitized();
                     t.set_planet(self.world.size()); // Spike 1 M1: the planet's shape isn't sent; it's the world's
                     self.guest_tuning = t;
                 }

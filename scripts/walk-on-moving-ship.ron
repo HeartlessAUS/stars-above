@@ -1,0 +1,50 @@
+// Spike 1 M3 (plan G-0024, A1): walk on a moving, rolling ship. P8: the feet slip under 1 px/s in every still
+// second, you're on the ground at least 95% of the time, and 12 ticks of walking still cover 15–19 px.
+//
+// FAIL-FIRST: this is spike 004's walk-aboard path (spikes/004-walk-aboard: same scenario, same path, same timing),
+// and on today's game it FAILS like the spike's "today" row: the ship slides out from under you at 300 px/s and you
+// fall off it within about 10 ticks. It's marked `expect_fail` until M3 slice B simulates a player aboard in the
+// ship's own frame (B3): the harness prints XFAIL (not a failure) while only the checks listed there fail, and a
+// FAIL if anything else fails or if it starts to pass (then delete the `expect_fail` line).
+//
+// Ticks (as in spike 004, whose path starts at tick 30 = "rel 0"): hover lifted 80 px to rel 60, slide right at
+// 300 px/s to rel 300, slide and roll ±20° (a roll every 2 s) from rel 300; walk right 12 ticks and left 12 ticks
+// from tick 571 (the spike's `Wait(570)`), then 60 ticks more.
+#![enable(implicit_some)]
+(
+    title: "Walk on a moving, rolling ship (P8, fail-first)",
+    description: "The tiny ship is lifted 80 px and driven along spike 004's path (hover 1 s, slide right at 300 px/s for 4 s, then slide and roll ±20°) with you put on its roof. Stand still through the hover, the slide and the roll, then walk right and left. P8: slip under 1 px/s, on the ground 95%+, 12 ticks of walking cover 15-19 px. Fails today (you slip at 300 px/s and fall off); passes from M3 slice B.",
+    scenario: "aboard-pad",
+    expect_fail: (
+        until: "M3 slice B (B3: a player aboard is simulated in the ship's own frame)",
+        checks: ["FeetSlip", "OnGroundShare", "FeetMoved"],
+    ),
+    steps: [
+        Wait(29),
+        Debug(Floating(TestPath(SlideRoll(lift_px: 80.0, speed: 300.0, roll_deg: 20.0, period_s: 2.0)))),
+        Debug(Floating(PutOnDeck(ship: 0, u: 0.0))),       // in tick 30 (rel 0), after the path has lifted the ship
+        Wait(10),                                         // rel 0-9: land on the roof
+        Mark("hover"),
+        Wait(50),                                         // rel 10-59: hovering, level (passes today too)
+        Check(FeetSlip(max_px_s: 1.0)),
+        Check(OnGroundShare(min_pct: 95.0)),
+        Mark("slide"),
+        Wait(240),                                        // rel 60-299: sliding right at 300 px/s
+        Check(FeetSlip(max_px_s: 1.0)),                   // today: 300 px/s (the ship slides out from under you)
+        Check(OnGroundShare(min_pct: 95.0)),              // today: you fall 80 px to the floor
+        Mark("roll"),
+        Wait(241),                                        // rel 300-540: sliding and rolling ±20°
+        Check(FeetSlip(max_px_s: 1.0)),
+        Check(OnGroundShare(min_pct: 95.0)),
+        Mark("walk right"),
+        Hold(Right), Wait(12), Release(Right),            // rel 541-552
+        Check(FeetMoved(min: 15.0, max: 19.0)),           // along the deck (spike 004 with a carry: 16.3-17.6)
+        Mark("walk left"),
+        Hold(Left), Wait(12), Release(Left),
+        Check(FeetMoved(min: -19.0, max: -15.0)),
+        Wait(60),
+        Check(InsideSolid(false)),
+        Check(MaterialTotal),
+        Check(WaterTotal),
+    ],
+)

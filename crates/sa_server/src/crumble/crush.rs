@@ -37,10 +37,10 @@ impl Crumble {
         hold_px: u32,
         dirty: &mut BTreeSet<(i64, i64)>,
     ) -> usize {
-        // M5: a ship's hull and its crate (`keep_body`) are never crushed: their pixels never leave them (damage is
-        // I-0012, later). A player wedged against one is left for `unstick` and Rapier's push.
+        // M5: a ship's hull and its crate are never crushed (`BodyKind::can_crush`): their pixels never leave them
+        // (damage is I-0012, later). A player wedged against one is left for `unstick` and Rapier's push.
         let ids: Vec<u32> = (self.pieces.values())
-            .filter(|p| !p.keep_body)
+            .filter(|p| p.kind.can_crush())
             .map(|p| p.id)
             .collect();
         let mut crushed = 0;

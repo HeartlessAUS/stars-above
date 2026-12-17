@@ -544,10 +544,10 @@ impl Server {
         self.particles.stats
     }
 
-    /// Mark piece `id` as a body that never settles back into pixels (M5's ship and crate). False if there's no such
-    /// piece.
-    pub fn set_keep_body(&mut self, id: u32, keep: bool) -> bool {
-        self.crumble.set_keep_body(id, keep)
+    /// Set what piece `id` is (Spike 1 M3 A4, `crumble/kind.rs`): e.g. `BodyKind::Lost` makes a body that never
+    /// settles back into pixels. False if there's no such piece.
+    pub fn set_body_kind(&mut self, id: u32, kind: crate::BodyKind) -> bool {
+        self.crumble.set_kind(id, kind)
     }
 
     /// Put every flying particle into the grid at its nearest free cell, now (for a save, M6: then nothing in flight
@@ -559,7 +559,8 @@ impl Server {
             return 0;
         }
         let mask = self.crumble.mask();
-        let boxes: Vec<(i64, i64)> = self.players.iter().map(|p| p.pixel()).collect();
+        let places = self.crumble.places();
+        let boxes: Vec<(i64, i64)> = self.players.iter().map(|p| p.world_box(places)).collect();
         let mut ground = Ground {
             world: &mut self.world,
             table: &self.materials,
@@ -644,7 +645,8 @@ impl Server {
             return;
         }
         let mask = self.crumble.mask();
-        let boxes: Vec<(i64, i64)> = self.players.iter().map(|p| p.pixel()).collect();
+        let places = self.crumble.places();
+        let boxes: Vec<(i64, i64)> = self.players.iter().map(|p| p.world_box(places)).collect();
         let mut ground = Ground {
             world: &mut self.world,
             table: &self.materials,
@@ -669,7 +671,8 @@ impl Server {
             return;
         }
         let mask = self.crumble.mask();
-        let boxes: Vec<(i64, i64)> = self.players.iter().map(|p| p.pixel()).collect();
+        let places = self.crumble.places();
+        let boxes: Vec<(i64, i64)> = self.players.iter().map(|p| p.world_box(places)).collect();
         let mut ground = Ground {
             world: &mut self.world,
             table: &self.materials,
@@ -812,7 +815,14 @@ mod tests {
             }
         }
         let t = s.tuning;
-        (s.crumble).add_body(hull, (200, -208), true, &s.materials, &t, &s.world);
+        (s.crumble).add_body(
+            hull,
+            (200, -208),
+            crate::BodyKind::Ship,
+            &s.materials,
+            &t,
+            &s.world,
+        );
         s.particles
             .list
             .push(Particle::new(stone_dust(), 232.5, -40.5, 0.0, -600.0));
