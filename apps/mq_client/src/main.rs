@@ -35,6 +35,8 @@ mod net_window;
 mod particle_view;
 mod ship_view;
 mod speed_log;
+mod water_settings; // Spike 1 M2: water settings → server, the F3 water line
+mod water_view; // Spike 1 M2 run 2: surface waves drawn (crests and troughs)
 mod world_saves;
 mod world_view;
 
@@ -119,6 +121,8 @@ struct Game {
     net: net_window::NetWindow,
     /// Spike 1 M0: the server settings sent for this world, and the "nothing made or lost" check. See groundwork.rs.
     groundwork: groundwork::Groundwork,
+    /// Spike 1 M2: the water settings sent for this world. See water_settings.rs.
+    water: water_settings::WaterSettings,
 }
 
 #[macroquad::main(window_conf)]
@@ -199,10 +203,17 @@ async fn main() {
         saves,
         net,
         groundwork: groundwork::Groundwork::default(),
+        water: water_settings::WaterSettings::default(),
     };
 
     loop {
-        if is_key_pressed(KeyCode::Escape) || is_quit_requested() {
+        // Quitting (Esc or the window's close button) saves the world first, if "Save when you quit" is on. If that
+        // save fails, the window stays open and says why; a second press quits without saving (Hearty's choice
+        // Q-0023, outside review SV-02). (Merge note: the save needs `&mut Session`, since slices 3–4 (a save lands
+        // flying particles first), and skips a guest (M7: its world is the host's).)
+        if (is_key_pressed(KeyCode::Escape) || is_quit_requested())
+            && g.saves.ready_to_quit(&mut g.session, &g.settings)
+        {
             break;
         }
         global_keys(&mut g);
@@ -227,10 +238,8 @@ async fn main() {
         }
         next_frame().await;
     }
-    // Quitting (Esc or the window's close button): save the world first, if "Save when you quit" is on.
-    // (Merge note: on_quit takes `&mut Session` since slices 3–4 (a save lands flying particles first) and skips a
-    // guest (M7: its world is the host's).)
-    g.saves.on_quit(&mut g.session, &g.settings);
+    // (The quit save happened in the loop above, before `break`. The only other way out of the loop is the physics
+    // benchmark finishing, and benchmark runs never save.)
     // M7: a guest says goodbye to its host; a host tells its guests "the host has left". After the save, so the
     // host's own copy is saved before its guests are told.
     g.session.leave_game();
@@ -296,6 +305,7 @@ fn play_frame(g: &mut Game) {
     // Spike 1 M0: a new world gets the server settings (place into water, the simulation zone) as F5 commands.
     g.groundwork
         .frame(&g.settings, &mut g.session, g.agent.is_some());
+    (g.water).frame(&g.settings, &mut g.session, g.agent.is_some()); // Spike 1 M2: water.* → server
     let s = &g.settings;
     if input::pressed(s, "keys.free_camera") {
         g.free_camera = !g.free_camera;
@@ -460,6 +470,7 @@ fn play_frame(g: &mut Game) {
     g.pieces.draw(&screen, &g.session);
     ship_view::draw_ships(&screen, &g.session); // M5: seats and thruster flames
     particle_view::draw_particles(&screen, &g.session); // flying pixels (M4 slices 3–4)
+    water_view::draw_waves(&screen, &g.session); // Spike 1 M2: surface waves (looks only)
     draw_others(&screen, &g.session); // M7: everyone else, in another colour with their tag
     draw_player(&screen, &g.session);
     if g.tools.show_colliders {
@@ -667,6 +678,7 @@ fn draw_overlay(g: &mut Game, width: f64) {
     ];
     // Spike 1 M0: the simulation zone and the picture budget.
     lines.extend(g.groundwork.f3_lines(&g.session, g.view.queue.stats));
+    lines.push(water_settings::WaterSettings::f3_line(&g.session)); // Spike 1 M2
     lines.extend([
         data_line,
         format!(

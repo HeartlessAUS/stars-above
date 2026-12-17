@@ -75,6 +75,9 @@ const PARTICLE_MSG_BYTES: usize = 1200;
 /// real result arrives as chunk changes). An empty frame (the last particle landed) is never dropped.
 pub const PARTICLE_MAX_AGE_TICKS: u64 = 6;
 
+/// Spike 1 M2 run 2: wave kicks older than this (ticks) are dropped for a guest, like particle frames (looks).
+pub const WAVE_MAX_AGE_TICKS: u64 = 6;
+
 /// A waiting item. The order of the variants and fields is the tie-break order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Item {
@@ -140,6 +143,9 @@ pub struct News {
     /// M5: pieces whose news weighs more in the queue (ships and crates, G-0017 "M5 (ship and crate): higher
     /// weight"): piece id → how many times an ordinary piece's weight. Empty = none.
     pub boost: BTreeMap<u32, f64>,
+    /// Spike 1 M2 run 2 (D3): this tick's wave kicks (`water_waves.rs`), on every tick the springs moved. None =
+    /// calm water.
+    pub waves: Option<(u64, Vec<sa_net::WaveKick>)>,
 }
 
 impl News {
@@ -244,6 +250,9 @@ pub struct ClientNetStats {
     pub particle_bytes: u64,
     pub particle_frames_dropped: u64,
     pub particles_cut: u64,
+    /// Spike 1 M2 run 2 (D3): wave-kick messages sent and their bytes (`send_waves`).
+    pub wave_msgs: u64,
+    pub wave_bytes: u64,
 }
 
 /// Deliberate breaks, for the mutation check of the exactness proptest (tests only): each must make it fail.
@@ -306,6 +315,8 @@ pub struct ClientView {
     stats: ClientNetStats,
     /// M5: the last tick's [`News::boost`] (ships and crates climb the queue faster).
     boost: BTreeMap<u32, f64>,
+    /// Spike 1 M2 run 2 (D3): wave kicks not sent yet, oldest first (`ServerMsg::Waves`, see [`ClientView::send_waves`]).
+    wave_news: Vec<(u64, Vec<sa_net::WaveKick>)>,
     #[cfg(test)]
     pub(crate) breaks: Break,
 }
@@ -341,6 +352,7 @@ impl ClientView {
                 ..ClientNetStats::default()
             },
             boost: BTreeMap::new(),
+            wave_news: Vec::new(),
             #[cfg(test)]
             breaks: Break::None,
         }
@@ -369,6 +381,9 @@ impl ClientView {
         }
         if let Some(frame) = &news.particles {
             self.particle_frame = Some(frame.clone()); // newest wins: an older frame still waiting is out of date
+        }
+        if let Some(w) = &news.waves {
+            self.wave_news.push(w.clone()); // every tick's kicks count (each window steps its springs on them)
         }
         self.boost.clone_from(&news.boost); // M5
     }
@@ -554,8 +569,45 @@ impl ClientView {
             room,
             &mut out,
         );
+        self.send_waves(tick, budgeted, room, &mut out);
         self.meter.add(tick, out.bytes);
         out.msgs
+    }
+
+    /// Spike 1 M2 run 2 (D3): the waiting wave kicks, oldest first, last on the fast lane (looks, like particles).
+    /// The local player gets every tick's, every tick, so its springs match the server's exactly. A guest gets them
+    /// while its main and burst-share tokens have room; any older than [`WAVE_MAX_AGE_TICKS`] are dropped (that
+    /// guest's ripples then differ a little until they calm: looks only).
+    fn send_waves(
+        &mut self,
+        tick: u64,
+        budgeted: bool,
+        room: &mut dyn FnMut(Channel, usize) -> bool,
+        out: &mut Outgoing,
+    ) {
+        let waiting = std::mem::take(&mut self.wave_news);
+        for (i, (made, kicks)) in waiting.iter().enumerate() {
+            if budgeted && tick.saturating_sub(*made) > WAVE_MAX_AGE_TICKS {
+                continue;
+            }
+            let msg = ServerMsg::Waves {
+                tick: *made,
+                kicks: kicks.clone(),
+            };
+            let len = codec::encoded_len(&msg);
+            let tokens = !budgeted || (self.tokens.has_room() && self.burst_tokens.has_room());
+            if !tokens || !room(Channel::Fast, len) {
+                self.wave_news = waiting[i..].to_vec(); // these wait for next tick
+                return;
+            }
+            if budgeted {
+                self.burst_tokens.spend(len);
+            }
+            self.spend(budgeted, len);
+            self.stats.wave_msgs += 1;
+            self.stats.wave_bytes += len as u64;
+            out.push(msg, len);
+        }
     }
 
     /// The particle frame (M4 slices 3–4), last on the fast lane: the lowest priority of all (G-0017: weight 0.5,

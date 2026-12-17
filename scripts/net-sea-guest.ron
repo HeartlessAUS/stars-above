@@ -1,0 +1,31 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. The GUEST half of the Spike 1 M2 two-window check on the sea (plan F4); start it a few
+// seconds after the host half (commands in net-sea-host.ron's header). Pictures: target/agent/shots/net-sea-guest/.
+// Without a window it plays alone and passes.
+#![enable(implicit_some)]
+(
+    title: "Two windows on the sea: the guest's half",
+    description: "Spike 1 M2 F4, guest side (--join). The guest appears on the beach, then runs left and jumps into the sea like the host did. Its input travels to the host over UDP; the host's server kicks the springs and sends the kicks back (ServerMsg::Waves), and this window draws the ripple from them: the pictures show the guest's own ripple spreading and calming.",
+    scenario: "sea",
+    steps: [
+        Wait(600),
+        Screenshot("guest, joined"),
+        Hold(Left),
+        Wait(10),
+        Hold(Jump),
+        Wait(12),
+        Release(Jump),
+        Wait(18),
+        Release(Left),
+        Wait(10),
+        Screenshot("guest, ripple a"),
+        Wait(15),
+        Screenshot("guest, ripple b"),
+        Wait(30),
+        Screenshot("guest, ripple c"),
+        Wait(240),
+        Screenshot("guest, calm again"),
+        Wait(1500),
+        Screenshot("guest, host left"),
+    ],
+)

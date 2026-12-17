@@ -49,7 +49,10 @@ mod particle_checks;
 mod conservation_checks;
 // M5: the ship checks (`ship_checks.rs`).
 mod ship_checks;
+mod wait_until; // outside review P-05 rule 4: `WaitUntil(check, ticks)`
 pub use ship_checks::Body;
+// Spike 1 M2: the water checks (`water_checks.rs`).
+mod water_checks;
 
 // ------------------------------------------------------------------------------------------------------------
 // The script file
@@ -158,6 +161,10 @@ pub enum Step {
     /// Run ticks until every client's world and pieces equal the server's; fails if that takes longer than this
     /// many ticks. The log says how long it took.
     WaitUntilAgree(u32),
+    /// Run ticks until the check holds, at most this many: `WaitUntil(Pieces(min: 0, max: 0), 1800)`. The PASS line
+    /// says how many ticks it took. Use it instead of an exact count at a fixed tick after chaotic physics (outside
+    /// review P-05 rule 4, `wait_until.rs`).
+    WaitUntil(Check, u32),
     // ---- M4 slices 3–4 ----
     /// Land every flying particle at once, each in its nearest free cell (what a save does first, M6; M4 slices 3–4).
     LandParticles,
@@ -416,6 +423,50 @@ pub enum Check {
         player: u32,
         riding: bool,
     },
+    // ---- Spike 1 M2: water (`water_checks.rs`). "Since the last `Mark`" unless it says now. ----
+    /// How much higher the highest water in rectangle `a` is than in rectangle `b`, px (positive = a higher). Each
+    /// rectangle is (dx, dy, rx, ry), measured like `CountAround` (from the player, or the start with `from: Start`).
+    /// A U-bend's arms have levelled: `SurfaceDiff(a: (-40, -60, 4, 60), b: (40, -60, 4, 60), min: -2, max: 2, from: Start)`.
+    SurfaceDiff {
+        a: (f64, f64, i64, i64),
+        b: (f64, f64, i64, i64),
+        min: i64,
+        max: i64,
+        #[serde(default)]
+        from: At,
+    },
+    /// Pixels the leveller moved (exactly repeatable).
+    Levelled { min: u64, max: u64 },
+    /// Water chunks whose bodies were worked out again (exactly repeatable, a cost gate like `ChunkSteps`).
+    BodyRescans { min: u64, max: u64 },
+    /// The most water chunks rescanned in one tick (the cap is `water.rescans_per_tick`, 24).
+    RescanPeak { max: usize },
+    /// The longest a changed water chunk waited for its rescan, ticks.
+    RescanWait { max: u64 },
+    /// How many bodies of water there are now.
+    Bodies { min: usize, max: usize },
+    /// The fastest falling water went, px/s (Spike 0: 210 at 1 g; Spike 1's top speed: 600).
+    FallSpeedPeak { min: i64, max: i64 },
+    // ---- Spike 1 M2 run 2 (`water_checks.rs`) ----
+    /// Full builds of the bodies of water INSIDE ticks (exactly repeatable). `BodyBuilds(min: 0, max: 0)` after a
+    /// `Load` = the build happened at load time, not as a hitch in the first tick (run 1's open issue 1).
+    BodyBuilds { min: u64, max: u64 },
+    /// Surface springs moving on the server now (0 = the water is calm).
+    Springs { min: usize, max: usize },
+    /// The most surface springs moving at once.
+    SpringsPeak { min: usize, max: usize },
+    /// The biggest crest or trough, px.
+    WaveHeightPeak { min: f64, max: f64 },
+    /// Current-map blocks (8 × 8 px) with any current now (0 = still water costs nothing).
+    CurrentBlocks { min: usize, max: usize },
+    /// The strongest current, px/s.
+    CurrentPeak { min: i64, max: i64 },
+    /// The most springs client `client` had moving at once (0 = the host's window): it saw the waves.
+    SeesWaves { client: u32, min: usize },
+    /// Bytes of wave kicks sent to client `client`, per second on average: at most `max_per_s`.
+    WaveBytes { client: u32, max_per_s: u64 },
+    /// Client `client`'s springs equal the server's, bit for bit, on every tick (the local window: always).
+    WavesMatch { client: u32 },
 }
 
 /// Which pixels a count looks for.
@@ -597,6 +648,9 @@ pub struct Runner {
     guests: net::Guests,
     /// A `WaitUntilAgree` in progress: the tick count when it started.
     agree_from: Option<u64>,
+    /// A `WaitUntil` in progress, and what each finished one waited for and how long it took (`wait_until.rs`).
+    until: Option<wait_until::Until>,
+    waited: Vec<String>,
     mark: Option<Mark>,
     pub log: Vec<String>,
     pub failures: Vec<String>,
@@ -658,6 +712,10 @@ pub struct Runner {
     /// verdict has been written.
     watch: conservation_checks::Watch,
     watch_done: bool,
+    /// Spike 1 M2: what the water did since the last `Mark` (`water_checks.rs`), and over the whole run (the PASS
+    /// line's water part).
+    water: water_checks::WaterWatch,
+    water_run: water_checks::WaterWatch,
 }
 
 impl Runner {
@@ -672,6 +730,8 @@ impl Runner {
             driving: 0,
             guests: net::Guests::new(clients - 1),
             agree_from: None,
+            until: None,
+            waited: Vec::new(),
             mark: None,
             log: Vec::new(),
             failures: Vec::new(),
@@ -711,6 +771,8 @@ impl Runner {
             saves: saves::Saves::new(),
             watch: conservation_checks::Watch::default(),
             watch_done: false,
+            water: water_checks::WaterWatch::default(),
+            water_run: water_checks::WaterWatch::default(),
         }
     }
 
@@ -741,8 +803,10 @@ impl Runner {
                 if self.agree_from.is_some() {
                     self.watch_agreement(s);
                 }
+                self.watch_until(s);
                 return Advance::Ticked;
             }
+            self.end_wait_until(s);
             if let Some(from) = self.agree_from.take() {
                 let ticks = self.ticks - from;
                 self.fail(format!(
@@ -825,6 +889,7 @@ impl Runner {
                 self.chunk_waits.iter_mut().for_each(Vec::clear);
                 self.piece_waits.iter_mut().for_each(Vec::clear);
                 self.particles_seen.iter_mut().for_each(|n| *n = 0);
+                self.water = water_checks::WaterWatch::default(); // Spike 1 M2
             }
             Step::Check(c) => self.check(&c, s),
             Step::WatchStill { ticks, tolerance } => {
@@ -879,6 +944,7 @@ impl Runner {
                 self.ticks_left = n;
                 self.watch_agreement(s); // already agreeing: done at once
             }
+            Step::WaitUntil(check, n) => self.start_wait_until(check, n, s),
             Step::LandParticles => {
                 let n = s.land_all_particles();
                 self.log
@@ -930,6 +996,10 @@ impl Runner {
         self.piece_bytes += crumble.last_bytes as u64;
         self.count_net(s);
         self.watch.observe(s, self.ticks + 1); // Spike 1 M0: nothing made or lost, every tick
+        self.water.observe(s); // Spike 1 M2: the water checks' numbers
+        self.water_run.observe(s);
+        let waves = self.guests.wave_views(s); // run 2: every window's waves
+        self.water.observe_clients(&waves);
         let particles = s.particle_stats();
         self.particle_bytes_max = self.particle_bytes_max.max(particles.last_frame_bytes);
         if crumble.settled > self.settled_seen {
@@ -1049,6 +1119,12 @@ impl Runner {
 
     /// Evaluate a check and record pass or fail.
     fn check(&mut self, c: &Check, s: &Session) {
+        let (ok, what) = self.evaluate(c, s);
+        self.check_result(ok, what);
+    }
+
+    /// Is check `c` true now, and the sentence saying what was found (for `Check` and `WaitUntil`).
+    fn evaluate(&mut self, c: &Check, s: &Session) -> (bool, String) {
         let me = s.me();
         let mark = self
             .mark
@@ -1486,6 +1562,33 @@ impl Runner {
             | Check::Settled { .. }
             | Check::Rubble { .. }
             | Check::SettleTilt { .. }) => particle_checks::check(c, s, &mark, &since),
+            // Spike 1 M2: water (`water_checks.rs`).
+            Check::SurfaceDiff {
+                a,
+                b,
+                min,
+                max,
+                from,
+            } => {
+                let ra = self.rect(s, *from, (a.0, a.1), (a.2, a.3));
+                let rb = self.rect(s, *from, (b.0, b.1), (b.2, b.3));
+                water_checks::surface_diff(s, ra, rb, *min, *max)
+            }
+            c @ (Check::Levelled { .. }
+            | Check::BodyRescans { .. }
+            | Check::RescanPeak { .. }
+            | Check::RescanWait { .. }
+            | Check::Bodies { .. }
+            | Check::FallSpeedPeak { .. }
+            | Check::BodyBuilds { .. }
+            | Check::Springs { .. }
+            | Check::SpringsPeak { .. }
+            | Check::WaveHeightPeak { .. }
+            | Check::CurrentBlocks { .. }
+            | Check::CurrentPeak { .. }
+            | Check::SeesWaves { .. }
+            | Check::WaveBytes { .. }
+            | Check::WavesMatch { .. }) => water_checks::check(c, s, &self.water, &since),
             // M7 step D.
             Check::PlayerBoxes { min, max } => {
                 let n = s.physics_player_boxes();
@@ -1526,7 +1629,7 @@ impl Runner {
                 ship_checks::check(c, s, &mark, &since, (aim.aim_x, aim.aim_y))
             }
         };
-        self.check_result(ok, what);
+        (ok, what)
     }
 
     /// The `SaveChunks` check: how many chunks the last save held, and (with `near`) that each overlaps the square of
@@ -1661,6 +1764,8 @@ impl Runner {
                 / self.net_times.len().max(1) as f64,
             outbox_max_us: self.net_times.iter().copied().max().unwrap_or(0),
             agree_ticks: self.agree_ticks.clone(),
+            waited: self.waited.clone(),
+            water: self.water_run.text(),
             fingerprint: format!("{:016x}", s.server_full_fingerprint()),
             final_x: me.x,
             final_y: me.y,
@@ -1881,6 +1986,11 @@ pub struct Report {
     pub outbox_max_us: u64,
     /// How many ticks each `WaitUntilAgree` took (two-client scripts).
     pub agree_ticks: Vec<u64>,
+    /// What each `WaitUntil` waited for and how many ticks it took (outside review P-05 rule 4).
+    pub waited: Vec<String>,
+    /// Spike 1 M2: what Spike 1's water did over the whole run (levelled pixels, rescans, its time), or "" if it
+    /// did nothing (so Spike 0 runs print the same line as before).
+    pub water: String,
     /// The server's fingerprint of the world AND the pieces at the end: two runs of a script must give the same one.
     pub fingerprint: String,
     pub final_x: f64,
@@ -1904,7 +2014,7 @@ impl Report {
             format!(" | {}", self.saves.join(" | "))
         };
         format!(
-            "{} {name}: {} checks passed, {} failed, {} ticks, tick avg {:.0} µs / max {} µs, sim avg {:.0} µs / max {} µs, up to {} active chunks, {} chunk steps, support avg {:.0} µs / max {} µs, {} support visits, {} full sweeps, {} pieces broke off (max {} at once), pieces avg {:.0} µs / max {} µs, physics max {} µs, {} piece bytes, {} settled (slowest {} ticks after breaking off; settle tick max {} µs, settling max {} µs), particles peak {}, {} particle bytes (max {} a tick), bytes {}, outbox avg {:.0} µs / max {} µs{}, fingerprint {}{saves}",
+            "{} {name}: {} checks passed, {} failed, {} ticks, tick avg {:.0} µs / max {} µs, sim avg {:.0} µs / max {} µs, up to {} active chunks, {} chunk steps, support avg {:.0} µs / max {} µs, {} support visits, {} full sweeps, {} pieces broke off (max {} at once), pieces avg {:.0} µs / max {} µs, physics max {} µs, {} piece bytes, {} settled (slowest {} ticks after breaking off; settle tick max {} µs, settling max {} µs), particles peak {}, {} particle bytes (max {} a tick), bytes {}, outbox avg {:.0} µs / max {} µs{}{}{}, fingerprint {}{saves}",
             if self.passed { "PASS" } else { "FAIL" },
             self.checks_passed,
             self.failures.len(),
@@ -1936,6 +2046,8 @@ impl Report {
             self.outbox_avg_us,
             self.outbox_max_us,
             agree_text(&self.agree_ticks),
+            wait_until::waited_text(&self.waited), // outside review P-05 rule 4 (fix-saves)
+            self.water,                            // Spike 1 M2 ("" on Spike 0's water)
             self.fingerprint
         )
     }
@@ -1957,7 +2069,19 @@ pub fn run_headless(
     scenarios: &Path,
     name: &str,
 ) -> Result<(Report, Session), String> {
-    let script = load(scripts, name)?;
+    run_headless_with(scripts, scenarios, name, &[])
+}
+
+/// [`run_headless`] with steps done before the script's own first step (the command line's `--water-model spike0`
+/// puts `Debug(Water(Model(Spike0)))` here, so every script runs on Spike 0's water; Spike 1 M2, A4).
+pub fn run_headless_with(
+    scripts: &Path,
+    scenarios: &Path,
+    name: &str,
+    first: &[Step],
+) -> Result<(Report, Session), String> {
+    let mut script = load(scripts, name)?;
+    script.steps.splice(0..0, first.iter().cloned());
     let mut session = start_session(&script, scenarios)?;
     let mut runner = Runner::new(script);
     runner.run_to_end(&mut session);

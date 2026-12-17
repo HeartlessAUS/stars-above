@@ -1,0 +1,24 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. `from: Start` is measured from the scenario's start corner, y DOWN. Run:
+//   cargo run -p sa_harness -- tanks-level            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "Three tanks joined at the bottom level",
+    description: "Spike 1 M2 (B3): in the tanks scenario only the left tank starts full; a pipe joins it to a narrow and a wide dry tank. Within 20 s all three stand at the same level (to 2 px), the leveller did it, and the sealed tank beside them (full, stone all round) still holds exactly its 1,536 pixels. Nothing made or lost; everything asleep at the end.",
+    scenario: "tanks",
+    steps: [
+        Check(CountAround(what: Material("water"), dx: 48, dy: 40, rx: 16, ry: 24, min: 1536, max: 1536, from: Start)),
+        Check(CountAround(what: Material("water"), dx: -40, dy: 40, rx: 23, ry: 39, min: 0, max: 0, from: Start)), // wide tank dry
+        Mark("start"),
+        Wait(1200),
+        // Left tank (x -160..-128) against the narrow one (-96..-88) and the wide one (-64..-16), above the pipe.
+        Check(SurfaceDiff(a: (-144, 40, 15, 39), b: (-92, 40, 3, 39), min: -2, max: 2, from: Start)),
+        Check(SurfaceDiff(a: (-144, 40, 15, 39), b: (-40, 40, 23, 39), min: -2, max: 2, from: Start)),
+        Check(Levelled(min: 1, max: 99999)),
+        // The sealed tank (x 32..63, y 16..63: the ±16 rectangle includes its stone edge at 64): all 1,536 still there.
+        Check(CountAround(what: Material("water"), dx: 48, dy: 40, rx: 16, ry: 24, min: 1536, max: 1536, from: Start)),
+        Check(WaterTotal),
+        Check(ActiveChunks(min: 0, max: 0)),
+        Check(ClientMatchesServer),
+    ],
+)

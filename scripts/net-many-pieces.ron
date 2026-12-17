@@ -13,6 +13,11 @@
 // The guest's peak stays at its budget (about 90.7 KB/s; limit 95,000 B/s). Without settling at all (this script's
 // old version) near chunks waited 11 ticks. The settle budget is F5 Particles "settle px a tick"
 // (`settle_px_per_tick`); the creep weight is `WEIGHT_POSE_CREEP` in crates/sa_server/src/clients.rs.
+//
+// Outside review P-05 rule 4 (17 Dec 2026): "every island has settled" used to be checked at a fixed tick (about tick
+// 628). How long a chaotic pile of 300 rocks takes to settle drifts with unrelated changes and between PCs (on Linux 3
+// pieces were still falling at tick 624), so the script now WAITS for it (at most 1800 ticks) and the PASS line says
+// how long it took ("waited: Pieces 0..0: 0 pieces after N ticks"): a drift shows as a number, not a red build.
 #![enable(implicit_some)]
 (
     title: "300 falling islands stay inside the byte budget",
@@ -28,9 +33,9 @@
         Check(BytesPerSecond(client: 1, max: 95000)),
         Check(NearChunksFresh(client: 1, radius: 12, max_age: 15)),
         Check(NearPiecesFresh(client: 1, radius: 12, max_age: 30)),
+        WaitUntil(Pieces(min: 0, max: 0), 1800),  // every island settles (or crumbles to rubble); the PASS line says when
         WaitUntilAgree(1800),
         Check(ClientsAgree),
-        Check(Pieces(min: 0, max: 0)),  // every island has settled (or crumbled to rubble) by now
         Check(BytesPerSecond(client: 1, max: 95000)),
     ],
 )

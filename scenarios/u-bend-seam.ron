@@ -1,0 +1,23 @@
+// A dev scenario: how a test session starts. Edit freely; every field is optional (see big-pool.ron for the list).
+//
+// U-BEND ACROSS THE SEAM (Spike 1 M2, G-0023). The same U-bend as u-bend.ron, built where the planet's strip joins up
+// (x = 0): the start is at block 1022, so the left arm is at blocks 1016..1018 and the right arm and the end of the
+// tunnel at blocks 1026..1028 = 2..4 on the far side of the seam. Bodies of water must link across the seam.
+#![enable(implicit_some)]
+(
+    title: "U-bend across the wrap seam",
+    description: "The U-bend from u-bend.ron, built across the place where the planet's strip joins up. Dig the plug: both arms should level. Spike 1 M2.",
+    seed: 1,
+    start_block_x: 1022,
+    zoom: 3,
+    structures: [
+        (material: "air", x: -40, y: -40, w: 80, h: 40),
+        (material: "stone", x: -40, y: 0, w: 80, h: 20),
+        (material: "water", x: -6, y: 1, w: 2, h: 13),
+        (material: "water", x: -6, y: 14, w: 12, h: 2),
+        (material: "water", x: 4, y: 4, w: 2, h: 10),
+        (material: "air", x: -6, y: 0, w: 2, h: 1),
+        (material: "air", x: 4, y: 0, w: 2, h: 3),
+        (material: "bedrock", x: -4, y: 0, w: 8, h: 14),     // the island between the arms (see u-bend.ron)
+    ],
+)

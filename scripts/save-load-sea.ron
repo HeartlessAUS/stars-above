@@ -1,0 +1,39 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. AimStart(x, y) and `from: Start` are measured from the scenario's start corner, y DOWN. Run:
+//   cargo run -p sa_harness -- save-load-sea            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "Save and load with a sea",
+    description: "Spike 1 M2 (A2): on the sea's beach the player digs a hole into the shore below the waterline, so the sea pours in. The save holds only the few chunks that changed (the sea itself regenerates from the scenario text: no save change). Loading gives back exactly the saved moment, the client matches, and the water settles with nothing made or lost.",
+    scenario: "sea",
+    steps: [
+        Wait(60),
+        Mark("digging"),
+        // The shore just west of the start: the sea's edge is about 12 px west of the start corner, its surface 6 px
+        // under the corner; dig a trench 10 px down from there eastwards so the sea pours in.
+        AimStart(-8, 10),
+        Hold(Dig),
+        Wait(40),
+        AimStart(-2, 10),
+        Wait(40),
+        AimStart(4, 10),
+        Wait(40),
+        Release(Dig),
+        Wait(10),
+        Check(ActiveChunks(min: 1, max: 99)),  // the sea is pouring in
+        Check(WaterTotal),
+        Mark("saved"),
+        Save("beach"),
+        Check(SaveChunks(min: 1, max: 6)),
+        Wait(300),
+        Load("beach"),
+        Check(SameAsSaved),
+        Check(WorldUnchanged),                 // since mark "saved"
+        Check(ClientMatchesServer),
+        Mark("loaded"),
+        Wait(600),
+        Check(BodyBuilds(min: 0, max: 0)),     // run 2: the bodies were built inside the load, not in its first tick
+        Check(ActiveChunks(min: 0, max: 0)),
+        Check(ClientMatchesServer),
+    ],
+)

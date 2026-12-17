@@ -217,6 +217,9 @@ pub struct Tuning {
     /// The simulation zone (I-0075): how far round each player the world is simulated every tick, and how often the
     /// rest is. See [`ZoneTuning`].
     pub zone: ZoneTuning,
+    // ---- Spike 1 M2 (G-0023; F5 Water tab, settings water.*) ----
+    /// Every water switch and number (`water_tuning.rs`). A save from before M2 loads with the defaults (Spike 1).
+    pub water: crate::WaterTuning,
 }
 
 /// The simulation zone (Spike 1 M0, I-0075; settings `performance.zone_radius` and `performance.far_chunks`). Chunks
@@ -422,6 +425,7 @@ impl Tuning {
             DebugCmd::PlaceIntoLiquid(p) => self.place_into_liquid = p,
             DebugCmd::ZoneRadius(n) => self.zone.radius_tiles = n.clamp(1, 16) as u32,
             DebugCmd::FarChunks(f) => self.zone.far = f,
+            DebugCmd::Water(c) => self.water.apply(c), // Spike 1 M2 (`water_tuning.rs`)
         }
     }
 
@@ -497,6 +501,7 @@ impl Default for Tuning {
             ship: crate::ship::ShipTuning::default(),
             place_into_liquid: PlaceIntoLiquid::PushAside,
             zone: ZoneTuning::default(),
+            water: crate::WaterTuning::default(),
         }
     }
 }

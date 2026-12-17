@@ -503,7 +503,8 @@ impl Player {
             }
             // Splash (M4 slice 4, `splash.rs`): moving fast, part of the water the box now fills flies out instead.
             let speed = (dx as f64 / dt, (y1 - start.1) as f64 / dt);
-            let rule = SplashRule::new(&t.particles, ((x1 as u64) << 32) ^ (y1 as u64));
+            let rule = SplashRule::new(&t.particles, ((x1 as u64) << 32) ^ (y1 as u64))
+                .with_depth(t.water.splash_depth()); // Spike 1: only near the surface (GP-04)
             let drops =
                 splash::from_player_box(world, table, &rule, (x1, y1), speed, &mut self.touched);
             self.splashed.extend(drops);

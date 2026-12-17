@@ -1,0 +1,22 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. `from: Start` is measured from the scenario's start corner, y DOWN. Run:
+//   cargo run -p sa_harness -- sea-starts-asleep            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "The sea starts asleep",
+    description: "Spike 1 M2 (A2): the sea scenario (the normal planet with a sea 40 px above its average ground line). A second after the start nothing is awake, the sea is one or more still bodies of water that the leveller leaves alone, the water in the world is exactly what the generator made, and the guest-side copy matches.",
+    scenario: "sea",
+    steps: [
+        Wait(60),
+        Check(ActiveChunks(min: 0, max: 0)),
+        // The generator's count for the sea scenario (sa_world's `the_sea_scenarios_water_is_pinned`): nothing made
+        // or lost between generating the planet and the game running.
+        Check(PixelsTotal(material: "water", min: 351880, max: 351880)),
+        Check(CountAround(what: Material("water"), dx: -80, dy: 24, rx: 40, ry: 16, min: 1, max: 99999, from: Start)), // the sea to the west
+        Check(Bodies(min: 1, max: 9999)),
+        Check(Levelled(min: 0, max: 0)),
+        Check(BodyRescans(min: 0, max: 0)),
+        Check(WaterTotal),
+        Check(ClientMatchesServer),
+    ],
+)

@@ -17,6 +17,11 @@
 //! ```
 //!
 //! This file only decides WHICH pixels fly and HOW; the callers move them.
+//!
+//! **Spike 1 M2 (review GP-04): only near the surface.** With Spike 1's water a body sinking into a sea used to keep
+//! "splashing" all the way down, and every drop that deep searched through the sea for air to start in (55–97 ms
+//! ticks). Now only water within `water.splash_depth_px` (6) of the surface above it may fly
+//! ([`SplashRule::near_surface`]); deeper water is pushed aside like any other. Spike 0's water keeps the old rule.
 
 use crate::particle_tuning::ParticleTuning;
 use crate::particles::{Particle, dice};
@@ -37,7 +42,14 @@ pub struct SplashRule {
     pub throw_share: f64,
     /// Seeds the dice (the tick, or anything else that changes between splashes).
     pub seed: u64,
+    /// Spike 1 (review GP-04): only water within this many water pixels of the surface above it flies (None = any
+    /// depth, Spike 0's rule). Set with [`SplashRule::with_depth`] from `water.splash_depth_px`.
+    pub depth_px: Option<i64>,
 }
+
+/// How far up [`SplashRule::near_surface`] walks through water and the body's own pixels looking for the surface. A
+/// body taller than this deep under water simply doesn't splash.
+const SURFACE_LOOK_PX: i64 = 512;
 
 impl SplashRule {
     /// The rule from the F5 Particles tab's numbers, seeded with `seed`.
@@ -47,7 +59,43 @@ impl SplashRule {
             speed: t.splash_speed,
             throw_share: t.splash_throw_share,
             seed,
+            depth_px: None,
         }
+    }
+
+    /// The same rule, splashing only near the surface (`depth_px`; None = any depth). See [`SplashRule::near_surface`].
+    pub fn with_depth(self, depth_px: Option<i64>) -> SplashRule {
+        SplashRule { depth_px, ..self }
+    }
+
+    /// Spike 1, review GP-04: is the water pixel at (x, y) near enough to the surface to fly? Walks straight up,
+    /// through water (counted) and the body's own pixels (`in_body`: a piece's footprint or a player's box, which are
+    /// air in the grid but aren't the surface), to the first other cell: it must be air, with at most `depth_px`
+    /// water pixels passed. WHY: a body sinking deep into a sea kept "splashing" all the way down, and each drop so
+    /// deep had to search through rock for air (55–97 ms ticks in a 600 px sea). Deep water is pushed aside instead.
+    pub fn near_surface(
+        &self,
+        world: &World,
+        table: &MaterialTable,
+        (x, y): (i64, i64),
+        in_body: impl Fn(i64, i64) -> bool,
+    ) -> bool {
+        let Some(depth) = self.depth_px else {
+            return true;
+        };
+        let mut water = 0;
+        for k in 1..=SURFACE_LOOK_PX {
+            let cell = world.get_cell(x, y - k);
+            if table.kind(cell) == Behaviour::Liquid {
+                water += 1;
+                if water > depth {
+                    return false;
+                }
+            } else if !(cell == 0 && in_body(x, y - k)) {
+                return cell == 0;
+            }
+        }
+        false
     }
 
     /// Is a body moving at `v` (px/s) fast enough to splash at all?
@@ -123,6 +171,13 @@ pub fn from_player_box(
             let cell = world.get_cell(x, y);
             if !rule.throws(table, cell, v, x, y) {
                 continue;
+            }
+            let in_box = |bx: i64, by: i64| {
+                (bx - x0).rem_euclid(world.size().width_px()) < PLAYER_W
+                    && (y0..y0 + PLAYER_H).contains(&by)
+            };
+            if !rule.near_surface(world, table, (x, y), in_box) {
+                continue; // deep under water: pushed aside, not thrown (GP-04)
             }
             world.set_cell(x, y, 0);
             touched.push((x, y));
@@ -227,5 +282,99 @@ mod tests {
             &mut touched,
         );
         assert!(none.is_empty(), "too slow to splash");
+    }
+
+    /// Review GP-04 (unit): only water within `depth_px` of the surface above it flies; the body's own pixels on the
+    /// way up don't count as the surface or as water; no depth (Spike 0) = any depth.
+    #[test]
+    fn only_water_near_the_surface_may_fly() {
+        let mut w = World::new_filled(
+            WorldSize {
+                chunks_x: 2,
+                chunks_y: 2,
+            },
+            0,
+            Material::Air,
+        );
+        for y in 40..128 {
+            for x in 0..128 {
+                w.set(x, y, Material::Water);
+            }
+        }
+        let table = MaterialTable::builtin();
+        let r = rule(SplashAmount::Medium).with_depth(Some(6));
+        let nobody = |_: i64, _: i64| false;
+        assert!(
+            r.near_surface(&w, &table, (10, 40), nobody),
+            "the top pixel"
+        );
+        assert!(r.near_surface(&w, &table, (10, 46), nobody), "6 deep");
+        assert!(!r.near_surface(&w, &table, (10, 47), nobody), "7 deep");
+        assert!(!r.near_surface(&w, &table, (10, 100), nobody), "deep down");
+        for y in 30..60 {
+            w.set_cell(10, y, 0); // a body's footprint: air in the grid from 30 down to 59
+        }
+        let body = |x: i64, y: i64| x == 10 && (30..60).contains(&y);
+        assert!(
+            r.near_surface(&w, &table, (10, 62), body),
+            "2 water px under the body"
+        );
+        assert!(
+            !r.near_surface(&w, &table, (10, 70), body),
+            "10 water px under the body"
+        );
+        assert!(rule(SplashAmount::Medium).near_surface(&w, &table, (10, 100), nobody));
+    }
+
+    /// Review GP-04, fail-first through the server: a stone slab (2 × 2 blocks) dropped into a 600 px sea. With
+    /// Spike 0's rule (no depth limit, the bug) it keeps throwing drops all the way down, and each deep drop searches
+    /// through the sea for air (the 55–97 ms ticks). With Spike 1's depth rule it splashes only as it goes in.
+    /// Counts decide, never times: the times are printed for the report.
+    #[test]
+    fn a_slab_sinking_into_a_deep_sea_splashes_only_at_the_surface() {
+        use crate::Server;
+        use sa_net::{ClientMsg, DebugCmd, WaterCmd, WaterModel};
+        let made = |model: WaterModel| {
+            let size = WorldSize {
+                chunks_x: 16,
+                chunks_y: 16,
+            };
+            let mut w = World::new_filled(size, 0, Material::Air);
+            for y in 300..1024 {
+                for x in 0..1024 {
+                    let m = if y >= 900 {
+                        Material::Dirt
+                    } else {
+                        Material::Water
+                    };
+                    w.set(x, y, m);
+                }
+            }
+            for by in 20..22 {
+                for bx in 60..62 {
+                    w.fill_block(bx, by, Material::Stone);
+                }
+            }
+            let mut s = Server::new(w);
+            s.handle(ClientMsg::Debug(DebugCmd::Water(WaterCmd::Model(model))));
+            s.prepare_water();
+            let (mut worst, started) = (0u128, std::time::Instant::now());
+            for _ in 0..180 {
+                let t0 = std::time::Instant::now();
+                s.tick();
+                worst = worst.max(t0.elapsed().as_micros());
+            }
+            let n = s.particle_stats().made[2];
+            let avg = started.elapsed().as_micros() / 180;
+            println!("GP-04 {model:?}: splash drops {n}, worst tick {worst} µs, average {avg} µs");
+            n
+        };
+        let spike0 = made(WaterModel::Spike0);
+        let spike1 = made(WaterModel::Spike1);
+        assert!(spike1 > 0, "it still splashes going in");
+        assert!(
+            spike1 * 4 < spike0,
+            "deep water isn't thrown: Spike 1 {spike1} drops, Spike 0 {spike0}"
+        );
     }
 }

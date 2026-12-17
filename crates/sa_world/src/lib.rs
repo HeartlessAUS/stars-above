@@ -12,7 +12,8 @@
 //! - [`Chunk`] (chunk.rs) and [`World`] (world.rs): the storage. `y = 0` is the TOP of the world (sky) and y grows
 //!   downward to the unbreakable bedrock at the bottom, the same as rows in a picture.
 //! - [`generate`] (generate.rs): builds a planet strip from a seed (hills, dirt, stone, caves, sand pockets,
-//!   bedrock). Same seed → same planet, always.
+//!   bedrock). Same seed → same planet, always. [`generate_with`] takes a [`PlanetRecipe`] too (Spike 1 M2, sea.rs:
+//!   a sea at a chosen level; the default recipe is today's planet).
 //! - noise.rs: the small "smooth randomness" maths that generation uses, written here (≈60 lines) so every
 //!   step can be explained and so it wraps around the strip perfectly.
 //!
@@ -25,11 +26,15 @@ mod generate;
 mod material;
 mod materials;
 pub mod noise;
+mod sea; // Spike 1 M2 (G-0023): a sea at generation
 mod world;
 
 pub use chunk::{CHUNK, Chunk};
 pub use coords::{BLOCK_PX, BLOCKS_PER_CHUNK, CHUNK_PX, shortest_dx, wrap_x};
-pub use generate::{GENERATOR_VERSION, average_ground_y, generate, pixel_surface, surface_block};
+pub use generate::{
+    GENERATOR_VERSION, average_ground_y, generate, generate_with, pixel_surface, surface_block,
+};
 pub use material::{FIXED, HELD, ID_MASK, LOOSE, Material, is_fixed, is_held, is_loose};
 pub use materials::{Behaviour, MaterialProps, MaterialTable};
+pub use sea::{PlanetRecipe, add_sea, sea_top_y};
 pub use world::{MATERIAL_IDS, World, WorldSize};

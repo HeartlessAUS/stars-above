@@ -114,6 +114,23 @@ and, for falling pieces (M4 slice 2; a piece's pixels leave the grid while it mo
   are allowed; anything else making or losing a pixel fails it. `WaterTotal`: the same for water only. **Every script
   checks this anyway:** a broken total, or the world's running material counts disagreeing with a full count (every
   120 ticks and at the end), adds a `Conservation` failure at the end of any script.
+
+and, for Spike 1's water (M2, G-0023; `water_checks.rs`; "since the last `Mark`" unless it says "now"):
+- `SurfaceDiff(a: (-40, 56, 7, 55), b: (40, 56, 7, 55), min: -2, max: 2, from: Start)`: the highest water in
+  rectangle a minus the highest in rectangle b, px (positive = a's is higher); the rectangles are measured like
+  `CountAround`'s. A U-bend's arms have levelled when it's within ±2.
+- `Levelled(min: 1, max: 99999)` pixels the leveller moved · `BodyRescans(min, max)` water chunks rescanned (an exactly
+  repeatable cost, like `ChunkSteps`) · `RescanPeak(max: 24)` the most in one tick · `RescanWait(max: 30)` the longest
+  a changed water chunk waited, ticks · `Bodies(min, max)` bodies of water now · `FallSpeedPeak(min: 450, max: 600)`
+  the fastest falling water went, px/s.
+- The PASS line gains a water part when Spike 1's water did any work: pixels levelled, rescans (peak, longest wait),
+  fall peak, rescans and levelling µs per tick, the worst tick and the full build of the bodies.
+- `--water-model spike0` (e.g. `cargo run -p sa_harness -- --all --water-model spike0`) runs every script with
+  Spike 0's water (water-lite): it adds `Debug(Water(Model(Spike0)))` before the first step. With it, all 85 of the
+  scripts from before M2 print exactly their old fingerprints.
+- `Debug(Water(...))` changes the F5 Water tab: `Model(Spike0)`, `Levelling(Off | Slow | Medium | Fast)`,
+  `RescansPerTick(24)`, `LevelTolerancePx(2)`, `FallingSpeedsUp(false)`, `FallTopSpeed(600)`, `FallAccel(900)`,
+  `LevelMaxPerBody(64)`, `LevelMaxPerTick(256)`, `LevelKeepAwayPx(8)`.
 - `InPiece(false)`: the player's box doesn't overlap a piece now. `NeverInPiece`: it hasn't on any tick since the
   last `Mark` (a tick where the server had to move the player out of a piece counts as inside).
 - `ClientPiecesMatch`: the client's pieces are exactly the server's (ids, pixels, poses).
@@ -223,7 +240,7 @@ A failed check is written down and the script carries on, so one run shows every
 | `bench-sand-into-water` | M3b test bench: sand poured into the water bay sinks to the bottom, water ends on top and level; nothing lost; settles. *M4 slice 2: "settled" now counts only chunks near the bench (`within: Some((8, 2))`): the sand it wakes falls into the cave below, disturbs rock the planet was made with floating, and 3 pieces break off there and start a long sandfall, which isn't what this script tests* |
 | `water-wade` | water-lite: walking into the wading pool pushes its surface up (the water you push aside) and leaves your box dry; it settles with you in it; walking out, it falls back level; nothing lost |
 | `water-push-off` | water-lite: with F5 "push water" off, the same walk (checked: you really walked in) leaves the surface where it was and the water inside your box (the old water) |
-| `moon-water-levels-slower` | water-lite: on the Moon the water-levels lump is still moving after 8 s (Earth: 1.3 s); it still ends level, with none spilled, and sleeps |
+| `moon-water-levels-slower` | water-lite: on the Moon the water-levels lump is still moving after 3 s (Earth: asleep by then; Spike 0 measured 8 s against 1.3 s); it still ends level, with none spilled, and sleeps |
 | `water-jump-in` | V-0007: running and jumping into the dive pool's deep end raises its surface (rows above the old level get water); walking out up the steps, it falls back level; all 2,016 px kept; sleeps |
 | `water-exit-jump` | Hearty's play-test of water-lite (X-0017): swimming up from the bottom with jump held, the moment your feet leave the water you get a normal jump (feet peak 83 px above the pool floor, 56 px deep); holding jump 4 s more only treads water (no second launch); let go and sink fully under (the dunk), hold jump from that shallower depth: the second exit jump peaks at exactly the same height; nothing lost |
 | `big-pool-swim` | V-0007 benchmark/gate: in a 3-chunk-wide, 128 px deep pool, walking the bottom costs ≤ 100 chunk steps (was 876) and swimming along the surface ≤ 2,200 (was 3,217), ≤ 9 chunks awake mid-swim (was 12–13); nothing lost; level to 2 px; sleeps |
@@ -317,6 +334,37 @@ chunks away from a collapsing sand tower; the work while away is gated, 849 chun
 off; back, the pile is settled and asleep) · `zone-return-full-speed` (the same with far chunks at full speed, for the
 comparison) · `zone-guest` (far chunks asleep, the host away, a guest by the tower: the guest's zone keeps it going).
 Scenario `zone-track`: a 272-block flat floor and a hanging sand tower.
+
+**Spike 1 M2 scripts, run 1** (plan G-0023; Spike 1's water: bodies that level, falling that speeds up, a sea):
+`water-sleeps` (big-pool: swim, stop; 6 s later nothing awake, no body rescanned, nothing levelled) · `u-bend-levels`
+(dig the plug: both arms within 2 px in 10 s; FAILS with Spike 0's water, 22 px apart) · `u-bend-spike0` (the same
+with Spike 0's water: still ≥ 20 px apart, nothing levelled) · `u-bend-seam` (a U-bend across the wrap seam) ·
+`tanks-level` (three tanks joined by a pipe level; the sealed tank beside them never changes) · `level-cost-cap`
+(slosh-tank's dam break: ≤ 24 rescans a tick, no chunk waits more than 30 ticks; level each side of the leftover
+sand) · `bench-sea-levelling` (sea-wrap: dig into the dry chamber; the planet-wide body fills it; rescans gated) ·
+`sea-starts-asleep` (the generated sea sleeps and holds exactly the generator's 351,880 px) · `save-load-sea` (dig a
+beach hole, save while the sea pours in, load: same as saved) · `net-sea-join` (a guest joins the sea for within 5% of
+a dry join's bytes) · `waterfall-speeds-up` (a stream down a 400 px shaft reaches 450–600 px/s) · `u-bend-rates`
+(B0's look experiment: slow, medium and fast levelling with screenshots; run it in the agent window).
+Scenarios: `u-bend`, `u-bend-seam`, `tanks`, `waterfall`, `sea` (a beach on the normal planet with a sea 40 px up),
+`sea-wrap` (the planet drowned 330 px up, with a dry chamber under the start; benches only). Changed:
+`moon-water-levels-slower`'s "still moving" check moved from 8 s to 3 s (Spike 1's water settles sooner; every level,
+spill and asleep check unchanged).
+
+**Spike 1 M2 scripts, run 2** (waves, the current map, the soak; 107 scripts in all after run 2): `waves-calm` (P6: jump into the dive pool; the
+ripple runs out, every spring at rest within 3 s, the window's springs equal the server's every tick) ·
+`waves-lively` (still moving at 3 s, calm by 8 s) · `waves-off` (no spring, no wave bytes) · `net-waves` (a guest
+draws the host's ripple for about 200 B/s; both at rest once calm) · `wake-behind-swimmer` (swim along big-pool's
+surface: a wake behind you, gone within 2 s of stopping) · `no-self-push` (after stopping you never drift further than with
+currents off + 2 px; measured off 11.7, gently 4.7, strongly 11.3) · `slosh-push` (a MEASUREMENT: slosh-tank's rush carries a standing
+player under 1 px with push "gently"; pixel flow writes currents that flip block by block) · `water-soak` (two
+minutes in the sea: dig a channel the sea pours into, swim, climb out, jump in; nothing made or lost, calm at the
+end). `net-sea-host` / `net-sea-guest` (the two-window check on the sea, agent windows over UDP like `net-window-*`:
+each jumps into the sea and takes pictures of the ripple; the guest's ripple is drawn from the kicks the host sends.
+Alone they just play and pass). `water-sleeps` now also checks no springs and an empty current map at the end. `save-load-sea` checks the
+bodies are built at load, not in the first tick (`BodyBuilds`).
+New checks: `Springs`, `SpringsPeak`, `WaveHeightPeak`, `CurrentBlocks`, `CurrentPeak`, `SeesWaves`, `WaveBytes`,
+`WavesMatch` (`sa_harness/src/water_checks.rs`).
 
 **Scenarios made for M3b:** `test-bench` (Hearty's bench: a stone room with sand, water and sand-under-water bays),
 `sand-depths` (sand leaning on both sides of you: 20 px left, 8 px right), `sand-bed` (40 px of loose sand),

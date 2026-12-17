@@ -1,0 +1,3 @@
+# Frozen save-section bytes (outside review SV-09, tests/frozen_sections.rs): packed binary. Git must never change a
+# byte (a CR LF pair inside one would otherwise be "normalised" and the test would fail for no reason).
+*.bin binary

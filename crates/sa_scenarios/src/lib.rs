@@ -37,6 +37,41 @@ pub struct Scenario {
     /// thruster, maybe with a loose crate in its hold. See [`ShipPlacement`]. Not part of the ground: a ship is a body
     /// the server makes when the world starts (a guest is sent it like any falling piece).
     pub ships: Vec<ShipPlacement>,
+    /// How the planet itself is built beyond its seed (Spike 1 M2, G-0023): so far only the sea level. See
+    /// [`Planet`]. Left out of the text when it's the default, so every older scenario's text (which the host sends
+    /// a guest, and a save keeps) stays exactly as it was.
+    #[serde(skip_serializing_if = "Planet::is_default")]
+    pub planet: Planet,
+}
+
+/// The planet's own numbers (Spike 1 M2; idea I-0050 "planet recipe", whose other numbers arrive in Spike 2). The
+/// game turns this into `sa_world::PlanetRecipe` when it generates the world (this crate doesn't know `sa_world`).
+///
+/// Example: `planet: (sea_level_px: 40)` = a sea whose surface is 40 px above the planet's average ground line.
+/// WHY a scenario field and not an F5 setting: it's world generation. The save already keeps the scenario's text and
+/// a joining guest is sent it, so a sea costs no save field and no bytes (V-0012 row 19).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Planet {
+    /// The sea's level in px ABOVE the average ground line (negative = below it); None (the default) = no sea.
+    /// −256 to +1,024. ⚠ High values flood most of the planet.
+    pub sea_level_px: Option<i64>,
+}
+
+impl Planet {
+    /// The lowest and highest sea levels a scenario may ask for (px above the average ground line).
+    pub const SEA_LEVEL_RANGE: (i64, i64) = (-256, 1024);
+
+    /// Is this the default planet (no sea)? Then the field is left out of the scenario's text.
+    pub fn is_default(&self) -> bool {
+        *self == Planet::default()
+    }
+
+    /// The sea level, held to [`Planet::SEA_LEVEL_RANGE`] (a typo can't drown the whole world or make no sea).
+    pub fn sea_level(&self) -> Option<i64> {
+        let (lo, hi) = Planet::SEA_LEVEL_RANGE;
+        self.sea_level_px.map(|l| l.clamp(lo, hi))
+    }
 }
 
 /// Where a ship waits when the scenario starts (M5). Measured like a [`Structure`]: blocks from the start block,
@@ -116,6 +151,7 @@ impl Default for Scenario {
             gravity: 1.0,
             structures: Vec::new(),
             ships: Vec::new(),
+            planet: Planet::default(),
         }
     }
 }
@@ -225,6 +261,20 @@ mod tests {
             s,
             "text round trip (a guest gets it as text)"
         );
+    }
+
+    /// Spike 1 M2: a scenario's planet (the sea level) reads with its default (no sea), round-trips as text, and an
+    /// older scenario's text is exactly what it was (the default planet isn't written).
+    #[test]
+    fn the_planet_field_reads_round_trips_and_keeps_old_text() {
+        let s = parse("(planet: (sea_level_px: Some(40)))").unwrap();
+        assert_eq!(s.planet.sea_level(), Some(40));
+        assert_eq!(parse(&to_text(&s)).unwrap(), s, "text round trip");
+        let old = parse("(seed: 3)").unwrap();
+        assert!(old.planet.is_default() && old.planet.sea_level().is_none());
+        assert!(!to_text(&old).contains("planet:"), "{}", to_text(&old));
+        let wild = parse("(planet: (sea_level_px: Some(99999)))").unwrap();
+        assert_eq!(wild.planet.sea_level(), Some(1024), "held to the range");
     }
 
     #[test]

@@ -38,6 +38,10 @@ use sa_world::{Behaviour, CHUNK_PX, noise::hash01};
 /// flow sideways (never by water that's resting: review V-0007, finding 2).
 const LIQUID_FALLING_LOOK_PX: i64 = CHUNK_PX;
 
+/// Spike 1 M2 (E): water flowing sideways raises its current-map block toward this many units (×4 px/s = 60 px/s:
+/// one pixel a step, how fast pixel water flows).
+const FLOW_UNITS: i64 = 15;
+
 impl Pass<'_> {
     /// Water moved from (x, y): wake the chunks within `water_search_px` along the row too. Water there may have been
     /// waiting for exactly this spot to open up (a surface pixel looks that far for a lower place to flow to).
@@ -184,17 +188,28 @@ impl Pass<'_> {
     /// Otherwise it stays put: that's what lets a pool settle (and sleep) instead of jiggling for ever. The
     /// surface ends level to within a pixel, as long as any lower spot is within `water_search_px`.
     pub(super) fn liquid(&mut self, x: i64, y: i64) {
-        let budget = self.fall_budget(x, y);
+        if self.surges(x, y) {
+            self.swap(x, y, x, y - 1); // a strong upward current lifts the surface 1 px; it falls back next tick
+            self.sim.wake_around(x, y);
+            return;
+        }
+        let budget = self.water_fall_budget(x, y);
         let fall = self.liquid_fall_room(x, y, budget);
         if fall > 0 {
             self.swap(x, y, x, y + fall);
+            self.note_water_fall(x, y, fall, budget);
             self.wake_along_row(x, y);
             return;
         }
-        if budget == 0 && self.free_for_liquid(x, y + 1) {
-            self.sim.wake_around(x, y); // falling, but not this tick (low gravity)
+        if self.waits_on_falling_water(x, y) {
+            self.sim.wake_around(x, y); // a falling lump falls together (Spike 1 M2, C1)
             return;
         }
+        if budget == 0 && self.free_for_liquid(x, y + 1) {
+            self.sim.wake_around(x, y); // falling, but not this tick (low gravity): its fall counter stays
+            return;
+        }
+        self.drop_fall_counter(x, y); // it can't fall: it has landed (or never fell)
         let pressure = self.table.kind(self.world.get_cell(x, y - 1)) == Behaviour::Liquid;
         // Quick way out for the inside of a pool: water under more water, with no free space below, diagonally below
         // or beside it, can't move this step (the rules below would all say "stay"). Most water in a pool is like
@@ -208,7 +223,7 @@ impl Pass<'_> {
             }
             return;
         }
-        let first = self.first_side(x, y);
+        let first = self.liquid_first_side(x, y);
         let (target, waiting) = self.liquid_target(x, y, first, pressure);
         if let Some((tx, ty)) = target {
             // On a low-gravity planet the water under this pixel may be a column that's still falling (it rolled a
@@ -219,6 +234,9 @@ impl Pass<'_> {
                 self.sim.wake_around(x, y);
             } else {
                 self.swap(x, y, tx, ty);
+                if ty == y {
+                    self.note_flow(x, y, (tx - x).signum()); // Spike 1 E: sideways flow feeds the current map
+                }
                 self.wake_along_row(x, y);
             }
             return;
@@ -285,6 +303,94 @@ impl Pass<'_> {
         (0..most)
             .take_while(|n| self.free_for_liquid(x, y + n + 1))
             .count() as i64
+    }
+
+    // ---- Spike 1 M2, C1: falling water speeds up (the side table is `sa_sim/src/water/falling.rs`) ----
+
+    /// The drop at (x, y)'s fall budget this step: Spike 0's ([`Pass::fall_budget`]) exactly, unless falling speeds
+    /// up (Spike 1) and the drop has been falling, when it grows with the ticks fallen (up to the top speed).
+    fn water_fall_budget(&self, x: i64, y: i64) -> i64 {
+        let base = self.fall_budget(x, y);
+        let r = &self.sim.water;
+        if !r.speeds_up() {
+            return base;
+        }
+        let accel = (r.fall_accel_q8 * crate::water::gravity_q10(self.gravity())) >> 10;
+        let top = r.fall_top_q8;
+        let falling = &self.sim.falling;
+        falling.budget(x, y, self.width, base, self.tick, (accel, top))
+    }
+
+    /// The drop at (x, y) fell `fall` px of its `budget` (Spike 1 only): its fall counter moves with it, grows if it
+    /// fell the whole way, is kept if falling water stopped it, else is dropped (it landed).
+    fn note_water_fall(&mut self, x: i64, y: i64, fall: i64, budget: i64) {
+        if !self.sim.water.speeds_up() {
+            return;
+        }
+        let w = self.width;
+        let stopped_by_falling = fall < budget && self.sim.falling.ticks_at(x, y + fall + 1, w) > 0;
+        (self.sim.falling).fell(x, y, w, fall, budget, stopped_by_falling);
+    }
+
+    /// Spike 1 only: a falling drop (it has a counter) sitting on water that is itself falling RIGHT NOW (it has a
+    /// counter AND free space under it) waits for it this step rather than sliding or flowing off it in mid-air, so a
+    /// falling lump falls together.
+    /// WHY "free space under it" too: a counter can outlive the fall by a step (the drop under hasn't been looked at
+    /// yet this step). Waiting on those made a swimmer's pool wake 34% more (big-pool-swim's surface swim); a drop
+    /// resting on water that can't fall any more has landed, so it gets on with flowing.
+    fn waits_on_falling_water(&self, x: i64, y: i64) -> bool {
+        let falling = &self.sim.falling;
+        self.sim.water.speeds_up()
+            && !falling.is_empty()
+            && falling.ticks_at(x, y, self.width) > 0
+            && falling.ticks_at(x, y + 1, self.width) > 0
+            && self.free_for_liquid(x, y + 2)
+    }
+
+    /// The drop at (x, y) didn't fall: forget its fall counter (it landed, or it slides and flows from here).
+    fn drop_fall_counter(&mut self, x: i64, y: i64) {
+        if self.sim.water.speeds_up() {
+            let w = self.width;
+            self.sim.falling.stopped(x, y, w);
+        }
+    }
+
+    // ---- Spike 1 M2, slice E: the current map (`sa_sim/src/water/currents.rs`) ----
+
+    /// Which way the water at (x, y) tries first: the current's way when its block's sideways current is at least
+    /// `current_steer` units, else the usual coin toss (Spike 0's rule exactly when the map is off).
+    fn liquid_first_side(&self, x: i64, y: i64) -> i64 {
+        let r = &self.sim.water;
+        if r.currents_on() && !self.sim.currents.is_empty() {
+            let vx = self.sim.currents.at(x, y).vx as i64;
+            if vx.abs() >= r.current_steer.max(1) {
+                return vx.signum();
+            }
+        }
+        self.first_side(x, y)
+    }
+
+    /// The water at (x, y) flowed one step sideways (`dx` = ±1): its block is raised toward ±15 units (60 px/s: one
+    /// pixel a step, how fast pixel water flows). Not near a player (`beside_player_px`): the water a swimmer pushes
+    /// aside flows round them every tick, and a current written there steered it the same way round every time, so a
+    /// treading swimmer's sides filled unevenly and they bobbed 6 px (`treading_water_holds_still_with_the_head_out`).
+    /// (A 1 px gap was tried so a rush could carry a player: it carried them under 1 px anyway, `slosh-push`.)
+    fn note_flow(&mut self, x: i64, y: i64, dx: i64) {
+        if self.sim.water.currents_on() && !self.near_player(x, y) {
+            self.sim.currents.raise_toward(x, y, dx * FLOW_UNITS, 0);
+        }
+    }
+
+    /// Does the surface water pixel at (x, y) rise 1 px this step? Only with the current map on, at a surface (air
+    /// free right above it) whose block's upward current is at least `surge_units`: the surge a current makes where
+    /// it turns up at a wall. It falls back the next step like any lifted drop.
+    fn surges(&self, x: i64, y: i64) -> bool {
+        let r = &self.sim.water;
+        r.currents_on()
+            && !self.sim.currents.is_empty()
+            && -(self.sim.currents.at(x, y).vy as i64) >= r.surge_units.max(1)
+            && self.free_for_liquid(x, y - 1)
+            && self.table.kind(self.world.get_cell(x, y + 1)) == Behaviour::Liquid
     }
 
     /// A surface water pixel at (x, y) looking along the row BELOW it (y + 1), through liquid, in direction `dx`:

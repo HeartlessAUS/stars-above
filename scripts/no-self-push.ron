@@ -1,0 +1,21 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:
+//   cargo run -p sa_harness -- no-self-push            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "A swimmer's own wake never pushes them",
+    description: "Spike 1 M2, slice E. The wake goes BEHIND a swimmer, so it can help someone following but never the swimmer themselves. In the big pool the player swims along the surface to the right for 2/3 s, then lets go of every key. With currents on and push 'gently' (the default) they must not drift on further than the same swim with currents off (+ 2 px). Measured: currents off 11.7 px, push off 11.7, gently 4.7, strongly 11.3. The plan asked for 'within 2 px either way'; gently stops 7 px SOONER (the water round a stopping swimmer flows back past them: a drag, never a push), and the numbers jump about with sub-pixel changes (strongly lands nearer than gently), so only the push direction is gated.",
+    scenario: "big-pool",
+    steps: [
+        Wait(180),
+        Hold(Jump),
+        Wait(90),
+        Hold(Right),
+        Wait(40),                              // mid-pool, short of the right wall
+        Release(Right),
+        Mark("stopped"),
+        Wait(90),
+        Check(MovedX(min: 0, max: 13.7)),      // never further than currents off (11.7 px) + 2: no self-push
+        Check(WaterTotal),
+    ],
+)

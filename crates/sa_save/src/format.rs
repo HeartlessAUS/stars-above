@@ -14,11 +14,21 @@
 //! - a section this game knows, at a version it knows: read it;
 //! - a known section from a NEWER game (a higher version): a required one stops the load with a clear message;
 //!   an optional one is skipped with a warning;
-//! - a tag this game has never heard of (a later game's water layer, say): skipped with a warning.
+//! - a tag this game has never heard of (a later game's water layer, say): skipped with a warning;
+//! - a **critical** tag (it starts with `!`, outside review SV-03) this game doesn't know, or knows only at an older
+//!   version: the load stops (the save is then kept aside, never deleted). See `format/critical.rs`.
+//!
+//! A load that skipped anything reports it ([`LoadedSave::skipped`]), and the game then won't save over that file,
+//! because saving would erase what it skipped.
 //!
 //! **Changing the format later** (so old saves keep loading): never change what an existing section version means.
 //! Add a field by writing the section at version 2 with a new struct, and keep reading version 1 with the old one
 //! (turning it into the new one). The committed fixture `tests/fixtures/v1-*.sav` proves version 1 still loads.
+//!
+//! **Spike 1 rule (plan review P-08, rule 3):** world-shaping data that an older build must not silently drop (room
+//! water, orbit state, a `pieces` version with new physical state) goes in a **critical** section, `!name`; data an
+//! older build may safely ignore (cosmetic, or worked out again at load) goes in an ordinary optional section. Prefer
+//! a new section over bumping the required `world` section: a newer `world` makes every older build refuse the save.
 //!
 //! **Section versions so far:** `pieces` is at version 3 (version 2: the M4 fixes, review V-0010: the blocks carved
 //! out of the physics terrain for pieces, and the lost-piece safety net's memory; version 3: M4 slices 3–4, each
@@ -459,6 +469,9 @@ pub enum SaveError {
         found: u16,
         newest: u16,
     },
+    /// A critical section (its tag starts with `!`, outside review SV-03) that this game doesn't know: a newer game
+    /// marked it "don't load the save without it".
+    UnknownCritical { tag: String, version: u16 },
     /// The file is cut short, damaged, or doesn't make sense (the details say where).
     Damaged(String),
     /// A section this game needs isn't there.
@@ -481,6 +494,10 @@ impl fmt::Display for SaveError {
                 f,
                 "this save's '{tag}' part was made by a newer version of the game (version {found}; this game reads up to {newest})"
             ),
+            SaveError::UnknownCritical { tag, version } => write!(
+                f,
+                "this save has a '{tag}' part (version {version}) that a newer version of the game made and this game doesn't know; it can't be left out, so the save can't be loaded here"
+            ),
             SaveError::Damaged(why) => write!(f, "the save is damaged ({why})"),
             SaveError::Missing(tag) => write!(f, "the save has no '{tag}' part"),
             SaveError::NoSave(name) => write!(f, "there's no save called '{name}'"),
@@ -490,6 +507,19 @@ impl fmt::Display for SaveError {
 }
 
 impl std::error::Error for SaveError {}
+
+impl SaveError {
+    /// Was the save made by a newer game (so a newer build can still open it)? Used to tell the player so when such
+    /// a save is kept aside (outside review SV-01).
+    pub fn from_a_newer_game(&self) -> bool {
+        matches!(
+            self,
+            SaveError::NewerFormat { .. }
+                | SaveError::NewerSection { .. }
+                | SaveError::UnknownCritical { .. }
+        )
+    }
+}
 
 // ------------------------------------------------------------------------------------------------------------
 // To bytes and back
@@ -501,6 +531,20 @@ struct RawSection {
     tag: String,
     version: u16,
     data: Vec<u8>,
+}
+
+// Critical sections, and what a load had to skip (outside review SV-03 / P-08 rule 3): `format/critical.rs`.
+mod critical;
+pub use critical::{sections_in, with_extra_section, with_section_version};
+
+/// A save read from its bytes ([`SaveFile::load_bytes`]): the save, the warnings, and the tags of the sections this
+/// game had to skip (unknown, or written by a newer game). Something skipped means the file holds more than this
+/// game read, so it must not be saved over (see `format/critical.rs`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct LoadedSave {
+    pub file: SaveFile,
+    pub warnings: Vec<String>,
+    pub skipped: Vec<String>,
 }
 
 impl SaveFile {
@@ -520,25 +564,36 @@ impl SaveFile {
     }
 
     /// Read a save from its bytes. Returns the save and any warnings (sections skipped). Never panics: a broken,
-    /// cut-off or newer file gives an error that says why.
+    /// cut-off or newer file gives an error that says why. (The game uses [`SaveFile::load_bytes`], which also says
+    /// which sections were skipped.)
     pub fn from_bytes(bytes: &[u8]) -> Result<(SaveFile, Vec<String>), SaveError> {
-        if bytes.len() < MAGIC.len() || bytes[..MAGIC.len()] != MAGIC {
-            // A file cut off inside the magic word is a damaged save; anything else isn't a save at all.
-            return if !bytes.is_empty() && MAGIC.starts_with(bytes) {
-                Err(damaged("the file is cut short"))
-            } else {
-                Err(SaveError::NotASave)
-            };
-        }
-        let version = read_u32(bytes, 8).ok_or_else(|| damaged("the file is cut short"))?;
-        match version {
-            1 => read_v1(bytes),
-            0 => Err(damaged("its format number is 0")),
-            found => Err(SaveError::NewerFormat {
-                found,
-                newest: FORMAT_VERSION,
-            }),
-        }
+        SaveFile::load_bytes(bytes).map(|l| (l.file, l.warnings))
+    }
+
+    /// Read a save from its bytes, like [`SaveFile::from_bytes`], and also list the sections this game skipped.
+    pub fn load_bytes(bytes: &[u8]) -> Result<LoadedSave, SaveError> {
+        read_sections(unpack_sections(bytes)?)
+    }
+}
+
+/// The magic word and the format version: is this a save, and one this game can read?
+fn check_header(bytes: &[u8]) -> Result<(), SaveError> {
+    if bytes.len() < MAGIC.len() || bytes[..MAGIC.len()] != MAGIC {
+        // A file cut off inside the magic word is a damaged save; anything else isn't a save at all.
+        return if !bytes.is_empty() && MAGIC.starts_with(bytes) {
+            Err(damaged("the file is cut short"))
+        } else {
+            Err(SaveError::NotASave)
+        };
+    }
+    let version = read_u32(bytes, 8).ok_or_else(|| damaged("the file is cut short"))?;
+    match version {
+        1 => Ok(()),
+        0 => Err(damaged("its format number is 0")),
+        found => Err(SaveError::NewerFormat {
+            found,
+            newest: FORMAT_VERSION,
+        }),
     }
 }
 
@@ -570,8 +625,10 @@ fn pack(sections: &[RawSection]) -> Result<Vec<u8>, SaveError> {
     Ok(out)
 }
 
-/// Format 1: check the checksum, unpack the body, read every section.
-fn read_v1(bytes: &[u8]) -> Result<(SaveFile, Vec<String>), SaveError> {
+/// Format 1: check the checksum, unpack the body, and split it into its sections (not yet read). The header's magic
+/// word and version are checked first, so this also serves `critical.rs`'s helpers.
+fn unpack_sections(bytes: &[u8]) -> Result<Vec<RawSection>, SaveError> {
+    check_header(bytes)?;
     if bytes.len() < HEADER_LEN {
         return Err(damaged("the file is cut short"));
     }
@@ -590,22 +647,30 @@ fn read_v1(bytes: &[u8]) -> Result<(SaveFile, Vec<String>), SaveError> {
     if body.len() != body_len {
         return Err(damaged("it unpacked to the wrong size"));
     }
-    let sections: Vec<RawSection> = decode_all(&body, "the list of parts")?;
-    read_sections(sections)
+    decode_all(&body, "the list of parts")
 }
 
 /// Read every section into a [`SaveFile`]: known ones decoded, unknown ones skipped with a warning (see the file
 /// header for the rules).
-fn read_sections(sections: Vec<RawSection>) -> Result<(SaveFile, Vec<String>), SaveError> {
+fn read_sections(sections: Vec<RawSection>) -> Result<LoadedSave, SaveError> {
     let mut file = SaveFile::default();
     let mut warnings = Vec::new();
+    let mut skipped = Vec::new();
     let mut seen: Vec<String> = Vec::new();
     for s in sections {
         let Some(&(tag, newest, required)) = SECTIONS.iter().find(|k| k.0 == s.tag) else {
+            // A critical part must never be left out: refuse the load (SV-03; `format/critical.rs`).
+            if critical::is_critical(&s.tag) {
+                return Err(SaveError::UnknownCritical {
+                    tag: s.tag,
+                    version: s.version,
+                });
+            }
             warnings.push(format!(
                 "skipped the save's '{}' part: this game doesn't know it (made by a newer version?)",
                 s.tag
             ));
+            skipped.push(s.tag);
             continue;
         };
         if seen.contains(&s.tag) {
@@ -615,7 +680,7 @@ fn read_sections(sections: Vec<RawSection>) -> Result<(SaveFile, Vec<String>), S
             continue;
         }
         if s.version == 0 || s.version > newest {
-            if required || s.version == 0 {
+            if required || s.version == 0 || critical::is_critical(tag) {
                 return Err(SaveError::NewerSection {
                     tag: tag.to_string(),
                     found: s.version,
@@ -626,6 +691,7 @@ fn read_sections(sections: Vec<RawSection>) -> Result<(SaveFile, Vec<String>), S
                 "skipped the save's '{tag}' part: made by a newer version of the game (version {}; this game reads up to {newest})",
                 s.version
             ));
+            skipped.push(s.tag);
             continue;
         }
         seen.push(s.tag.clone());
@@ -636,7 +702,11 @@ fn read_sections(sections: Vec<RawSection>) -> Result<(SaveFile, Vec<String>), S
             return Err(SaveError::Missing(tag));
         }
     }
-    Ok((file, warnings))
+    Ok(LoadedSave {
+        file,
+        warnings,
+        skipped,
+    })
 }
 
 /// Decode one known section, at `version` (already checked to be one this game reads), into its field of `file`.

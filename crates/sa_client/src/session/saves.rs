@@ -13,8 +13,10 @@
 //!         ──► Server::restore lays the saved chunks over it ──► our copy of the world, our player, the pieces
 //! ```
 //! The scenario is read from the save, not from `scenarios/`, so editing a scenario file can't change an old save.
-//! A save that can't be read (broken, from a newer game, missing) changes nothing: the error says why, and the
-//! file is left where it is.
+//! A save that can't be loaded (broken, from a newer game) changes nothing in the running world: the error says why,
+//! and the file is moved aside to `<world>.unloadable-<date>.sav`, which the game never deletes (outside review
+//! SV-01, Hearty's choice Q-0023; `sa_save/src/unloadable.rs`). Saving under a name is paused while a save of that
+//! name couldn't be read, or loaded with a newer build's part skipped ([`Session::save_paused`]).
 
 use super::{BaseWorld, ClientPiece, ME, Session};
 use sa_net::{LocalLink, PiecePose, PlayerInput};
@@ -24,7 +26,18 @@ use sa_server::{PLAYER_H, PLAYER_W, Server};
 use sa_world::GENERATOR_VERSION;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+/// A load worked out before the session changes ([`Session::load_save`]): the save's scenario, what the generated
+/// world gave, and the restored server.
+struct ReadyLoad {
+    scenario: Scenario,
+    surface: Vec<i64>,
+    origin: (i64, i64),
+    generate_time: Duration,
+    server: Server,
+    warnings: Vec<String>,
+}
 
 /// How to save (from the Saves settings).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -126,9 +139,13 @@ pub fn start_plan(args: &[String], continue_last: bool, last: Option<String>) ->
     }
 }
 
-/// The world saved last in `dir`, if its save file is there.
+/// The world saved last in `dir`, if its save file is there. A newest save stranded in `<name>.sav.tmp` by a crash
+/// counts too: it's put back as `<name>.sav` here (outside review SV-02), so the game continues it instead of
+/// starting fresh.
 pub fn last_save(dir: &Path) -> Option<String> {
-    sa_save::read_last(dir).filter(|n| sa_save::save_path(dir, n).exists())
+    let name = sa_save::read_last(dir)?;
+    sa_save::recover_temp(dir, &name);
+    sa_save::save_path(dir, &name).exists().then_some(name)
 }
 
 /// Seconds since 1970 now (0 if the clock is before that).
@@ -151,10 +168,14 @@ impl Session {
 
     /// Save this world into `dir` (the game uses `saves/` next to `run.cmd`; tests and the harness use a folder under
     /// `target/`): `<world>.sav`, written safely with backups, and `last.txt` updated. A guest can't: the world is
-    /// the host's (M7), and the error says so. Flying particles land first (see [`Session::save_file`]).
+    /// the host's (M7), and the error says so. Flying particles land first (see [`Session::save_file`]). Refused,
+    /// with the reason, while saving under this name is paused ([`Session::save_paused`]).
     pub fn save(&mut self, dir: &Path, opts: &SaveOptions) -> Result<SaveReport, String> {
         let started = Instant::now();
         let name = self.world_name();
+        if let Some(why) = self.save_blocks.get(&name) {
+            return Err(why.clone());
+        }
         let file = self.save_file(opts).ok_or(GUEST_CANNOT_SAVE)?;
         let bytes = file.to_bytes().map_err(|e| e.to_string())?;
         sa_save::write_save(dir, &name, &bytes, opts.keep_backups).map_err(|e| e.to_string())?;
@@ -201,47 +222,57 @@ impl Session {
         Some(file)
     }
 
-    /// Load world `name`'s save from `dir` in place of the world we're in. If anything is wrong with it, nothing
-    /// changes and the error says why in a sentence. A guest can't (M7: the world is the host's). Hosting, the
-    /// connected guests are welcomed again on the loaded world (`install_server`), like after a new scenario.
+    /// Load world `name`'s save from `dir` in place of the world we're in. If anything is wrong with it, the world we
+    /// are in doesn't change and the error says why in a sentence. A guest can't (M7: the world is the host's).
+    /// Hosting, the connected guests are welcomed again on the loaded world (`install_server`), like after a new
+    /// scenario.
+    ///
+    /// **A save that fails to load is never put at risk** (outside review SV-01, Hearty's choice Q-0023): one that
+    /// was read but can't be used (a newer build's, or damaged) is moved aside to `<name>.unloadable-<date>.sav`,
+    /// which the game never deletes; one the disk wouldn't let us read stays where it is, and saving under its name
+    /// is paused for this session ([`Session::save_paused`]), so a fresh world can't replace it.
     pub fn load_save(&mut self, dir: &Path, name: &str) -> Result<LoadReport, String> {
         if self.guest.is_some() {
             return Err(GUEST_CANNOT_SAVE.into());
         }
         let started = Instant::now();
-        let bytes = sa_save::read_save(dir, name).map_err(|e| e.to_string())?;
-        let (file, mut warnings) = SaveFile::from_bytes(&bytes).map_err(|e| e.to_string())?;
-        let scenario = saved_scenario(&file)?;
-        if file.world.generator_version != GENERATOR_VERSION {
-            warnings.push(format!(
-                "this save was made with world generator version {}, this game has version {}: ground you hadn't touched may look different",
-                file.world.generator_version, GENERATOR_VERSION
-            ));
-        }
-        let BaseWorld {
-            world,
-            surface,
-            origin,
-            generate_time,
-            problems,
-        } = self.base_world(&scenario);
-        warnings.extend(problems);
-        let (server, more) = Server::restore(world, self.materials.clone(), &file)?;
-        warnings.extend(more);
+        // A newest save stranded in `.sav.tmp` by a crash is put back first (outside review SV-02).
+        let mut warnings: Vec<String> = sa_save::recover_temp(dir, name).into_iter().collect();
+        let bytes = match sa_save::read_save(dir, name) {
+            Ok(b) => b,
+            Err(e) => return Err(self.couldnt_read(name, e)),
+        };
+        let loaded = match SaveFile::load_bytes(&bytes) {
+            Ok(read) => read,
+            Err(e) => {
+                return Err(self.keep_aside(dir, name, &e.to_string(), e.from_a_newer_game()));
+            }
+        };
+        let (file, skipped) = (loaded.file, loaded.skipped);
+        warnings.extend(loaded.warnings);
+        let ready = match self.prepare_load(&file) {
+            Ok(r) => r,
+            Err(why) => return Err(self.keep_aside(dir, name, &why, false)),
+        };
+        warnings.extend(ready.warnings);
         // Everything is ready: only now does the session change (a failure above left it untouched).
-        self.generate_time = generate_time;
-        self.surface = surface;
-        self.origin = origin;
-        self.world = server.world().clone();
+        self.save_blocks.remove(name);
+        if !skipped.is_empty() {
+            warnings.push(self.block_partly_read(name, &skipped));
+        }
+        self.generate_time = ready.generate_time;
+        self.surface = ready.surface;
+        self.origin = ready.origin;
+        self.world = ready.server.world().clone();
         self.link = LocalLink::default();
         self.scenario_name = if file.world.scenario_name.is_empty() {
             name.to_string()
         } else {
             file.world.scenario_name.clone()
         };
-        self.scenario = scenario;
+        self.scenario = ready.scenario;
         // After the scenario and materials are the save's: the Recipe a guest rebuilds from is the save's scenario.
-        self.install_server(server);
+        self.install_server(ready.server);
         self.after_load();
         let choices = file
             .players
@@ -257,6 +288,99 @@ impl Session {
             warnings,
             choices,
         })
+    }
+
+    /// Everything a load needs, worked out WITHOUT touching the session: the save's own scenario, the untouched
+    /// world generated from it, and the server restored over that. An error says why in a sentence.
+    fn prepare_load(&self, file: &SaveFile) -> Result<ReadyLoad, String> {
+        let scenario = saved_scenario(file)?;
+        let mut warnings = Vec::new();
+        if file.world.generator_version != GENERATOR_VERSION {
+            warnings.push(format!(
+                "this save was made with world generator version {}, this game has version {}: ground you hadn't touched may look different",
+                file.world.generator_version, GENERATOR_VERSION
+            ));
+        }
+        let BaseWorld {
+            world,
+            surface,
+            origin,
+            generate_time,
+            problems,
+        } = self.base_world(&scenario);
+        warnings.extend(problems);
+        let (server, more) = Server::restore(world, self.materials.clone(), file)?;
+        warnings.extend(more);
+        Ok(ReadyLoad {
+            scenario,
+            surface,
+            origin,
+            generate_time,
+            server,
+            warnings,
+        })
+    }
+
+    /// The save was read but can't be loaded: move it aside so nothing ever saves over it (see [`Session::load_save`])
+    /// and return the sentence for the player, saying where it went. `newer`: a newer build made it (and can still
+    /// open it). If it can't be moved, saving under its name is paused instead.
+    fn keep_aside(&mut self, dir: &Path, name: &str, why: &str, newer: bool) -> String {
+        match sa_save::keep_unloadable(dir, name, why) {
+            Ok(path) => {
+                let file = path.file_name().unwrap_or_default().to_string_lossy();
+                let hint = if newer {
+                    format!(
+                        "; the newer build that made it can still open it (rename it back to {name}.sav there)"
+                    )
+                } else {
+                    String::new()
+                };
+                format!(
+                    "{why}. It is kept safe as {file} in the saves folder and will never be deleted{hint}"
+                )
+            }
+            Err(e) => {
+                self.save_blocks.insert(
+                    name.to_string(),
+                    format!("saving is paused: your saved world '{name}' couldn't be loaded ({why}) or moved aside ({e}), so this game won't save over it"),
+                );
+                format!("{why}. It couldn't be moved aside ({e}), so this game won't save over it")
+            }
+        }
+    }
+
+    /// The save's bytes couldn't be read at all. Missing: just say so. Anything else (the disk said no, maybe only for
+    /// a moment): the file may be fine, so it stays where it is and saving under its name is paused for this session.
+    fn couldnt_read(&mut self, name: &str, e: sa_save::SaveError) -> String {
+        if !matches!(e, sa_save::SaveError::Io(_)) {
+            return e.to_string();
+        }
+        self.save_blocks.insert(
+            name.to_string(),
+            format!("saving is paused: your saved world '{name}' couldn't be read when the game tried to load it ({e}), so this game won't save over it. Restart the game to try loading it again"),
+        );
+        format!("{e}; saving under this name is paused so this world can't replace it")
+    }
+
+    /// The save loaded, but this game had to skip some of its parts (a newer build wrote them): saving here would write
+    /// the world WITHOUT them, so saving over `name` is paused (outside review SV-03). Returns the warning sentence.
+    fn block_partly_read(&mut self, name: &str, skipped: &[String]) -> String {
+        let parts = skipped
+            .iter()
+            .map(|t| format!("'{t}'"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let why = format!(
+            "saving is paused: world '{name}' was saved by a newer build, and this build had to leave out its {parts} part(s); saving here would erase them. Play on if you like, but open it in the newer build to keep it"
+        );
+        self.save_blocks.insert(name.to_string(), why.clone());
+        why
+    }
+
+    /// Why saving this world is paused (a save of the same name that this session couldn't read, or that loaded with
+    /// a newer build's part skipped), or None if it can be saved. The F5 World tab shows it.
+    pub fn save_paused(&self) -> Option<&str> {
+        self.save_blocks.get(&self.world_name()).map(String::as_str)
     }
 
     /// After a save has been loaded into the server: our player, our pieces, and a fresh start for drawing.
@@ -277,6 +401,7 @@ impl Session {
         self.redraw.clear();
         self.pieces = self.pieces_from_server();
         self.particles.clear(); // a save holds none in flight (they land first, `Server::snapshot`)
+        self.waves.clear(); // Spike 1 M2 D3: the loaded water starts still (F3 puts the server's springs back)
         self.generation += 1;
     }
 
@@ -330,7 +455,8 @@ impl Session {
     }
 
     /// Start the game on world `name`'s save in `saves_dir` (what `run.cmd` does when "continue last save" is on).
-    /// If the save can't be loaded, the game starts fresh on the scenario of that name and the error says why.
+    /// If the save can't be loaded, the game starts fresh on the scenario of that name and the error says why (and
+    /// where the save was kept: [`Session::load_save`]).
     pub fn start_from_save(
         scenario_dir: PathBuf,
         saves_dir: &Path,
@@ -340,8 +466,8 @@ impl Session {
         // It costs one extra world generation at start-up (measured in the M6 report).
         let (mut s, problem) = Session::start(scenario_dir, name);
         let loaded = s.load_save(saves_dir, name).map_err(|e| match problem {
-            Some(p) => format!("{e}; {p}"),
-            None => e,
+            Some(p) => format!("{e}; a fresh world started instead; {p}"),
+            None => format!("{e}; a fresh world started instead"),
         });
         (s, loaded)
     }
@@ -448,9 +574,20 @@ mod tests {
         let e = s.load_save(&dir, "default").unwrap_err();
         assert!(e.contains("damaged"), "{e}");
         assert_eq!((s.server_full_fingerprint(), s.generation), before);
+        // The bad file is never deleted: since the outside review's SV-01 (Hearty's choice Q-0023) it is moved
+        // aside, byte for byte, so no later save can rotate it away. (Before: "left where it is".)
+        assert!(e.contains("unloadable"), "says where it went: {e}");
+        let kept: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|f| {
+                std::fs::read(f.path()).ok().as_deref() == Some(&b"SA-SAVE\0\x01\0\0\0junk"[..])
+            })
+            .map(|f| f.file_name().to_string_lossy().into_owned())
+            .collect();
         assert!(
-            sa_save::save_path(&dir, "default").exists(),
-            "the bad file is left where it is"
+            kept.len() == 1 && kept[0].starts_with("default.unloadable-"),
+            "the bad file is kept aside: {kept:?}"
         );
         tidy(&dir);
     }
@@ -573,8 +710,17 @@ mod tests {
         // "Old saves keep loading" (G-0018): a save written by the first save format, committed to the repository,
         // must load in every later game. If this fails after a format change, the change broke old saves: keep
         // reading version 1 (see sa_save/src/format.rs), never rewrite the fixture.
+        // WHY from a copy: a save that fails to load is moved aside (outside review SV-01), and that must never
+        // happen to the committed fixture itself.
+        let copy = saves_dir("v1-fixture");
+        std::fs::copy(
+            sa_save::save_path(&fixtures(), V1_FIXTURE),
+            sa_save::save_path(&copy, V1_FIXTURE),
+        )
+        .unwrap();
         let (mut s, _) = Session::start(scenarios(), "default");
-        let loaded = s.load_save(&fixtures(), V1_FIXTURE).unwrap();
+        let loaded = s.load_save(&copy, V1_FIXTURE).unwrap();
+        tidy(&copy);
         // The only warning allowed is a newer world generator (untouched ground may then differ).
         assert!(
             loaded.warnings.iter().all(|w| w.contains("generator")),

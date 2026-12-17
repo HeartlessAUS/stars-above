@@ -1,0 +1,33 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Aim(x, y) is measured from the player's centre, y DOWN; AimStart(x, y) and `from: Start` from
+// the scenario's start corner (where its structures are measured from). Run it:
+//   cargo run -p sa_harness -- waves-calm            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "Jumping in makes waves that calm within 3 s",
+    description: "Spike 1 M2, slice D (P6). The player runs and jumps into the deep end of the dive pool: crossing the surface fast kicks the surface springs, and the ripple runs out across the pool (SpringsPeak, WaveHeightPeak). With waves 'calm' (the default) every spring is at rest within 180 ticks (3 s) of landing; this window's springs equal the server's on every tick (they run from the same kicks, in whole numbers); nothing is made or lost; everything sleeps.",
+    scenario: "dive-pool",
+    steps: [
+        Wait(30),
+        Check(OnGround(true)),
+        Check(Springs(min: 0, max: 0)),        // still water: no springs
+        Mark("jump"),
+        Hold(Right),
+        Wait(6),
+        Hold(Jump),
+        Wait(12),
+        Release(Jump),
+        Wait(14),
+        Release(Right),
+        Wait(30),                              // in the water, sinking
+        Check(SpringsPeak(min: 20, max: 400)), // the ripple ran out across the pool
+        Check(WaveHeightPeak(min: 1.5, max: 8.5)),
+        Mark("landed"),
+        Wait(180),
+        Check(Springs(min: 0, max: 0)),        // P6: calm within 3 s
+        Check(WavesMatch(client: 0)),          // this window's springs = the server's, every tick
+        Check(WaterTotal),
+        Check(ActiveChunks(min: 0, max: 0, within: (8, 2))),
+        Check(ClientMatchesServer),
+    ],
+)

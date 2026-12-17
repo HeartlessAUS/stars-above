@@ -1,0 +1,21 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. `from: Start` is measured from the scenario's start corner, y DOWN. Run:
+//   cargo run -p sa_harness -- waterfall-speeds-up            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "A waterfall speeds up as it falls",
+    description: "Spike 1 M2 (C1): in the waterfall scenario a basin drains down a 400 px shaft into a pool. Falling water speeds up (0.25 px a tick, a tick at 1 g) to between 450 px/s and the top speed (600 px/s); the stream is in the middle of the shaft after 1 s (the leveller hasn't teleported it past the fall); at the end the pool is level and asleep and nothing was made or lost. Spike 0's water would fall at about 210 px/s.",
+    scenario: "waterfall",
+    steps: [
+        Wait(60),
+        // Mid-shaft (x 56..63, y 150..300 under the start corner): the stream is falling through it.
+        Check(CountAround(what: Material("water"), dx: 60, dy: 225, rx: 3, ry: 75, min: 1, max: 9999, from: Start)),
+        Wait(1740),
+        Check(FallSpeedPeak(min: 450, max: 600)),
+        Check(CountAround(what: Material("water"), dx: 60, dy: 20, rx: 44, ry: 12, min: 0, max: 0, from: Start)), // basin empty
+        Check(Level(what: Material("water"), dx: 64, dy: 448, rx: 30, ry: 15, max_diff: 1, from: Start)),
+        Check(WaterTotal),
+        Check(ActiveChunks(min: 0, max: 0)),
+        Check(ClientMatchesServer),
+    ],
+)

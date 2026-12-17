@@ -10,6 +10,8 @@
 //! 5. **Softened edges** (pixel pass): block corners on the surface are rounded a little and the foot of each step
 //!    gets a small fillet, so single-block steps can be run up; cave walls get rounded corners too. Everything
 //!    still reads as blocks: flat stretches stay perfectly flat.
+//! 6. **A sea**, only if the [`PlanetRecipe`] asks for one (Spike 1 M2; `sea.rs`): air open to the sky below the sea
+//!    line becomes water. The default recipe has none, so [`generate`] makes the same planets as always.
 //!
 //! The numbers below are first guesses, tuned by eye. Each becomes a world-generation setting later
 //! ("options for everything"). Each feature uses its own `SALT_*` so they don't line up with each other.
@@ -17,6 +19,7 @@
 use crate::coords::BLOCK_PX;
 use crate::material::{HELD, Material};
 use crate::noise;
+use crate::sea::{PlanetRecipe, add_sea};
 use crate::world::{World, WorldSize};
 
 const SALT_HILLS: u64 = 0x1111_0001;
@@ -71,8 +74,23 @@ pub fn average_ground_y(size: WorldSize) -> f64 {
     size.height_blocks() as f64 * GROUND_LEVEL * BLOCK_PX as f64
 }
 
-/// Build a whole planet strip from a seed.
+/// Build a whole planet strip from a seed: today's planet (the default [`PlanetRecipe`]: no sea).
 pub fn generate(seed: u64, size: WorldSize) -> World {
+    generate_with(seed, size, &PlanetRecipe::default())
+}
+
+/// Build a planet strip from a seed and a [`PlanetRecipe`] (Spike 1 M2: the sea level; Spike 2 adds the rest). The
+/// default recipe makes exactly what [`generate`] always made, so [`GENERATOR_VERSION`] stays the same.
+pub fn generate_with(seed: u64, size: WorldSize, recipe: &PlanetRecipe) -> World {
+    let mut world = ground(seed, size);
+    if let Some(level) = recipe.sea_level_px {
+        add_sea(&mut world, level); // after the ground is made: see sea.rs
+    }
+    world
+}
+
+/// The planet's ground: hills, dirt, stone, caves, sand pockets and bedrock (steps 1–5 in the file header).
+fn ground(seed: u64, size: WorldSize) -> World {
     let mut world = World::new_filled(size, seed, Material::Air);
     let (wb, hb) = (size.width_blocks(), size.height_blocks());
     let surfaces: Vec<i64> = (0..wb).map(|bx| surface_block(seed, size, bx)).collect();

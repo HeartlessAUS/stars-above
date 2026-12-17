@@ -1,0 +1,29 @@
+// A dev scenario: how a test session starts. Edit freely; every field is optional (see big-pool.ron for the list).
+//
+// TANKS (Spike 1 M2, G-0023). Three open tanks of different widths (32, 8 and 48 px) sunk into stone, joined by a
+// water-filled pipe along their bottoms. Only the left tank starts full. With Spike 1's water all three end at the same
+// level; with Spike 0's the other two stay dry above the pipe. To the right of the start, a SEALED tank full of water
+// (stone all round, no air): nothing should ever move in it.
+//
+//   x (px): -160..-128   -96..-88   -64..-16      start 0..10      32..64 (sealed, y 16..64)
+#![enable(implicit_some)]
+(
+    title: "Three tanks and a sealed one",
+    description: "Three tanks joined by a pipe at the bottom, the left one full: they should all end at the same level. The sealed tank on the right never changes. Spike 1 M2.",
+    seed: 1,
+    start_block_x: 512,
+    zoom: 2,
+    structures: [
+        (material: "air", x: -40, y: -40, w: 80, h: 40),     // clear the sky above the arena
+        (material: "stone", x: -40, y: 0, w: 80, h: 20),     // solid ground, 160 px deep
+        (material: "water", x: -20, y: 1, w: 4, h: 9),       // the left tank, full from 8 px down
+        (material: "air", x: -20, y: 0, w: 4, h: 1),
+        (material: "air", x: -12, y: 0, w: 1, h: 10),        // the narrow tank (dry)
+        (material: "air", x: -8, y: 0, w: 6, h: 10),         // the wide tank (dry)
+        (material: "water", x: -20, y: 10, w: 18, h: 1),     // the pipe along the bottoms (80..88 px)
+        (material: "water", x: 4, y: 2, w: 4, h: 6),         // the sealed tank: water, stone all round
+        // The walls between the tanks stand on the pipe's water (islands in 2D): bedrock, so nothing breaks off.
+        (material: "bedrock", x: -16, y: 0, w: 4, h: 10),
+        (material: "bedrock", x: -11, y: 0, w: 3, h: 10),
+    ],
+)

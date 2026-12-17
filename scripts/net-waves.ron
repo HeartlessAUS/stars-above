@@ -1,0 +1,35 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:
+//   cargo run -p sa_harness -- net-waves            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "A guest sees the host's waves for a few bytes",
+    description: "Spike 1 M2, slice D3 (P2). Two clients in the dive pool; the host jumps in. The guest's window runs its own springs from the host's wave kicks: it sees the ripple (SeesWaves), the kicks cost it at most 1,000 B/s on average and its whole link stays under 90,000 B/s. Once the water is calm, both windows' springs equal the server's (none). The plan said the sea scenario; the dive pool has a surface to jump into right by the start.",
+    scenario: "dive-pool",
+    clients: 2,
+    steps: [
+        Wait(120),
+        WaitUntilAgree(120),
+        Mark("jump"),
+        Hold(Right),
+        Wait(6),
+        Hold(Jump),
+        Wait(12),
+        Release(Jump),
+        Wait(14),
+        Release(Right),
+        Wait(60),
+        Check(SeesWaves(client: 0, min: 20)),
+        Check(SeesWaves(client: 1, min: 10)),  // the guest drew the ripple too
+        Wait(180),
+        Check(WaveBytes(client: 1, max_per_s: 1000)),
+        Check(BytesPerSecond(client: 1, max: 90000)),
+        Mark("calm"),
+        Wait(60),
+        Check(Springs(min: 0, max: 0)),
+        Check(WavesMatch(client: 0)),
+        Check(WavesMatch(client: 1)),          // both at rest, like the server
+        WaitUntilAgree(120),
+        Check(ClientsAgree),
+    ],
+)

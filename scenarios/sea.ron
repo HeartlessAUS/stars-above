@@ -1,0 +1,16 @@
+// A dev scenario: how a test session starts. Edit freely; every field is optional (see big-pool.ron for the list).
+//
+// SEA (Spike 1 M2, G-0023; planet recipe I-0050's first number). The normal planet (seed 1) with a sea: every air
+// pixel the sky can reach, lower than 40 px above the planet's average ground line (y 574), is water. Nothing else is
+// built, so the sea is exactly what the generator makes, and it regenerates on load and on every guest (the sea
+// level travels in this text: no save change). The start (block 606) is on a beach 6 px above the water; the sea
+// stretches about 1,500 px to the west (blocks ~416..604) and fills the low valleys elsewhere.
+#![enable(implicit_some)]
+(
+    title: "Sea (a beach on the normal planet)",
+    description: "The normal planet with a sea 40 px above its average ground line. You start on a beach with the sea to your left. Spike 1 M2.",
+    seed: 1,
+    start_block_x: 606,
+    zoom: 2,
+    planet: (sea_level_px: 40),
+)

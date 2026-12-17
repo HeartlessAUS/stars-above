@@ -1,0 +1,30 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:
+//   cargo run -p sa_harness -- waves-lively            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "Lively waves last longer, and still calm",
+    description: "Spike 1 M2, slice D. The waves-calm jump with water.waves = lively: the ripples are still moving 3 s after landing, and every spring is at rest by 8 s. Nothing is made or lost.",
+    scenario: "dive-pool",
+    steps: [
+        Debug(Water(Waves(Lively))),
+        Wait(30),
+        Check(OnGround(true)),
+        Hold(Right),
+        Wait(6),
+        Hold(Jump),
+        Wait(12),
+        Release(Jump),
+        Wait(14),
+        Release(Right),
+        Wait(30),
+        Check(SpringsPeak(min: 20, max: 400)),
+        Mark("landed"),
+        Wait(180),
+        Check(Springs(min: 1, max: 400)),      // still moving at 3 s
+        Wait(300),
+        Check(Springs(min: 0, max: 0)),        // calm by 8 s
+        Check(WavesMatch(client: 0)),
+        Check(WaterTotal),
+    ],
+)

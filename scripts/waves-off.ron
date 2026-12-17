@@ -1,0 +1,27 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:
+//   cargo run -p sa_harness -- waves-off            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "Waves off means no springs at all",
+    description: "Spike 1 M2, slice D: the switch works. The waves-calm jump with water.waves = off: no spring ever moves, no wave bytes are sent, and the water still behaves (nothing made or lost, everything sleeps).",
+    scenario: "dive-pool",
+    steps: [
+        Debug(Water(Waves(Off))),
+        Wait(30),
+        Mark("jump"),
+        Hold(Right),
+        Wait(6),
+        Hold(Jump),
+        Wait(12),
+        Release(Jump),
+        Wait(14),
+        Release(Right),
+        Wait(180),
+        Check(SpringsPeak(min: 0, max: 0)),
+        Check(SeesWaves(client: 0, min: 0)),
+        Check(WaveBytes(client: 0, max_per_s: 0)),
+        Check(WaterTotal),
+        Check(ActiveChunks(min: 0, max: 0, within: (8, 2))),
+    ],
+)

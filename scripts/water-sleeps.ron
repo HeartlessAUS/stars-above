@@ -1,0 +1,35 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Aim(x, y) is measured from the player's centre, y DOWN; AimStart(x, y) and `from: Start` from
+// the scenario's start corner (where its structures are measured from). Run it:
+//   cargo run -p sa_harness -- water-sleeps            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "Water falls asleep after a swim",
+    description: "Spike 1 M2 (P6), the guard written first (A4) and run after every slice: in the big pool the player swims up and along the surface for 3 s, then stops and sinks. 6 s later nothing round the pool is awake, no body of water is still being rescanned, and no water was made or lost. It passed on Spike 0's water before any M2 change and must pass on every new rule.",
+    scenario: "big-pool",
+    steps: [
+        Wait(180),
+        Check(ActiveChunks(min: 0, max: 0)),
+        Hold(Jump),
+        Wait(90),                              // swim up to the surface
+        Hold(Right),
+        Wait(90),
+        Release(Right),
+        Hold(Left),
+        Wait(90),
+        Release(Left),
+        Release(Jump),                         // stop: sink back down
+        Mark("stopped"),
+        Wait(360),
+        Check(ActiveChunks(min: 0, max: 0, within: (8, 2))),
+        Mark("asleep"),
+        Wait(120),
+        Check(BodyRescans(min: 0, max: 0)),    // still water costs nothing: no body is worked out again
+        Check(Levelled(min: 0, max: 0)),
+        Check(Springs(min: 0, max: 0)),        // run 2 (P6): the waves are calm ...
+        Check(SpringsPeak(min: 0, max: 0)),
+        Check(CurrentBlocks(min: 0, max: 0)),  // ... and the current map is empty
+        Check(WaterTotal),
+        Check(ClientMatchesServer),
+    ],
+)

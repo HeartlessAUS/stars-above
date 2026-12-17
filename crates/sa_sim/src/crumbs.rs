@@ -9,7 +9,9 @@
 //! 2. **Falling** happens in motion.rs, in the pixel grid like sand (not as free-flying particles: for pixels that
 //!    just drop it looks the same and costs far less; flying particles wait for explosions and the M4 crumble).
 //! 3. **Packing or fading** ([`crumb_pass`], every `crumb_check_ticks`): in each chunk holding crumbs, each 8×8 block
-//!    cell is checked. Crumbs that have landed (something solid under them) are counted per material. If one
+//!    cell is checked. Crumbs that have landed are counted per material: landed means the column under the crumb
+//!    reaches still ground through nothing but crumbs and sand (outside review WS-02: a crumb resting on a falling
+//!    crumb, a player's head or a falling piece hasn't landed, so nothing is firmed in mid-air). If one
 //!    material has at least `pack_px` of 64, and no player is in the cell, the cell packs: its landed crumbs are
 //!    firmed where they lie (no longer loose; Hearty, Q-0019). The old rule, `pack_fills_cell` (⚠ makes pixels),
 //!    also fills the cell's air and water with the material.
@@ -20,7 +22,7 @@
 //!    fade. Rubble from a piece settling back into pixels, debris particles that landed, crumbs a piece crushed and
 //!    poured crumbs are never marked: they only pack. WHY: they are the world's own rock, and nothing may be lost.
 
-use crate::{Obstacle, Sim, SimTuning};
+use crate::{Obstacle, PixelMask, Sim, SimTuning};
 use sa_world::{
     BLOCK_PX, Behaviour, CHUNK_PX, ID_MASK, LOOSE, Material, MaterialTable, World, is_loose,
     noise::hash01,
@@ -122,6 +124,7 @@ pub(crate) fn crumb_pass(
     tick: u64,
 ) -> BTreeSet<(i64, i64)> {
     let mut changed = BTreeSet::new();
+    drop_stale_fade_marks(sim, world);
     // Chance per check that a landed crumb fades, so that on average it lasts crumb_fade_s seconds.
     let check_s = t.crumb_check_ticks.max(1) as f64 / 60.0;
     let fade_chance = if t.crumb_fade_s > 0.0 {
@@ -138,7 +141,13 @@ pub(crate) fn crumb_pass(
             for bx in 0..CHUNK_PX / BLOCK_PX {
                 let (x0, y0) = (cx * CHUNK_PX + bx * BLOCK_PX, cy * CHUNK_PX + by * BLOCK_PX);
                 let cell = BlockCell { x0, y0 };
-                let landed = cell.landed_crumbs(world, &mut any_left);
+                let ground = Ground {
+                    world,
+                    table,
+                    pieces: &sim.pieces,
+                    obstacles,
+                };
+                let landed = cell.landed_crumbs(&ground, &mut any_left);
                 if landed.is_empty() {
                     continue;
                 }
@@ -173,10 +182,62 @@ pub(crate) fn crumb_pass(
     changed
 }
 
+/// Drop every "may fade" mark on a pixel that isn't loose any more (outside review WS-03, rule 1: a mark only ever
+/// sits on a crumb). Catches every writer that didn't call `Sim::pixel_written`, and stale marks in old saves.
+/// Costs one look per marked crumb, every crumb pass.
+fn drop_stale_fade_marks(sim: &mut Sim, world: &World) {
+    if sim.fades.is_empty() {
+        return;
+    }
+    for (x, y) in sim.fades.pixels() {
+        if !is_loose(world.get_cell(x, y)) {
+            sim.fades.remove(x, y);
+        }
+    }
+}
+
 /// One 8×8 block cell of the grid (top-left pixel).
 struct BlockCell {
     x0: i64,
     y0: i64,
+}
+
+/// What a crumb can come to rest on, for "has it landed?" (outside review WS-02).
+struct Ground<'a> {
+    world: &'a World,
+    table: &'a MaterialTable,
+    /// Falling pieces' pixels this tick: solid to sand, but they move, so never ground.
+    pieces: &'a PixelMask,
+    /// Players' boxes: crumbs rest on heads, but heads move, so never ground.
+    obstacles: &'a [Obstacle],
+}
+
+impl Ground<'_> {
+    /// Has the crumb at (x, y) landed? Walk down its column from the pixel below: still ground (rock, or sand that is
+    /// held or fixed) means yes; another crumb or loose sand means look further down; air, water, a falling piece or
+    /// a player's box means no: temporary support never counts.
+    ///
+    /// WHY walk instead of looking one pixel down (outside review WS-02): a crumb counted as solid ground, so a clump
+    /// of crumbs that was falling, or resting on a head or a piece, was firmed into rock in mid-air.
+    /// WHY give up after a chunk's height (64 px) of crumbs and sand and say yes: a loose column that deep is resting
+    /// on something, and crumbs on a deep dune then pack and fade as they always did; it also bounds the cost.
+    fn under_is_ground(&self, x: i64, y: i64) -> bool {
+        let width = self.world.size().width_px();
+        for below in y + 1..=y + CHUNK_PX {
+            let c = self.world.get_cell(x, below);
+            let on_something_moving = self.pieces.contains(x, below)
+                || self.obstacles.iter().any(|o| o.contains(x, below, width));
+            if c == 0 || on_something_moving {
+                return false;
+            }
+            match self.table.kind(c) {
+                Behaviour::Static => return true,
+                Behaviour::Powder => continue,
+                Behaviour::Liquid => return false,
+            }
+        }
+        true
+    }
 }
 
 impl BlockCell {
@@ -185,15 +246,15 @@ impl BlockCell {
         (0..BLOCK_PX).flat_map(move |dy| (0..BLOCK_PX).map(move |dx| (self.x0 + dx, self.y0 + dy)))
     }
 
-    /// The crumbs in this cell that have landed (something solid right under them), as (x, y, byte). Sets
-    /// `any_left` if the cell holds any crumb at all (landed or still falling).
-    fn landed_crumbs(&self, world: &World, any_left: &mut bool) -> Vec<(i64, i64, u8)> {
+    /// The crumbs in this cell that have landed (see [`Ground::under_is_ground`]), as (x, y, byte). Sets `any_left` if
+    /// the cell holds any crumb at all (landed or still falling).
+    fn landed_crumbs(&self, ground: &Ground, any_left: &mut bool) -> Vec<(i64, i64, u8)> {
         let mut out = Vec::new();
         for (x, y) in self.pixels() {
-            let c = world.get_cell(x, y);
+            let c = ground.world.get_cell(x, y);
             if is_loose(c) {
                 *any_left = true;
-                if world.get(x, y + 1).is_solid() {
+                if ground.under_is_ground(x, y) {
                     out.push((x, y, c));
                 }
             }

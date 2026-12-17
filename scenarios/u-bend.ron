@@ -1,0 +1,33 @@
+// A dev scenario: how a test session starts. Edit freely; every field is optional (see big-pool.ron for the list).
+//
+// U-BEND (Spike 1 M2, G-0023: water that levels). Two 16-px-wide arms sunk into stone, joined by a water-filled
+// tunnel at the bottom. The left arm's water stands 8 px below the ground; the right arm is closed by a stone PLUG
+// 24..32 px down, with water under it. The player starts on the ground between the arms. Dig the plug (aim down-right):
+// with Spike 1's water both arms end at the same level (about 20 px down); with Spike 0's they stay 24 px apart.
+//
+//        left arm            start            right arm
+//   x:  -48..-32 px            0..10           32..48 px
+//         |~~~~|  water at 8 px                 |    |
+//         |~~~~|                                |PLUG|  24..32 px
+//         |~~~~|                                |~~~~|  water under the plug
+//         |~~~~|================================|~~~~|  tunnel 112..128 px
+#![enable(implicit_some)]
+(
+    title: "U-bend (water that levels)",
+    description: "Two arms joined at the bottom. Dig the stone plug in the right arm (down and to the right of you): the water should end at the same height in both arms. Spike 1 M2.",
+    seed: 1,
+    start_block_x: 512,
+    zoom: 3,
+    structures: [
+        (material: "air", x: -40, y: -40, w: 80, h: 40),     // clear the sky above the arena
+        (material: "stone", x: -40, y: 0, w: 80, h: 20),     // solid ground, 160 px deep
+        (material: "water", x: -6, y: 1, w: 2, h: 13),       // left arm: water from 8 px down to 112 px
+        (material: "water", x: -6, y: 14, w: 12, h: 2),      // the tunnel along the bottom (112..128 px)
+        (material: "water", x: 4, y: 4, w: 2, h: 10),        // right arm under the plug (32..112 px)
+        (material: "air", x: -6, y: 0, w: 2, h: 1),          // left arm's open top (0..8 px)
+        (material: "air", x: 4, y: 0, w: 2, h: 3),           // right arm's dry top (0..24 px)
+        // The ground between the arms stands on the tunnel's water: in 2D it's an island, and once the plug is dug
+        // nothing would hold it up (it broke off and sank, pushing both arms' water up). Bedrock always holds.
+        (material: "bedrock", x: -4, y: 0, w: 8, h: 14),
+    ],
+)

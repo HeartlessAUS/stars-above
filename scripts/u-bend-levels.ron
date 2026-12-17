@@ -1,0 +1,30 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. AimStart(x, y) and `from: Start` are measured from the scenario's start corner, y DOWN. Run:
+//   cargo run -p sa_harness -- u-bend-levels            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "A U-bend levels (Spike 1 water)",
+    description: "Spike 1 M2 (P6): in the u-bend scenario the player digs the stone plug in the right arm. Within 10 s both arms' water stands at the same height (to 2 px), the leveller did it, nothing was made or lost, and everything has gone to sleep. Fails on Spike 0's water (the arms stay 24 px apart): see u-bend-spike0.",
+    scenario: "u-bend",
+    steps: [
+        Wait(60),
+        Check(ActiveChunks(min: 0, max: 0)),
+        // Before: the left arm's water at 8 px, the right arm's under the plug at 32 px: 24 px apart.
+        Check(SurfaceDiff(a: (-40, 56, 7, 55), b: (40, 56, 7, 55), min: 24, max: 24, from: Start)),
+        // The plug: blocks x 4..6, y 3..4 = px 32..48, 24..32 from the start corner (down and right of the player).
+        AimStart(36, 28),
+        Hold(Dig),
+        Wait(150),
+        AimStart(44, 28),
+        Wait(150),
+        Release(Dig),
+        Check(CountAround(what: Firm("stone"), dx: 40, dy: 28, rx: 7, ry: 3, min: 0, max: 0, from: Start)), // the plug is gone
+        Mark("opened"),
+        Wait(600),                             // P6: level within 10 s of opening
+        Check(SurfaceDiff(a: (-40, 56, 7, 55), b: (40, 56, 7, 55), min: -2, max: 2, from: Start)),
+        Check(Levelled(min: 1, max: 99999)),
+        Check(WaterTotal),
+        Check(ActiveChunks(min: 0, max: 0)),
+        Check(ClientMatchesServer),
+    ],
+)

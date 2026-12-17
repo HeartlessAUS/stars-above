@@ -1,0 +1,38 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. The HOST half of the Spike 1 M2 two-window check on the sea (plan F4): run it in an agent
+// window that hosts over UDP, then start the guest half in a second agent window a few seconds later:
+//   cargo run --profile play --target-dir target/agent -p mq_client -- --agent --host 7791 --script net-sea-host
+//   cargo run --profile play --target-dir target/agent -p mq_client -- --agent --join 127.0.0.1:7791
+//       --settings target/agent/settings-guest.ron --script net-sea-guest
+// Pictures: target/agent/shots/net-sea-host/. Without a window (cargo run -p sa_harness -- net-sea-host) it just
+// plays alone and passes.
+#![enable(implicit_some)]
+(
+    title: "Two windows on the sea: the host's half",
+    description: "Spike 1 M2 F4, host side. On the sea's beach the host runs left and jumps into the sea, taking pictures of its own ripple as it spreads and calms (waves are drawn by each window from the kicks the server sends: P-05). It then waits while the guest window does the same jump, takes one more picture of the guest's ripple, and waits for the guest's pictures before closing. Nothing is made or lost.",
+    scenario: "sea",
+    steps: [
+        Debug(GuestSpawn(ScenarioStart)),
+        Wait(240),
+        Screenshot("host, calm sea"),
+        Hold(Left),
+        Wait(10),
+        Hold(Jump),
+        Wait(12),
+        Release(Jump),
+        Wait(18),
+        Release(Left),
+        Wait(10),
+        Screenshot("host, ripple a"),
+        Wait(15),
+        Screenshot("host, ripple b"),
+        Wait(30),
+        Screenshot("host, ripple c"),
+        Wait(240),
+        Screenshot("host, calm again"),
+        Check(WaterTotal),
+        Wait(900),                      // the guest window (started a few seconds later) jumps in too
+        Screenshot("host, after the guest's jump"),
+        Wait(900),                      // the guest takes its pictures
+    ],
+)

@@ -1,0 +1,25 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run:
+//   cargo run -p sa_harness -- net-sea-join            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "A guest joins a planet with a sea",
+    description: "Spike 1 M2 (A2): client 1 joins the sea scenario. The sea travels as one number in the scenario text, so the guest rebuilds it itself: the join costs within 5% of the same join on the dry planet (see the BytesTotal comment), and afterwards both worlds agree.",
+    scenario: "sea",
+    clients: 2,
+    steps: [
+        Debug(GuestSpawn(ScenarioStart)),
+        Wait(60),
+        Mark("joining"),
+        Join(1),
+        WaitUntilAgree(300),
+        Check(ClientsAgree),
+        Check(Players(min: 2, max: 2)),
+        Check(SeesPlayer(client: 1, player: 0)),
+        // Measured (M2, A2): this join costs 2,220 B; the same scenario text without its `planet:` line (a dry beach)
+        // costs 2,195 B. The gate is that dry number ± 5% (2,086..2,304 B): the sea itself costs the guest ~0 bytes.
+        Check(BytesTotal(client: 1, min: 2086, max: 2304)),
+        Check(WaterTotal),
+        Check(ClientMatchesServer),
+    ],
+)

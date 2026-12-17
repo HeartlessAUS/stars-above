@@ -1,0 +1,24 @@
+// A dev scenario: how a test session starts. Edit freely; every field is optional (see big-pool.ron for the list).
+//
+// WATERFALL (Spike 1 M2, G-0023: falling water speeds up). A basin of water just under the ground (blocks 2..8, 24 px
+// deep) with a hole in its floor at its right end, over an 8-px shaft 400 px deep that ends in an empty pool (64 px
+// wide, 32 px deep). The water pours down the shaft from the start. With Spike 1's water the stream speeds up to
+// about 600 px/s; with Spike 0's every drop falls at about 210 px/s.
+//
+//   basin x 16..64 px, y 8..32 | hole + shaft x 56..64, y 32..432 | pool x 32..96, y 432..464
+#![enable(implicit_some)]
+(
+    title: "Waterfall (falling water speeds up)",
+    description: "A basin drains down a 400 px shaft into a pool. Watch the stream: with Spike 1's water it pours faster and faster. Spike 1 M2.",
+    seed: 1,
+    start_block_x: 512,
+    zoom: 1,
+    structures: [
+        (material: "air", x: -40, y: -40, w: 80, h: 40),     // clear the sky above the arena
+        (material: "stone", x: -40, y: 0, w: 80, h: 64),     // solid ground, 512 px deep
+        (material: "air", x: 2, y: 0, w: 6, h: 1),           // the basin's open top
+        (material: "water", x: 2, y: 1, w: 6, h: 3),         // the basin's water (48 × 24 px)
+        (material: "air", x: 7, y: 4, w: 1, h: 50),          // the hole and the shaft (32..432 px)
+        (material: "air", x: 4, y: 54, w: 8, h: 4),          // the pool (empty)
+    ],
+)

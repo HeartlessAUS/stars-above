@@ -1,0 +1,305 @@
+//! # Frozen sections (outside review SV-09): the next edit to a save struct is caught by a test
+//!
+//! **Why this exists.** A save section is written with `postcard`, which stores fields in order with no names. So
+//! adding, removing or reordering a field in `PlayerSave`, `PieceSave`, `MotionSave`, `BodySave`, `SimSection` or
+//! `ShipSave` without bumping that section's version makes every save written since unreadable, and before this file
+//! every test still passed (they only round-trip today's structs). The rule (`src/format.rs` header): never change
+//! what an existing section version means; write a new version with a new struct and keep reading the old one.
+//!
+//! **What it checks.** For each section this game writes, a fixed sample value is encoded and compared with bytes
+//! committed in `tests/fixtures/sections/<tag>-v<version>.bin`, and the committed bytes are decoded back into the
+//! sample. And the list of sections a save holds (tags and versions) must equal [`WRITTEN`]. So:
+//! - change a save struct without a new version: the bytes differ, this test fails and says what to do;
+//! - bump a version or add a section: [`WRITTEN`] differs: add a sample and a fixture for it here (run the writer).
+//!
+//! `BodySave` is shared by `pieces` versions 1 to 3: changing it breaks all three at once. Freeze a copy per version
+//! (as `v1::PieceSave` is) before changing it.
+//!
+//! Run: `cargo test -p sa_save --test frozen_sections`. Missing fixtures are written once (never overwritten) by
+//! `cargo test -p sa_save --test frozen_sections -- --ignored write_missing_section_fixtures`.
+
+use sa_save::{
+    BodySave, ChunkSave, CrateSave, MotionSave, PieceSave, PiecesSection, PlayerSave, SaveFile,
+    SaveInfo, ShipSave, ShipsSection, SimSection, WorldSection,
+};
+use std::path::PathBuf;
+
+/// Every section this game writes, with its version, in file order. Change it only together with a new sample and
+/// fixture below (and the old version kept readable in `src/format.rs`).
+const WRITTEN: [(&str, u16); 8] = [
+    ("info", 1),
+    ("world", 1),
+    ("chunks", 1),
+    ("players", 1),
+    ("pieces", 3),
+    ("sim", 2),
+    ("tuning", 1),
+    ("ships", 1),
+];
+
+/// Where the committed section bytes live.
+fn fixture_path(tag: &str, version: u16) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/sections")
+        .join(format!("{tag}-v{version}.bin"))
+}
+
+/// A sample of every section, encoded as this game encodes it: (tag, version, bytes). Every field has a value that
+/// isn't its default, so a moved or retyped field changes the bytes.
+fn samples() -> Vec<(&'static str, u16, Vec<u8>)> {
+    let enc = |v: &dyn erased::Encode| v.encode();
+    vec![
+        ("info", 1, enc(&info())),
+        ("world", 1, enc(&world())),
+        ("chunks", 1, enc(&chunks())),
+        ("players", 1, enc(&players())),
+        ("pieces", 3, enc(&pieces())),
+        ("sim", 2, enc(&sim())),
+        ("tuning", 1, enc(&"(planet_g: 0.38)".to_string())),
+        ("ships", 1, enc(&ships())),
+    ]
+}
+
+/// A tiny way to keep different section types in one list.
+mod erased {
+    pub trait Encode {
+        fn encode(&self) -> Vec<u8>;
+    }
+    impl<T: serde::Serialize> Encode for T {
+        fn encode(&self) -> Vec<u8> {
+            postcard::to_allocvec(self).expect("encodes")
+        }
+    }
+}
+
+fn info() -> SaveInfo {
+    SaveInfo {
+        game_build: "frozen".into(),
+        saved_unix_s: 1_800_000_000,
+    }
+}
+
+fn world() -> WorldSection {
+    WorldSection {
+        seed: 7,
+        chunks_x: 128,
+        chunks_y: 32,
+        scenario_name: "ship-pad".into(),
+        scenario_ron: "(seed: 7)".into(),
+        generator_version: 3,
+        whole_world: true,
+    }
+}
+
+fn chunks() -> Vec<ChunkSave> {
+    vec![ChunkSave {
+        cx: 5,
+        cy: 9,
+        cells: vec![1, 2, 3, 0x41, 0x81],
+    }]
+}
+
+fn players() -> Vec<PlayerSave> {
+    vec![PlayerSave {
+        id: 2,
+        x: 100.25,
+        y: -3.5,
+        vx: 12.0,
+        vy: -225.0,
+        on_ground: true,
+        facing: -1,
+        coyote: 0.0625,
+        buffered_jump: 0.125,
+        jump_was_held: true,
+        dig_wait: 3,
+        place_wait: 4,
+        mining_cell: Some(((1, 2), (3, 4))),
+        mining_budget: 1.5,
+        pour_budget: 2.5,
+        vacuum_budget: 3.5,
+        sunk_px: 5,
+        sink_progress: 0.75,
+        struggle_wait: 6,
+        struggle_count: 9,
+        struggled: true,
+        exit_armed: true,
+        swam_up: true,
+        place_material: 4,
+        place_tool: 1,
+        remove_tool: 1,
+    }]
+}
+
+fn pieces() -> PiecesSection {
+    PiecesSection {
+        next_id: 5,
+        broken_off: 4,
+        pieces: vec![PieceSave {
+            id: 4,
+            w: 2,
+            h: 3,
+            cells: vec![3, 3, 0, 3, 3, 3],
+            origin: (-8, 40),
+            x: 4.0,
+            y: 48.0,
+            angle: 0.25,
+            asleep: true,
+            body: Some(BodySave {
+                x: 0.25,
+                y: -3.0,
+                cos: 0.5,
+                sin: 0.75,
+                vx: 0.5,
+                vy: -2.0,
+                spin: 0.125,
+            }),
+            last_good: (4.0, 47.5, 0.25),
+            frozen: true,
+            keep_body: true,
+            motion: Some(MotionSave {
+                vx: 30.0,
+                vy: -120.5,
+                spin: 0.75,
+                slow_ticks: 12,
+                born: 1200,
+            }),
+        }],
+        waiting: vec![(3, 4, 2)],
+        dormant: vec![(9, 9, 0xdead_beef)],
+        looked: true,
+        seam_col: 2,
+        carved: Some(vec![(0, 5), (1, 5)]),
+        lost_pieces: 1,
+    }
+}
+
+fn sim() -> SimSection {
+    SimSection {
+        tick: 1234,
+        awake: vec![0, 5],
+        crumb_chunks: vec![5],
+        held_by_player: vec![(0, vec![1, 2])],
+        fades: vec![(100, 40), (255, 127)],
+    }
+}
+
+fn ships() -> ShipsSection {
+    ShipsSection {
+        ships: vec![ShipSave {
+            id: 1,
+            seat: (-12.0, 0.5),
+            thruster: (0.25, 20.0),
+        }],
+        crates: vec![CrateSave {
+            id: 2,
+            ship: 1,
+            home: (8.0, 8.5),
+        }],
+        riders: vec![(0, 1)],
+        interact_held: vec![(0, true)],
+        thrusting: vec![0],
+    }
+}
+
+/// What to do when a section's bytes changed (printed by the failing test).
+const HOW_TO_FIX: &str = "a save struct changed without a new section version: every save written since can't be read. \
+Undo the change, or write the section at a new version with a new struct and keep reading this one (src/format.rs \
+header), then add the new version here (WRITTEN, a sample, a fixture)";
+
+#[test]
+fn every_section_encodes_exactly_as_frozen() {
+    for (tag, version, bytes) in samples() {
+        let path = fixture_path(tag, version);
+        let frozen = std::fs::read(&path).unwrap_or_else(|e| {
+            panic!(
+                "{} is missing ({e}): run the ignored writer once (see this file's header)",
+                path.display()
+            )
+        });
+        assert!(
+            frozen == bytes,
+            "'{tag}' v{version}: {HOW_TO_FIX}.\n frozen {frozen:?}\n now    {bytes:?}"
+        );
+    }
+}
+
+#[test]
+fn the_frozen_bytes_decode_into_the_samples() {
+    // The other direction: today's structs still read the committed bytes, and get exactly the samples back.
+    let read =
+        |tag: &str, version: u16| std::fs::read(fixture_path(tag, version)).unwrap_or_default();
+    let take = |tag: &str, version: u16| format!("'{tag}' v{version}: {HOW_TO_FIX}");
+    assert_eq!(
+        postcard::from_bytes::<SaveInfo>(&read("info", 1)).ok(),
+        Some(info()),
+        "{}",
+        take("info", 1)
+    );
+    assert_eq!(
+        postcard::from_bytes::<WorldSection>(&read("world", 1)).ok(),
+        Some(world()),
+        "{}",
+        take("world", 1)
+    );
+    assert_eq!(
+        postcard::from_bytes::<Vec<ChunkSave>>(&read("chunks", 1)).ok(),
+        Some(chunks()),
+        "{}",
+        take("chunks", 1)
+    );
+    assert_eq!(
+        postcard::from_bytes::<Vec<PlayerSave>>(&read("players", 1)).ok(),
+        Some(players()),
+        "{}",
+        take("players", 1)
+    );
+    assert_eq!(
+        postcard::from_bytes::<PiecesSection>(&read("pieces", 3)).ok(),
+        Some(pieces()),
+        "{}",
+        take("pieces", 3)
+    );
+    assert_eq!(
+        postcard::from_bytes::<SimSection>(&read("sim", 2)).ok(),
+        Some(sim()),
+        "{}",
+        take("sim", 2)
+    );
+    assert_eq!(
+        postcard::from_bytes::<ShipsSection>(&read("ships", 1)).ok(),
+        Some(ships()),
+        "{}",
+        take("ships", 1)
+    );
+}
+
+#[test]
+fn a_save_holds_exactly_the_frozen_sections() {
+    let bytes = SaveFile::default().to_bytes().unwrap();
+    let now = sa_save::sections_in(&bytes).unwrap();
+    let frozen: Vec<(String, u16)> = WRITTEN.iter().map(|&(t, v)| (t.to_string(), v)).collect();
+    assert_eq!(
+        now, frozen,
+        "the sections a save holds changed: add a sample and a fixture for the new tag or version here, and keep \
+         reading the old version in src/format.rs"
+    );
+    let tags: Vec<&str> = samples().iter().map(|s| s.0).collect();
+    assert_eq!(tags, WRITTEN.map(|w| w.0), "a sample for every section");
+}
+
+/// Not a check: writes any missing fixture (never overwrites one: a fixture rewritten by a changed struct proves
+/// nothing). Run once after adding a section version (see the file header for the command).
+#[test]
+#[ignore]
+fn write_missing_section_fixtures() {
+    for (tag, version, bytes) in samples() {
+        let path = fixture_path(tag, version);
+        if path.exists() {
+            println!("kept {}", path.display());
+            continue;
+        }
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, &bytes).unwrap();
+        println!("wrote {} ({} bytes)", path.display(), bytes.len());
+    }
+}

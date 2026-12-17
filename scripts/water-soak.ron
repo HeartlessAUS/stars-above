@@ -1,0 +1,61 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:
+//   cargo run -p sa_harness -- water-soak            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "Two minutes of play in the sea: nothing made or lost",
+    description: "Spike 1 M2, F4 (the soak). On the sea scenario's beach the player digs down into the sand and rock beside the sea (a channel the sea pours into: a waterfall into the pit, levelling), walks and jumps into the sea, swims about for a minute (waves, wakes, currents), climbs back out and jumps in again: two minutes in all. Water is counted every tick by the conservation watch and checked at the end (WaterTotal); afterwards the sea calms (no springs, no currents) and the window's copy matches the server's. The PASS line gives the tick times for the report (release build); no check decides on microseconds.",
+    scenario: "sea",
+    steps: [
+        Wait(60),
+        Check(ActiveChunks(min: 0, max: 0)),
+        // Dig a channel down and to the left, towards the sea (2 s a spot).
+        Aim(-20, 12),
+        Hold(Dig),
+        Wait(120),
+        Aim(-30, 20),
+        Wait(120),
+        Aim(-40, 28),
+        Wait(120),
+        Aim(-12, 24),
+        Wait(120),
+        Release(Dig),
+        Wait(300),                             // the sea pours in and levels
+        // Into the sea: walk left, jump in, swim about for a minute.
+        Hold(Left),
+        Wait(180),
+        Hold(Jump),
+        Wait(30),
+        Release(Jump),
+        Wait(300),
+        Hold(Jump),
+        Wait(600),                             // swim along the surface, left
+        Release(Left),
+        Hold(Right),
+        Wait(600),
+        Release(Right),
+        Hold(Left),
+        Wait(600),
+        Release(Left),
+        Release(Jump),
+        Wait(300),                             // sink and stand
+        Hold(Right),
+        Hold(Jump),
+        Wait(900),                             // back out towards the beach
+        Release(Jump),
+        Wait(300),
+        Release(Right),
+        Hold(Left),                            // and in again
+        Hold(Jump),
+        Wait(60),
+        Release(Jump),
+        Wait(180),
+        Release(Left),
+        Wait(2310),                            // everything settles (two minutes in all)
+        Check(WaterTotal),
+        Check(Springs(min: 0, max: 0)),
+        Check(CurrentBlocks(min: 0, max: 0)),
+        Check(WavesMatch(client: 0)),
+        Check(ClientMatchesServer),
+    ],
+)

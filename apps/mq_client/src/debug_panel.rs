@@ -28,6 +28,8 @@
 //!   get-in reach, the crate's continuous collision, the ships' network priority, and what the ships did.
 //! - **Groundwork** (Spike 1 M0, G-0020, `debug_panel/groundwork_tab.rs`): placing a block into water (push aside or
 //!   refused), the simulation zone's size and how often far chunks move, and what the zone did last tick.
+//! - **Water** (Spike 1 M2, G-0023, `debug_panel/water_tab.rs`): which water rules run (Spike 1 or Spike 0), how fast
+//!   bodies level and the leveller's limits, falling water's speed-up, and what the water did last tick.
 //!
 //! Every tuning change is sent to the server as a `DebugCmd` message (the same way a host will tune a multiplayer
 //! game), so what you feel is exactly what the server does. The tool choice is yours alone (each player picks their
@@ -51,6 +53,7 @@ use sa_server::SupportStats;
 mod groundwork_tab; // Spike 1 M0
 mod particles_tab;
 mod ship_tab; // M5
+mod water_tab; // Spike 1 M2
 
 /// What this player's buttons do (F5 "Tools" tab). Sent with every input, so the server applies it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -74,8 +77,8 @@ const GRAVITY_PRESETS: [(&str, f64); 5] = [
 ];
 
 /// The panel's size. 540 px wide so slider and tick-box labels fit (V-0006) while it still clears the F3 overlay on a
-/// 1280 px wide window; tall enough for the two rows of tabs.
-const PANEL_SIZE: Vec2 = vec2(540.0, 380.0);
+/// 1280 px wide window; tall enough for the three rows of tabs (Spike 1 M2: one row, 22 px, taller than before).
+const PANEL_SIZE: Vec2 = vec2(540.0, 402.0);
 
 /// Width of the label column on the right of each slider: about half the panel, the same column where a tick box's
 /// label starts (macroquad puts those at half the width), so all labels line up. Fits about 36 characters.
@@ -89,8 +92,10 @@ const LABEL_W: f32 = 255.0;
 /// still fits) and six in the second (88 px each; its longest label, "Particles", is 63 px, so 25 px to spare, more
 /// than "Sand & water" has). WHY not a third row: it would take another 22 px from every tab's content. World keeps
 /// its place (7), Particles is 8, Network 9, Ship 10. Spike 1 M0's Groundwork tab (11) makes twelve: two rows of six,
-/// 88 px each, so "Sand & water" (84 px) still fits and so does "Groundwork" (70 px).
-const TABS: [&str; 12] = [
+/// 88 px each, so "Sand & water" (84 px) still fits and so does "Groundwork" (70 px). Spike 1 M2's Water tab (12)
+/// makes thirteen: THREE rows of five (105 px each again, room for 15), so M1's Space tab can join the third row
+/// without squeezing any label; the panel grew by one row (22 px) so the tabs' contents keep their room.
+const TABS: [&str; 13] = [
     "Movement",
     "Mining",
     "Sand & water",
@@ -103,10 +108,11 @@ const TABS: [&str; 12] = [
     "Network",
     "Ship",
     "Groundwork",
+    "Water",
 ];
 
-/// How many tabs go in the first row (the rest go in the second). Six since Spike 1 M0 (twelve tabs, 6 + 6).
-const TABS_ROW_1: usize = 6;
+/// How many tabs go in each row (three rows since Spike 1 M2).
+const TABS_PER_ROW: usize = 5;
 
 /// Top-right corner, clear of the F3 overlay on the left.
 fn panel_pos() -> Vec2 {
@@ -152,7 +158,7 @@ pub fn show(
             // A guest has no server of its own: the sliders show the host's numbers (read-only), but every count the
             // server keeps (support, pieces, particles, ships) reads 0 here. Say so once at the top of the tabs that
             // show counts, rather than leave zeros that look like "nothing happened" (found after M5, 17 Dec).
-            if session.role() == Role::Guest && matches!(*tab, 6 | 8 | 10) {
+            if session.role() == Role::Guest && matches!(*tab, 6 | 8 | 10 | 12) {
                 ui.label(
                     None,
                     "Guest window: the counts below are kept by the host (0 here).",
@@ -181,7 +187,8 @@ pub fn show(
                 8 => particles_tab::section(ui, &t, pieces, particles, &mut cmds),
                 9 => net_action = net.section(ui, &net_info, &t, &mut cmds),
                 10 => ship_tab::section(ui, &t, session.ship_stats(), &mut cmds), // M5
-                _ => groundwork_tab::section(ui, &t, session.sim_stats(), &mut cmds), // Spike 1 M0 (11)
+                11 => groundwork_tab::section(ui, &t, session.sim_stats(), &mut cmds), // Spike 1 M0
+                _ => water_tab::section(ui, &t, session.water_stats(), &mut cmds), // Spike 1 M2 (12)
             }
         });
     for c in cmds {
@@ -198,27 +205,30 @@ pub fn show(
     world_action
 }
 
-/// The two rows of tabs ([`TABS`]). Each row is its own macroquad tab bar; `tab` is the index into [`TABS`]. A row
-/// that doesn't hold the open tab is given an index past its end, so none of its tabs shows as selected.
+/// The rows of tabs ([`TABS`], [`TABS_PER_ROW`] to a row). Each row is its own macroquad tab bar; `tab` is the index
+/// into [`TABS`]. A row that doesn't hold the open tab is given an index past its end, so none of its tabs shows as
+/// selected; a click in a row makes that row's tab the open one.
 fn tab_rows(ui: &mut Ui, tab: &mut u32) {
     let width = PANEL_SIZE.x - 12.0;
-    let split = TABS_ROW_1 as u32;
-    let mut first = if *tab < split { *tab } else { u32::MAX };
-    widgets::Tabbar::new(hash!(), vec2(width, 22.0), &TABS[..TABS_ROW_1])
-        .selected_tab(Some(&mut first))
-        .ui(ui);
-    let mut second = if *tab >= split {
-        *tab - split
-    } else {
-        u32::MAX
-    };
-    widgets::Tabbar::new(hash!(), vec2(width, 22.0), &TABS[TABS_ROW_1..])
-        .selected_tab(Some(&mut second))
-        .ui(ui);
-    if first < split && first != *tab {
-        *tab = first;
-    } else if second != u32::MAX && second + split != *tab {
-        *tab = second + split;
+    let mut clicked = None;
+    for (row, names) in TABS.chunks(TABS_PER_ROW).enumerate() {
+        let start = (row * TABS_PER_ROW) as u32;
+        let end = start + names.len() as u32;
+        let mut sel = if (start..end).contains(tab) {
+            *tab - start
+        } else {
+            u32::MAX
+        };
+        let before = sel;
+        widgets::Tabbar::new(hash!("tabs", row), vec2(width, 22.0), names)
+            .selected_tab(Some(&mut sel))
+            .ui(ui);
+        if sel != before && sel != u32::MAX {
+            clicked = Some(start + sel);
+        }
+    }
+    if let Some(t) = clicked {
+        *tab = t;
     }
 }
 

@@ -39,7 +39,10 @@ use serde::{Deserialize, Serialize};
 /// branch would misread this one.
 /// 6: Spike 1 M0 (G-0020): `DebugCmd::PlaceIntoLiquid` / `ZoneRadius` / `FarChunks` (appended) and the matching new
 /// `Tuning` fields (`place_into_liquid`, `zone`), which change the `ServerMsg::Tuning` bytes.
-pub const PROTOCOL_VERSION: u32 = 6;
+/// 7: Spike 1 M2 (G-0023): `DebugCmd::Water` (appended; its commands are in `water.rs`) and the new `Tuning.water`
+/// field, which changes the `ServerMsg::Tuning` bytes. (M1, built beside M2 and merged after it, takes 8.) M2's run 2
+/// stays on 7 (the branch hasn't merged yet): `ServerMsg::Waves` and the new `WaterCmd` variants are all appended.
+pub const PROTOCOL_VERSION: u32 = 7;
 
 mod particles;
 pub use particles::{ParticleCmd, ParticleDot, SplashAmount};
@@ -47,6 +50,10 @@ pub use particles::{ParticleCmd, ParticleDot, SplashAmount};
 // Spike 1 M0: placing into water, and the simulation zone.
 mod groundwork;
 pub use groundwork::{FarChunks, PlaceIntoLiquid};
+
+// Spike 1 M2 (G-0023): the water settings (model, levelling, falling; run 2: waves, currents) and wave kicks.
+mod water;
+pub use water::{CurrentPush, LevellingSpeed, WaterCmd, WaterModel, WaveKick, WavesPreset};
 
 // M5 (G-0019): ships' input and F5 Ship tab messages.
 mod ship;
@@ -357,6 +364,9 @@ pub enum DebugCmd {
     /// How often chunks outside every player's zone are simulated (`performance.far_chunks`), e.g.
     /// `Debug(FarChunks(FullSpeed))`.
     FarChunks(FarChunks),
+    // ---- Spike 1 M2 "water that levels and waves" (G-0023; appended, so every number above stays put) ----
+    /// One of the F5 Water tab's settings (see [`WaterCmd`]), e.g. `Debug(Water(Model(Spike0)))`.
+    Water(WaterCmd),
 }
 
 /// Client → server. New variants go at the end (see the file header).
@@ -488,6 +498,12 @@ pub enum ServerMsg {
     /// when a guest joins and whenever the list changes (a ship made or gone: a scenario, a loaded save). World lane:
     /// it rarely changes and must not be lost.
     Seats(Vec<(u32, f32, f32)>),
+    // ---- Spike 1 M2 run 2 (G-0023 D3) ----
+    /// This tick's wave kicks (`water::WaveKick`): every window runs the same surface springs from them (whole
+    /// numbers, so every copy matches) and draws the waves itself; nothing in the world depends on them. Sent only
+    /// on ticks with kicks, on the fast lane like particle frames: a guest gets them inside `burst_share`, and one
+    /// older than 6 ticks is dropped (waves are looks).
+    Waves { tick: u64, kicks: Vec<WaveKick> },
 }
 
 /// What a guest's F3 shows about the host (M7 step C, `ServerMsg::Stats`): what the host's outbox is doing for

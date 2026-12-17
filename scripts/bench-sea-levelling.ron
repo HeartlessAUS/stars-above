@@ -1,0 +1,38 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. AimStart(x, y) and `from: Start` are measured from the scenario's start corner, y DOWN. Run:
+//   cargo run --release -p sa_harness -- bench-sea-levelling            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "Bench: the planet-wide sea levels into a dry chamber",
+    description: "Spike 1 M2 (B3, a bench): in sea-wrap the whole planet is one body of water (about 2.57 million px, wrapping round). The player digs down from the sea floor into a dry chamber sealed under the start. The planet-wide body levels into it: the chamber fills, the leveller did the work, keeping the bodies up to date stays inside the repeatable rescan budget, and nothing is made or lost. The PASS line's water part shows the levelling time.",
+    scenario: "sea-wrap",
+    steps: [
+        Wait(60),
+        Check(CountAround(what: Material("water"), dx: 0, dy: 48, rx: 39, ry: 23, min: 0, max: 0, from: Start)), // dry
+        Check(Bodies(min: 1, max: 99)),
+        Mark("digging"),
+        // A shaft straight down through the ground and the shell's 8 px stone roof, one 8 px block at a time (block
+        // mining: stone is slow, so the roof gets 2.5 s), 24..32 px to the right of the player (a shaft under the
+        // player fills with the player, not with water).
+        AimStart(28, 4),
+        Hold(Dig),
+        Wait(90),
+        AimStart(28, 12),
+        Wait(90),
+        AimStart(28, 20),
+        Wait(150),
+        Release(Dig),
+        Mark("opened"),
+        Wait(900),
+        // The chamber is x -40..39, y 24..71 (3,840 px): no air left in it. (Not "3,840 water": a few crumbs from the
+        // dig sink into it.)
+        Check(CountAround(what: Material("air"), dx: 0, dy: 48, rx: 40, ry: 24, min: 0, max: 0, from: Start)),
+        Check(CountAround(what: Material("water"), dx: 0, dy: 48, rx: 40, ry: 24, min: 3800, max: 3840, from: Start)),
+        Check(Levelled(min: 1, max: 999999)),
+        // A repeatable cost gate (like ChunkSteps): measured 9,286 chunk rescans after the opening (M2 run 1); the
+        // gate allows +13% before it fails, so a change that makes keeping the bodies up to date dearer shows here.
+        Check(BodyRescans(min: 1, max: 10500)),
+        Check(RescanWait(max: 30)),
+        Check(WaterTotal),
+    ],
+)

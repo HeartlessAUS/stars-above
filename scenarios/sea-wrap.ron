@@ -1,0 +1,29 @@
+// A dev scenario: how a test session starts. Edit freely; every field is optional (see big-pool.ron for the list).
+//
+// SEA ALL ROUND (Spike 1 M2, G-0023; a bench). The normal planet (seed 1) with the sea 330 px above the average ground
+// line (y 284): it covers every hill, so the whole planet is one body of water about 2.57 million pixels big, wrapping
+// all the way round. For benches (levelling cost, rescans), not for play. The player starts on the sea floor at
+// block 512 (swimming).
+//
+// Under the start, a DRY CHAMBER sealed in stone (the sea can't reach it at generation): 80 × 48 px of air, 24 px
+// under the start corner, inside an 8 px stone shell. `bench-sea-levelling` digs down into it, so the planet-wide
+// body has to level into it.
+//
+//     start corner (sea floor)  y 0
+//     ground ............ y 0..16
+//     stone shell ▓▓▓▓▓▓▓ y 16..24   (x -48..48)
+//     air chamber ░░░░░░░ y 24..72   (x -40..40)
+//     stone shell ▓▓▓▓▓▓▓ y 72..80
+#![enable(implicit_some)]
+(
+    title: "Sea all round (bench)",
+    description: "The normal planet drowned: one sea wrapping the whole strip, over every hill, with a dry chamber sealed under the start. A bench for Spike 1's water. Spike 1 M2.",
+    seed: 1,
+    start_block_x: 512,
+    zoom: 1,
+    planet: (sea_level_px: 330),
+    structures: [
+        (material: "stone", x: -6, y: 2, w: 12, h: 8),       // the stone shell
+        (material: "air", x: -5, y: 3, w: 10, h: 6),         // the dry chamber inside it
+    ],
+)

@@ -403,7 +403,8 @@ impl Crumble {
         let chipped = self.after_physics(table, t);
         if covered_changed || chipped {
             self.rebuild_mask();
-            let splash = SplashRule::new(&t.particles, self.ticks);
+            let splash =
+                SplashRule::new(&t.particles, self.ticks).with_depth(t.water.splash_depth());
             self.push_aside(
                 world,
                 table,
@@ -504,7 +505,11 @@ impl Crumble {
                     continue;
                 }
                 let newly = !old.contains(x, y);
-                if newly && splash.throws(table, cell, v, x, y) {
+                let in_body = |bx: i64, by: i64| self.mask.contains(bx, by) || old.contains(bx, by);
+                if newly
+                    && splash.throws(table, cell, v, x, y)
+                    && splash.near_surface(world, table, (x, y), in_body)
+                {
                     world.set_cell(x, y, 0);
                     sim.wake_around(x, y);
                     dirty.insert(world.chunk_of(x, y));

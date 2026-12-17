@@ -24,3 +24,5 @@ pub mod picture_queue;
 pub mod session;
 pub mod support_view;
 pub mod view;
+// Spike 1 M2 run 2 (D3): this window's copy of the surface springs.
+pub mod waves;

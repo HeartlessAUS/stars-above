@@ -3,7 +3,9 @@
 //! **What Hearty sees:** close the window (or press Esc) and the world saves by itself; start `run.cmd` again and
 //! you're back where you were. F5 → **World** has Save now, Load and New world, the save's name, size and age, and the
 //! "keep backups" number. A line shows for 3 seconds after each save or load ("Saved world 'default' (41 KB)", or why
-//! it failed).
+//! it failed). If the save on quitting fails, the window stays open and the line says why; Esc again quits without
+//! saving (Hearty's choice Q-0023). A save that couldn't be loaded is kept aside as `<world>.unloadable-<date>.sav`
+//! (never deleted), and the line saying so stays up for 15 seconds.
 //!
 //! **How it fits:** the saving itself is the session's (`sa_client/src/session/saves.rs`, which uses the `sa_save`
 //! format). This file is only the window's side of it: which world to start with (`--load`, `--new`, "continue your
@@ -30,6 +32,10 @@ use std::time::SystemTime;
 /// How long the status line stays up, in seconds.
 const STATUS_S: f32 = 3.0;
 
+/// How long a load problem stays up, in seconds. WHY longer: it's a long sentence (what went wrong and where the save
+/// was kept), and 3 seconds isn't enough to read it (outside review SV-01).
+const PROBLEM_S: f32 = 15.0;
+
 /// The window's saving state: where saves go, the status line, the autosave clock.
 pub struct WorldSaves {
     /// `saves/` next to `run.cmd`.
@@ -44,6 +50,9 @@ pub struct WorldSaves {
     since_save_s: f64,
     /// The block and tools the player had chosen in a save just loaded, for the front end to take over.
     choices: Option<PlayerInput>,
+    /// The save on quitting failed and the player was asked to press Esc again to quit without saving (Hearty's
+    /// choice Q-0023). A later save that works clears it.
+    quit_save_failed: bool,
 }
 
 /// What the F5 World tab shows.
@@ -53,6 +62,8 @@ pub struct WorldInfo {
     pub keep_backups: i64,
     pub autosave_on_quit: bool,
     pub enabled: bool,
+    /// Why saving this world is paused, if it is (outside review SV-01/SV-03: `Session::save_paused`).
+    pub paused: Option<String>,
 }
 
 /// A button pressed on the F5 World tab.
@@ -81,6 +92,7 @@ impl WorldSaves {
             status: None,
             since_save_s: 0.0,
             choices: None,
+            quit_save_failed: false,
         }
     }
 
@@ -130,6 +142,7 @@ impl WorldSaves {
                 let line = format!("{what} world '{}' ({})", r.name, size_text(r.bytes));
                 println!("{line} in {:.0} ms", r.ms);
                 self.say(line, WHITE);
+                self.quit_save_failed = false;
                 true
             }
             Err(e) => {
@@ -141,15 +154,38 @@ impl WorldSaves {
         }
     }
 
-    /// Quitting (window closed or Esc): save if "Save when you quit" is on. A guest has nothing to save (M7: the
-    /// world is the host's), so it quietly skips; the F5 Save button still says why.
-    pub fn on_quit(&mut self, session: &mut Session, settings: &Settings) {
+    /// Quitting (window closed or Esc): save if "Save when you quit" is on. Returns true when the window may close:
+    /// the save worked, there was nothing to save, or the player pressed again after a failed save. A guest has
+    /// nothing to save (M7: the world is the host's), so it quietly skips; the F5 Save button still says why.
+    ///
+    /// **A failed save never closes the game silently** (Hearty's choice Q-0023, outside review SV-02): the first
+    /// press returns false and the line at the bottom says why and stays up; pressing Esc (or closing) again quits
+    /// without saving.
+    pub fn ready_to_quit(&mut self, session: &mut Session, settings: &Settings) -> bool {
+        if self.quit_save_failed {
+            return true; // the second press: the player chose to quit without saving
+        }
+        if self.on_quit(session, settings) {
+            return true;
+        }
+        self.quit_save_failed = true;
+        let why = self.status.take().map_or_else(String::new, |s| s.0);
+        let line =
+            format!("{why}. Press Esc again to quit WITHOUT saving, or F5 > World to try again.");
+        self.status = Some((line, RED, f32::INFINITY)); // stays until something else is said
+        false
+    }
+
+    /// Save if "Save when you quit" is on (quitting, or leaving for another scenario). True if it saved, or there was
+    /// nothing to save; false if the save failed (the status line says why).
+    fn on_quit(&mut self, session: &mut Session, settings: &Settings) -> bool {
         if self.enabled
             && settings.bool("saves.autosave_on_quit")
             && session.guest_status().is_none()
         {
-            self.save(session, settings, "Saved");
+            return self.save(session, settings, "Saved");
         }
+        true
     }
 
     /// Leaving this world for another scenario (number keys): like quitting it, so it's saved first (if "Save when
@@ -204,7 +240,7 @@ impl WorldSaves {
             Err(e) => {
                 let line = format!("Couldn't load world '{name}': {e}");
                 eprintln!("{line}");
-                self.say(line, RED);
+                self.status = Some((line, RED, PROBLEM_S));
             }
         }
     }
@@ -243,6 +279,7 @@ impl WorldSaves {
             keep_backups: settings.int("saves.keep_backups"),
             autosave_on_quit: settings.bool("saves.autosave_on_quit"),
             enabled: self.enabled,
+            paused: session.save_paused().map(str::to_string),
         }
     }
 
@@ -324,6 +361,24 @@ pub fn size_text(bytes: u64) -> String {
     }
 }
 
+/// About how many characters fit on one line of the F5 panel (for wrapping long sentences there).
+const PANEL_LINE_CHARS: usize = 60;
+
+/// Split `text` into lines of at most `width` characters, breaking at spaces (a longer word gets a line of its own).
+fn wrap_words(text: &str, width: usize) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for word in text.split_whitespace() {
+        match lines.last_mut() {
+            Some(line) if line.chars().count() + 1 + word.chars().count() <= width => {
+                line.push(' ');
+                line.push_str(word);
+            }
+            _ => lines.push(word.to_string()),
+        }
+    }
+    lines
+}
+
 /// The F5 World tab: what's saved, and the buttons. Returns the button pressed (or the backups number changed).
 pub fn world_section(ui: &mut Ui, info: &WorldInfo) -> Option<WorldAction> {
     let mut action = None;
@@ -343,6 +398,13 @@ pub fn world_section(ui: &mut Ui, info: &WorldInfo) -> Option<WorldAction> {
         None => "Save: none yet".to_string(),
     };
     ui.label(None, &saved);
+    if let Some(why) = &info.paused {
+        // Outside review SV-01/SV-03: this world's save on disk must not be replaced, so Save is refused.
+        ui.label(None, "! Saving this world is paused:");
+        for line in wrap_words(why, PANEL_LINE_CHARS) {
+            ui.label(None, &line);
+        }
+    }
     ui.label(
         None,
         if !info.enabled {
@@ -392,5 +454,61 @@ mod tests {
         assert_eq!(size_text(3679), "3.6 KB");
         assert_eq!(size_text(41 * 1024), "41 KB");
         assert_eq!(size_text(1_300_000), "1.2 MB");
+    }
+
+    #[test]
+    fn long_sentences_wrap_at_spaces() {
+        assert_eq!(
+            wrap_words("saving is paused for this world", 12),
+            ["saving is", "paused for", "this world"]
+        );
+        assert_eq!(wrap_words("", 10), Vec::<String>::new());
+    }
+
+    /// Saving for a test: saves go to `folder` (under `target/`, never `saves/`), and saving is on.
+    fn test_saves(folder: PathBuf) -> WorldSaves {
+        let mut w = WorldSaves::new("test");
+        (w.dir, w.enabled) = (folder, true);
+        w
+    }
+
+    #[test]
+    fn a_failed_quit_save_needs_a_second_press_to_quit() {
+        // Hearty's choice Q-0023 (outside review SV-02): if the save on quitting fails, the window stays open and
+        // says why; the second press quits without saving. Here the save fails because the saves "folder" is a file.
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/agent/test-saves");
+        std::fs::create_dir_all(&root).unwrap();
+        let not_a_folder = root.join(format!("quit-gate-{}.txt", std::process::id()));
+        std::fs::write(&not_a_folder, "a file where the saves folder should be").unwrap();
+        let scenarios = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../scenarios");
+        let (mut session, _) = Session::start(scenarios, "default");
+        let settings = Settings::new(sa_settings::spike0_defs());
+        let mut saves = test_saves(not_a_folder.clone());
+        assert!(
+            !saves.ready_to_quit(&mut session, &settings),
+            "first press: stays open"
+        );
+        let (line, _, secs) = saves.status.clone().unwrap();
+        assert!(
+            line.contains("Couldn't save") && line.contains("Esc again"),
+            "{line}"
+        );
+        assert!(
+            secs.is_infinite(),
+            "the line stays up until something else is said"
+        );
+        assert!(
+            saves.ready_to_quit(&mut session, &settings),
+            "second press: quits"
+        );
+        let _ = std::fs::remove_file(&not_a_folder);
+        // And when saving works, one press saves and quits.
+        let folder = root.join(format!("quit-gate-ok-{}", std::process::id()));
+        let mut saves = test_saves(folder.clone());
+        assert!(saves.ready_to_quit(&mut session, &settings));
+        assert!(sa_save::save_path(&folder, "default").exists());
+        sa_save::remove_save_files(&folder, "default");
+        let _ = std::fs::remove_file(folder.join("last.txt"));
+        let _ = std::fs::remove_dir(&folder);
     }
 }

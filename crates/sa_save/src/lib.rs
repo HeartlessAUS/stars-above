@@ -22,21 +22,27 @@
 //!
 //! **Old saves keep loading.** The file starts with a format version; each section has its own version too. A save
 //! from a newer game says so plainly instead of crashing, and a section this game doesn't know (Spike 1's water
-//! layer, say) is skipped with a warning. A committed test file (`tests/fixtures/v1-*.sav`) must always load.
+//! layer, say) is skipped with a warning; the game then won't save over that file, so the skipped part isn't erased
+//! (outside review SV-03). A newer game can mark a section critical (`!name`): then the load stops instead. A
+//! committed test file (`tests/fixtures/v1-*.sav`) must always load.
 //!
 //! Files: `format.rs` (the sections and the bytes), `file.rs` (disk: safe writing, backups, `last.txt`), `ships.rs`
-//! (M5: the `ships` section: which pieces are ships and crates, who is riding).
+//! (M5: the `ships` section: which pieces are ships and crates, who is riding), `unloadable.rs` (outside review SV-01:
+//! a save that fails to load is moved aside under a clear name, never deleted).
 
 mod file;
 mod format;
 mod ships;
+mod unloadable;
 
 pub use file::{
-    MAX_BACKUPS, SaveFileInfo, backup_path, file_info, read_last, read_save, remove_save_files,
-    save_path, valid_name, write_last, write_save,
+    MAX_BACKUPS, SaveFileInfo, backup_path, file_info, read_last, read_save, recover_temp,
+    remove_save_files, save_path, valid_name, write_last, write_save,
 };
 pub use format::{
-    BodySave, ChunkSave, FORMAT_VERSION, MAGIC, MotionSave, PieceSave, PiecesSection, PlayerSave,
-    SaveError, SaveFile, SaveInfo, SimSection, WorldSection,
+    BodySave, ChunkSave, FORMAT_VERSION, LoadedSave, MAGIC, MotionSave, PieceSave, PiecesSection,
+    PlayerSave, SaveError, SaveFile, SaveInfo, SimSection, WorldSection, sections_in,
+    with_extra_section, with_section_version,
 };
 pub use ships::{CrateSave, ShipSave, ShipsSection};
+pub use unloadable::keep_unloadable;

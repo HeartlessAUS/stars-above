@@ -1,0 +1,30 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. AimStart(x, y) and `from: Start` are measured from the scenario's start corner, y DOWN. Run:
+//   cargo run -p sa_harness -- u-bend-spike0            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "A U-bend does NOT level with Spike 0's water",
+    description: "Spike 1 M2 (B3): u-bend-levels with the water model switched to Spike 0 (water-lite) first. Digging the plug lets a little water over, but 10 s later the arms still stand 20 px or more apart and the leveller moved nothing: this documents the old water and proves the switch really brings it back.",
+    scenario: "u-bend",
+    steps: [
+        Debug(Water(Model(Spike0))),
+        Wait(60),
+        Check(ActiveChunks(min: 0, max: 0)),
+        Check(SurfaceDiff(a: (-40, 56, 7, 55), b: (40, 56, 7, 55), min: 24, max: 24, from: Start)),
+        AimStart(36, 28),                      // the plug (see u-bend-levels)
+        Hold(Dig),
+        Wait(150),
+        AimStart(44, 28),
+        Wait(150),
+        Release(Dig),
+        Check(CountAround(what: Firm("stone"), dx: 40, dy: 28, rx: 7, ry: 3, min: 0, max: 0, from: Start)),
+        Mark("opened"),
+        Wait(600),
+        Check(SurfaceDiff(a: (-40, 56, 7, 55), b: (40, 56, 7, 55), min: 20, max: 24, from: Start)),
+        Check(Levelled(min: 0, max: 0)),
+        Check(Bodies(min: 0, max: 0)),         // Spike 0 keeps no bodies at all
+        Check(WaterTotal),
+        Check(ActiveChunks(min: 0, max: 0)),
+        Check(ClientMatchesServer),
+    ],
+)

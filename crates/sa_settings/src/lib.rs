@@ -10,17 +10,22 @@
 //! - [`Settings`]: the current values. You can only set a value that fits its definition (right type, in
 //!   range, an allowed choice), so a typo can't silently break the game.
 //! - Saved as a small, readable text file (`settings.ron`). If the file is old, has unknown names or bad
-//!   values, the game still starts: bad values fall back to their default and you get a list of warnings.
+//!   values, the game still starts: bad values fall back to their default and you get a list of warnings. A file
+//!   with a typo costs only the line with the typo (`recover.rs`), settings this build doesn't know are written back
+//!   unchanged, and a damaged file is copied aside before it's rewritten (outside review SV-06).
 //! - `saves.rs` (M6): the Saves category (autosave on quit, continue last save, backups…).
 //! - `net.rs` (M7): the Network category (port to host on, join address, inputs per message).
 //! - `ships.rs` (M5): the Ships category (keys or mouse) and the ship keys (E in/out, W thrust, A/D tilt).
 //! - `groundwork.rs` (Spike 1 M0): placing a block into water, far chunks' rate, the picture budget, the
 //!   "nothing made or lost" F3 check.
+//! - `water.rs` (Spike 1 M2): the water rules (Spike 1 or Spike 0), levelling speed, rescans, falling speed-up.
 
 mod groundwork; // Spike 1 M0 (G-0020)
 mod net;
+mod recover; // outside review SV-06: reading a damaged settings file line by line
 mod saves;
 mod ships;
+mod water; // Spike 1 M2 (G-0023)
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -139,6 +144,12 @@ impl SettingDef {
 pub struct Settings {
     defs: Vec<SettingDef>,
     values: BTreeMap<String, Value>,
+    /// Entries this build read from the file but doesn't use: a newer build's settings, or values this build refuses
+    /// (a newer build's wider range, say). Written back unchanged, so they aren't lost (outside review SV-06).
+    unknown: BTreeMap<String, Value>,
+    /// The file's original text, when part of it couldn't be read: `save` keeps a copy of it before rewriting the
+    /// file, so a hand edit with a typo is never lost (outside review SV-06).
+    damaged_text: Option<String>,
 }
 
 impl Settings {
@@ -148,7 +159,12 @@ impl Settings {
             .iter()
             .map(|d| (d.key.to_string(), d.default.clone()))
             .collect();
-        Settings { defs, values }
+        Settings {
+            defs,
+            values,
+            unknown: BTreeMap::new(),
+            damaged_text: None,
+        }
     }
 
     /// The definitions, in the order they were written (menu order).
@@ -172,6 +188,7 @@ impl Settings {
             .ok_or_else(|| SettingError::UnknownKey(key.to_string()))?;
         def.check(&v)?;
         self.values.insert(key.to_string(), v);
+        self.unknown.remove(key); // the player's new choice replaces a value kept from the file
         Ok(())
     }
 
@@ -182,8 +199,9 @@ impl Settings {
         }
     }
 
-    /// Convenience readers. They fall back to the default if the key is missing or the type differs, so
-    /// game code never has to handle errors for a setting it defined itself.
+    /// Convenience readers, so game code never has to handle errors for a setting it defined itself: every defined
+    /// setting always holds a valid value of its type. A key that isn't defined (a typo) reads as false / 0 / 0.0 /
+    /// ""; the test `every_setting_the_code_reads_by_name_is_defined` (tests/broken_files.rs) catches such typos.
     pub fn bool(&self, key: &str) -> bool {
         matches!(self.get(key), Some(Value::Bool(true)))
     }
@@ -208,45 +226,51 @@ impl Settings {
     }
 
     /// The save-file text: only values that differ from their default, so the file stays short and
-    /// changing a default later reaches everyone who never touched that setting.
+    /// changing a default later reaches everyone who never touched that setting. Entries this build doesn't use (a
+    /// newer build's, or values it refuses) are written back as they were read.
     pub fn to_ron(&self) -> String {
-        let changed: BTreeMap<&str, &Value> = self
+        let mut changed: BTreeMap<&str, &Value> =
+            self.unknown.iter().map(|(k, v)| (k.as_str(), v)).collect();
+        for d in self
             .defs
             .iter()
             .filter(|d| self.values.get(d.key) != Some(&d.default))
-            .map(|d| (d.key, &self.values[d.key]))
-            .collect();
+        {
+            changed.insert(d.key, &self.values[d.key]);
+        }
         let body = ron::ser::to_string_pretty(&changed, ron::ser::PrettyConfig::default())
             .unwrap_or_default();
         format!(
-            "// Stars Above settings: only the ones you changed. Delete a line to go back to its default.\n{body}\n"
+            "// Stars Above settings: only the ones you changed. Delete a line to go back to its default.\n\
+             // Lines this build doesn't use (a newer build's settings, or values it refuses) are kept as they are.\n{body}\n"
         )
     }
 
     /// Read a save file's text. Never fails: unreadable text, unknown names and invalid values are skipped
-    /// (that setting keeps its default) and described in the returned warnings.
+    /// (that setting keeps its default) and described in the returned warnings. If the file won't read as a whole,
+    /// each line is read on its own, so one typo costs one setting (outside review SV-06, `recover.rs`).
     pub fn from_ron(defs: Vec<SettingDef>, text: &str) -> (Self, Vec<String>) {
         let mut s = Settings::new(defs);
-        let mut warnings = Vec::new();
         let stripped: String = text
             .lines()
             .filter(|l| !l.trim_start().starts_with("//"))
             .collect::<Vec<_>>()
             .join("\n");
         if stripped.trim().is_empty() {
-            return (s, warnings);
+            return (s, Vec::new());
         }
-        match ron::from_str::<BTreeMap<String, Value>>(&stripped) {
-            Ok(saved) => {
-                for (k, v) in saved {
-                    if let Err(e) = s.set(&k, v) {
-                        warnings.push(format!("{e}; using the default"));
-                    }
-                }
+        let read = recover::read_entries(&stripped);
+        let mut warnings = read.warnings;
+        if read.damaged {
+            s.damaged_text = Some(text.to_string());
+        }
+        for (k, v) in read.entries {
+            if let Err(e) = s.set(&k, v.clone()) {
+                warnings.push(format!(
+                    "{e}; using the default (the file's value is kept for the build that uses it)"
+                ));
+                s.unknown.insert(k, v);
             }
-            Err(e) => warnings.push(format!(
-                "settings file couldn't be read ({e}); using all defaults"
-            )),
         }
         (s, warnings)
     }
@@ -259,12 +283,30 @@ impl Settings {
         }
     }
 
-    /// Save to a file (written to a temporary file first, then renamed, so a crash can't leave half a file).
+    /// Save to a file (written to a temporary file first, then renamed, so a crash can't leave half a file). If the
+    /// file this came from couldn't be fully read, a copy of it is kept first as `<file>.broken-<code>` (once; the
+    /// same text always gets the same code), so a hand edit with a typo is never lost (outside review SV-06).
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        if let Some(text) = &self.damaged_text {
+            keep_damaged_copy(path, text)?;
+        }
         let tmp = path.with_extension("ron.tmp");
         std::fs::write(&tmp, self.to_ron())?;
         std::fs::rename(&tmp, path)
     }
+}
+
+/// Keep `text` (a settings file that couldn't be fully read) beside `path` as `<file name>.broken-<code>`, unless that
+/// copy already exists.
+fn keep_damaged_copy(path: &Path, text: &str) -> std::io::Result<()> {
+    let name = path
+        .file_name()
+        .map_or_else(|| "settings.ron".into(), |n| n.to_string_lossy());
+    let copy = path.with_file_name(format!("{name}.broken-{}", recover::text_code(text)));
+    if copy.exists() {
+        return Ok(());
+    }
+    std::fs::write(copy, text)
 }
 
 /// Names a key binding can use (the front end turns each into a real key or mouse button).
@@ -526,6 +568,7 @@ pub fn spike0_defs() -> Vec<SettingDef> {
     .chain(net::net_defs())
     .chain(ships::ship_defs()) // M5
     .chain(groundwork::groundwork_defs()) // Spike 1 M0
+    .chain(water::water_defs()) // Spike 1 M2
     .collect()
 }
 

@@ -71,6 +71,10 @@ pub(crate) fn step(
         pass.chunk(i);
     }
     let (changed, moved_px) = (pass.changed, pass.moved_px);
+    // Spike 1 M2 (C1): a fall counter whose pixel isn't water any more (a player, a piece or a tool moved it) goes.
+    if sim.water.speeds_up() {
+        sim.falling.prune(world, table);
+    }
     for i in std::mem::take(&mut sim.touched) {
         sim.moved[i] = [0; 64];
     }

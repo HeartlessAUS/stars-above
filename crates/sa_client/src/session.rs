@@ -9,7 +9,8 @@
 //! pressing; the session runs as many 60 Hz ticks as are due. Between ticks, [`Session::player_draw_pos`] blends
 //! the last two positions so movement looks smooth at any frame rate.
 //!
-//! **Starting a scenario** (M3): the planet is generated from the seed, then the scenario's `structures` are built
+//! **Starting a scenario** (M3): the planet is generated from the seed (and, Spike 1 M2, the scenario's `planet`: a
+//! sea at its level, if it asks for one), then the scenario's `structures` are built
 //! into it (see [`sa_scenarios::Structure`]): first the ones that stay put (stone floors, air pockets), then the
 //! ones that move (sand, water, crumbs), and the sand simulation is woken there so they settle. The materials come
 //! from `data/materials.ron` (next to the `scenarios` folder), or the built-in table if that file is missing. The
@@ -53,8 +54,8 @@ use sa_server::{
     SupportStats, TICK_DT,
 };
 use sa_world::{
-    BLOCK_PX, Behaviour, FIXED, LOOSE, Material, MaterialTable, World, WorldSize, generate,
-    shortest_dx, wrap_x,
+    BLOCK_PX, Behaviour, FIXED, LOOSE, Material, MaterialTable, PlanetRecipe, World, WorldSize,
+    generate_with, shortest_dx, wrap_x,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -176,6 +177,11 @@ pub struct Session {
     /// Flying pixel particles as the server last listed them (M4 slices 3–4; `ParticleFrame`): one pixel each, drawn
     /// on top of the world. Never part of `world` until they land (then a chunk message brings the pixel).
     pub particles: Vec<ParticleDot>,
+    /// Save names this session must not save over, and why (outside review SV-01/SV-03, `session/saves.rs`): a save
+    /// the disk wouldn't let us read, or one that loaded with a newer build's part skipped.
+    save_blocks: BTreeMap<String, String>,
+    /// Spike 1 M2 run 2 (D3): this window's surface springs, run from the server's wave kicks (`waves.rs`).
+    pub waves: crate::waves::ClientWaves,
 }
 
 /// A falling piece on the client: its pixels (exactly as they were in the world) and where it is.
@@ -305,6 +311,8 @@ impl Session {
             latched: PlayerInput::default(),
             pieces: BTreeMap::new(),
             particles: Vec::new(),
+            save_blocks: BTreeMap::new(),
+            waves: Default::default(),
         }
     }
 
@@ -407,6 +415,7 @@ impl Session {
         self.redraw.clear();
         self.pieces.clear();
         self.particles.clear();
+        self.waves.clear(); // Spike 1 M2 D3: a new world has still water
         self.generation += 1;
         problems
     }
@@ -447,6 +456,8 @@ impl Session {
                 saved.map_or_else(|| net_view::guest_spawn(&server, start), |p| (p.x, p.y));
             server.join_player(id, x, y);
         }
+        // Spike 1 M2 run 2: build the bodies of water now, inside the load, not as a hitch in the first tick.
+        server.prepare_water();
         self.server = Some(server);
     }
 
@@ -473,7 +484,11 @@ impl Session {
     /// (M6, `session/saves.rs`) both begin here; a save holds only what changed since. Changes nothing in `self`.
     fn base_world(&self, scenario: &Scenario) -> BaseWorld {
         let started = Instant::now();
-        let mut world = generate(scenario.seed, WorldSize::SPIKE0);
+        // Spike 1 M2: the scenario's planet recipe (a sea, if it asks for one; G-0023 A2).
+        let recipe = PlanetRecipe {
+            sea_level_px: scenario.planet.sea_level(),
+        };
+        let mut world = generate_with(scenario.seed, WorldSize::SPIKE0, &recipe);
         let generate_time = started.elapsed();
         let generated_surface = surface_of(&world);
         let origin = origin_of(scenario, &generated_surface, world.size().width_px());
@@ -723,6 +738,8 @@ impl Session {
         match m {
             ServerMsg::Players { tick, players } => {
                 self.last_tick = tick;
+                let params = self.tuning().water.spring_params();
+                (self.waves).on_players_tick(&self.world, &self.materials, tick, params); // D3: no frozen ripples
                 self.others.arrived(tick, &players, self.me_id);
                 if let Some(me) = players.iter().find(|p| p.id == self.me_id) {
                     // A guest's first sight of itself since the Welcome (M7 step C): no blending from the spot it
@@ -783,6 +800,11 @@ impl Session {
             // Every flying particle (M4 slices 3–4): the local player gets one each tick from its outbox, a guest one
             // now and then inside its budget (the particles nearest it). Where they land arrives as chunk changes.
             ServerMsg::ParticleFrame { dots, .. } => self.particles = dots,
+            // Spike 1 M2 run 2 (D3): wave kicks; this window's springs step on them (`waves.rs`).
+            ServerMsg::Waves { tick, kicks } => {
+                let params = self.tuning().water.spring_params();
+                (self.waves).on_message(&self.world, &self.materials, tick, &kicks, params);
+            }
             // The host's feel numbers, materials and F3 numbers (M7 step C; a guest only: `net_view.rs`).
             m @ (ServerMsg::Tuning { .. }
             | ServerMsg::Materials(_)
@@ -815,6 +837,17 @@ impl Session {
     /// The pieces' work numbers for the last tick (F5 Crumble tab, harness reports). Host only.
     pub fn crumble_stats(&self) -> sa_server::CrumbleStats {
         self.srv().map(Server::crumble_stats).unwrap_or_default()
+    }
+
+    /// What the server's water step did last tick (Spike 1 M2: bodies, rescans, levelling, falling). Zeros for a
+    /// guest (the host keeps them).
+    pub fn water_stats(&self) -> sa_server::WaterStats {
+        self.srv().map(Server::water_stats).unwrap_or_default()
+    }
+
+    /// The server's surface springs (Spike 1 M2 run 2), to compare with this window's copy. None for a guest.
+    pub fn server_springs(&self) -> Option<&sa_server::Springs> {
+        self.srv().map(Server::springs)
     }
 
     /// A player's outbox on the built-in server (M7): bytes per second, peak, total, waiting chunks. None if there's

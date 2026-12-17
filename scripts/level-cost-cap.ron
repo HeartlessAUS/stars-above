@@ -1,0 +1,44 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. AimStart(x, y) and `from: Start` are measured from the scenario's start corner, y DOWN. Run:
+//   cargo run -p sa_harness -- level-cost-cap            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "A dam break keeps the bodies' cost capped",
+    description: "Spike 1 M2 (B3): slosh-tank's dam break (the held-sand gate vacuumed from the top down; 4,608 px of water surge across a 4-chunk tank). Keeping the bodies of water up to date never rescans more than 24 chunks in one tick (water.rescans_per_tick) and no changed chunk waits more than 30 ticks; the water still ends level on each side of the gate's leftover sand, asleep, and nothing is made or lost.",
+    scenario: "slosh-tank",
+    steps: [
+        Wait(120),
+        Check(CountAround(what: Material("water"), dx: -80, dy: -24, rx: 48, ry: 24, min: 4608, max: 4608, from: Start)),
+        Mark("surge"),
+        RemoveTool(Vacuum),
+        AimStart(-28, -52),                    // the gate, from the top down, 1/4 s a step (as net-slosh)
+        Hold(Dig),
+        Wait(15),
+        AimStart(-28, -44),
+        Wait(15),
+        AimStart(-28, -36),
+        Wait(15),
+        AimStart(-28, -28),
+        Wait(15),
+        AimStart(-28, -20),
+        Wait(15),
+        AimStart(-28, -12),
+        Wait(15),
+        AimStart(-28, -4),
+        Wait(15),
+        Release(Dig),
+        Wait(1800),
+        Check(RescanPeak(max: 24)),
+        Check(RescanWait(max: 30)),
+        Check(BodyRescans(min: 1, max: 99999)),
+        // The vacuum leaves a pile of the gate's sand (about 216 px, which slumps to x ≈ 0..10) standing out of the
+        // water, so the water ends as two bodies, each level on its own (Spike 0's water does the same: 1 px within
+        // each, 4 px apart).
+        Check(Bodies(min: 2, max: 2)),
+        Check(Level(what: Material("water"), dx: -64, dy: -24, rx: 62, ry: 23, max_diff: 1, from: Start)),
+        Check(Level(what: Material("water"), dx: 70, dy: -24, rx: 56, ry: 23, max_diff: 1, from: Start)),
+        Check(WaterTotal),
+        Check(ActiveChunks(min: 0, max: 0)),
+        Check(ClientMatchesServer),
+    ],
+)

@@ -312,6 +312,7 @@ impl Session {
         self.last_tick = w.tick;
         self.pieces.clear();
         self.particles.clear(); // the host's next particle frame brings any that are flying (M4 slices 3–4)
+        self.waves.clear(); // Spike 1 M2 D3: the host's next wave kicks start ours again
         self.players.clear();
         self.others.clear();
         self.redraw.clear();

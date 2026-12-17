@@ -40,14 +40,20 @@
 mod crumbs;
 mod mask;
 mod motion;
+// Spike 1 M2 (G-0023; outside review E-01): the generic "which cells are connected" engine. Water bodies use it now;
+// M3's ship rooms will.
+pub mod regions;
 mod snapshot;
 pub mod support;
+// Spike 1 M2 (G-0023): bodies that level, and falling water that speeds up (behind the `water.model` switch).
+pub mod water;
 
 pub use mask::PixelMask;
 pub use snapshot::SimState;
 pub use support::{Kind as SupportKind, Support, SupportStats, SupportTuning};
+pub use water::WaterRules;
 
-use sa_world::{CHUNK_PX, World, WorldSize};
+use sa_world::{CHUNK_PX, World, WorldSize, is_loose};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -226,15 +232,24 @@ pub struct Sim {
     pieces: Arc<PixelMask>,
     /// The crumbs MINING cut loose (M4 slice 3): with `only_mining_crumbs_fade` on, only these can fade. The bit
     /// travels with its pixel when the simulation moves it (`motion.rs`, `swap`) and is dropped when the crumb packs
-    /// or fades. WHY a set of the crumbs that MAY fade, not of the ones that mustn't: if a crumb is moved by
-    /// something that doesn't carry the bit (a player's feet, a piece pushing it aside), the safe thing happens: it
-    /// stops being able to fade. Rubble can never lose its pixels that way.
+    /// or fades. WHY a set of the crumbs that MAY fade, not of the ones that mustn't: rubble can never lose its pixels
+    /// by mistake. Rule (outside review WS-03): a mark sits only on a loose pixel. A write from outside the simulation
+    /// drops the mark there ([`Sim::pixel_written`]), and every crumb pass drops marks on pixels that aren't loose
+    /// (any writer that forgot, or a save made before the fix). WHY both: a mark left on an emptied pixel was
+    /// inherited by the next crumb written there, and rubble faded.
     fades: PixelMask,
     /// Pixels the crumb pass made (+, only with `pack_fills_cell` on) or faded away (−) since the server last asked,
     /// per material id (Spike 1 M0: the server's "nothing made or lost" ledger, [`Sim::take_ledger`]).
     ledger: [i64; 64],
     /// The simulation zone for the next step (Spike 1 M0, D2); None = every awake chunk steps.
     zone: Option<Zone>,
+    /// This tick's water rules (Spike 1 M2; the default is Spike 0's water exactly). Set by the server each tick.
+    water: water::WaterRules,
+    /// Falling water and how long each drop has fallen (Spike 1 M2, C1; empty unless falling speeds up).
+    falling: water::Falling,
+    /// The current map (Spike 1 M2, slice E; empty unless the map runs). Water writes and reads it in the pixel
+    /// step; the server writes swimmers' wakes and steps it once a tick ([`Sim::currents_mut`]).
+    currents: water::Currents,
     /// Numbers from the last step.
     pub stats: SimStats,
 }
@@ -255,8 +270,61 @@ impl Sim {
             fades: PixelMask::new(size),
             ledger: [0; 64],
             zone: None,
+            water: water::WaterRules::default(),
+            falling: water::Falling::new(size),
+            currents: water::Currents::new(size),
             stats: SimStats::default(),
         }
+    }
+
+    /// Set the water rules for the coming steps (Spike 1 M2). Switching falling speed-up off (or to Spike 0's water)
+    /// forgets every fall counter; switching the current map off forgets every current. The pixels stay where they
+    /// are (F1: nothing is lost by switching).
+    pub fn set_water(&mut self, rules: water::WaterRules) {
+        if !rules.speeds_up() && !self.falling.is_empty() {
+            self.falling.clear();
+        }
+        if !rules.currents_on() && !self.currents.is_empty() {
+            self.currents.clear();
+        }
+        self.water = rules;
+    }
+
+    /// The current map (Spike 1 M2, slice E): to read (the server's push on swimmers, the F5 counts, saves).
+    pub fn currents(&self) -> &water::Currents {
+        &self.currents
+    }
+
+    /// The current map, to write (swimmers' wakes, a loaded save) and step once a tick (the server).
+    pub fn currents_mut(&mut self) -> &mut water::Currents {
+        &mut self.currents
+    }
+
+    /// The falling side table (Spike 1 M2, C1): saves and the F1 switch test read it.
+    pub fn falling(&self) -> &water::Falling {
+        &self.falling
+    }
+
+    /// The falling side table, to put back from a save.
+    pub fn falling_mut(&mut self) -> &mut water::Falling {
+        &mut self.falling
+    }
+
+    /// The fastest any drop fell in one step since the last call, px (for the harness's `FallSpeedPeak`); starts
+    /// again from 0.
+    pub fn take_fall_peak_px(&mut self) -> i64 {
+        std::mem::take(&mut self.falling.peak_px)
+    }
+
+    /// Falling drops that landed since the last call: (x, y, px it could fall that step). Run 2: the server kicks
+    /// waves where they hit water (`sa_server` `water_waves.rs`).
+    pub fn take_landings(&mut self) -> Vec<(i64, i64, i64)> {
+        std::mem::take(&mut self.falling.landings)
+    }
+
+    /// How many water pixels are falling with a counter right now (F5 Water tab).
+    pub fn falling_count(&self) -> usize {
+        self.falling.len()
     }
 
     /// Set the simulation zone for the coming steps ([`Zone`]; None = no zone, every awake chunk steps).
@@ -300,6 +368,20 @@ impl Sim {
     /// How many mining crumbs could fade right now (tests and the F5 Crumbs tab).
     pub fn fading_crumbs(&self) -> usize {
         self.fades.len()
+    }
+
+    /// Something outside the simulation wrote `cell` at (x, y) (the vacuum, pouring, digging, building, rubble from a
+    /// crushed piece). Drops the pixel's "may fade" mark: whatever is there now wasn't made by mining (outside review
+    /// WS-03: rubble or a poured crumb written onto a vacuumed mining crumb's spot inherited its mark and faded). If
+    /// the new byte is a crumb, the crumb pass is told about its chunk, so it packs even if it never moves. Rule: any
+    /// write to the world that isn't the simulation's own move must call this (or `add_crumb`).
+    pub fn pixel_written(&mut self, x: i64, y: i64, cell: u8) {
+        self.fades.remove(x, y);
+        if is_loose(cell)
+            && let Some(i) = self.index_of_pixel(x, y)
+        {
+            self.crumb_chunks.insert(i);
+        }
     }
 
     /// Mark (or unmark) the crumb at (x, y) as one mining made, which may fade. The server uses it when a mining
@@ -386,6 +468,20 @@ impl Sim {
     pub fn wake_round(&mut self, boxes: &[Obstacle], grow: i64) {
         for b in boxes {
             self.wake_rect(b.x - grow, b.y - grow, b.x + b.w + grow, b.y + b.h + grow);
+        }
+    }
+
+    /// Player `id` has left the world (a guest leaving, or a player put somewhere else without walking there), last
+    /// seen with box `last_box` (None if they had none, e.g. riding a ship). Forget what their box was holding, and
+    /// wake those chunks and the chunks round the box, grown by `grow` px, so sand on their head falls and water
+    /// flows into where they stood. WHY: only `player_moved` ever woke them before, so sand hovered for good where a
+    /// guest's head had been (outside review WS-04).
+    pub fn player_gone(&mut self, id: u32, last_box: Option<Obstacle>, grow: i64) {
+        for i in self.held_by_player.remove(&id).unwrap_or_default() {
+            self.awake[i] = true;
+        }
+        if let Some(b) = last_box {
+            self.wake_round(&[b], grow);
         }
     }
 

@@ -168,6 +168,22 @@ impl Guests {
         who.map_or(0, |s| s.particles.len())
     }
 
+    /// Spike 1 M2 run 2: every client's waves this tick (client 0 = the host's own window), for the water checks:
+    /// its springs, the wave bytes its outbox has sent in all, and whether its springs equal the server's exactly.
+    pub fn wave_views(&self, host: &Session) -> Vec<crate::water_checks::WaveView> {
+        let server = host.server_springs();
+        (0..=self.list.len() as u32)
+            .map(|c| {
+                let who = if c == 0 { Some(host) } else { self.get(c) };
+                crate::water_checks::WaveView {
+                    springs: who.map_or(0, |s| s.waves.springs.len()),
+                    wave_bytes: host.net_stats(c).map_or(0, |n| n.wave_bytes),
+                    matches: who.is_some_and(|s| Some(&s.waves.springs) == server),
+                }
+            })
+            .collect()
+    }
+
     /// Client `c`'s session (None for the host's own client 0, or a client that isn't in).
     fn get(&self, c: u32) -> Option<&Session> {
         (c as usize)

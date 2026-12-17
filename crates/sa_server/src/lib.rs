@@ -83,6 +83,16 @@ mod ship;
 mod splash;
 mod tuning;
 mod water;
+// Spike 1 M2 (G-0023): the water switches (`water_tuning.rs`) and the body-wide water step after the simulation
+// (`water_tick.rs`: bodies and the leveller).
+mod water_tick;
+mod water_tuning;
+// Spike 1 M2 run 2 (G-0023 D–E): surface waves and the current map, the server's side.
+mod water_waves;
+pub use sa_sim::water::{Spring, SpringParams, Springs, liquid_lut};
+pub use water_tick::WaterStats;
+pub use water_tuning::WaterTuning;
+pub use water_waves::from_wire as wave_kick_from_wire;
 
 pub use clients::{ClientNetStats, NewPiece, apply_chunk, player_chunk};
 pub use conservation::{ConservationReport, Ledger, Mismatch};
@@ -186,6 +196,9 @@ pub struct Server {
     // ---- Spike 1 M0 (G-0020) ----
     /// Nothing made or lost: the totals at the start and the tools' ledger (`conservation.rs`).
     conservation: conservation::Conservation,
+    // ---- Spike 1 M2 (G-0023) ----
+    /// Spike 1's water between ticks: the bodies of water and the water step's numbers (`water_tick.rs`).
+    water: water_tick::WaterState,
 }
 
 impl Server {
@@ -224,6 +237,7 @@ impl Server {
             extras: guests::GuestExtras::default(),
             ships: ship::Ships::default(),
             conservation: conservation::Conservation::default(),
+            water: water_tick::WaterState::default(),
         }
     }
 
@@ -232,6 +246,7 @@ impl Server {
     pub fn set_materials(&mut self, table: MaterialTable) {
         let recount = !self.materials.moves_like(&table);
         self.materials = table;
+        self.water.bodies = None; // which bytes are liquid may have changed: Spike 1's bodies are built again
         if recount {
             self.crumble
                 .rebuild_terrain(&self.world, &self.materials, &self.tuning);
@@ -369,6 +384,12 @@ impl Server {
         let mut p = Player::new(id, x, y);
         p.unstick(&self.world);
         let s = p.state();
+        // The same id again (a respawn): its old box leaves without walking away, so what rested on it may move now
+        // (outside review WS-04). A new id has no old box, and nothing changes.
+        if let Some(old) = self.players.iter().find(|q| q.id == id).map(obstacle_of) {
+            let grow = self.tuning.sim.water_spread.max(1);
+            self.sim.player_gone(id, Some(old), grow);
+        }
         self.players.retain(|q| q.id != id);
         self.ships.forget_player(id); // M5: never both walking and riding
         self.players.push(p);
@@ -413,10 +434,14 @@ impl Server {
     /// A player leaves (M7): its box, input and outbox go, and the others are told. Physics drops its box on the next
     /// piece step (`physics.rs` `set_players`). True if there was such a player.
     pub fn remove_player(&mut self, id: PlayerId) -> bool {
+        // Its box leaves the world: sand resting on it, or water it held back, may move now (outside review WS-04).
+        let last_box = self.players.iter().find(|p| p.id == id).map(obstacle_of);
         let had = self.players.iter().any(|p| p.id == id) | self.ships.forget_player(id); // M5: or riding
         self.players.retain(|p| p.id != id);
         self.inputs.remove(&id);
         self.clients.remove(id);
+        self.sim
+            .player_gone(id, last_box, self.tuning.sim.water_spread.max(1));
         if had {
             self.clients.tell_others(id, &ServerMsg::PlayerLeft { id });
         }
@@ -565,6 +590,7 @@ impl Server {
         self.crumble.begin_tick();
         self.particles.begin_tick();
         self.ships_interact(); // M5: E gets players into and out of ships (`ship.rs`)
+        self.water_before_players(); // Spike 1 M2 run 2: currents carry swimmers (`water_waves.rs`)
         let removed = self.move_players_and_edit();
         self.loosen_crumbs(&removed); // the crumb check (and, with F5 "crumbs fly", they fly: `particles.rs`)
         self.ships_drive(); // M5: riders' thrust and tilt, for this physics step
@@ -583,7 +609,9 @@ impl Server {
             .tuning
             .held_spreads
             .then(|| held::snapshot(&self.world, &self.sim));
+        self.water_before_sim(); // Spike 1 M2: this tick's water rules (`water_tick.rs`)
         self.run_sim();
+        self.run_water(); // Spike 1 M2: bodies catch up and level (`water_tick.rs`)
         if let Some(before) = before {
             let moved = held::moved_since(&self.world, &before);
             self.held_changes.extend(moved);
@@ -611,6 +639,7 @@ impl Server {
         // Held generated sand near this tick's changes lets go (Q-0019) BEFORE the news goes out: the chunks it
         // changes join this tick's dirty set, so every outbox gets them.
         self.let_go_held_near_changes();
+        self.water_end_of_tick(); // Spike 1 M2 run 2: waves step; the bodies note this tick's changes (`water_tick.rs`)
         self.send_news()
     }
 
@@ -633,6 +662,7 @@ impl Server {
             ServerMsg::ParticleFrame { tick, dots } => Some((tick, dots)),
             _ => None,
         });
+        news.waves = self.take_wave_news(); // Spike 1 M2 run 2: this tick's wave kicks (`water_waves.rs`)
         // WHY overwrite: crumble.rs still adds up its own estimate (40 B + a run count per piece); the real number is
         // the encoded size, which only exists once the messages are made (here).
         let piece_bytes = news.piece_bytes(self.tick);
@@ -665,10 +695,28 @@ impl Server {
         self.player_states()
     }
 
+    /// Tell the simulation about every pixel a player's tools wrote (outside review WS-03): a "may fade" mark there is
+    /// dropped (whatever is there now wasn't mined loose), and a crumb written there is seen by the crumb pass.
+    fn tell_sim_pixels_written(&mut self, e: &edit::Edits) {
+        let blocks = e.placed.iter().flat_map(|&(bx, by)| {
+            let (x, y) = (bx * BLOCK_PX, by * BLOCK_PX);
+            (y..y + BLOCK_PX).flat_map(move |py| (x..x + BLOCK_PX).map(move |px| (px, py)))
+        });
+        let pixels = (e
+            .removed
+            .iter()
+            .chain(&e.poured)
+            .chain(&e.vacuumed)
+            .chain(&e.moved))
+        .copied();
+        for (x, y) in pixels.chain(blocks) {
+            self.sim.pixel_written(x, y, self.world.get_cell(x, y));
+        }
+    }
+
     /// Move every player (their bodies may push sand) and apply their digging and placing. Wakes the simulation
     /// wherever pixels changed. Returns every pixel that mining removed (for the crumb check).
     fn move_players_and_edit(&mut self) -> Vec<(i64, i64)> {
-        let boxes: Vec<(f64, f64)> = self.players.iter().map(|p| (p.x, p.y)).collect();
         // Falling pieces are solid to players (you can stand on one).
         let pieces = (!self.crumble.pieces().is_empty()).then(|| self.crumble.mask());
         let mut removed = Vec::new();
@@ -701,6 +749,11 @@ impl Server {
                 self.sim.wake_around(x, y); // sand the player pushed may fall or slide now
                 self.dirty.insert(self.world.chunk_of(x, y));
             }
+            // Every player's box where it is NOW (this player has just moved; earlier ones too). WHY not the boxes
+            // from before anyone moved (outside review GP-03): a player could then place a block into the space they
+            // had just jumped into, and the next tick's unstick lifted them up through the rock above.
+            let boxes: Vec<(f64, f64)> = self.players.iter().map(|q| (q.x, q.y)).collect();
+            let p = &mut self.players[i];
             let e = edit::act_with(
                 &mut self.world,
                 &self.materials,
@@ -726,6 +779,7 @@ impl Server {
             for &(x, y) in e.poured.iter().chain(&e.vacuumed).chain(&e.moved) {
                 self.sim.wake_around(x, y);
             }
+            self.tell_sim_pixels_written(&e);
             self.held_changes
                 .extend(e.removed.iter().chain(&e.poured).chain(&e.vacuumed));
             self.conservation.ledger.merge(&e.ledger.0); // what the tools made and removed (Spike 1 M0)
@@ -1260,6 +1314,11 @@ mod tests {
     fn treading_water_holds_still_with_the_head_out() {
         let mut s = swimmer(true);
         feet_peak(&mut s, true, 150); // swim up, exit jump, fall back in, tread
+        // Spike 1 M2 run 2: tread 30 ticks more before measuring. WHY (re-measured, not loosened): the leveller's
+        // run-2 fallback (open issue 2) and the current map each shift the landing after the exit jump by about 15
+        // ticks, so the old window caught the end of the landing (135.5 → 138.5, then 137.0 for good). Treading
+        // itself still holds within 1 px; the window just starts once the swimmer has landed.
+        feet_peak(&mut s, true, 30);
         let mut ys = Vec::new();
         for _ in 0..60 {
             s.tick();

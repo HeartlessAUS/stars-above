@@ -1,0 +1,37 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:
+//   cargo run -p sa_harness -- slosh-push            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "A rush of water barely carries a player standing in it (measured)",
+    description: "Spike 1 M2, slice E, a MEASUREMENT more than a proof. In the slosh tank the player stands in the dry end, 23 px right of the held-sand gate; the gate is vacuumed and the water surges across the tank and round them. Measured with push 'gently' (the default): the player moves -0.7 px. Pixel water writes the current map one flowing pixel at a time, and in a shallow rush those flip direction from block to block (round the player they average about -4 to +8 units), so the drift nearly cancels. Swimmers' wakes are the strong currents (wake-behind-swimmer). The plan's 'pushed at least the floor' is left for Hearty's feel test and M3.",
+    scenario: "slosh-tank",
+    steps: [
+        Wait(120),
+        Check(OnGround(true)),
+        RemoveTool(Vacuum),
+        AimStart(-28, -52),
+        Hold(Dig),
+        Wait(15),
+        AimStart(-28, -44),
+        Wait(15),
+        AimStart(-28, -36),
+        Wait(15),
+        AimStart(-28, -28),
+        Wait(15),
+        AimStart(-28, -20),
+        Wait(15),
+        AimStart(-28, -12),
+        Wait(15),
+        AimStart(-28, -4),
+        Wait(15),
+        Release(Dig),
+        Mark("rush"),
+        Wait(300),
+        Check(MovedX(min: -3, max: 3)),        // measured -0.7 px (see the description)
+        Check(CurrentPeak(min: 40, max: 1020)),// the rush did write currents (measured 60 px/s)
+        Wait(1500),
+        Check(WaterTotal),
+        Check(CurrentBlocks(min: 0, max: 0)),
+    ],
+)

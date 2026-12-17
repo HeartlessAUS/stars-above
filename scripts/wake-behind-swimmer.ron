@@ -1,0 +1,29 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:
+//   cargo run -p sa_harness -- wake-behind-swimmer            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "A swimmer leaves a wake, and it dies away",
+    description: "Spike 1 M2, slice E (the current map). In the big pool the player swims up to the surface and along it to the right (the pool's right wall is under a second away): the water behind them gets a current (CurrentPeak, CurrentBlocks while they swim). Within 2 s of stopping every block of the current map is empty again (still water costs nothing), and nothing was made or lost.",
+    scenario: "big-pool",
+    steps: [
+        Wait(180),
+        Check(CurrentBlocks(min: 0, max: 0)),
+        Hold(Jump),
+        Wait(90),                              // up to the surface
+        Mark("swim"),
+        Hold(Right),
+        Wait(40),
+        Check(CurrentPeak(min: 40, max: 400)), // the wake (measured: see scripts/README.md)
+        Check(CurrentBlocks(min: 4, max: 400)),
+        Wait(40),                              // at the wall
+        Release(Right),
+        Release(Jump),
+        Mark("stopped"),
+        Wait(120),
+        Check(CurrentBlocks(min: 0, max: 0)),  // empty within 2 s of stopping
+        Wait(480),
+        Check(WaterTotal),
+        Check(ActiveChunks(min: 0, max: 0, within: (8, 2))),
+    ],
+)

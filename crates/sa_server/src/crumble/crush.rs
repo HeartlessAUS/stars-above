@@ -98,6 +98,7 @@ impl Crumble {
             };
             world.set_cell(tx, ty, cell | LOOSE);
             bitmap.set(lx, ly, 0);
+            sim.pixel_written(tx, ty, cell | LOOSE); // rubble: never inherits a "may fade" mark (outside review WS-03)
             sim.wake_around(tx, ty);
             dirty.insert(world.chunk_of(tx, ty));
             self.disturbed.push((tx, ty)); // a change: held generated sand near it lets go (Q-0019)

@@ -6,12 +6,17 @@
 #![enable(implicit_some)]
 (
     title: "Water spreads and levels slower on the Moon",
-    description: "Water-lite W2 (G-0014): the same lump of water as water-levels, on the Moon (0.16 g). Water flows at √g × Earth speed (0.4 × on the Moon). After 8 s, when Earth water has long been level and asleep (about 1.3 s) and Moon water without the gravity link would be too (about 7 s), it is still on the move. Given longer (it takes about 12 s) it still ends level to within a pixel, loses nothing, and the simulation goes to sleep.",
+    description: "Water-lite W2 (G-0014): the same lump of water as water-levels, on the Moon (0.16 g). Water flows at √g × Earth speed (0.4 × on the Moon). After 3 s, when Earth water is already level and asleep, Moon water is still on the move. Given longer it still ends level to within a pixel, loses nothing, spills nothing and the simulation goes to sleep. (Spike 1 M2: re-measured; see the comment on the first check.)",
     scenario: "water-pool",
     steps: [
         Debug(Gravity(0.16)),
-        Wait(480),
-        Check(ActiveChunks(min: 1, max: 999)),     // still moving (Earth, or the Moon without the gravity link: asleep)
+        // Re-measured for Spike 1's water (M2, C2; G-0023): the leveller is √g-scaled too, so both settle sooner. Earth
+        // water now sleeps between 1 and 2 s and Moon water between 4 and 5 s (Spike 0: about 1.3 s and 12 s). The
+        // check moved from 8 s to 3 s so it still says "Moon water is slower than Earth's"; every level, spill,
+        // conservation and asleep check below is unchanged, and the run is still 1,980 ticks long.
+        Wait(180),
+        Check(ActiveChunks(min: 1, max: 999)),     // still moving (Earth water: asleep by now)
+        Wait(300),
         Screenshot("moon water after 8 s"),
         Wait(1500),
         Check(Level(what: Material("water"), dx: 80, dy: -24, rx: 55, ry: 23, max_diff: 1, from: Start)),
