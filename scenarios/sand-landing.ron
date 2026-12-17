@@ -1,0 +1,27 @@
+// A dev scenario: how a test session starts. Edit freely; every field is optional.
+// Fields: title, description, seed, start_block_x, start_block_y (blocks from the top; leave out = on the
+// ground), zoom (0.25, 0.5, 1, 2, 3, 4, 6, 8), gravity (in g, 1.0 = Earth), structures (M3, below).
+// STRUCTURES: rectangles built into the world before the game starts, in order (later ones overwrite earlier ones):
+//   (material: "sand", x: 4, y: -6, w: 4, h: 2)        material: air, grass, dirt, stone, sand, bedrock, water, gravel
+//   x, y, w, h in BLOCKS (8 px) measured from the start block: x = 0 is start_block_x, y = 0 is the ground's top
+//   block row there (negative y = up). Optional: px: true (units are pixels), loose: true (crumbs that fall, then pack
+//   or fade), fixed: true (sand/gravel that stays put). The player starts just above the ground at the start column
+//   (and is pushed up out of anything built there). Start it with:  run.cmd --scenario sand-landing
+//
+// M3b (G-0013): a deep bed of loose sand (5 blocks = 40 px) over a stone floor, and a stone pillar 15 blocks
+// (120 px) tall at the start, so you start high up: walk right off it to land on the sand (the landing cushion),
+// then stand to feel your feet sink and see the footprint.
+#![enable(implicit_some)]
+(
+    title: "Jump off a pillar into deep sand",
+    description: "40 px of loose sand over stone. You start on a stone pillar 120 px above it: walk off to land in the sand (it cushions you), stand to sink your feet in, walk to leave footprints.",
+    seed: 1,
+    start_block_x: 512,
+    zoom: 3,
+    structures: [
+        (material: "air", x: -40, y: -40, w: 80, h: 40),     // clear the sky above the arena
+        (material: "stone", x: -40, y: 0, w: 80, h: 4),      // a flat stone floor
+        (material: "sand", x: -30, y: -5, w: 60, h: 5),      // the sand bed, 40 px deep (its surface is 40 px up), 19,200 px
+        (material: "stone", x: -2, y: -20, w: 3, h: 15),     // the pillar you start on: its top is 160 px up
+    ],
+)

@@ -1,0 +1,35 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Aim(x, y) is measured from the player's centre, y DOWN; AimStart(x, y) and `from: Start` from
+// the scenario's start corner (where its structures are measured from). Run it:
+//   cargo run -p sa_harness -- half-block-holds            (no window, prints PASS/FAIL)
+//   agent window: see scripts/README.md
+#![enable(implicit_some)]
+(
+    title: "A block with 32 pixels holds; with 31 it doesn't (B1)",
+    description: "M4 slice 1 (G-0015, Q-0015 B1): in the support lab one stone pillar stands on a half block of 32 rock pixels, another on 31. The first is held, the second is unsupported (red in F6). Raising the hold line to 33 (F5 Crumble) leaves the first unsupported too (one full sweep); back at 32 it's held again. The client's own answer matches the server's.",
+    scenario: "support-lab",
+    steps: [
+        Wait(300),                      // the lab's surroundings settle (generated sand under the cleared room falls)
+        Check(ActiveChunks(min: 0, max: 0)),
+        SupportView(true),
+        // The 32-pixel pillar: block column x 8 (px 64..72), rows -6..-1 (the base is row -1).
+        Check(Unsupported(dx: 68, dy: -24, rx: 3, ry: 23, min: 0, max: 0, from: Start)),
+        // The 31-pixel pillar: column x 12 (px 96..104). Its 5 stone blocks are red; the base itself is too weak to count.
+        Check(Unsupported(dx: 100, dy: -24, rx: 3, ry: 23, min: 5, max: 5, from: Start)),
+        Check(ClientSupportMatches),
+        Screenshot("32 pixels hold, 31 don't"),
+        Mark("hold line 33"),
+        Debug(SupportHoldPx(33)),
+        Wait(1),
+        Check(Unsupported(dx: 68, dy: -24, rx: 3, ry: 23, min: 5, max: 5, from: Start)),
+        Check(FullSweeps(min: 1, max: 1)),
+        Screenshot("hold line 33: both red"),
+        Debug(SupportHoldPx(32)),
+        Wait(1),
+        Check(Unsupported(dx: 68, dy: -24, rx: 3, ry: 23, min: 0, max: 0, from: Start)),
+        Check(Unsupported(dx: 100, dy: -24, rx: 3, ry: 23, min: 5, max: 5, from: Start)),
+        Check(FullSweeps(min: 2, max: 2)),
+        Check(ClientSupportMatches),
+        Check(WorldUnchanged), // nothing falls yet (slice 2)
+    ],
+)

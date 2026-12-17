@@ -1,0 +1,16 @@
+// Speed check, LOW preset: collapse-lab, the tower falling.
+#![enable(implicit_some)]
+(
+    title: "Speed (low): collapse lab, the tower falls",
+    description: "Speed check at the low preset.",
+    scenario: "collapse-lab",
+    steps: [
+        Debug(BreakOffAtLoad(true)),
+        Debug(SupportBudget(5000)), Debug(MaxPieces(50)), Debug(PieceSubsteps(2)), Debug(WaterSearch(64)),
+        Debug(Particles(MaxParticles(1000))), Debug(Particles(SplashAmount(Low))), Debug(Particles(SettlePxPerTick(128))),
+        Wait(120),
+        AimStart(28, -4),
+        Hold(Dig), Wait(60), Release(Dig),
+        Wait(1320),
+    ],
+)

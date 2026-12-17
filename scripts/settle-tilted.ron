@@ -1,0 +1,54 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Aim(x, y) is measured from the player's centre, y DOWN; AimStart(x, y) and `from: Start` from
+// the scenario's start corner (where its structures are measured from). Run it:
+//   cargo run -p sa_harness -- settle-tilted            (no window, prints PASS/FAIL)
+//   agent window: see scripts/README.md
+#![enable(implicit_some)]
+(
+    title: "A slab resting at about 30 degrees settles back into pixels through three shears",
+    description: "M4 slice 3 (G-0015): in the tilt lab the player mines the neck a slab hangs from. The slab drops onto a ledge, tips over its corner and comes to rest with its right end on the floor, about 30 degrees off level. Half a second later it settles: its pixels are turned onto the grid with three shears (every pixel lands in exactly one cell, none lost or doubled) and written into the world. A slab this thin at 30 degrees leaves most blocks weak (under 32 rock pixels), so the hold check turns about half its pixels into rubble that falls like sand; the strong blocks on the ledge and the floor stay ground. Every material's total (world + pieces + particles) is unchanged, 0 pieces and 0 particles are left, and everything goes to sleep.",
+    scenario: "tilt-lab",
+    steps: [
+        Debug(CrumbFadeS(0.0)),         // crumbs never fade, so every pixel can be counted
+        Wait(120),
+        Check(OnGround(true)),
+        Check(Pieces(min: 0, max: 0)),
+        Screenshot("before digging"),
+        Mark("digging"),
+        AimStart(20, -60),              // the neck's bottom block (2, -8)
+        Hold(Dig),
+        Wait(45),                       // the neck goes weak and the slab breaks off
+        Release(Dig),
+        Check(BrokenOff(min: 1, max: 1)),
+        Mark("falling"),
+        Wait(15),
+        Screenshot("tipping"),
+        Wait(15),
+        Check(Settled(min: 0, max: 0)), // still a piece, at rest on the ledge's corner and the floor...
+        Check(Pieces(min: 1, max: 1)),
+        Check(PieceTilt(min: 20, max: 40)),  // ...about 30 degrees off level
+        Screenshot("resting tilted"),
+        Wait(21),                       // it has rested half a second: it settles on the 20th tick
+        Check(Settled(min: 1, max: 1)),
+        Check(SettleTilt(min: 20, max: 40)), // settled at the angle it rested at (too far from level to snap)
+        Check(Pieces(min: 0, max: 0)),
+        Check(PixelsConserved),         // grid + pieces + particles
+        Screenshot("settled - pixels on the grid"),
+        Wait(19),
+        // A slab 8 px thick at 30 degrees fills few blocks with 32 rock pixels, so about half its pixels sit in weak
+        // blocks and become rubble (the hold check); the strong blocks resting on the ledge and the floor stay ground.
+        Check(Rubble(min: 100, max: 400)),
+        Check(PixelsConserved),
+        Screenshot("weak blocks fall as rubble"),
+        Wait(300),
+        Check(Particles(min: 0, max: 0)),
+        Check(Pieces(min: 0, max: 0)),
+        Check(BrokenOff(min: 0, max: 0)),    // no break-off loop: nothing more broke off since it fell
+        Check(PixelsConserved),
+        Check(ActiveChunks(min: 0, max: 0, within: Some((3, 3)))),
+        Check(Unsupported(dx: 48, dy: -40, rx: 60, ry: 40, min: 0, max: 0, from: Start)),
+        Check(NeverInPiece),
+        Check(ClientMatchesServer),
+        Screenshot("asleep"),
+    ],
+)

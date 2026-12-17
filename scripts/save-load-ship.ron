@@ -1,0 +1,64 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- save-load-ship            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "Save while flying with the crate loose; load: still flying, then land",
+    description: "M5 with M6 (G-0019, G-0018): the world is saved while you fly the ship with its thruster firing and the crate shifting in the hold. Loading puts everything back exactly (SameAsSaved: the ship's and crate's pixels, poses and speeds, every material's total), with you still in the seat and the thruster still firing; from there the ship lands as before, the crate still in its hold, and E gets you out.",
+    scenario: "ship-pad",
+    steps: [
+        Wait(30),
+        Hold(Right), Wait(60), Release(Right),
+        Hold(Interact), Wait(1), Release(Interact), Wait(1),
+        Check(RidingShip(true)),
+        Mark("lift off"),
+        Hold(Thrust),
+        Wait(40),
+        Hold(TiltLeft), Wait(2), Release(TiltLeft),         // the crate's weight tips it right; a tap of A levels it
+        Wait(10),
+        Check(ShipMovedY(min: -9999, max: -40)),            // flying
+        Save("flying"),
+        Screenshot("saved flying"),
+        // Then a pilot's landing: coast up, brake, drop a little, brake again just above the pad, let go.
+        Wait(10), Release(Thrust), Wait(30),
+        Hold(Thrust), Wait(40), Release(Thrust), Wait(10),
+        Hold(Thrust), Wait(40), Release(Thrust),
+        Wait(400),                      // lands and comes to rest
+        Check(ShipMovedY(min: -3, max: 3)),
+        Check(ShipTilt(min: -10, max: 10)),
+        Check(PieceInside(inner: Crate, outer: Ship)),
+        Screenshot("landed"),
+        // Load the flying moment: back in the air, in the seat, the thruster firing, exactly.
+        Hold(Thrust),
+        Load("flying"),
+        Check(SameAsSaved),
+        Check(RidingShip(true)),
+        Check(ShipMovedY(min: -9999, max: -40)),
+        Check(PieceInside(inner: Crate, outer: Ship)),
+        Check(ClientPiecesMatch),
+        Check(ClientMatchesServer),
+        Screenshot("loaded flying"),
+        Mark("loaded"),
+        Wait(10), Release(Thrust), Wait(30),                // the same landing again
+        Hold(Thrust), Wait(40), Release(Thrust), Wait(10),
+        Hold(Thrust), Wait(40), Release(Thrust),
+        Wait(400),
+        Check(ShipMovedY(min: 40, max: 9999)),              // came down from where it was saved…
+        Check(ShipTilt(min: -10, max: 10)),                 // …upright…
+        Check(ShipSpin(max: 1)),                            // …and rests
+        Check(PieceInside(inner: Crate, outer: Ship)),
+        Check(CrateCcd(true)),                              // continuous collision came back with the crate
+        Check(CratesPutBack(min: 0, max: 0)),
+        Check(Pieces(min: 2, max: 2)),
+        Check(Settled(min: 0, max: 0)),
+        Check(Chipped(min: 0, max: 0)),
+        Check(PixelsConserved),         // since mark 'loaded'
+        Check(ClientPiecesMatch),
+        Screenshot("landed after loading"),
+        Hold(Interact), Wait(1), Release(Interact), Wait(1),
+        Check(RidingShip(false)),
+        Check(InsideSolid(false)),
+        Check(InPiece(false)),
+        Wait(30),
+        Check(OnGround(true)),
+    ],
+)

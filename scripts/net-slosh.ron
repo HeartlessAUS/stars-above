@@ -1,0 +1,43 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. `clients: 2` = this session hosts and client 1 joins it over renet's in-memory link (M7).
+// Run it:  cargo run -p sa_harness -- net-slosh            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "A guest watches a tank of water surge",
+    description: "M7 (G-0017): the slosh-tank scenario with a guest. The host vacuums the held-sand gate from the top down; the water (4,608 px) spills over, surges across the 4-chunk tank and settles. From the vacuum on, the guest is sent at most 95,000 B in any second and no chunk near it waits more than 15 ticks; after it settles the guest's world equals the server's within 2 s. The PASS line's bytes are the Spike 1 number for moving water.",
+    scenario: "slosh-tank",
+    clients: 2,
+    steps: [
+        Wait(120),                      // land; the guest is welcomed and caught up
+        WaitUntilAgree(120),
+        Check(CountAround(what: Material("water"), dx: -80, dy: -24, rx: 48, ry: 24, min: 4608, max: 4608, from: Start)),
+        Check(CountAround(what: Material("water"), dx: 64, dy: -40, rx: 60, ry: 40, min: 0, max: 0, from: Start)),
+        Mark("sloshing"),
+        RemoveTool(Vacuum),
+        // The gate (block -4: px -32..-25 from the start, rows -56..-1), vacuumed from the top down, 1/4 s a step.
+        AimStart(-28, -52),
+        Hold(Dig),
+        Wait(15),
+        AimStart(-28, -44),
+        Wait(15),
+        AimStart(-28, -36),
+        Wait(15),
+        AimStart(-28, -28),
+        Wait(15),
+        AimStart(-28, -20),
+        Wait(15),
+        AimStart(-28, -12),
+        Wait(15),
+        AimStart(-28, -4),
+        Wait(15),
+        Release(Dig),
+        Wait(1800),                     // the surge crosses the tank, sloshes and levels
+        Check(CountAround(what: Material("water"), dx: 64, dy: -40, rx: 60, ry: 40, min: 1000, max: 4608, from: Start)),
+        Check(BytesPerSecond(client: 1, max: 95000)),
+        Check(NearChunksFresh(client: 1, radius: 12, max_age: 15)),
+        WaitUntilAgree(120),
+        Check(ClientsAgree),
+        Check(ClientMatchesServer),
+        Check(SeesPlayer(client: 1, player: 0)),
+    ],
+)

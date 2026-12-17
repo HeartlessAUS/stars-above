@@ -1,0 +1,24 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Aim(x, y) is measured from the player's centre, y DOWN; AimStart(x, y) and `from: Start` from
+// the scenario's start corner (where its structures are measured from). Run it:
+//   cargo run -p sa_harness -- crumbs-pack            (no window, prints PASS/FAIL)
+//   agent window: see scripts/README.md
+//
+// Changed in the V-0010 fix build (M1, Hearty's Q-0019 answer): packing now firms the crumbs where they lie instead
+// of filling the whole cell with dirt (which made pixels). So the firm dirt is at least one cell's 48 crumbs (was a
+// whole 64-pixel block), and the dirt total can only go DOWN from 192 (a few landed crumbs fade), never up (was
+// 192..256: the filled cells made up for the faded crumbs and more).
+#![enable(implicit_some)]
+(
+    title: "Crumbs pack where they lie",
+    description: "I-0059: 192 loose dirt crumbs fall in a heap. The block cell under the middle of the heap holds at least 48 of 64, so it packs: those crumbs firm up where they lie (no longer loose; nothing is filled in, so no pixels are made). The rest stay loose.",
+    scenario: "crumbs-heap",
+    steps: [
+        Wait(240),
+        Check(CountAround(what: Firm("dirt"), dx: 28, dy: -10, rx: 30, ry: 12, min: 48, max: 192, from: Start)),
+        Check(CountAround(what: Loose, dx: 28, dy: -10, rx: 30, ry: 12, min: 0, max: 144, from: Start)),
+        Check(CountAround(what: Material("dirt"), dx: 28, dy: -10, rx: 30, ry: 12, min: 176, max: 192, from: Start)),
+        Check(ClientMatchesServer),
+        Screenshot("packed"),
+    ],
+)

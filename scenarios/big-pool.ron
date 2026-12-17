@@ -1,0 +1,33 @@
+// A dev scenario: how a test session starts. Edit freely; every field is optional.
+// Fields: title, description, seed, start_block_x, start_block_y (blocks from the top; leave out = on the
+// ground), zoom (0.25, 0.5, 1, 2, 3, 4, 6, 8), gravity (in g, 1.0 = Earth), structures (M3, below).
+// STRUCTURES: rectangles built into the world before the game starts, in order (later ones overwrite earlier ones):
+//   (material: "sand", x: 4, y: -6, w: 4, h: 2)        material: air, grass, dirt, stone, sand, bedrock, water, gravel
+//   x, y, w, h in BLOCKS (8 px) measured from the start block: x = 0 is start_block_x, y = 0 is the ground's top
+//   block row there (negative y = up). Optional: px: true (units are pixels), loose: true (crumbs that fall, then pack
+//   or fade), fixed: true (sand/gravel that stays put). The player starts just above the ground at the start column
+//   (and is pushed up out of anything built there). Start it with:  run.cmd --scenario big-pool
+//
+// BIG POOL (water-lite review V-0007, finding 1: what a swimmer costs in a big pool). A stone tank 24 blocks wide
+// (192 px = 3 chunks) and 20 blocks tall, holding 16 blocks (128 px) of water: 24,576 px. The player starts on the
+// bottom in the middle. 128 px is deeper than the push reach (64 px), so on the bottom the water in your box has
+// nowhere to go and stays (you're simply in water); near the surface your body pushes water up and aside. The walls
+// stand 32 px above the water, so the water a swimmer pushes up over their head can't slop over them.
+//
+//   wall |<------------------- 192 px of water, 128 px deep ------------------->| wall
+//   x:  -104..-96                        start (0)                          96..104
+#![enable(implicit_some)]
+(
+    title: "Big pool (a swimmer in deep water)",
+    description: "A tank of water 3 chunks wide and 128 px deep, with the player on the bottom in the middle. Swim about: the water should only wake right round you, and fall asleep again when you stop. Water-lite review V-0007.",
+    seed: 1,
+    start_block_x: 512,
+    zoom: 2,
+    structures: [
+        (material: "air", x: -40, y: -40, w: 80, h: 40),     // clear the sky above the arena
+        (material: "stone", x: -40, y: 0, w: 80, h: 4),      // a flat stone floor
+        (material: "stone", x: -13, y: -20, w: 1, h: 20),    // left wall
+        (material: "stone", x: 12, y: -20, w: 1, h: 20),     // right wall: the tank is blocks -12..12
+        (material: "water", x: -12, y: -16, w: 24, h: 16),   // 128 px of water, 32 px below the wall tops
+    ],
+)

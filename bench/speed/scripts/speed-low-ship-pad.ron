@@ -1,0 +1,29 @@
+// Speed check, LOW preset: ship pad, flying.
+#![enable(implicit_some)]
+(
+    title: "Speed (low): ship pad, flying",
+    description: "Speed check at the low preset.",
+    scenario: "ship-pad",
+    steps: [
+        Debug(BreakOffAtLoad(true)),
+        Debug(SupportBudget(5000)), Debug(MaxPieces(50)), Debug(PieceSubsteps(2)), Debug(WaterSearch(64)),
+        Debug(Particles(MaxParticles(1000))), Debug(Particles(SplashAmount(Low))), Debug(Particles(SettlePxPerTick(128))),
+        Wait(30),
+        Hold(Right), Wait(60), Release(Right),
+        Hold(Interact), Wait(1), Release(Interact), Wait(1),
+        Hold(Thrust),
+        Wait(40), Hold(TiltLeft), Wait(2), Release(TiltLeft),
+        Wait(38), Hold(TiltLeft), Wait(2), Release(TiltLeft),
+        Wait(38),
+        Release(Thrust),
+        Wait(72),
+        Hold(Thrust),
+        Wait(40), Hold(TiltLeft), Wait(2), Release(TiltLeft),
+        Wait(38), Hold(TiltLeft), Wait(2), Release(TiltLeft),
+        Wait(18),
+        Release(Thrust),
+        Wait(480),
+        Hold(Interact), Wait(1), Release(Interact), Wait(1),
+        Wait(240),
+    ],
+)

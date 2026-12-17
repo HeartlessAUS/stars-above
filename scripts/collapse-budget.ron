@@ -1,0 +1,19 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. `clients: 2` = this session hosts and client 1 joins it over renet's in-memory link (M7).
+// Run it:  cargo run -p sa_harness -- collapse-budget            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "The biggest collapse stays inside the tick budget",
+    description: "M4's planned script (built with M7, G-0017): support-lab with F5 'break off at load' ON, the biggest collapse we have (the lab's red blocks and every cave's sand round the planet break off in the first ticks), with a guest joined so the outboxes' cost counts too. Every tick, the collapse's first ones included, must take at most one tick's time (16.7 ms at 60 a second). The PASS line reports the tick cost (avg / max) and the bytes.",
+    scenario: "support-lab",
+    clients: 2,
+    steps: [
+        Debug(BreakOffAtLoad(true)),
+        Debug(GuestSpawn(ScenarioStart)),
+        Mark("collapse"),
+        Wait(600),                      // the break-off and the first 10 s of falling
+        Check(BrokenOff(min: 1, max: 100000)),
+        Check(TickBudget(max_ms: 16.7)),
+        Check(BytesPerSecond(client: 1, max: 95000)),
+    ],
+)

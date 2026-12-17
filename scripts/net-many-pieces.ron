@@ -1,0 +1,36 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. `clients: 2` = this session hosts and client 1 joins it over renet's in-memory link (M7).
+// Run it:  cargo run -p sa_harness -- net-many-pieces            (no window, prints PASS/FAIL)
+//
+// Settling and chips are ON (the defaults) since the fix after the M7 C-D merge. With them on the islands pile up,
+// chip and settle back into pixels over several seconds, and each settle jostles the islands resting against it:
+// their sub-pixel creeping sent a pose almost every tick, took about half the guest's budget for 6 s, and near
+// chunks waited 20 ticks (limit 15). Two fixes, measured here (guest P1; near = within 12 chunks of it):
+//                                                   near chunks  near pieces  slowest settle tick  rubble px
+//   before (no settle budget, creeps count as moves)    20           9             37 ms             8,088
+//   + settle budget 256 px a tick, lowest first          18           8             8.5 ms            5,418
+//   + creeping poses gain priority at 0.75, not 2        13          18             8.5 ms            5,418
+// The guest's peak stays at its budget (about 90.7 KB/s; limit 95,000 B/s). Without settling at all (this script's
+// old version) near chunks waited 11 ticks. The settle budget is F5 Particles "settle px a tick"
+// (`settle_px_per_tick`); the creep weight is `WEIGHT_POSE_CREEP` in crates/sa_server/src/clients.rs.
+#![enable(implicit_some)]
+(
+    title: "300 falling islands stay inside the byte budget",
+    description: "M7 + scale review V-0010 M5: the many-islands room's 300 stone islands are let go together (F5 'break off at load' on): 200 break off at once (F5 'max pieces'; the other 100 wait for a free slot), fall, pile up, chip and settle back into pixels (settling and chips on, the defaults; at most 256 settled pixels a tick, the lowest pieces first). Before M7 this sent 381 KB/s of piece messages. Now PieceAdded is run-length encoded and the guest's outbox keeps inside the budget: at most 95,000 B in any second, near pieces and chunks first; everything arrives in the end (the PASS line says how long it took).",
+    scenario: "many-islands",
+    clients: 2,
+    steps: [
+        Debug(BreakOffAtLoad(true)),    // the islands were built floating: let them go at once
+        Mark("falling"),
+        Wait(600),
+        Check(BrokenOff(min: 200, max: 400)),
+        Check(Settled(min: 250, max: 400)),
+        Check(BytesPerSecond(client: 1, max: 95000)),
+        Check(NearChunksFresh(client: 1, radius: 12, max_age: 15)),
+        Check(NearPiecesFresh(client: 1, radius: 12, max_age: 30)),
+        WaitUntilAgree(1800),
+        Check(ClientsAgree),
+        Check(Pieces(min: 0, max: 0)),  // every island has settled (or crumbled to rubble) by now
+        Check(BytesPerSecond(client: 1, max: 95000)),
+    ],
+)

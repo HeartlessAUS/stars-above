@@ -1,0 +1,51 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Aim(x, y) is measured from the player's centre, y DOWN; AimStart(x, y) and `from: Start` from
+// the scenario's start corner (where its structures are measured from). Run it:
+//   cargo run -p sa_harness -- save-load-particles            (no window, prints PASS/FAIL)
+//   agent window: see scripts/README.md
+#![enable(implicit_some)]
+(
+    title: "Save while drops are flying; load: the same world, every drop landed, nothing lost",
+    description: "M4 slices 3-4 + M6 (G-0015, G-0018): in the fall lab the player mines the neck of the left-hand slab; it falls into the water bay and splashes. The world is saved while the drops fly. Saving lands every flying particle first, each in its nearest free cell (a save holds no pixel in mid-air): no particle is left, and every material's total (world + pieces + particles) is unchanged. Play goes on until the slab has settled; then loading gives back exactly the saved moment (SameAsSaved: pixels, pieces, players, totals), with no particle flying, and from there everything settles again with nothing made or lost.",
+    scenario: "fall-lab",
+    steps: [
+        Debug(CrumbFadeS(0.0)),         // crumbs never fade, so every pixel can be counted
+        Wait(120),
+        Check(PixelsTotal(material: "water", min: 1728, max: 1728)),
+        Mark("digging"),
+        AimStart(-12, -92),             // the left neck (-2, -12)
+        Hold(Dig),
+        Wait(60),
+        Release(Dig),
+        Check(BrokenOff(min: 1, max: 1)),
+        Mark("falling"),
+        Wait(12),                       // it hit the water on the 7th tick: drops are flying
+        Check(Particles(min: 10, max: 5000)),
+        Save("splashing"),              // lands every drop first
+        Check(Particles(min: 0, max: 0)),
+        Check(PixelsConserved),         // since mark 'falling': landing made or lost nothing
+        Check(PixelsTotal(material: "water", min: 1728, max: 1728)),
+        Check(ClientMatchesServer),     // our copy got the landed drops at once
+        Screenshot("saved: drops landed"),
+        Wait(600),                      // the slab settles on the bottom; the water levels out
+        Check(Pieces(min: 0, max: 0)),
+        Check(PixelsConserved),
+        // Load the splashing moment: exactly as saved, nothing in the air.
+        Load("splashing"),
+        Check(SameAsSaved),
+        Check(Particles(min: 0, max: 0)),
+        Check(PixelsTotal(material: "water", min: 1728, max: 1728)),
+        Check(ClientMatchesServer),
+        Check(ClientPiecesMatch),
+        Screenshot("loaded"),
+        Mark("loaded"),
+        Wait(600),
+        Check(Particles(min: 0, max: 0)),
+        Check(Pieces(min: 0, max: 0)),
+        Check(PixelsConserved),         // since mark 'loaded'
+        Check(PixelsTotal(material: "water", min: 1728, max: 1728)),
+        Check(ActiveChunks(min: 0, max: 0, within: Some((3, 3)))),
+        Check(ClientMatchesServer),
+        Screenshot("settled again"),
+    ],
+)

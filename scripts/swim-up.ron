@@ -1,0 +1,36 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Aim(x, y) is measured from the player's centre, y DOWN; AimStart(x, y) and `from: Start` from
+// the scenario's start corner (where its structures are measured from). Run it:
+//   cargo run -p sa_harness -- swim-up            (no window, prints PASS/FAIL)
+//   agent window: see scripts/README.md
+#![enable(implicit_some)]
+(
+    title: "Swim up by holding jump",
+    description: "Q-0014 B1: the player starts in a pool 56 px deep, sinks to the bottom, swims up while jump is held, sinks back when it's let go; with swimming switched off, holding jump is just one ordinary jump.",
+    scenario: "swim-pool",
+    steps: [
+        Wait(120),
+        Check(OnGround(true)),          // sank to the bottom
+        Mark("bottom"),
+        Screenshot("on the bottom"),
+        Hold(Jump),
+        Wait(40),
+        // Swam up at least 25 px. Since the exit jump (X-0017) you're in its arc by now, about a normal jump above
+        // the surface (82 px up from the bottom); it was at most 60 when swimming stopped at the half-way line.
+        Check(MovedY(min: -90, max: -25)),
+        Screenshot("swimming up"),
+        Wait(60),
+        Check(OnGround(false)),         // still up at the surface while jump is held
+        Release(Jump),
+        Wait(180),
+        Check(OnGround(true)),          // sank back down
+        Check(MovedY(min: -1, max: 1)),
+        Debug(Swimming(false)),
+        Wait(2),
+        Hold(Jump),
+        Wait(90),
+        Check(OnGround(true)),          // a single ordinary jump, already landed again
+        Check(MovedY(min: -1, max: 1)),
+        Release(Jump),
+    ],
+)

@@ -1,0 +1,31 @@
+// A dev scenario: how a test session starts. Edit freely; every field is optional.
+// Fields: title, description, seed, start_block_x, start_block_y (blocks from the top; leave out = on the
+// ground), zoom (0.25, 0.5, 1, 2, 3, 4, 6, 8), gravity (in g, 1.0 = Earth), structures (M3, below).
+// STRUCTURES: rectangles built into the world before the game starts, in order (later ones overwrite earlier ones):
+//   (material: "sand", x: 4, y: -6, w: 4, h: 2)        material: air, grass, dirt, stone, sand, bedrock, water, gravel
+//   x, y, w, h in BLOCKS (8 px) measured from the start block: x = 0 is start_block_x, y = 0 is the ground's top
+//   block row there (negative y = up). Optional: px: true (units are pixels), loose: true (crumbs that fall, then pack
+//   or fade), fixed: true (sand/gravel that stays put). The player starts just above the ground at the start column
+//   (and is pushed up out of anything built there). Start it with:  run.cmd --scenario collapse-lab
+#![enable(implicit_some)]
+(
+    title: "Collapse lab (M4 slice 2)",
+    description: "Things to knock down. Right of the start: a 2 x 8 block stone tower standing on a one-block neck; dig the neck (block 3, -1) and the tower falls as one piece. Left of the start: an overhang (5 blocks, 2 tall) that only touches its cliff by 1 pixel, held up by a stone prop; dig the prop's bottom block (-6, -1) and the overhang falls, the cliff stays.",
+    seed: 1,
+    start_block_x: 600,
+    zoom: 2,
+    structures: [
+        (material: "air", x: -32, y: -24, w: 64, h: 24),     // clear the room
+        (material: "stone", x: -32, y: 0, w: 64, h: 6),      // the floor, 6 blocks thick
+        // The tower: 2 blocks wide, 8 tall (rows -9..-2), on a one-block neck under its left column.
+        (material: "stone", x: 3, y: -1, w: 1, h: 1),
+        (material: "stone", x: 3, y: -9, w: 2, h: 8),
+        // The cliff, 2 wide and 10 tall, and the overhang sticking out of it to the right (rows -8, -7).
+        (material: "stone", x: -12, y: -10, w: 2, h: 10),
+        (material: "stone", x: -10, y: -8, w: 5, h: 2),
+        // Carve the overhang free of the cliff except ONE pixel (B1 needs 2 touching), so only the prop holds it.
+        (material: "air", x: -80, y: -64, w: 1, h: 15, px: true),
+        // The prop under the overhang's right end (rows -6..-1).
+        (material: "stone", x: -6, y: -6, w: 1, h: 6),
+    ],
+)

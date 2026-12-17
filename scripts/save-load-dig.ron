@@ -1,0 +1,53 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Aim(x, y) is measured from the player's centre, y DOWN; AimStart(x, y) and `from: Start` from
+// the scenario's start corner (where its structures are measured from). Run it:
+//   cargo run -p sa_harness -- save-load-dig            (no window, prints PASS/FAIL)
+//   agent window: see scripts/README.md
+#![enable(implicit_some)]
+(
+    title: "Dig, build, pour sand, save; play on; load: the same world",
+    description: "M6 (G-0018): the player digs a hole, places two stone blocks and pours sand that is still falling when the world is saved. Then they play on (walk away, dig another hole). Loading gives back exactly the saved moment (every pixel, the player where they stood, the tick); our copy of the world matches the server's; the sand that was falling keeps falling and settles, with nothing made or lost.",
+    scenario: "default",
+    steps: [
+        Debug(CrumbFadeS(0.0)),         // crumbs never fade, so every pixel can be counted
+        Wait(60),
+        Check(OnGround(true)),
+        // A hole under both feet.
+        Aim(-4, 16), Hold(Dig), Wait(90),
+        Aim(4, 16), Wait(90),
+        Release(Dig),
+        // Two stone blocks beside the hole, one on the other.
+        Select("stone"),
+        Aim(24, 4), Hold(Place), Wait(2), Release(Place),
+        Aim(24, -4), Hold(Place), Wait(2), Release(Place),
+        // Pour sand from above: it is still falling when the world is saved.
+        Select("sand"), PlaceTool(Pour),
+        Aim(-20, -30), Hold(Place), Wait(30), Release(Place),
+        PlaceTool(Block),
+        Check(ActiveChunks(min: 1, max: 99)),
+        Mark("saving"),
+        Save("dig"),
+        Check(SaveChunks(min: 1, max: 4, near: (0, 0, 64))),   // only the chunks round the dig were saved
+        Screenshot("saved, sand falling"),
+        // Play on: jump out of the hole to the left and dig somewhere else.
+        Hold(Left), Hold(Jump), Wait(45), Release(Jump), Wait(30), Release(Left),
+        Aim(0, 16), Hold(Dig), Wait(60), Release(Dig),
+        Check(WorldChanged),
+        Check(MovedX(min: -300, max: -16)),
+        Screenshot("played on"),
+        Load("dig"),
+        Check(SameAsSaved),
+        Check(WorldUnchanged),          // since mark "saving": the world went back to the saved one
+        Check(MovedX(min: 0, max: 0)),  // and so did the player
+        Check(ClientMatchesServer),
+        Check(ClientPiecesMatch),
+        Check(ActiveChunks(min: 1, max: 99)),   // the sand is still falling
+        Screenshot("loaded"),
+        Mark("loaded"),
+        Wait(300),
+        Check(ActiveChunks(min: 0, max: 0, within: (8, 2))),
+        Check(PixelsConserved),         // nothing made or lost since the load
+        Check(ClientMatchesServer),
+        Screenshot("settled"),
+    ],
+)

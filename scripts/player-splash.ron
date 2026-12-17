@@ -1,0 +1,55 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Aim(x, y) is measured from the player's centre, y DOWN; AimStart(x, y) and `from: Start` from
+// the scenario's start corner (where its structures are measured from). Run it:
+//   cargo run -p sa_harness -- player-splash            (no window, prints PASS/FAIL)
+//   agent window: see scripts/README.md
+#![enable(implicit_some)]
+(
+    title: "Jumping into water from high splashes; splash amount off means no particles",
+    description: "M4 slice 4 (G-0015, A-0017: players splash too): the player walks off the high-dive tower and hits the pool faster than F5 Particles 'splash speed': water flies out as particles and lands back. Then, in the pool, splash amount OFF: an exit jump that falls back in fast enough (splash speed lowered to 150 for the test) throws nothing. Splash amount back to medium: the same exit jump splashes. The water total (world + particles) never changes, and at the end every drop has landed, the pool is level and asleep.",
+    scenario: "high-dive",
+    steps: [
+        Wait(60),
+        Check(OnGround(true)),
+        Check(PixelsTotal(material: "water", min: 3200, max: 3200)),
+        Mark("on the tower"),
+        Hold(Right),
+        Wait(20),
+        Release(Right),
+        Wait(25),
+        Screenshot("splash"),
+        Wait(15),
+        Check(Splashed(min: 4, max: 400)),   // default settings: a dive from high splashes
+        Check(PixelsTotal(material: "water", min: 3200, max: 3200)),
+        Wait(240),
+        Check(Particles(min: 0, max: 0)),
+        Check(OnGround(true)),               // sank to the bottom
+        // Splash amount off: an exit jump (swim up, out, fall back in) throws nothing.
+        Debug(Particles(SplashSpeed(150.0))),
+        Debug(Particles(SplashAmount(Off))),
+        Mark("off"),
+        Hold(Jump),
+        Wait(75),
+        Release(Jump),
+        Wait(60),
+        Check(Peak(min: 20, max: 120)),      // it did jump out of the water...
+        Check(ParticlesMade(min: 0, max: 0)),    // ...and threw nothing
+        Wait(180),
+        // Splash amount medium again: the same exit jump splashes.
+        Debug(Particles(SplashAmount(Medium))),
+        Mark("medium"),
+        Hold(Jump),
+        Wait(75),
+        Release(Jump),
+        Wait(60),
+        Check(Peak(min: 20, max: 120)),
+        Check(Splashed(min: 1, max: 400)),
+        Wait(600),
+        Check(Particles(min: 0, max: 0)),
+        Check(PixelsTotal(material: "water", min: 3200, max: 3200)),
+        Check(Level(what: Material("water"), dx: 48, dy: -20, rx: 39, ry: 20, max_diff: 1, from: Start)),
+        Check(ActiveChunks(min: 0, max: 0)),
+        Check(ClientMatchesServer),
+        Screenshot("level and asleep"),
+    ],
+)

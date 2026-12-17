@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 7fbb194ac3dc02f30540da7bbc83d654cc7ce4c1ee44d2e5695e3ef89c6e785a # shrinks to setup = [Run { bx: 2, by: 7, len: 8, down: true, what: 1 }, Run { bx: 19, by: 7, len: 7, down: false, what: 1 }, Block { bx: 0, by: 2, what: 1 }], steps = [Run { bx: 0, by: 4, len: 3, down: true, what: 3 }, Block { bx: 2, by: 7, what: 0 }]
+cc 884729ef3fa6c0b2cbfda148b95a35175f9f1982e146e82bc416a41dc05fb1e0 # shrinks to setup = [Run { bx: 14, by: 7, len: 6, down: true, what: 1 }, Run { bx: 8, by: 13, len: 2, down: false, what: 1 }], steps = [Run { bx: 8, by: 13, len: 2, down: true, what: 1 }]

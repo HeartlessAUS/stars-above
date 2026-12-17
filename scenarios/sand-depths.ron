@@ -1,0 +1,31 @@
+// A dev scenario: how a test session starts. Edit freely; every field is optional.
+// Fields: title, description, seed, start_block_x, start_block_y (blocks from the top; leave out = on the
+// ground), zoom (0.25, 0.5, 1, 2, 3, 4, 6, 8), gravity (in g, 1.0 = Earth), structures (M3, below).
+// STRUCTURES: rectangles built into the world before the game starts, in order (later ones overwrite earlier ones):
+//   (material: "sand", x: 4, y: -6, w: 4, h: 2)        material: air, grass, dirt, stone, sand, bedrock, water, gravel
+//   x, y, w, h in BLOCKS (8 px) measured from the start block: x = 0 is start_block_x, y = 0 is the ground's top
+//   block row there (negative y = up). Optional: px: true (units are pixels), loose: true (crumbs that fall, then pack
+//   or fade), fixed: true (sand/gravel that stays put). The player starts just above the ground at the start column
+//   (and is pushed up out of anything built there). Start it with:  run.cmd --scenario sand-depths
+//
+// M3b (G-0013): you start on a stone floor with loose sand leaning on both sides of you, for "depth decides
+// sideways movement". Both drop from 40 px up just after you land, so they land leaning on you: your body holds them up,
+// so they stand straight against you instead of slumping (sand built right beside you would slide under your feet
+// while you drop the last 2 px of the spawn).
+//   left:  a bank 20 px deep, deeper than the 12 px wall depth: you can't move into it (jump on top instead);
+//   right: a bed 8 px deep, between the 3 px feet depth and the wall depth: you plough through it slowly.
+// The player's box covers the pixels from 1 left of the start corner to 8 right of it.
+#![enable(implicit_some)]
+(
+    title: "Sand leaning on you: 20 px left, 8 px right",
+    description: "Walk left: 20 px of sand against you is a wall (jump on top instead). Walk right: 8 px of sand slows you to under half speed; jump on top of it and you walk at full speed, your feet pushing the top few pixels aside.",
+    seed: 1,
+    start_block_x: 512,
+    zoom: 3,
+    structures: [
+        (material: "air", x: -40, y: -40, w: 80, h: 40),     // clear the sky above the arena
+        (material: "stone", x: -40, y: 0, w: 80, h: 4),      // a flat stone floor
+        (material: "sand", x: -201, y: -60, w: 200, h: 20, px: true), // the bank: falls 40 px and lands against your left side
+        (material: "sand", x: 9, y: -48, w: 291, h: 8, px: true),     // the bed: falls 40 px and lands against your right side
+    ],
+)

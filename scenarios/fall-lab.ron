@@ -1,0 +1,32 @@
+// A dev scenario: how a test session starts. Edit freely; every field is optional.
+// Fields: title, description, seed, start_block_x, start_block_y (blocks from the top; leave out = on the
+// ground), zoom (0.25, 0.5, 1, 2, 3, 4, 6, 8), gravity (in g, 1.0 = Earth), structures (M3, below).
+// STRUCTURES: rectangles built into the world before the game starts, in order (later ones overwrite earlier ones):
+//   (material: "sand", x: 4, y: -6, w: 4, h: 2)        material: air, grass, dirt, stone, sand, bedrock, water, gravel
+//   x, y, w, h in BLOCKS (8 px) measured from the start block: x = 0 is start_block_x, y = 0 is the ground's top
+//   block row there (negative y = up). Optional: px: true (units are pixels), loose: true (crumbs that fall, then pack
+//   or fade), fixed: true (sand/gravel that stays put). The player starts just above the ground at the start column
+//   (and is pushed up out of anything built there). Start it with:  run.cmd --scenario fall-lab
+// (Built as "drop-lab" on the M4 slices 3-4 branch; renamed when merging because M6's saves already use drop-lab.)
+#![enable(implicit_some)]
+(
+    title: "Fall lab: heavy slabs fall a long way (M4 slices 3-4)",
+    description: "You start on top of a stone pillar 12 blocks tall. A 5 x 2 block slab hangs off each side of its top by a one-block neck. Right: dig the neck (block 2, -12) and the slab falls 10 blocks onto the stone floor: a hard landing that chips pixels off it (debris particles). Left: dig the neck (block -2, -12) and the slab falls 11 blocks into a water bay 9 blocks wide (3 of water): it splashes water out as particles, which land back as water.",
+    seed: 1,
+    start_block_x: 600,
+    zoom: 2,
+    structures: [
+        (material: "air", x: -32, y: -24, w: 64, h: 24),     // clear the room
+        (material: "stone", x: -32, y: 0, w: 64, h: 6),      // the floor, 6 blocks thick
+        (material: "stone", x: -1, y: -12, w: 3, h: 12),     // the pillar (px -8..15); you start on top of it
+        // Right: the neck and the slab (px 24..63, rows -12..-11), over the floor.
+        (material: "stone", x: 2, y: -12, w: 1, h: 1),
+        (material: "stone", x: 3, y: -12, w: 5, h: 2),
+        // Left: a water bay dug into the floor (blocks -10..-2, 4 deep, 3 blocks of water), and the neck and the slab
+        // over it (px -56..-17, rows -12..-11).
+        (material: "air", x: -10, y: 0, w: 9, h: 4),
+        (material: "water", x: -10, y: 1, w: 9, h: 3),
+        (material: "stone", x: -2, y: -12, w: 1, h: 1),
+        (material: "stone", x: -7, y: -12, w: 5, h: 2),
+    ],
+)

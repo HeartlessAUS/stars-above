@@ -1,0 +1,12 @@
+# Rust build output
+/target/
+# Editor / OS clutter
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
+# Your personal game settings (written by the game)
+settings.ron
+settings.ron.tmp
+# Your saved worlds (M6: written by the game when you quit; never published, never committed)
+saves/

@@ -1,0 +1,37 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Aim(x, y) is measured from the player's centre, y DOWN; AimStart(x, y) and `from: Start` from
+// the scenario's start corner (where its structures are measured from). Run it:
+//   cargo run -p sa_harness -- bench-sand-into-water            (no window, prints PASS/FAIL)
+//   agent window: see scripts/README.md
+#![enable(implicit_some)]
+(
+    title: "Test bench: sand poured into water sinks to the bottom",
+    description: "M3b (G-0013) section 4, sand and water together as they work today: sand poured into the water bay sinks through the water (swapping places with it) and piles on the bottom; the water ends up on top, still level, and not a pixel of either is lost. (Wet sand and seeping are water-plan work, G-0014.)",
+    scenario: "test-bench",
+    steps: [
+        Wait(60),
+        PlaceTool(Pour),
+        Select("sand"),
+        AimStart(44, -12),              // over the water bay (24..120 px right of the start corner)
+        Hold(Place),
+        Wait(30),
+        Screenshot("sand pouring into water"),
+        Wait(30),                       // 1 s: about 240 px of sand
+        Release(Place),
+        Wait(600),                      // sink, settle
+        // Every pixel is still there: the 4,608 sand of the bench plus what was poured; all 3,072 water.
+        Check(CountAround(what: Material("sand"), dx: 120, dy: -92, rx: 375, ry: 147, min: 4808, max: 4848, from: Start)),
+        Check(CountAround(what: Material("water"), dx: 120, dy: -92, rx: 375, ry: 147, min: 3072, max: 3072, from: Start)),
+        // The poured sand is on the bay's bottom (its bottom 8 rows: 24..31 px down), under the water.
+        Check(CountAround(what: Material("sand"), dx: 72, dy: 28, rx: 47, ry: 3, min: 150, max: 400, from: Start)),
+        Check(CountAround(what: Material("sand"), dx: 72, dy: 2, rx: 47, ry: 5, min: 0, max: 0, from: Start)),   // none left floating up top
+        // The water is on top and level (to within a pixel) across the bay.
+        Check(Level(what: Material("water"), dx: 72, dy: 8, rx: 47, ry: 10, max_diff: 1, from: Start)),
+        // The bench itself has settled. Only chunks within 8 columns and 2 rows of the start count (M4 slice 2): sand
+        // the scenario wakes falls through the cave under the bench, disturbs rock the planet was made with floating,
+        // and it breaks off and starts a long sandfall 3-5 chunk rows down, which isn't what this script tests.
+        Check(ActiveChunks(min: 0, max: 0, within: Some((8, 2)))),
+        Check(ClientMatchesServer),
+        Screenshot("settled, sand under water"),
+    ],
+)

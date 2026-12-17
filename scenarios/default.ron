@@ -1,0 +1,11 @@
+// A dev scenario: how a test session starts. Edit freely; every field is optional.
+// Fields: title, description, seed, start_block_x, start_block_y (blocks from the top; leave out = on the
+// ground), zoom (0.25, 0.5, 1, 2, 3, 4, 6, 8), gravity (in g, 1.0 = Earth). Start it with:  run.cmd --scenario default
+#![enable(implicit_some)]
+(
+    title: "Default planet",
+    description: "A fresh planet (seed 1), starting on the surface in the middle of the strip.",
+    seed: 1,
+    start_block_x: 512,
+    zoom: 3,
+)

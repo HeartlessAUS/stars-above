@@ -1,0 +1,35 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Aim(x, y) is measured from the player's centre, y DOWN; AimStart(x, y) and `from: Start` from
+// the scenario's start corner (where its structures are measured from). Run it:
+//   cargo run -p sa_harness -- sand-feet-sink            (no window, prints PASS/FAIL)
+//   agent window: see scripts/README.md
+#![enable(implicit_some)]
+(
+    title: "Your feet sink into sand and leave footprints",
+    description: "M3b (G-0013) section 3: standing on a deep bed of loose sand, your feet sink 3 px (at 1 g) and the sand they push aside makes small heaps either side (a footprint). Walking on leaves a trail; nothing is lost.",
+    scenario: "sand-bed",
+    steps: [
+        Wait(90),                       // land on the bed, sink, settle
+        Report("standing"),
+        Check(OnGround(true)),
+        // The spawn put the feet a quarter of a pixel above the sand (the bed top is 40 px up); then 3 px of sinking.
+        Check(MovedY(min: 2.5, max: 3.5)),
+        Check(InsideSolid(false)),
+        // Footprint heaps: sand piled above the bed's surface (rows 41..47 px up) just left and right of the box
+        // (the box covers the pixels from 1 left of the start corner to 8 right of it).
+        Check(CountAround(what: Material("sand"), dx: -3, dy: -44, rx: 2, ry: 3, min: 4, max: 99, from: Start)),
+        Check(CountAround(what: Material("sand"), dx: 10, dy: -44, rx: 2, ry: 3, min: 4, max: 99, from: Start)),
+        Check(CountAround(what: Material("sand"), dx: 0, dy: -40, rx: 320, ry: 40, min: 19200, max: 19200, from: Start)),
+        Screenshot("footprint"),
+        Mark("before walking"),
+        Hold(Right),
+        Wait(60),
+        Release(Right),
+        Wait(30),
+        Check(MovedX(min: 40, max: 110)),    // walking on deep sand (feet sunk in) still works
+        Check(MovedY(min: -2, max: 2)),      // at the same depth
+        Check(CountAround(what: Material("sand"), dx: 0, dy: -40, rx: 320, ry: 40, min: 19200, max: 19200, from: Start)),
+        Check(ClientMatchesServer),
+        Screenshot("trail"),
+    ],
+)

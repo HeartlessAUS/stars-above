@@ -1,0 +1,260 @@
+//! # sa_scenarios: DEV SCENARIOS (start anywhere, with anything, in any conditions)
+//!
+//! A scenario is a small text file in `scenarios/` that says how a test session starts. Start one with
+//! `run.cmd --scenario wrap-seam`, or in game with the number keys while the F3 overlay is showing.
+//! Agents use the same files for tests and benchmarks, so "it broke in the cave" can be replayed exactly.
+//!
+//! **Fields:** title, description, seed, start position, zoom, gravity (M2), pre-built `structures` (M3: rectangles
+//! of a material, e.g. a sand pile ready to fall or a pool of water). Later milestones add inventory, time and
+//! weather, and generation overrides. Missing fields use the defaults, so old scenario files keep working when new
+//! fields arrive.
+
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+
+/// One scenario. Every field is optional in the file (`#[serde(default)]`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Scenario {
+    /// Shown in the overlay.
+    pub title: String,
+    /// What this scenario is for (one or two sentences).
+    pub description: String,
+    /// The planet's seed: same seed → same planet.
+    pub seed: u64,
+    /// Where the camera starts, in blocks (8 pixels) from the left of the strip. Any number works (it wraps).
+    pub start_block_x: i64,
+    /// Blocks from the top. Leave out (or `None`) to start just above the ground.
+    pub start_block_y: Option<i64>,
+    /// Screen pixels per world pixel: 0.25, 0.5, 1, 2, 3, 4, 6 or 8 (other numbers snap to the nearest).
+    pub zoom: f32,
+    /// The planet's gravity in g: 1.0 = Earth (the default), 0.16 ≈ the Moon, 0.38 ≈ Mars, 2.5 ≈ a heavy world.
+    pub gravity: f64,
+    /// Things built into the world before the game starts, in order (a later one overwrites an earlier one). See
+    /// [`Structure`].
+    pub structures: Vec<Structure>,
+    /// Ships (M5, G-0019) waiting where the scenario starts: each a small block-built craft with a seat and one
+    /// thruster, maybe with a loose crate in its hold. See [`ShipPlacement`]. Not part of the ground: a ship is a body
+    /// the server makes when the world starts (a guest is sent it like any falling piece).
+    pub ships: Vec<ShipPlacement>,
+}
+
+/// Where a ship waits when the scenario starts (M5). Measured like a [`Structure`]: blocks from the start block,
+/// negative y up. Example: `(x: 3, y: -5)` = the ship's top-left 3 blocks right of the start and 5 blocks up, so a
+/// 5-block-tall ship stands on the ground.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ShipPlacement {
+    /// Left edge of the ship's picture, blocks from the start.
+    pub x: i64,
+    /// Top edge, blocks from the start's ground row (negative = up).
+    pub y: i64,
+    /// Put a loose crate in the hold (default on).
+    #[serde(default = "yes")]
+    pub with_crate: bool,
+    /// The ship's shape, one text row per block row (empty = the built-in tiny ship). Letters: `H` hull, `S` the seat
+    /// (an empty cell you sit in), `T` the thruster (a hull block; it pushes from its bottom edge), `C` where the
+    /// crate starts (an empty cell), `.` empty. See `sa_server`'s `ship/layout.rs`.
+    #[serde(default)]
+    pub layout: Vec<String>,
+}
+
+/// Serde default for switches that start on.
+fn yes() -> bool {
+    true
+}
+
+/// A filled rectangle built into the world when the scenario starts (M3; used by test scripts to set up sand,
+/// water and crumbs exactly).
+///
+/// Positions are measured from the **start block**: x = 0 is the block column `start_block_x`; y = 0 is the block
+/// row of the ground at that column (the block holding the ground's top pixel), or `start_block_y` if that's
+/// given. Negative y is UP (into the sky). Units are blocks (8 px) unless `px: true`.
+///
+/// Example: `(material: "sand", x: 4, y: -6, w: 4, h: 2)` = a 4 × 2 block heap of sand hanging in the air, 4 blocks
+/// right of the start and 6 blocks above the ground.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Structure {
+    /// A material name: "air", "grass", "dirt", "stone", "sand", "bedrock", "water" or "gravel".
+    pub material: String,
+    /// Left edge, measured from the start (blocks, or pixels with `px: true`).
+    pub x: i64,
+    /// Top edge, measured from the start's ground row (negative = up).
+    pub y: i64,
+    /// Width.
+    pub w: i64,
+    /// Height.
+    pub h: i64,
+    /// Units are pixels instead of blocks.
+    #[serde(default)]
+    pub px: bool,
+    /// Make the pixels loose crumbs (they fall, then pack into a block or fade).
+    #[serde(default)]
+    pub loose: bool,
+    /// Make powder pixels (sand, gravel) stay put.
+    #[serde(default)]
+    pub fixed: bool,
+}
+
+impl Structure {
+    /// The rectangle in pixels, measured from the start's corner: (x0, y0, x1, y1), ends excluded.
+    pub fn rect_px(&self) -> (i64, i64, i64, i64) {
+        let unit = if self.px { 1 } else { 8 };
+        let (x0, y0) = (self.x * unit, self.y * unit);
+        (x0, y0, x0 + self.w * unit, y0 + self.h * unit)
+    }
+}
+
+impl Default for Scenario {
+    fn default() -> Self {
+        Scenario {
+            title: "Default planet".into(),
+            description: "A fresh planet, starting on the surface.".into(),
+            seed: 1,
+            start_block_x: 512,
+            start_block_y: None,
+            zoom: 3.0,
+            gravity: 1.0,
+            structures: Vec::new(),
+            ships: Vec::new(),
+        }
+    }
+}
+
+/// Read a scenario from its text.
+pub fn parse(text: &str) -> Result<Scenario, String> {
+    ron::from_str(text).map_err(|e| format!("scenario file couldn't be read: {e}"))
+}
+
+/// A scenario written out as text that [`parse`] reads back exactly (M7: a host sends its scenario to a guest this
+/// way, so the guest needs no scenario file of its own).
+pub fn to_text(s: &Scenario) -> String {
+    ron::to_string(s).unwrap_or_default() // plain numbers, strings and lists: it can't fail
+}
+
+/// Load `scenarios/<name>.ron` from `dir`. Names are plain words (letters, digits, - and _), so a scenario name
+/// can never point outside the folder.
+pub fn load(dir: &Path, name: &str) -> Result<Scenario, String> {
+    let ok_name = !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    if !ok_name {
+        return Err(format!(
+            "'{name}' isn't a valid scenario name (use letters, digits, - and _)"
+        ));
+    }
+    let path = dir.join(format!("{name}.ron"));
+    let text = std::fs::read_to_string(&path)
+        .map_err(|e| format!("no scenario '{name}' ({}: {e})", path.display()))?;
+    parse(&text).map_err(|e| format!("{name}: {e}"))
+}
+
+/// The names of all scenarios in `dir`, "default" first, then alphabetical.
+pub fn list(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .filter_map(|e| e.ok())
+                .filter_map(|e| {
+                    e.file_name()
+                        .to_str()
+                        .and_then(|n| n.strip_suffix(".ron"))
+                        .map(String::from)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort_by_key(|n| (n != "default", n.clone()));
+    names
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    /// The real scenarios folder of this project.
+    fn real_dir() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../scenarios")
+    }
+
+    #[test]
+    fn missing_fields_use_defaults() {
+        let s = parse("(seed: 99)").unwrap();
+        assert_eq!(s.seed, 99);
+        assert_eq!(s.zoom, Scenario::default().zoom);
+        assert_eq!(s.start_block_y, None);
+    }
+
+    #[test]
+    fn structures_read_with_defaults_and_measure_in_blocks_or_pixels() {
+        let s = parse(
+            r#"(structures: [(material: "sand", x: 4, y: -6, w: 4, h: 2), (material: "dirt", x: 1, y: -3, w: 2, h: 2, px: true, loose: true)])"#,
+        )
+        .unwrap();
+        assert_eq!(s.structures.len(), 2);
+        assert_eq!(s.structures[0].rect_px(), (32, -48, 64, -32));
+        assert!(!s.structures[0].loose && !s.structures[0].fixed);
+        assert_eq!(s.structures[1].rect_px(), (1, -3, 3, -1));
+        assert!(s.structures[1].loose);
+        assert!(
+            parse("(seed: 3)").unwrap().structures.is_empty(),
+            "old files still load"
+        );
+    }
+
+    #[test]
+    fn ships_read_with_defaults_and_old_files_have_none() {
+        let s = parse(
+            r#"(ships: [(x: 3, y: -5), (x: -9, y: -5, with_crate: false, layout: ["HTH"])])"#,
+        )
+        .unwrap();
+        assert_eq!(s.ships.len(), 2);
+        assert!(
+            s.ships[0].with_crate && s.ships[0].layout.is_empty(),
+            "defaults: a crate, the built-in ship"
+        );
+        assert!(!s.ships[1].with_crate);
+        assert_eq!(s.ships[1].layout, vec!["HTH".to_string()]);
+        assert!(
+            parse("(seed: 3)").unwrap().ships.is_empty(),
+            "old files still load"
+        );
+        assert_eq!(
+            parse(&to_text(&s)).unwrap(),
+            s,
+            "text round trip (a guest gets it as text)"
+        );
+    }
+
+    #[test]
+    fn bad_names_and_bad_files_give_clear_errors() {
+        assert!(
+            load(&real_dir(), "../Cargo")
+                .unwrap_err()
+                .contains("valid scenario name")
+        );
+        assert!(
+            load(&real_dir(), "does-not-exist")
+                .unwrap_err()
+                .contains("no scenario")
+        );
+        assert!(parse("(seed: \"not a number\")").is_err());
+    }
+
+    #[test]
+    fn every_shipped_scenario_loads() {
+        let names = list(&real_dir());
+        assert_eq!(names.first().map(String::as_str), Some("default"));
+        assert!(names.len() >= 3, "{names:?}");
+        for n in names {
+            let s = load(&real_dir(), &n).unwrap_or_else(|e| panic!("{e}"));
+            assert!(
+                !s.title.is_empty() && !s.description.is_empty(),
+                "{n}: needs a title and description"
+            );
+            // M7: a guest gets the scenario as text; it must read back exactly the same.
+            assert_eq!(parse(&to_text(&s)).unwrap(), s, "{n}: text round trip");
+        }
+    }
+}

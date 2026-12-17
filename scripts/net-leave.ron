@@ -1,0 +1,30 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. `clients: 2` = this session hosts and client 1 joins it over renet's in-memory link (M7).
+// Run it:  cargo run -p sa_harness -- net-leave            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "A guest leaves and comes back",
+    description: "M7 (G-0017): client 1 joins the default planet, then leaves (closes its window). Its player is taken out of the world and out of the physics engine (no box left behind for pieces to hit). Then it joins again: it is player 1 again, is caught up, and agrees with the server.",
+    scenario: "default",
+    clients: 2,
+    steps: [
+        Join(1),                        // a script with a later Join(1) doesn't join client 1 at the start by itself
+        Wait(120),
+        WaitUntilAgree(120),
+        Check(Players(min: 2, max: 2)),
+        Check(PlayerBoxes(min: 2, max: 2)),
+        Leave(1),
+        Wait(2),
+        Check(Players(min: 1, max: 1)),
+        Check(PlayerBoxes(min: 1, max: 1)),
+        Wait(60),
+        Join(1),
+        Wait(10),
+        WaitUntilAgree(120),
+        Check(Players(min: 2, max: 2)),
+        Check(PlayerBoxes(min: 2, max: 2)),
+        Check(SeesPlayer(client: 1, player: 0)),
+        Check(SeesPlayer(client: 0, player: 1)),
+        Check(ClientsAgree),
+    ],
+)

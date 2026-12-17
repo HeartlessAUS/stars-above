@@ -1,0 +1,22 @@
+// Speed check, LOW preset: big-pool swim.
+#![enable(implicit_some)]
+(
+    title: "Speed (low): big pool swim",
+    description: "Speed check at the low preset.",
+    scenario: "big-pool",
+    steps: [
+        Debug(BreakOffAtLoad(true)),
+        Debug(SupportBudget(5000)), Debug(MaxPieces(50)), Debug(PieceSubsteps(2)), Debug(WaterSearch(64)),
+        Debug(Particles(MaxParticles(1000))), Debug(Particles(SplashAmount(Low))), Debug(Particles(SettlePxPerTick(128))),
+        Wait(180),
+        Hold(Right), Wait(90), Release(Right),
+        Hold(Left), Wait(180), Release(Left),
+        Hold(Right), Wait(90), Release(Right),
+        Hold(Jump), Wait(90),
+        Hold(Right), Wait(90), Release(Right),
+        Hold(Left), Wait(180), Release(Left),
+        Hold(Right), Wait(90), Release(Right),
+        Release(Jump),
+        Wait(600),
+    ],
+)

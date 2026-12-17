@@ -1,0 +1,34 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Aim(x, y) is measured from the player's centre, y DOWN; AimStart(x, y) and `from: Start` from
+// the scenario's start corner (where its structures are measured from). Run it:
+//   cargo run -p sa_harness -- sand-falls            (no window, prints PASS/FAIL)
+//   agent window: see scripts/README.md
+#![enable(implicit_some)]
+(
+    title: "A dug-out sand pocket falls",
+    description: "Dig out the one-block stone shelf under a tub of sand: the sand pours through the hole onto the floor, none is lost, and once it settles the simulation sleeps.",
+    scenario: "sand-pocket",
+    steps: [
+        Debug(BreakOff(false)),         // M4 slice 2: the tub floats in the sky (scenario made before M4): with break-off, digging its shelf drops the whole tub; this script is about sand pouring
+        Wait(60),                       // land on the arena floor
+        // The tub's sand: blocks 4..8 x -9..-6 = pixels 32..72 x -72..-40 from the start corner.
+        Check(CountAround(what: Material("sand"), dx: 52, dy: -56, rx: 20, ry: 16, min: 1280, max: 1280, from: Start)),
+        Check(ActiveChunks(min: 0, max: 0)),            // a still world: nothing to simulate
+        Screenshot("before"),
+        AimStart(52, -36),              // the middle of shelf block (6, -5)
+        Hold(Dig),
+        Wait(72),                       // stone mines at 0.7 x speed: 64 px take 69 ticks; stop as it opens
+        Release(Dig),
+        Wait(20),
+        Screenshot("pouring"),
+        Wait(400),
+        // Sand left the tub and piled up on the floor under the hole.
+        Check(CountAround(what: Material("sand"), dx: 52, dy: -56, rx: 20, ry: 16, min: 0, max: 900, from: Start)),
+        Check(CountAround(what: Material("sand"), dx: 52, dy: -16, rx: 60, ry: 15, min: 300, max: 1280, from: Start)),
+        // Nothing lost, apart from the few grains the dig caught as the hole opened (and any fringe chips).
+        Check(CountAround(what: Material("sand"), dx: 52, dy: -40, rx: 80, ry: 40, min: 1230, max: 1280, from: Start)),
+        Check(ClientMatchesServer),
+        Check(ActiveChunks(min: 0, max: 0)),            // settled: asleep again
+        Screenshot("settled"),
+    ],
+)

@@ -1,0 +1,24 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Aim(x, y) is measured from the player's centre, y DOWN. Run it:
+//   cargo run -p sa_harness -- place-block            (no window, prints PASS/FAIL)
+//   agent window: see scripts/README.md
+#![enable(implicit_some)]
+(
+    title: "Place a stone block beside you",
+    description: "Select stone and place it one block to the right at chest height; the world must change there.",
+    scenario: "default",
+    steps: [
+        Wait(120),
+        Mark("before placing"),
+        Select("stone"),
+        Aim(16, -8),                    // one block right, chest height
+        Hold(Place),
+        Wait(2),
+        Release(Place),
+        Wait(2),
+        Check(WorldChanged),
+        Check(SolidAround(dx: 16, dy: -8, radius: 0, min: 1, max: 1)),   // the aimed pixel is now solid
+        Check(ClientMatchesServer),
+        Screenshot("placed"),
+    ],
+)

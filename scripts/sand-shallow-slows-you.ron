@@ -1,0 +1,35 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Aim(x, y) is measured from the player's centre, y DOWN; AimStart(x, y) and `from: Start` from
+// the scenario's start corner (where its structures are measured from). Run it:
+//   cargo run -p sa_harness -- sand-shallow-slows-you            (no window, prints PASS/FAIL)
+//   agent window: see scripts/README.md
+#![enable(implicit_some)]
+(
+    title: "Sand between feet and wall depth slows you; shallow sand doesn't",
+    description: "M3b (G-0013) depth rule: 8 px of sand leaning on your right side (between the 3 px feet depth and the 12 px wall depth) slows you to under half speed as you plough through it. Jump on top of it and you walk at full speed: your feet only push the top few pixels aside. Sand closes in behind you; none is lost.",
+    scenario: "sand-depths",
+    steps: [
+        Wait(60),
+        Mark("start"),
+        Hold(Right),
+        Wait(60),                       // 1 s ploughing through 8 px of sand
+        Report("ploughing"),
+        Check(MovedX(min: 25, max: 55)),     // (12 - 8) / (12 - 3) = 44 % of the 100 px/s run speed
+        Check(MovedY(min: -1, max: 1)),      // still on the floor, in the sand
+        Check(InsideSolid(false)),
+        Screenshot("ploughing through 8 px of sand"),
+        Hold(Jump), Wait(15), Release(Jump),
+        Wait(45),                       // up on top of the bed, running on
+        Mark("on top"),
+        Wait(30),
+        Report("on top"),
+        Check(MovedX(min: 40, max: 52)),     // full speed: 100 px/s for 0.5 s
+        Check(MovedY(min: -1, max: 3)),      // on the bed, feet just in it
+        Release(Right),
+        Wait(10),
+        Check(InsideSolid(false)),
+        Check(CountAround(what: Material("sand"), dx: 0, dy: -30, rx: 400, ry: 60, min: 6328, max: 6328, from: Start)),
+        Check(ClientMatchesServer),
+        Screenshot("walking on top"),
+    ],
+)

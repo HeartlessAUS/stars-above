@@ -1,0 +1,46 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Aim(x, y) is measured from the player's centre, y DOWN; AimStart(x, y) and `from: Start` from
+// the scenario's start corner (where its structures are measured from). Run it:
+//   cargo run -p sa_harness -- piece-into-water            (no window, prints PASS/FAIL)
+//   agent window: see scripts/README.md
+#![enable(implicit_some)]
+(
+    title: "A shelf drops into water, sinks, and the water rises round it",
+    description: "M4 slice 2 (G-0015): the player mines the top block of a short wall; the shelf hanging off it breaks off and drops into a water bay. Water isn't solid to physics, so the shelf sinks to the bottom; the water inside its footprint is pushed out and up, so the pool rises. Not one water pixel is lost (1536 before and after) and every material's total is conserved.",
+    scenario: "shelf-over-water",
+    steps: [
+        // The slice 2 world (M4 slices 3–4 have their own scripts): pieces stay pieces once they land; no chips, no
+        // splashes (the `splash` script drops a piece into this bay with them on).
+        Debug(Particles(Settle(false))),
+        Debug(Particles(ChipMaxPx(0))),
+        Debug(Particles(SplashAmount(Off))),
+        Debug(CrumbFadeS(0.0)),         // crumbs never fade, so every pixel can be counted
+        Wait(120),
+        Check(OnGround(true)),
+        // The bay: blocks x 4..11 (px 32..95), rows 0..3 (px 0..31); water in rows 1..3 (px 8..31): 1536 pixels.
+        Check(CountAround(what: Material("water"), dx: 64, dy: 16, rx: 40, ry: 16, min: 1536, max: 1536, from: Start)),
+        Check(Level(what: Material("water"), dx: 64, dy: 16, rx: 31, ry: 16, max_diff: 0, from: Start)),
+        SupportView(true),
+        Screenshot("before digging"),
+        Mark("digging"),
+        AimStart(28, -28),              // the middle of the wall's top block (3, -4)
+        Hold(Dig),
+        Wait(60),
+        Release(Dig),
+        Check(BrokenOff(min: 1, max: 1)),
+        Check(PiecePixels(min: 384, max: 448)),
+        Mark("falling"),
+        Wait(300),                      // sink, and let the water level out again
+        Check(PixelsConserved),
+        Check(PixelsTotal(material: "water", min: 1536, max: 1536)),
+        Check(NeverInPiece),
+        Check(PiecesAwake(min: 0, max: 0)),
+        // The shelf lies on the bottom of the bay (its bottom row is px 31)...
+        Check(PiecesIn(dx: 64, dy: 31, rx: 40, ry: 0, min: 1, max: 1, from: Start)),
+        // ...and the water is all still in the bay, risen round it (no water pixel inside the piece's place).
+        Check(CountAround(what: Material("water"), dx: 64, dy: 16, rx: 40, ry: 16, min: 1536, max: 1536, from: Start)),
+        Check(ClientPiecesMatch),
+        Check(ClientMatchesServer),
+        Screenshot("on the bottom, water risen"),
+    ],
+)

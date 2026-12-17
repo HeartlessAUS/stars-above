@@ -1,0 +1,130 @@
+//! # Bodies made whole: ships and crates (M5, plan G-0019)
+//!
+//! **What it's for.** Every other piece breaks off the ground (`crumble.rs`, `make_piece`). A ship and its crate are
+//! built from a picture instead (`ship/layout.rs`) and dropped into the world as pieces that never settle
+//! (`keep_body`). After that they are ordinary pieces: Rapier moves them, sand and water flow round their footprints,
+//! players stand on them, the seam window keeps clear of them, saves keep them (`pieces` section) and every client
+//! is told about them (`PieceAdded`, then poses). This file is the small door in: [`Crumble::add_body`], plus the
+//! handles `ship.rs` steers them with.
+//!
+//! ```text
+//!  ship/layout.rs picture ──► add_body: a Rapier body like any piece's (merged-rect collider, mass from the
+//!                             materials) ──► footprint into the mask ──► PieceAdded goes out with the tick's news
+//!  ship.rs every tick ──► drive / set_spin_damping / set_ccd ──► physics/forces.rs
+//! ```
+//!
+//! A child of `crumble.rs` (so it can see the private fields) to keep the hook there to one line.
+
+use super::{Crumble, MASS_PER_DENSITY, Motion, Piece, average_density};
+use crate::physics::{Drive, Physics};
+use crate::piece::{Bitmap, Pose, footprint};
+use crate::tuning::Tuning;
+use sa_net::ServerMsg;
+use sa_world::MaterialTable;
+use std::sync::Arc;
+
+impl Crumble {
+    /// Put a body made from `bitmap` into the world with its picture's top-left at world pixel `top_left`, level and
+    /// still, and return its piece id. `keep_body` = it never settles back into pixels (ships and crates). Its pixels
+    /// are new (they weren't in the ground), so every material's total goes up by the picture's pixels. Builds the
+    /// physics world first if there isn't one yet (F5 break-off off).
+    pub(crate) fn add_body(
+        &mut self,
+        bitmap: Bitmap,
+        top_left: (i64, i64),
+        keep_body: bool,
+        table: &MaterialTable,
+        t: &Tuning,
+        world: &sa_world::World,
+    ) -> u32 {
+        let physics = self
+            .physics
+            .get_or_insert_with(|| Physics::new(world, table, t.support.hold_px));
+        let (w, h) = (bitmap.w, bitmap.h);
+        let pose = Pose {
+            x: (top_left.0 as f64 + w as f64 / 2.0).rem_euclid(self.size.width_px() as f64),
+            y: top_left.1 as f64 + h as f64 / 2.0,
+            angle: 0.0,
+        };
+        let density = average_density(table, &bitmap) * MASS_PER_DENSITY;
+        let id = self.next_id;
+        self.next_id += 1;
+        physics.add_piece(id, &bitmap, pose, t.support.hold_px, density);
+        self.stats.physics = physics.stats;
+        let mut piece = Piece {
+            id,
+            footprint: Vec::new(),
+            footprint_bounds: (0, 0, 0, 0),
+            bitmap,
+            origin: top_left,
+            pose,
+            asleep: false,
+            moved: false, // its pose goes out with PieceAdded
+            last_good: pose,
+            frozen: false,
+            keep_body,
+            motion: Motion {
+                born: self.ticks,
+                ..Motion::default()
+            },
+        };
+        piece.set_footprint(footprint(&piece.bitmap, pose));
+        self.outbox.push(ServerMsg::PieceAdded {
+            id,
+            w,
+            h,
+            cells: piece.bitmap.cells.clone(),
+            origin: top_left,
+            pose: piece.net_pose(),
+        });
+        let mask = Arc::make_mut(&mut self.mask);
+        for &(x, y) in &piece.footprint {
+            mask.insert(x, y);
+        }
+        self.pieces.insert(id, piece);
+        self.stats.pieces = self.pieces.len();
+        id
+    }
+
+    /// Push and turn piece `id` for the next physics step (`physics/forces.rs`). `Drive::default()` stops pushing.
+    pub(crate) fn drive(&mut self, id: u32, d: Drive) {
+        if let Some(p) = self.physics.as_mut() {
+            p.drive_piece(id, d);
+        }
+    }
+
+    /// How quickly piece `id`'s spin dies down on its own (per second).
+    pub(crate) fn set_spin_damping(&mut self, id: u32, per_s: f64) {
+        if let Some(p) = self.physics.as_mut() {
+            p.set_spin_damping(id, per_s);
+        }
+    }
+
+    /// Continuous collision on or off for piece `id`.
+    pub(crate) fn set_ccd(&mut self, id: u32, on: bool) {
+        if let Some(p) = self.physics.as_mut() {
+            p.set_ccd(id, on);
+        }
+    }
+
+    /// Is continuous collision on for piece `id`?
+    pub fn ccd_on(&self, id: u32) -> bool {
+        self.physics.as_ref().is_some_and(|p| p.ccd_on(id))
+    }
+
+    /// Put piece `id` at `pose`, moving at `vel` (the crate safety net, `ship/crates.rs`). Its pose, footprint and
+    /// clients' copies catch up on the next step, like any move.
+    pub(crate) fn place(&mut self, id: u32, pose: Pose, vel: (f64, f64, f64)) {
+        if let Some(p) = self.physics.as_mut() {
+            p.place_piece(id, pose, vel);
+        }
+    }
+}
+
+impl Piece {
+    /// How it moved in the last physics step: speed in px/s (y down) and spin in radians/s (clockwise on screen).
+    /// For ships (mouse steering) and the harness's ship checks.
+    pub fn velocity(&self) -> (f64, f64, f64) {
+        (self.motion.vx, self.motion.vy, self.motion.spin)
+    }
+}

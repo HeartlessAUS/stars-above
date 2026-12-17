@@ -1,0 +1,323 @@
+# Test scripts (the agent test harness)
+
+Small text files that **play the game** the way a person would: hold a button, point somewhere, wait, then check
+what happened. Agents use them to test their own changes before handing anything to Hearty, and to turn a bug
+Hearty reports into a script that fails until it's fixed. Built 2026-12-11 (idea I-0058).
+
+They run the real game code (the same built-in server and session as `run.cmd`), one 60 Hz tick at a time, so a
+script gives exactly the same result every time, on any PC.
+
+## Run them
+In this folder (cargo's full path is `%USERPROFILE%\.cargo\bin\cargo.exe`):
+
+| What | Command | Window? |
+|---|---|---|
+| One script, no window | `cargo run -p sa_harness -- dig-hole` | no |
+| Every script, no window | `cargo run -p sa_harness -- --all` | no |
+| Every script as a test | `cargo test -p sa_harness` (also part of `cargo test`) | no |
+| One script in the agent window, with screenshots | `cargo run --profile play --target-dir target/agent -p mq_client -- --agent --script dig-hole` | yes: "Stars Above (agent)" |
+
+Reports land in `target/agent/reports/`, screenshots in `target/agent/shots/<script>/`. The agent window has its
+own settings (`target/agent/settings.ron`) and its own build folder, so it never touches Hearty's game, settings or
+build. It closes by itself when the script ends.
+
+## Writing a script
+```ron
+#![enable(implicit_some)]
+(
+    title: "Dig a hole under your feet",
+    description: "What this checks, in a sentence.",
+    scenario: "default",                 // which scenarios/<name>.ron to start in
+    steps: [
+        Wait(120),                       // 60 ticks = 1 second
+        Check(OnGround(true)),
+        Mark("before digging"),          // Moved…/World… checks compare against the latest mark
+        Aim(-4, 16),                     // from the player's centre, in pixels; y points DOWN
+        Hold(Dig), Wait(120), Release(Dig),
+        Check(WorldChanged),
+        Screenshot("hole"),              // agent window only
+    ],
+)
+```
+
+**Steps:** `Wait(ticks)` · `Hold(key)` / `Release(key)` with keys `Left`, `Right`, `Jump`, `Dig`, `Place`, and for
+ships (M5) `Interact` (E: get in / out), `Thrust` (W), `TiltLeft` / `TiltRight` (A / D) ·
+`ShipControls(Mouse)` / `ShipControls(Keys)` (how the driven client steers a ship, the `ships.controls` setting; with
+mouse the ship turns its up towards the aim) ·
+`Aim(dx, dy)` (follows the player) · `AimWorld(x, y)` · `AimStart(dx, dy)` (from the scenario's start corner, see
+below) · `Select("stone")` (dirt, stone, sand, gravel, water) · `PlaceTool(Pour)` / `PlaceTool(Block)` and
+`RemoveTool(Vacuum)` / `RemoveTool(Dig)` (what the place and dig buttons do, like the F5 "Tools" tab; M3b) ·
+`Debug(...)` any F5 command, e.g.
+`Debug(Gravity(0.38))`, `Debug(MiningMode(Circle))`, `Debug(CrumbFadeS(1.0))`, `Debug(PlacedSandFalls(false))`,
+`Debug(SandWallPx(16))`, `Debug(PourRate(600.0))`, `Debug(WaterExitJump(1.0))`, `Debug(DunkToRearm(false))`, and the
+M4 Crumble tab's: `Debug(Crumble(false))`,
+`Debug(SupportHoldPx(33))`, `Debug(SupportTouchPx(1))`, `Debug(HeapHolds(false))`, `Debug(SupportWarnPx(40))`,
+`Debug(SupportBudget(50))`, `Debug(SupportFullSweep)`, and slice 2's `Debug(BreakOff(false))` (unsupported blocks stay
+put, the slice 1 world), `Debug(GraceTicks(6))`, `Debug(MaxPieces(200))`, `Debug(SeamMargin(128))`,
+`Debug(BreakOffAtLoad(true))`, and slices 3–4's F5 Particles tab as `Debug(Particles(...))`: `Settle(false)` (resting
+pieces stay pieces, the slice 2 world), `RestTicks(30)`, `RestSpeed(8.0)`, `RestSpin(0.2)`, `SnapAngleDeg(15.0)`,
+`SnapToBlocks(true)`, `MaxParticles(5000)`, `ChipImpulse(...)`, `ChipMaxPx(0)` (no chips), `CrumbsFly(true)`,
+`ClashSpeed(...)`, `ChipSpeedShare(...)`, `ParticleWaterDrag(...)`, `SplashAmount(Off)` (`Low`, `Medium`, `High`),
+`SplashSpeed(150.0)`, `SplashThrowShare(...)`, `OnlyMiningCrumbsFade(false)` ·
+`LandParticles` (every flying particle lands at once in its nearest free cell, as a save does first) ·
+`Mark("name")` · `Check(...)` · `WatchStill(ticks: 300, tolerance: 0.01)` · `Report("label")` · `Screenshot("label")`
+(characters Windows can't put in a file name, such as `:`, become `-` in the picture's name) · agent window only:
+`SupportView(true)` (the F6 support view on, so a screenshot shows it; the F5 panel never shows in screenshots,
+because macroquad draws it after the picture is taken) · `Colliders(true)` (F5 Crumble "show colliders": what the
+physics engine sees, drawn over the world: piece rectangles cyan, terrain blocks green, the physics seam magenta) ·
+`Save("name")` / `Load("name")` (M6: the game's own saving, into the script's own folder under
+`target/agent/harness-saves/`, never `saves/`; deleted when the script ends. `Load` puts back what the matching
+`Save` wrote, in place of the current world).
+
+**Every script starts with break-off at load OFF** (M4 slice 2): rock the planet was made with floating (cave
+ceilings and the like, 13 pieces' worth near seed 1's surface) stays put until something next to it changes, so old
+scripts' "settled" and cost checks aren't upset by a cave collapsing far away. A script can switch it back on with
+`Debug(BreakOffAtLoad(true))` as its first step.
+
+**Checks:** `OnGround(true)` · `MovedX(min: 40, max: 140)` · `MovedY(min: 4, max: 200)` (positive = down) ·
+`Peak(min: 83, max: 85, from: Start)` (the highest the player got since the last `Mark`: px above the mark, or with
+`from: Start` the feet's height above the start corner; catches jumps a one-moment check would miss) ·
+`WorldChanged` · `WorldUnchanged` · `ClientMatchesServer` · `ChunkSteps(min: 0, max: 900)` (below) ·
+`SolidAround(dx: 16, dy: -8, radius: 0, min: 1, max: 1)` (water doesn't count as solid) · and, for sand and water (M3):
+- `CountAround(what: Material("sand"), dx: 0, dy: -20, rx: 8, ry: 4, min: 1, max: 999)`: pixels of a kind in a
+  rectangle centred (dx, dy) from the player's centre, reaching `rx` px left/right and `ry` px up/down. Add
+  `from: Start` to measure from the start corner instead (fixed; doesn't move with the player). `what`: `Solid`,
+  `Loose` (crumbs), `Material("water")` (crumbs of it included), `Firm("dirt")` (not counting crumbs).
+- `Level(what: Material("water"), dx: 80, dy: -24, rx: 55, ry: 23, max_diff: 1, from: Start)`: the top pixel of
+  `what` in each column of the rectangle; highest and lowest differ by at most `max_diff`.
+- `InsideSolid(false)`: the player's box isn't inside sand or rock (not stuck).
+- `ActiveChunks(min: 0, max: 0)`: how many chunks the sand simulation will look at next tick (0 = all settled; a
+  still world costs nothing). Add `within: Some((8, 2))` to count only chunks at most 8 columns and 2 rows from the
+  start corner's chunk (M4 slice 2: a cave collapse far below the test area isn't the test's business).
+- `ChunkSteps(min: 0, max: 2200)`: the simulation's work since the last `Mark`, in chunk steps (every tick, the
+  chunks it simulated, added up). Exactly the same on every run and every PC, unlike the µs timings, so a script
+  can gate cost with it (V-0007).
+
+and, for the support rule (M4, what holds blocks up; G-0015):
+- `Unsupported(dx: 28, dy: -24, rx: 3, ry: 23, min: 5, max: 5, from: Start)`: strong blocks nothing holds up (red in
+  the F6 view) whose 8 × 8 cell overlaps a rectangle like `CountAround`'s (`at:` works as well as `from:`).
+- `SupportVisits(min: 1, max: 600)` and `FullSweeps(min: 0, max: 0)`: the support check's work since the last `Mark`,
+  in blocks its searches looked at and in full sweeps (exactly repeatable cost gates, like `ChunkSteps`).
+- `ClientSupportMatches`: the client's own full sweep (what F6 shows) equals the server's answer, block for block.
+
+and, for falling pieces (M4 slice 2; a piece's pixels leave the grid while it moves, so these count them separately):
+- `Pieces(min: 1, max: 1)` pieces now · `BrokenOff(min: 1, max: 1)` pieces broken off since the last `Mark` ·
+  `PiecePixels(min: 384, max: 448)` pixels inside all pieces · `PiecesAwake(min: 0, max: 0)` pieces still moving ·
+  `PieceTilt(min: 0, max: 5)` the most any piece is tilted, in degrees from level (a piece on its side is level).
+- `PiecesIn(dx: 64, dy: -1, rx: 40, ry: 0, min: 1, max: 1, from: Start)`: pieces covering at least one pixel of a
+  rectangle like `CountAround`'s (where a piece came to rest: on the sand, on the floor, on the player's head).
+- `PixelsConserved`: every material's total, world AND pieces AND flying particles (slices 3–4), is exactly what it
+  was at the last `Mark`. `PixelsTotal(material: "water", min: 1536, max: 1536)`: one material's total, world, pieces
+  and particles.
+- `MaterialTotal` (Spike 1 M0): on EVERY tick of the script so far, each material's total less what the tools made
+  and removed (the server's ledger: dig, place, pour, vacuum, crumb fade) equalled its total at the start. The tools
+  are allowed; anything else making or losing a pixel fails it. `WaterTotal`: the same for water only. **Every script
+  checks this anyway:** a broken total, or the world's running material counts disagreeing with a full count (every
+  120 ticks and at the end), adds a `Conservation` failure at the end of any script.
+- `InPiece(false)`: the player's box doesn't overlap a piece now. `NeverInPiece`: it hasn't on any tick since the
+  last `Mark` (a tick where the server had to move the player out of a piece counts as inside).
+- `ClientPiecesMatch`: the client's pieces are exactly the server's (ids, pixels, poses).
+
+and, for settling and pixel particles (M4 slices 3–4; counts "since the last `Mark`" unless it says "now"):
+- `Particles(min: 0, max: 0)` particles flying now (0 = every one has landed) · `ParticlesMade(min: 3, max: 12)` of
+  every kind (settle clashes, chips, splashes, flying crumbs) · `Splashed(min: 20, max: 1000)` splash drops (pieces
+  and players) · `Chipped(min: 3, max: 12)` pixels knocked off by hard landings.
+- `Settled(min: 1, max: 1)` pieces that settled back into pixels · `Rubble(min: 180, max: 260)` settled pixels whose
+  block couldn't be held, so they became loose rubble · `SettleTilt(min: 20, max: 40)` the angle the last piece
+  settled at, in degrees off level (like `PieceTilt`).
+
+and, for saves (M6, G-0018):
+- `SameAsSaved`: after a `Load`, the world is exactly as at the matching `Save`: every pixel, every piece (pixels and
+  exact pose), every player's position and speed, every material's total, the tick, and our copy of the world.
+- `SaveChunks(min: 1, max: 4, near: Some((0, 0, 64)))`: the last `Save` held this many chunks (only chunks changed
+  since the world was generated are saved). With `near`, every saved chunk must also overlap the square of radius
+  r px round (dx, dy) from the player's centre ("one hole saves only the chunks it touched").
+- `SaveBytes(min: 1, max: 10240)`: the last `Save`'s file size in bytes (10240 = under 10 KB).
+  The PASS line ends with each save and load: bytes, chunks, pieces and milliseconds.
+
+and, for ships (M5, G-0019; they look at the scenario's FIRST ship and first crate; "since the last `Mark`" unless it
+says "now"; `Debug(Ship(...))` changes the F5 Ship tab: `Thrust(1.4)`, `Tilt(6.0)`, `SpinDamping(3.0)`,
+`AimStrength(20.0)`, `BoardReach(32.0)`, `CrateCcd(false)`, `NetWeight(4.0)`):
+- `RidingShip(true)` the player is riding · `CanBoard(true)` a seat is within reach (E would get you in).
+- `PieceInside(inner: Crate, outer: Ship)`: the crate's middle is inside the ship's picture, on an empty pixel (in the
+  hold, not outside the hull and not stuck in it).
+- `ShipMovedX(min: 200, max: 420)` px right (the short way round the planet) · `ShipMovedY(min: -9999, max: -150)` px
+  DOWN + (so this = rose at least 150 px) · `ShipTilt(min: -10, max: 10)` degrees now, clockwise + (tilting right is
+  positive) · `ShipSpin(max: 1)` degrees per second now · `ShipFacesAim(max_deg: 5)` the ship's up points at most this
+  far from the driven client's aim.
+- `CrateMoved(min: 3)` px the crate moved inside the ship (in the ship's own frame) · `CrateCcd(true)` its continuous
+  collision is on · `CratesPutBack(min: 0, max: 0)` times the crate safety net had to put a crate thrown out of its
+  ship back in the hold (should never fire).
+- Two clients: `SeesRiding(client: 1, player: 0, riding: true)` client 1 shows player 0 riding (`PlayerState.riding`).
+
+**Two clients (M7, G-0017).** Add `clients: 2` next to `scenario:` and the script's session **hosts**: client 1 joins
+it through renet's in-memory pair (no sockets, no clock, so the same bytes every run). One tick is always: the guest
+sends its input, the host reads it, ticks and sends each guest its outbox (inside the byte budget), the guest applies
+what arrived. Client n is player n (the host is 0). Scripts without `clients` run exactly as before.
+- Steps: `As(1)` the following `Hold`/`Release`/`Aim…`/`Select`/`…Tool` steps drive client 1 (`As(0)`: the host
+  again) · `Join(1)` client 1 joins now (without a `Join` step it joins at the start) · `Leave(1)` it closes its window
+  · `WaitUntilAgree(120)` run ticks until every client's world and pieces equal the server's; fails after 120 ticks;
+  the log and the PASS line say how long it took (`agreed after 4 ticks`). Note: with F5 "most often a chunk is
+  resent" at 3 ticks, a world that never stops changing (a long sandfall) never agrees at one instant: let it settle
+  first (`collapse-lab`'s room trickles sand for 10–20 s, so its scripts wait 20 s).
+- Checks: `ClientsAgree` · `BytesPerSecond(client: 1, max: 95000)` the most payload bytes to that client in any 60
+  ticks in a row since the last `Mark` · `BytesTotal(client: 1, min: 1, max: 200000)` · `Backlog(client: 1,
+  max_chunks: 0, max_age: 0)` chunks waiting now and the oldest wait in ticks · `NearChunksFresh(client: 1, radius:
+  12, max_age: 15)` no chunk within 12 chunks of that player waited more than 15 ticks since the last `Mark` ·
+  `NearPiecesFresh(client: 1, radius: 12, max_age: 30)` the same for new pieces and their poses · `Players(min: 2,
+  max: 2)` players on the server · `SeesPlayer(client: 1, player: 0)` client 1 knows where player 0 is ·
+  `SeesParticles(client: 1, min: 10, max: 100000)` the most flying particles client 1 drew at once since the last
+  `Mark` (from the particle frames its outbox sent it: the host every tick, a guest inside F5 "burst share" of its
+  budget, the particles nearest it first; merge of M4 slices 3–4 with M7) ·
+  `PlayerBoxes(min: 1, max: 1)` player boxes in the physics world (a player who left leaves none) ·
+  `TickBudget(max_ms: 16.7)` every host tick since the last `Mark` took at most that long (its server and outboxes;
+  a time, so it depends on the PC). A failed `NearChunksFresh` lists the longest wait at each distance.
+- `BytesPerSecond` and friends work for client 0 too (the host's own player, on the in-process link with no budget: what
+  the same messages would cost on the wire).
+- **Two windows over real UDP (M7 step C):** the agent window can host (`--host <port>`) and a second agent window can
+  join it (`--join 127.0.0.1:<port> --settings target/agent/settings-guest.ron`); `net-window-host` and
+  `net-window-guest` are the two halves of that check (their headers have the commands). Without a window they just
+  play alone.
+
+**The start corner** is the top-left of the scenario's start block on the ground row: scenario `structures` are
+measured from it too (see any `scenarios/*.ron` header), so `AimStart(28, -44)` points into the structure block
+`x: 3, y: -6`. The report's PASS line also shows the sand simulation's time per tick (`sim avg / max µs`), the
+most chunks it had awake, and its whole work in chunk steps; then the support check's time per tick
+(`support avg / max µs`), its block visits and its full sweeps (M4); then the pieces (M4 slice 2): how many broke off
+and the most at once, their time per tick (`pieces avg / max µs`: physics step, footprints and break-off), the physics
+step alone, the real encoded bytes of the piece messages (M7; an estimate before); then settling and particles (M4
+slices 3–4): pieces settled, the slowest from breaking off to settled (ticks), the slowest tick in which a piece
+settled and the settling alone (µs), the most particles flying at once, the `ParticleFrame` bytes in the run and in
+the busiest tick; then (M7) `bytes P0 … P1 …`: what each client was sent in total, in its busiest second and on
+average, the outboxes' time per tick, how long any `WaitUntilAgree` took, and the world fingerprint (world + pieces:
+the same script run twice must print the same fingerprint).
+
+A failed check is written down and the script carries on, so one run shows everything that's wrong.
+
+## The scripts
+| Script | Checks |
+|---|---|
+| `dig-hole` | digging under both feet makes a hole and the player drops into it; client = server |
+| `walk-right` | one second of running covers 40–140 px and leaves the world alone |
+| `stand-still` | no jitter while standing, at Earth and Moon gravity (the M2 bug) |
+| `place-block` | placing stone beside you fills that spot; client = server |
+| `sand-falls` | digging out the shelf under a tub of sand pours it onto the floor; nothing lost; it settles and sleeps. *M4 slice 2: `Debug(BreakOff(false))`: the tub floats in the sky (scenario older than M4), so digging its shelf would now drop the whole tub as a piece; this script is about sand pouring* |
+| `sand-rests-on-player` | falling sand rests on your head (never inside you); the pile beside you slows you (M3b), holding jump struggles up while you walk out; what was on your head falls |
+| `sand-shaft-climb` | buried under sand in a narrow shaft, holding jump struggles up through it and hops out on top (sand never traps you, Q-0014 A1) |
+| `sand-buries-you` | with the F5 switch "sand buries you" on, the same jumps get nowhere |
+| `placed-sand-falls` | a placed sand block falls; with "placed sand falls" off, the next one stays (Q-0014 C1) |
+| `water-levels` | water poured into a basin covers its floor, levels to within 1 px, loses nothing, none spills over the walls, sleeps |
+| `swim-up` | sink to the bottom of a pool, hold jump to swim up, sink back; with swimming off a jump is just a jump. *Updated for the exit jump (X-0017): after 40 ticks you're now in the exit jump's arc (−82 px), so the first `MovedY` allows up to −90 (was −60)* |
+| `crumbs-fall` | mining a block leaves a 2×2 nub touching nothing: it falls as loose crumbs (I-0059). *M4 slice 2: starts with `Debug(BreakOff(false))`: its ledge floats (scenario older than M4) and would now fall as a piece; this script is about crumbs* |
+| `crumbs-fade` | with a 1 s fade time, those crumbs are gone 10 s later; the floor is untouched. *M4 slice 2: `Debug(BreakOff(false))`, same reason as crumbs-fall* |
+| `crumbs-pack` | 192 loose crumbs land in a heap; block cells with ≥ 48 of them pack into solid dirt |
+| `crumbs-fly` | feature M3-crumbs: with F5 Particles "crumbs fly" on, mining the crumbs-ledge nub throws 4–40 flying particles (21 on 17 Dec); they all land as loose pixels with nothing made or lost (`PixelsConserved`), lie on the floor, and still fade (fade set to 1 s after landing). Fails with the switch off (0 made). `Debug(BreakOff(false))` like crumbs-fall |
+| `sandstorm` | benchmark: 49,152 px of sand drop and pile up; reports sim time per tick; nothing lost; settles |
+| `sand-wall-stops-you` | M3b: 20 px of sand leaning on your side (≥ the 12 px wall depth) stops you dead sideways; a jump gets you on top |
+| `sand-shallow-slows-you` | M3b: 8 px of sand leaning on you slows you to under half speed; on top of it you walk at full speed |
+| `sand-feet-sink` | M3b: standing on deep sand your feet sink 3 px with footprint heaps either side; walking on still works; nothing lost |
+| `sand-landing-cushion` | M3b: walking off a 120 px pillar onto sand sinks you ~9 px (more than standing); you can get out |
+| `sand-struggle-up` | M3b: buried under a heap, holding jump struggles up a few px at a time (not a jump), out on top within 6 s |
+| `moon-sand-falls-slower` | M3b: on the Moon a placed sand block drifts down (~7 px in 12 ticks); on Earth it falls ~42 px; Moon sand still settles and sleeps |
+| `pour-and-vacuum` | M3b test bench tools: pour sand (240 px/s), vacuum it up, pour and vacuum water; the vacuum never takes stone |
+| `bench-sand-into-water` | M3b test bench: sand poured into the water bay sinks to the bottom, water ends on top and level; nothing lost; settles. *M4 slice 2: "settled" now counts only chunks near the bench (`within: Some((8, 2))`): the sand it wakes falls into the cave below, disturbs rock the planet was made with floating, and 3 pieces break off there and start a long sandfall, which isn't what this script tests* |
+| `water-wade` | water-lite: walking into the wading pool pushes its surface up (the water you push aside) and leaves your box dry; it settles with you in it; walking out, it falls back level; nothing lost |
+| `water-push-off` | water-lite: with F5 "push water" off, the same walk (checked: you really walked in) leaves the surface where it was and the water inside your box (the old water) |
+| `moon-water-levels-slower` | water-lite: on the Moon the water-levels lump is still moving after 8 s (Earth: 1.3 s); it still ends level, with none spilled, and sleeps |
+| `water-jump-in` | V-0007: running and jumping into the dive pool's deep end raises its surface (rows above the old level get water); walking out up the steps, it falls back level; all 2,016 px kept; sleeps |
+| `water-exit-jump` | Hearty's play-test of water-lite (X-0017): swimming up from the bottom with jump held, the moment your feet leave the water you get a normal jump (feet peak 83 px above the pool floor, 56 px deep); holding jump 4 s more only treads water (no second launch); let go and sink fully under (the dunk), hold jump from that shallower depth: the second exit jump peaks at exactly the same height; nothing lost |
+| `big-pool-swim` | V-0007 benchmark/gate: in a 3-chunk-wide, 128 px deep pool, walking the bottom costs ≤ 100 chunk steps (was 876) and swimming along the surface ≤ 2,200 (was 3,217), ≤ 9 chunks awake mid-swim (was 12–13); nothing lost; level to 2 px; sleeps |
+| `moon-big-pool-swim` | V-0007 gate: the same swim on the Moon: bottom walk ≤ 100 chunk steps (was 876), surface swim ≤ 1,800 (was 2,434); sim time about a sixth of before (finding 2); nothing lost; sleeps |
+| `half-block-holds` | M4 (B1): in the support lab a pillar on a 32-pixel base is held, one on 31 is unsupported; with F5 "hold" at 33 both are, back at 32 the first is held again (one full sweep per change); client = server; nothing falls yet |
+| `cut-free-side` | M4 (B1): a ledge carved free along its wall except 2 touching pixels is held, with 1 it's unsupported; F5 "touch" at 1 holds it too |
+| `dig-out-the-base` | M4: the player mines a 6-block pillar's bottom block: the 5 above turn unsupported, found by searching alone (≤ 600 block visits, no full sweep); client = server. *M4 slice 2: `Debug(BreakOff(false))`: it tests finding them (they stay red); `collapse-tower` is the same dig with falling* |
+| `slab-on-sand` | M4 (A-0015): a stone slab resting on a sand bed is held; vacuum all the sand away and it's unsupported (no full sweep); client = server. *M4 slice 2: `Debug(BreakOff(false))`, same reason; `piece-on-sand` tests a piece landing on sand* |
+| `collapse-tower` | M4 slices 2–3: mine the one-block neck under a 2 × 8 block tower: after the 0.1 s grace it breaks off as ONE piece (its 1,032 stone pixels leave the grid), falls and rests on the floor; slice 3: half a second later it settles back into pixels on the block grid, held as ground; ends with 0 pieces and 0 particles, asleep, nothing breaks off again; every material's total (world + pieces + particles) conserved; the player never inside it; client = server, pieces match |
+| `overhang-breaks` | M4 slice 2: an overhang touching its cliff by 1 pixel rests on a stone prop; mine the prop's bottom block: overhang and prop break off together as one piece and fall; the cliff keeps its pixels; conserved; never inside |
+| `piece-on-sand` | M4 slice 2: a shelf drops 24 px onto a sand bed and rests ON it (none of the 1,536 sand pixels dug into or lost); conserved; never inside |
+| `piece-into-water` | M4 slice 2: a shelf drops into a water bay, sinks to the bottom, and the water it displaces rises round it: all 1,536 water pixels kept; conserved; never inside; at rest |
+| `standing-under` | M4 slice 2: a shelf drops onto the player's head: it stops there, about level, and the player is never inside it (not one tick); walking out, the shelf drops to the floor behind them; conserved |
+| `seam-collapse` | M4 slice 2 (seam window, D-0020): a tower across the planet's wrap seam (block columns 1023 and 0) falls as ONE piece and rests flat on the floor on both sides of the seam; conserved; client = server |
+| `settle-tilted` | M4 slice 3: in the tilt lab a slab drops onto a ledge and rests about 30° off level; half a second later it settles through three shears at that angle (too far from level to snap); about half its pixels are in weak blocks and become rubble; conserved (world + pieces + particles); 0 pieces, 0 particles, nothing red, asleep |
+| `settle-unheld` | M4 slice 3: in the chandelier room a slab drops onto the player's head; when it settles nothing holds its blocks up, so all of it becomes rubble that slides off; `Pieces` stays 0 for 10 s (no break-off loop) and none of the rubble fades even with 1 s crumb fading; conserved; asleep |
+| `debris-particles` | M4 slice 3: in the fall lab a slab falls 10 blocks onto stone: the hard landing chips 3–12 pixels off; they fly, land and become loose stone again; conserved at every check; 0 particles left |
+| `splash` | M4 slice 4: in the fall lab a slab falls 11 blocks into the water bay and throws water out as particles (splash amount medium); every drop lands back; the water total (world + particles) never changes; level and asleep |
+| `player-splash` | M4 slice 4 (A-0017: players splash): walking off the high-dive tower into the pool splashes; with splash amount off an exit jump that falls back in throws nothing; back on medium the same jump splashes; water total unchanged; level and asleep |
+| `save-load-dig` | M6: dig a hole, place two stone blocks, pour sand; save while it falls (only the chunks round the dig are saved); jump out and dig elsewhere; load: exactly the saved world and tick, the player where they stood, client = server; the sand keeps falling and settles, nothing lost |
+| `save-load-pieces` | M6: in the drop lab, save while the slab falls fast and again while it tips over the peg; load either: exactly the saved slab (pixels, pose, speed), every material's total as saved; it lands on the floor again, conserved, never inside |
+| `save-load-water` | M6: save the water pool while it sloshes; once it has settled, load: the sloshing moment exactly, still moving; it ends level, all 1,536 px kept, none spilled, asleep |
+| `save-small` | M6: the default planet untouched saves 0 chunks and under 10 KB; one dug hole adds only its 1–2 chunks (under 20 KB); loading it gives the same world |
+| `net-join` | M7 (2 clients): client 1 joins the default planet and appears next to P0; both walk opposite ways; both agree with the server; each sees the other; ≤ 95,000 B/s to the guest |
+| `net-idle` | M7 (2 clients): standing still after the catch-up, the guest gets ≤ 6,000 B/s (positions only) and nothing waits |
+| `net-collapse` | M7 (2 clients): collapse-tower with a guest watching (it appears at the scenario start: 3 blocks right is the tower); ≤ 95,000 B/s and near chunks ≤ 15 ticks old while digging and while falling; agrees within 2 s; pieces match; conserved |
+| `net-late-join` | M7: the tower falls first, then client 1 joins: Welcome rebuilds the planet, then only the changed chunks and the resting piece come; agrees (4 ticks, 6.4 KB); nothing left waiting |
+| `net-many-pieces` | M7 + scale review M5: the `many-islands` room's 300 floating islands let go at once (200 break off, the rest wait for a slot), pile up, chip and settle back into pixels (settling and chips on): ≤ 95,000 B/s to the guest (was 381 KB/s of piece messages alone), near chunks ≤ 15 ticks, near pieces ≤ 30 ticks; ≥ 250 settled in 10 s, none left once agreed. Passes with settling since the settle budget (F5 Particles "settle px a tick", 256, lowest pieces first) and creeping poses' lower priority (near chunks 20 → 13 ticks; numbers in the script's header) |
+| `net-splash` | M4 slices 3–4 + M7 (2 clients): the splash set-up with a guest watching: the host draws every drop, the guest sees the splash too (particle frames on its fast channel inside the burst share); ≤ 95,000 B/s to the guest; once everything has landed and settled the guest draws none, agrees with the server, water total unchanged |
+| `save-load-particles` | M4 slices 3–4 + M6: save while splash drops fly: saving lands every drop first (none left, every total unchanged, our copy updated at once); after the slab has settled, load: exactly the saved moment, nothing in the air; it settles again, nothing made or lost |
+| `net-guest-digs` | M7 step D: on the arena's stone floor the guest digs a hole under itself and places a dirt block beside it; the host's world shows both (its input travels with the last 3 ticks in every message); client = server; the host never moved |
+| `net-seam` | M7 step D: `net-collapse` on `seam-tower`: the tower falls across the wrap seam; ≤ 95,000 B/s, near chunks ≤ 15 ticks while digging and falling; agrees within 2 s; pieces match; conserved |
+| `net-support-lab` | M7 step D: `support-lab` with break-off at load ON and a guest from the start (the biggest collapse we have: 16 pieces, the caves' sand round the planet); ≤ 95,000 B/s throughout; agrees within 2 s of settling |
+| `net-slosh` | M7 step D: `slosh-tank`: the host vacuums the held-sand gate from the top down, the water surges across the 4-chunk tank (≥ 1,000 of its 4,608 px reach the far side) and settles; ≤ 95,000 B/s, near chunks ≤ 15 ticks; agrees within 2 s |
+| `net-sandstorm` | M7 step D: `sandstorm` with a guest: ≤ 95,000 B/s; how late near chunks get is reported with a loose 30-tick ceiling (a sandstorm is 3–5× over budget, so pass rule 4, which is for collapses, isn't applied: measured 14 ticks within 4 chunks, 17 at 5–6); catch-up time after settling reported |
+| `net-leave` | M7 step D: the guest leaves: its player and its physics box go; it joins again as P1, is caught up and agrees |
+| `collapse-budget` | M4's planned script (built with M7): `support-lab` with break-off at load and a guest: every host tick in the first 10 s ≤ 16.7 ms (measured: slowest 5.9 ms, average 0.7 ms); ≤ 95,000 B/s |
+| `net-window-host`, `net-window-guest` | M7 step C: the two halves of the real two-window check over UDP (agent windows; see above). Alone they just wait and take pictures |
+| `ship-lift-off` | M5-1 (Hearty's pass condition): walk to the ship, E gets you in, 2 s of W lifts it 500 px with two taps of A to keep it level (the crate's weight tips a thrusting ship right), brake and let go above the pad: it lands upright and rests as a ship (2 pieces, none settled or chipped), crate in the hold, conserved; E puts you beside it, on the ground, not in rock or the hull |
+| `ship-tilt` | M5-1 keys: D tilts the ship right (15–60°), A left; let go and the spin dies down; it lands, crate inside, nothing chipped |
+| `ship-mouse` | M5-1 mouse controls: the ship turns its up to face the pointer at 45° right, 45° left and straight up, within 5° and without swinging past, while W still climbs; crate inside, the safety net never fires |
+| `crate-in-hold` | M5-2: a hop, hard tilts both ways and a rough tilted landing slide the crate ≥ 3 px about inside the hold; it ends inside, continuous collision on, the safety net never fires; 2 pieces, conserved, client = server |
+| `ship-exit` | M5-1: E while riding puts you back where you got in (the seat's side); with that spot filled with stone you're put out on the far side instead; never in rock or the hull, on the ground after |
+| `ship-seam` | M5-1: three mouse-steered hops carry the ship 281 px right, across the planet's wrap seam, and it lands upright on the far side with its crate; nothing lost; you get out standing on the far side |
+| `save-load-ship` | M5 + M6: save while flying with the thruster firing; land; load: exactly the saved moment (SameAsSaved), still riding, still flying; it lands upright again, crate inside with continuous collision back on, conserved; E gets you out |
+| `net-ship` | M5 + M7 (2 clients): a guest watches the host get in, fly and land: it sees the host riding, agrees with the server mid-flight (0 ticks' wait) and after landing, near pieces never wait; ≤ 95,000 B/s to the guest (peak 8,580) |
+| `net-guest-flies` | M5 + M7 merge (2 clients): the GUEST walks to the ship, E gets it in (its keys travel in `Inputs`, the last 3 ticks each), W lifts the host's ship ≥ 60 px (measured 127), it lands and gets out; host and guest both see it riding, then not; agrees mid-flight and after landing; ≤ 95,000 B/s (peak 9,245) |
+
+**Slices 3–4 and the slice 2 scripts.** `overhang-breaks`, `piece-on-sand`, `piece-into-water`, `standing-under`,
+`seam-collapse`, `seam-crowded`, `fringe-on-head` and `walk-into-piece` test pieces as pieces, so they start with
+`Debug(Particles(Settle(false)))` and `Debug(Particles(ChipMaxPx(0)))` (and `piece-into-water` with
+`SplashAmount(Off)`): the slice 2 world, where a landed piece stays a piece. M6's `save-load-pieces` does the same
+since the merge (it follows the slab on the floor after each load).
+
+**Scenarios made for M5:** `ship-pad` (a flat stone floor 200 blocks wide with the sky cleared, and the tiny ship 6
+blocks right of the start with a loose crate in its hold), `ship-seam` (the same pad 24 blocks short of the planet's
+wrap seam, the floor running across it).
+
+**Scenarios made for M4 slices 3–4:** `tilt-lab` (a slab that comes to rest about 30° off level on a ledge's corner),
+`chandelier` (a slab hanging over the player's start), `fall-lab` (a pillar with a slab hanging off each side: one
+over stone, one over a water bay; built as `drop-lab`, renamed when merging because M6's `drop-lab` came first),
+`high-dive` (a tower beside a pool, to jump in from high).
+
+**Scenario made for M6:** `drop-lab` (a stone slab hanging high over a floor with a peg under its left end; sand
+beside it falls at once and wakes it, so it breaks off and falls, tips on the peg and lands: a piece in mid-air to
+save).
+
+**Scenario made for M7:** `many-islands` (300 stone islands, 2 × 2 blocks each, floating in a 30 × 10 grid in a big
+cleared room right of the start). Step D: `slosh-tank` (a stone tank 4 chunks wide, water 6 blocks deep at its left
+end held back by a gate of held sand; vacuum the gate and the water surges across).
+
+**Scenarios made for M4 slice 2:** `collapse-lab` (a tower on a one-block neck, an overhang on a prop),
+`shelf-over-sand`, `shelf-over-water`, `shelf-overhead` (a stone shelf hanging off a short wall over a sand bed, a
+water bay, and the player's start), `seam-tower` (a tower standing across the wrap seam).
+
+**Scenario made for M4 slice 1:** `support-lab` (one of everything the support rule must get right, built across the
+wrap seam: pillars on 32- and 31-pixel bases, ledges held by 2 and 1 touching pixels, an arch, a slab on a sand bed,
+a lump hanging under sand, a pillar to dig out; 11 red blocks at load).
+
+**Scenarios made for the water-lite review fixes (V-0007):** `big-pool` (a tank 3 chunks wide holding 128 px of
+water, the player on the bottom), `dive-pool` (a pool with a straight side to jump in from and 4 px steps to walk
+out on; deep end 32 px).
+
+**Scenario made for water-lite:** `water-wade` (a shallow pool with 4 px steps you can walk into and back out of).
+
+**Spike 1 M0 scripts** (plan G-0020): `place-in-pool` (stone placed under water pushes the water aside: 1,536 px
+before and after, every tick; failed before M0, 1,536 → 1,472) · `place-in-pool-refused` (with
+`PlaceIntoLiquid(Refused)` nothing goes into the water; a block still goes into air) · `tools-ledger` (dig, place,
+pour, vacuum and crumb fade all in the ledger; `MaterialTotal` every tick) · `zone-return` (zone 1 tile, Moon: run 25
+chunks away from a collapsing sand tower; the work while away is gated, 849 chunk steps against 3,415 with the zone
+off; back, the pile is settled and asleep) · `zone-return-full-speed` (the same with far chunks at full speed, for the
+comparison) · `zone-guest` (far chunks asleep, the host away, a guest by the tower: the guest's zone keeps it going).
+Scenario `zone-track`: a 272-block flat floor and a hanging sand tower.
+
+**Scenarios made for M3b:** `test-bench` (Hearty's bench: a stone room with sand, water and sand-under-water bays),
+`sand-depths` (sand leaning on both sides of you: 20 px left, 8 px right), `sand-bed` (40 px of loose sand),
+`sand-landing` (the same bed and a 120 px pillar to step off), `sand-burial` (a lump of sand drops on you).

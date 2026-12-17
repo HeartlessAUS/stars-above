@@ -1,0 +1,45 @@
+// A dev scenario: how a test session starts. Edit freely; every field is optional.
+// Fields: title, description, seed, start_block_x, start_block_y (blocks from the top; leave out = on the
+// ground), zoom (0.25, 0.5, 1, 2, 3, 4, 6, 8), gravity (in g, 1.0 = Earth), structures (M3, below).
+// STRUCTURES: rectangles built into the world before the game starts, in order (later ones overwrite earlier ones):
+//   (material: "sand", x: 4, y: -6, w: 4, h: 2)        material: air, grass, dirt, stone, sand, bedrock, water, gravel
+//   x, y, w, h in BLOCKS (8 px) measured from the start block: x = 0 is start_block_x, y = 0 is the ground's top
+//   block row there (negative y = up). Optional: px: true (units are pixels), loose: true (crumbs that fall, then pack
+//   or fade), fixed: true (sand/gravel that stays put). The player starts just above the ground at the start column
+//   (and is pushed up out of anything built there). Start it with:  run.cmd --scenario dive-pool
+//
+// DIVE POOL (water-lite review V-0007, finding 10: jumping in raises the level, climbing out lowers it). A pool with
+// a straight side to jump in from (left) and 4 px steps to walk out on (right; you walk over bumps up to 5 px). The
+// deep end is 32 px deep, deeper than you are tall, so you're right under when you jump in. The water stops 4 px
+// below the floor, so what you push aside stays in the pool. Sizes in PIXELS from the start corner:
+//
+//   floor ..|24  deep end (32 deep)  72|72 steps up, 4 px every 8 px ... 120|120 ledge 128|.. floor
+//   water: 2,016 px, surface at y = 4 (96 px wide, x 24..120)
+#![enable(implicit_some)]
+(
+    title: "Dive pool (jump in, climb out)",
+    description: "A pool with a straight side to jump in from and steps to walk out on. Jump in: the water level rises by the water you push aside. Walk out up the steps: it falls back. Water-lite review V-0007.",
+    seed: 1,
+    start_block_x: 512,
+    zoom: 3,
+    structures: [
+        (material: "air", x: -40, y: -24, w: 80, h: 24),          // clear the room
+        (material: "stone", x: -40, y: 0, w: 80, h: 6),           // a flat stone floor, 6 blocks thick
+        // The pool, dug into the floor (pixels from here on): straight down on the left, 4 px steps on the right.
+        (material: "air", x: 24, y: 0, w: 104, h: 4, px: true),   // the dry ledge (depth 4)
+        (material: "air", x: 24, y: 4, w: 96, h: 4, px: true),    // depth 8
+        (material: "air", x: 24, y: 8, w: 88, h: 4, px: true),    // depth 12
+        (material: "air", x: 24, y: 12, w: 80, h: 4, px: true),   // depth 16
+        (material: "air", x: 24, y: 16, w: 72, h: 4, px: true),   // depth 20
+        (material: "air", x: 24, y: 20, w: 64, h: 4, px: true),   // depth 24
+        (material: "air", x: 24, y: 24, w: 56, h: 4, px: true),   // depth 28
+        (material: "air", x: 24, y: 28, w: 48, h: 4, px: true),   // depth 32: the deep end
+        (material: "water", x: 24, y: 4, w: 96, h: 4, px: true),
+        (material: "water", x: 24, y: 8, w: 88, h: 4, px: true),
+        (material: "water", x: 24, y: 12, w: 80, h: 4, px: true),
+        (material: "water", x: 24, y: 16, w: 72, h: 4, px: true),
+        (material: "water", x: 24, y: 20, w: 64, h: 4, px: true),
+        (material: "water", x: 24, y: 24, w: 56, h: 4, px: true),
+        (material: "water", x: 24, y: 28, w: 48, h: 4, px: true),
+    ],
+)

@@ -1,0 +1,49 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Aim(x, y) is measured from the player's centre, y DOWN; AimStart(x, y) and `from: Start` from
+// the scenario's start corner (where its structures are measured from). Run it:
+//   cargo run -p sa_harness -- splash            (no window, prints PASS/FAIL)
+//   agent window: see scripts/README.md
+#![enable(implicit_some)]
+(
+    title: "A slab dropped into the water bay splashes; all the water lands back, level and asleep",
+    description: "M4 slice 4 (G-0015): in the fall lab the player mines the neck of the left-hand slab. It falls 11 blocks into the water bay, faster than F5 Particles 'splash speed', so half the water it pushes aside (splash amount medium) is thrown out as particles in a fan, and the rest is pushed aside as before. Every drop lands back as water: the water total (world + particles) never changes, no particle is left, the slab settles on the bottom, and the pool ends level and asleep.",
+    scenario: "fall-lab",
+    steps: [
+        Debug(CrumbFadeS(0.0)),         // crumbs never fade, so every pixel can be counted
+        Wait(120),
+        Check(OnGround(true)),
+        // The bay: blocks -10..-2 (px -80..-9), water in rows 1..3 (px 8..31): 72 x 24 = 1728 pixels.
+        Check(PixelsTotal(material: "water", min: 1728, max: 1728)),
+        Check(CountAround(what: Material("water"), dx: -44, dy: 16, rx: 36, ry: 16, min: 1728, max: 1728, from: Start)),
+        Mark("digging"),
+        AimStart(-12, -92),             // the left neck (-2, -12)
+        Hold(Dig),
+        Wait(60),
+        Release(Dig),
+        Check(BrokenOff(min: 1, max: 1)),
+        Mark("falling"),
+        Wait(9),                        // it hits the water on the 7th tick; the drops are highest about now
+        Screenshot("splash"),
+        Wait(6),
+        Screenshot("drops flying"),
+        Wait(23),
+        Check(Splashed(min: 20, max: 1000)),
+        Check(PixelsTotal(material: "water", min: 1728, max: 1728)),   // water in the world + water in flight
+        Check(PixelsConserved),
+        Wait(180),
+        Check(Particles(min: 0, max: 0)),    // every drop has landed
+        Check(PixelsTotal(material: "water", min: 1728, max: 1728)),
+        Wait(420),                           // settle on the bottom; the water levels out
+        Check(Pieces(min: 0, max: 0)),
+        Check(Particles(min: 0, max: 0)),
+        Check(PixelsConserved),
+        Check(PixelsTotal(material: "water", min: 1728, max: 1728)),
+        // All the water is still there: in the bay, plus what the slab pushed over its rim and the few drops that
+        // landed on the floor or the pillar (the slab takes 640 px of the bay's room); the bay's surface is level.
+        Check(CountAround(what: Material("water"), dx: -20, dy: -30, rx: 120, ry: 70, min: 1728, max: 1728, from: Start)),
+        Check(Level(what: Material("water"), dx: -44, dy: 16, rx: 35, ry: 16, max_diff: 1, from: Start)),
+        Check(ActiveChunks(min: 0, max: 0, within: Some((3, 3)))),
+        Check(ClientMatchesServer),
+        Screenshot("level and asleep"),
+    ],
+)

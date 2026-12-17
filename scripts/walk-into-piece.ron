@@ -1,0 +1,48 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Aim(x, y) is measured from the player's centre, y DOWN; AimStart(x, y) and `from: Start` from
+// the scenario's start corner (where its structures are measured from). Run it:
+//   cargo run -p sa_harness -- walk-into-piece            (no window, prints PASS/FAIL)
+//   agent window: see scripts/README.md
+//
+// From the start corner (the player's left edge starts at about 0..10 px): the 2 x 2 crate rests at x 40..56, so
+// walking right stops with the box's right side at 40 (moved about 30 px); the 1 x 1 crate rests at x -56..-48, so
+// walking left from there stops with the box's left side at -48 (moved about -78 px).
+#![enable(implicit_some)]
+(
+    title: "Walking into a resting piece stops at its side and never shoves it",
+    description: "M4 scale review V-0010, H4: the sideways move ploughed into a piece as if it were air (its pixels aren't in the world), so the player walked inside it and the physics shoved it along with unlimited force: a 2 x 2 crate went 140 px, a 1 x 1 crate was walked straight through. Now a piece ahead is a wall unless it's low enough to step onto. Walk right into the 2 x 2 crate, then left into the 1 x 1 crate: the player stops at each one's side, is never inside a piece, and both crates stay where they landed.",
+    scenario: "crates",
+    steps: [
+        // The slice 2 world (M4 slices 3–4 have their own scripts): pieces stay pieces once they land; no chips.
+        Debug(Particles(Settle(false))),
+        Debug(Particles(ChipMaxPx(0))),
+        Debug(BreakOffAtLoad(true)),
+        Debug(CrumbFadeS(0.0)),
+        Wait(120),                      // both crates have dropped onto the floor and come to rest
+        Check(BrokenOff(min: 2, max: 99)),  // the crates, and whatever else on seed 1 floats at load
+        Check(PiecesIn(dx: 48, dy: -1, rx: 7, ry: 0, min: 1, max: 1, from: Start)),
+        Check(PiecesIn(dx: -52, dy: -1, rx: 3, ry: 0, min: 1, max: 1, from: Start)),
+        Mark("walk right"),
+        Hold(Right),
+        Wait(180),
+        Release(Right),
+        Wait(10),
+        Check(NeverInPiece),
+        Check(MovedX(min: 26, max: 34)),
+        Check(PiecesIn(dx: 48, dy: -1, rx: 7, ry: 0, min: 1, max: 1, from: Start)),   // the 2 x 2 crate stayed
+        Check(PiecesIn(dx: 48, dy: -16, rx: 7, ry: 0, min: 1, max: 1, from: Start)),  // and is still 2 blocks tall
+        Screenshot("against the big crate"),
+        Mark("walk left"),
+        Hold(Left),
+        Wait(240),
+        Release(Left),
+        Wait(10),
+        Check(NeverInPiece),
+        Check(InPiece(false)),
+        Check(MovedX(min: -82, max: -74)),
+        Check(PiecesIn(dx: -52, dy: -1, rx: 3, ry: 0, min: 1, max: 1, from: Start)),  // the 1 x 1 crate stayed
+        Check(PixelsConserved),
+        Check(ClientPiecesMatch),
+        Screenshot("against the small crate"),
+    ],
+)

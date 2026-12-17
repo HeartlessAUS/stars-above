@@ -1,0 +1,31 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Aim(x, y) is measured from the player's centre, y DOWN; AimStart(x, y) and `from: Start` from
+// the scenario's start corner (where its structures are measured from). Run it:
+//   cargo run -p sa_harness -- sand-wall-stops-you            (no window, prints PASS/FAIL)
+//   agent window: see scripts/README.md
+#![enable(implicit_some)]
+(
+    title: "Deep sand stops you moving sideways",
+    description: "M3b (G-0013) depth rule: 20 px of loose sand leans on your left side (12 px or more is the wall depth), so holding left gets you nowhere and pushes nothing. Up always works: a jump with left held gets you on top of the bank, where you walk on. Nothing is lost; you're never inside the sand.",
+    scenario: "sand-depths",
+    steps: [
+        Wait(60),
+        Check(InsideSolid(false)),
+        Mark("start"),
+        Hold(Left),
+        Wait(60),
+        Check(MovedX(min: -1, max: 0)),      // the sand against your side is wall-deep: no sideways at all
+        Check(InsideSolid(false)),
+        Screenshot("stopped by the bank"),
+        Hold(Jump), Wait(20), Release(Jump),
+        Wait(40),
+        Report("on the bank"),
+        Check(MovedX(min: -200, max: -10)),  // over the face and onto the bank
+        Check(MovedY(min: -25, max: -4)),    // up on it (its top is 20 px up; the face slumps once you leave it,
+                                             // and the landing and your feet sink you in a little)
+        Release(Left),
+        Check(InsideSolid(false)),
+        Check(CountAround(what: Material("sand"), dx: 0, dy: -30, rx: 400, ry: 60, min: 6328, max: 6328, from: Start)),
+        Check(ClientMatchesServer),
+    ],
+)

@@ -1,0 +1,28 @@
+// Speed check (Spike 0, P-1): ship-pad, flying (ship-lift-off's pilot: walk to the ship, E, lift off, fly, land).
+// About 1,150 ticks.
+#![enable(implicit_some)]
+(
+    title: "Speed: ship pad, flying",
+    description: "Speed check: get in, lift off with the crate in the hold, fly, land roughly, get out.",
+    scenario: "ship-pad",
+    steps: [
+        Debug(BreakOffAtLoad(true)),
+        Wait(30),
+        Hold(Right), Wait(60), Release(Right),
+        Hold(Interact), Wait(1), Release(Interact), Wait(1),
+        Hold(Thrust),
+        Wait(40), Hold(TiltLeft), Wait(2), Release(TiltLeft),
+        Wait(38), Hold(TiltLeft), Wait(2), Release(TiltLeft),
+        Wait(38),
+        Release(Thrust),
+        Wait(72),
+        Hold(Thrust),
+        Wait(40), Hold(TiltLeft), Wait(2), Release(TiltLeft),
+        Wait(38), Hold(TiltLeft), Wait(2), Release(TiltLeft),
+        Wait(18),
+        Release(Thrust),
+        Wait(480),
+        Hold(Interact), Wait(1), Release(Interact), Wait(1),
+        Wait(240),
+    ],
+)

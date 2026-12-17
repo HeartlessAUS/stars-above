@@ -1,0 +1,572 @@
+//! Drawing the planet: render tiles (512×512 pictures), our player, and the dig/place cursor.
+//!
+//! - On a new world (or after `data/materials.ron` was reloaded, I-0054) every tile picture is built. After that only changed **chunks** (64×64) are redrawn into
+//!   their tile with `update_part`, so digging costs a few small uploads, not whole tiles. **Spike 1 M0 (D1,
+//!   I-0074):** at most `graphics.chunk_pictures_per_frame` chunks a frame, nearest the camera first, none starved
+//!   (`sa_client::picture_queue`): a big sand fall no longer spends a whole frame repainting the planet.
+//! - **Wrap:** each tile is drawn at its copy nearest the camera; the player and cursor likewise.
+//! - Positions are floored to whole world pixels before drawing, so sprites sit on the pixel grid.
+//! - With the F3 overlay on, the chunks the sand simulation is working on are outlined ([`draw_active_chunks`]).
+//! - With the F6 support view on (M4 slice 1), [`SupportLayer`] tints every block by what holds it up: one picture
+//!   of the whole planet, one pixel per block, stretched over the world at each copy near the camera (so the wrap
+//!   seam needs nothing special), plus grey dots on blocks too weak to count; [`draw_support_legend`] explains the
+//!   colours in one line.
+//! - Falling pieces (M4 slice 2): [`PieceLayer`] keeps one small picture per piece and draws it turned to the piece's
+//!   angle, at the copy nearest the camera. With F5 "show colliders" on, [`draw_colliders`] outlines what the
+//!   physics engine sees: piece rectangles, terrain blocks and the seam window's line.
+//! - Other players (M7 step C): [`draw_others`] draws them in another suit colour with a `P1` tag, blended between
+//!   the positions the server sent.
+
+use crate::debug_panel::Tools;
+use macroquad::prelude::*;
+use sa_client::camera::ViewCamera;
+use sa_client::picture_queue::PictureQueue;
+use sa_client::session::Session;
+use sa_client::support_view::{Shade, SupportView};
+use sa_client::view::{
+    TILE_PX, chunk_in_tile, chunk_rgba, piece_rgba, shortest, tile_copy_x, tile_counts, tile_rgba,
+};
+use sa_net::{PlaceTool, RemoveTool};
+use sa_server::{DIG_RADIUS_PX, PLAYER_H, PLAYER_W};
+use sa_world::{BLOCK_PX, CHUNK_PX, Material};
+
+/// One render tile on the graphics card.
+struct TileTex {
+    tx: i64,
+    ty: i64,
+    texture: Texture2D,
+}
+
+/// The tile pictures, and which world they show.
+#[derive(Default)]
+pub struct WorldView {
+    tiles: Vec<TileTex>,
+    built_generation: u32,
+    /// The materials version the pictures were drawn with (a reload of materials.ron redraws them all).
+    built_materials: u32,
+    /// Changed chunks waiting for their picture (Spike 1 M0, D1: at most the budget a frame, nearest first).
+    pub queue: PictureQueue,
+}
+
+/// A changed chunk that has waited this many frames is rebuilt before nearer ones (Spike 1 M0, D1). WHY half a second:
+/// long enough that near chunks stay live during a big fall, short enough that a far chunk never visibly freezes.
+const STARVE_FRAMES: u32 = 30;
+
+/// Camera maths shared by everything drawn in world pixels (y down).
+pub struct Screen {
+    cam_x: f64,
+    cam_y: f64,
+    zoom: f64,
+    width: f64,
+    sw: f32,
+    sh: f32,
+}
+
+impl Screen {
+    pub fn new(cam: &ViewCamera, world_width: f64) -> Screen {
+        let (sw, sh) = (screen_width(), screen_height());
+        Screen {
+            cam_x: cam.snapped(cam.wrapped_x(world_width), sw as u32),
+            cam_y: cam.snapped(cam.y, sh as u32),
+            zoom: cam.zoom(),
+            width: world_width,
+            sw,
+            sh,
+        }
+    }
+
+    /// World pixel → screen position, using the copy of x nearest the camera.
+    pub fn at(&self, wx: f64, wy: f64) -> (f32, f32) {
+        let near_x = self.cam_x + shortest(self.cam_x, wx, self.width);
+        (
+            ((near_x - self.cam_x) * self.zoom + self.sw as f64 / 2.0) as f32,
+            ((wy - self.cam_y) * self.zoom + self.sh as f64 / 2.0) as f32,
+        )
+    }
+
+    /// World pixel → screen position, x taken as given (already the copy we want).
+    pub fn at_exact(&self, wx: f64, wy: f64) -> (f32, f32) {
+        (
+            ((wx - self.cam_x) * self.zoom + self.sw as f64 / 2.0) as f32,
+            ((wy - self.cam_y) * self.zoom + self.sh as f64 / 2.0) as f32,
+        )
+    }
+
+    /// Screen position → world pixel (x not wrapped; the server wraps).
+    pub fn world_at(&self, sx: f32, sy: f32) -> (f64, f64) {
+        (
+            self.cam_x + (sx - self.sw / 2.0) as f64 / self.zoom,
+            self.cam_y + (sy - self.sh / 2.0) as f64 / self.zoom,
+        )
+    }
+
+    /// Length in world pixels → screen pixels.
+    pub fn len(&self, world_px: f64) -> f32 {
+        (world_px * self.zoom) as f32
+    }
+}
+
+impl WorldView {
+    /// Bring the pictures up to date with the session's copy of the world: every changed chunk joins the queue, and
+    /// at most `budget` of them are rebuilt this frame, nearest the camera (`cam`, world pixels) first, with any that
+    /// waited [`STARVE_FRAMES`] going first (Spike 1 M0, D1; setting `graphics.chunk_pictures_per_frame`).
+    pub fn sync(&mut self, session: &mut Session, budget: usize, cam: (f64, f64)) {
+        // Redraw everything for a new world, or when the materials were reloaded (colours may have changed).
+        if self.tiles.is_empty()
+            || self.built_generation != session.generation
+            || self.built_materials != session.materials_version
+        {
+            let (across, down) = tile_counts(&session.world);
+            self.tiles = (0..down)
+                .flat_map(|ty| (0..across).map(move |tx| (tx, ty)))
+                .map(|(tx, ty)| {
+                    let t = Texture2D::from_rgba8(
+                        TILE_PX as u16,
+                        TILE_PX as u16,
+                        &tile_rgba(&session.world, &session.surface, &session.materials, tx, ty),
+                    );
+                    t.set_filter(FilterMode::Nearest); // crisp pixels, no blur
+                    TileTex { tx, ty, texture: t }
+                })
+                .collect();
+            self.built_generation = session.generation;
+            self.built_materials = session.materials_version;
+            session.take_redraw();
+            self.queue.clear();
+            return;
+        }
+        let across = tile_counts(&session.world).0;
+        self.queue.add(session.take_redraw());
+        let camera = (cam.0 / CHUNK_PX as f64, cam.1 / CHUNK_PX as f64);
+        let chunks_x = session.world.size().chunks_x as i64;
+        for (cx, cy) in self
+            .queue
+            .take(budget.max(1), STARVE_FRAMES, camera, chunks_x)
+        {
+            let (tx, ty, ox, oy) = chunk_in_tile(cx, cy);
+            let image = Image {
+                bytes: chunk_rgba(&session.world, &session.surface, &session.materials, cx, cy),
+                width: CHUNK_PX as u16,
+                height: CHUNK_PX as u16,
+            };
+            if let Some(t) = self.tiles.get((ty * across + tx) as usize) {
+                t.texture.update_part(
+                    &image,
+                    ox as i32,
+                    oy as i32,
+                    CHUNK_PX as i32,
+                    CHUNK_PX as i32,
+                );
+            }
+        }
+    }
+
+    /// Draw every tile that's on screen.
+    pub fn draw(&self, screen: &Screen) {
+        let size = screen.len(TILE_PX as f64);
+        for tile in &self.tiles {
+            let left = tile_copy_x(tile.tx, screen.cam_x, screen.width);
+            let (x, y) = screen.at_exact(left, (tile.ty * TILE_PX) as f64);
+            if x > screen.sw || y > screen.sh || x + size < 0.0 || y + size < 0.0 {
+                continue;
+            }
+            let params = DrawTextureParams {
+                dest_size: Some(vec2(size, size)),
+                ..Default::default()
+            };
+            draw_texture_ex(&tile.texture, x.round(), y.round(), WHITE, params);
+        }
+    }
+}
+
+/// Our player: a placeholder pixel character (boots, suit, helmet with a visor on the facing side).
+pub fn draw_player(screen: &Screen, session: &Session) {
+    if crate::ship_view::draw_rider(screen, session) {
+        return; // M5: riding, drawn in the seat and tilted with the ship (`ship_view.rs`)
+    }
+    let (x, y) = session.player_draw_pos();
+    draw_figure(screen, (x, y), session.me().facing, SUIT);
+}
+
+/// Our suit's colour, and everyone else's (M7: other players are a different colour, with their `P1` tag).
+pub(crate) const SUIT: Color = Color::new(96.0 / 255.0, 120.0 / 255.0, 160.0 / 255.0, 1.0);
+const OTHER_SUIT: Color = Color::new(196.0 / 255.0, 120.0 / 255.0, 64.0 / 255.0, 1.0);
+
+/// Every other player (M7 step C): the same figure in another colour, blended between the positions the server
+/// sent (`Session::others_draw`), with its tag (`P1`) above its head. One riding a ship (M5, `PlayerState::riding`)
+/// is drawn in the seat, tilted with the ship (`ship_view.rs`), not as an upright box (the M5 + M7 merge).
+pub fn draw_others(screen: &Screen, session: &Session) {
+    let riding: std::collections::HashMap<u32, Option<u32>> = (session.all_players().iter())
+        .map(|p| (p.id, p.riding))
+        .collect();
+    for (id, x, y, facing) in session.others_draw() {
+        let ship = riding.get(&id).copied().flatten();
+        if !crate::ship_view::draw_other_rider(screen, session, ship, (x, y), facing, OTHER_SUIT) {
+            draw_figure(screen, (x, y), facing, OTHER_SUIT);
+        }
+        let tag = format!("P{id}");
+        let w = measure_text(&tag, None, 18, 1.0).width;
+        let (sx, sy) = screen.at(x + PLAYER_W as f64 / 2.0, y);
+        draw_rectangle(
+            sx - w / 2.0 - 3.0,
+            sy - 20.0,
+            w + 6.0,
+            16.0,
+            Color::new(0.0, 0.0, 0.0, 0.5),
+        );
+        draw_text(&tag, sx - w / 2.0, sy - 7.0, 18.0, WHITE);
+    }
+}
+
+/// A player's figure with its top-left at world pixel (x, y), facing right (≥ 0) or left, in this suit colour.
+fn draw_figure(screen: &Screen, (x, y): (f64, f64), facing: i8, suit: Color) {
+    let (x, y) = (x.floor(), y.floor());
+    let px = |dx: f64, dy: f64, w: f64, h: f64, c: Color| {
+        let (sx, sy) = screen.at(x + dx, y + dy);
+        draw_rectangle(sx, sy, screen.len(w), screen.len(h), c);
+    };
+    let (w, h) = (PLAYER_W as f64, PLAYER_H as f64);
+    px(0.0, 0.0, w, h, Color::from_rgba(28, 30, 40, 255)); // outline
+    px(1.0, 7.0, w - 2.0, 9.0, suit); // suit
+    px(
+        1.0,
+        16.0,
+        w - 2.0,
+        h - 17.0,
+        Color::from_rgba(60, 62, 78, 255),
+    ); // legs and boots
+    px(2.0, 1.0, w - 4.0, 6.0, Color::from_rgba(210, 214, 224, 255)); // helmet
+    let visor_x = if facing >= 0 { w - 5.0 } else { 2.0 };
+    px(visor_x, 2.0, 3.0, 3.0, Color::from_rgba(70, 190, 220, 255)); // visor
+}
+
+/// Outline the chunks the sand and water simulation will work on next tick (F3 overlay): a still world shows none.
+pub fn draw_active_chunks(screen: &Screen, session: &Session) {
+    let size = screen.len(CHUNK_PX as f64);
+    for (cx, cy) in session.active_chunks() {
+        let (x, y) = screen.at((cx * CHUNK_PX) as f64, (cy * CHUNK_PX) as f64);
+        if x > screen.sw || y > screen.sh || x + size < 0.0 || y + size < 0.0 {
+            continue;
+        }
+        draw_rectangle_lines(x, y, size, size, 1.0, Color::new(1.0, 0.85, 0.2, 0.7));
+    }
+}
+
+/// Falling pieces' pictures on the graphics card (M4 slice 2): one small see-through texture per piece, made once
+/// when the piece appears ([`sa_client::view::piece_rgba`]) and dropped when it goes.
+#[derive(Default)]
+pub struct PieceLayer {
+    /// By piece id: the picture and the piece's `version` it was made from.
+    textures: std::collections::BTreeMap<u32, (Texture2D, u32)>,
+    /// The materials version the pictures were drawn with (a reload of materials.ron redraws them).
+    built_materials: u32,
+}
+
+impl PieceLayer {
+    /// Make pictures for new pieces, drop the ones whose pieces are gone.
+    pub fn sync(&mut self, session: &Session) {
+        if self.built_materials != session.materials_version {
+            self.textures.clear();
+            self.built_materials = session.materials_version;
+        }
+        self.textures
+            .retain(|id, (_, v)| session.pieces.get(id).is_some_and(|p| p.version == *v));
+        for p in session.pieces.values() {
+            if self.textures.contains_key(&p.id) || p.w <= 0 || p.h <= 0 {
+                continue;
+            }
+            let bytes = piece_rgba(&p.cells, p.w, p.h, p.origin, &session.materials);
+            let t = Texture2D::from_rgba8(p.w as u16, p.h as u16, &bytes);
+            t.set_filter(FilterMode::Nearest); // crisp pixels, even turned
+            self.textures.insert(p.id, (t, p.version));
+        }
+    }
+
+    /// Draw every piece at its (blended) pose, turned about its centre. WHY snap unturned pieces: a resting piece's
+    /// centre can sit a fraction of a pixel off the grid; the server's footprint rounds to whole pixels, so drawing
+    /// it rounded too keeps the picture exactly where sand and players feel it.
+    pub fn draw(&self, screen: &Screen, session: &Session) {
+        for p in session.pieces.values() {
+            let Some((t, _)) = self.textures.get(&p.id) else {
+                continue;
+            };
+            let pose = session.piece_draw_pose(p);
+            let (hw, hh) = (p.w as f64 / 2.0, p.h as f64 / 2.0);
+            let (mut left, mut top) = (pose.x - hw, pose.y - hh);
+            if pose.angle.abs() < 0.01 {
+                (left, top) = (left.round(), top.round());
+            }
+            let (sx, sy) = screen.at(left, top);
+            let (w, h) = (screen.len(p.w as f64), screen.len(p.h as f64));
+            if sx > screen.sw + w + h || sy > screen.sh + w + h || sx + 2.0 * (w + h) < 0.0 {
+                continue;
+            }
+            let params = DrawTextureParams {
+                dest_size: Some(vec2(w, h)),
+                rotation: pose.angle as f32, // clockwise on screen, like the server's angle
+                pivot: Some(vec2(sx + w / 2.0, sy + h / 2.0)),
+                ..Default::default()
+            };
+            draw_texture_ex(t, sx, sy, WHITE, params);
+        }
+    }
+}
+
+/// Collider debug drawing (M4 slice 2, F5 Crumble tab): every piece's collider rectangles (cyan), the physics terrain
+/// blocks on screen (thin green squares) and the physics seam (a magenta line). Reads the built-in server directly.
+pub fn draw_colliders(screen: &Screen, session: &Session) {
+    let block = BLOCK_PX as f64;
+    if screen.len(block) >= 3.0 {
+        let (x0, y0) = screen.world_at(0.0, 0.0);
+        let (x1, y1) = screen.world_at(screen.sw, screen.sh);
+        let green = Color::new(0.3, 1.0, 0.4, 0.45);
+        for by in (y0 / block).floor().max(0.0) as i64..(y1 / block).ceil() as i64 {
+            for bx in (x0 / block).floor() as i64..(x1 / block).ceil() as i64 {
+                if session.physics_solid_block(bx, by) {
+                    let (sx, sy) = screen.at_exact(bx as f64 * block, by as f64 * block);
+                    let s = screen.len(block);
+                    draw_rectangle_lines(sx, sy, s, s, 1.0, green);
+                }
+            }
+        }
+    }
+    let cyan = Color::new(0.2, 0.95, 1.0, 0.95);
+    for quad in session.piece_outlines() {
+        for i in 0..4 {
+            let (a, b) = (quad[i], quad[(i + 1) % 4]);
+            let (ax, ay) = screen.at(a.0, a.1);
+            // The second corner relative to the first, so a rectangle across the seam stays in one piece.
+            let bx = ax + screen.len(shortest(a.0, b.0, screen.width));
+            let by = ay + screen.len(b.1 - a.1);
+            draw_line(ax, ay, bx, by, 1.5, cyan);
+        }
+    }
+    if let Some(col) = session.physics_seam_col() {
+        let (sx, _) = screen.at((col * CHUNK_PX) as f64, 0.0);
+        draw_line(sx, 0.0, sx, screen.sh, 2.0, Color::new(1.0, 0.2, 0.9, 0.8));
+    }
+}
+
+/// A [`Shade`] colour (or any `[r, g, b, a]`) as a macroquad colour.
+fn rgba_colour([r, g, b, a]: [u8; 4]) -> Color {
+    Color::from_rgba(r, g, b, a)
+}
+
+/// The F6 support view's picture on the graphics card (M4 slice 1): one pixel per block of the whole planet
+/// (1024 × 256 on Spike 0), uploaded again only when the view's colours change.
+#[derive(Default)]
+pub struct SupportLayer {
+    texture: Option<Texture2D>,
+    /// The view's `version` the picture was uploaded from.
+    version: u32,
+}
+
+impl SupportLayer {
+    /// Upload the view's colours if they changed since last time.
+    pub fn sync(&mut self, view: &SupportView) {
+        let (w, h) = view.size_blocks();
+        if w == 0 || (self.texture.is_some() && self.version == view.version) {
+            return;
+        }
+        let image = Image {
+            bytes: view.rgba().to_vec(),
+            width: w as u16,
+            height: h as u16,
+        };
+        match &self.texture {
+            Some(t) if t.width() as i64 == w && t.height() as i64 == h => t.update(&image),
+            _ => {
+                let t = Texture2D::from_image(&image);
+                t.set_filter(FilterMode::Nearest); // hard block edges, no blur between neighbours
+                self.texture = Some(t);
+            }
+        }
+        self.version = view.version;
+    }
+
+    /// Draw the tints over the world, then a grey dot on each weak block on screen (only when blocks are at least
+    /// 4 screen pixels, so a zoomed-out view isn't a carpet of dots).
+    pub fn draw(&self, screen: &Screen, view: &SupportView) {
+        let Some(t) = &self.texture else {
+            return;
+        };
+        let (wb, hb) = view.size_blocks();
+        let block = BLOCK_PX as f64;
+        let (w, h) = (screen.len(wb as f64 * block), screen.len(hb as f64 * block));
+        // WHY three copies: the camera's x is always inside the strip (0..width), so the copies starting one width
+        // to the left, at 0 and one width to the right cover any screen, seam included.
+        for k in [-1.0, 0.0, 1.0] {
+            let (x, y) = screen.at_exact(k * screen.width, 0.0);
+            if x > screen.sw || x + w < 0.0 {
+                continue;
+            }
+            let params = DrawTextureParams {
+                dest_size: Some(vec2(w, h)),
+                ..Default::default()
+            };
+            draw_texture_ex(t, x.round(), y.round(), WHITE, params);
+        }
+        let size = screen.len(block);
+        if size < 4.0 {
+            return;
+        }
+        let (x0, y0) = screen.world_at(0.0, 0.0);
+        let (x1, y1) = screen.world_at(screen.sw, screen.sh);
+        let (bx0, bx1) = ((x0 / block).floor() as i64, (x1 / block).ceil() as i64);
+        let (by0, by1) = (
+            (y0 / block).floor().max(0.0) as i64,
+            (y1 / block).ceil() as i64,
+        );
+        let dot = (size / 4.0).round().max(2.0);
+        let grey = rgba_colour(Shade::dot_colour());
+        for by in by0..by1.min(hb) {
+            for bx in bx0..bx1 {
+                if view.shade(bx, by) == Shade::Weak {
+                    // bx is the copy near the camera (not wrapped), so at_exact puts it in the right place.
+                    let (sx, sy) =
+                        screen.at_exact((bx as f64 + 0.5) * block, (by as f64 + 0.5) * block);
+                    draw_rectangle(
+                        (sx - dot / 2.0).round(),
+                        (sy - dot / 2.0).round(),
+                        dot,
+                        dot,
+                        grey,
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// The F6 view's one-line legend, bottom right: a swatch and a word for each colour, and how many blocks are red.
+/// `crumble_on` false: says tracking is off instead.
+pub fn draw_support_legend(view: &SupportView, crumble_on: bool) {
+    let font = 20.0;
+    let mut parts: Vec<(Option<[u8; 4]>, String)> = vec![(None, "F6 support:".to_string())];
+    if crumble_on {
+        let c = view.counts();
+        // The swatches use stronger versions of the tints so they read on the dark strip.
+        let solid = |shade: Shade| {
+            let [r, g, b, _] = shade.colour();
+            Some([r, g, b, 255])
+        };
+        parts.extend([
+            (solid(Shade::Held), "held".to_string()),
+            (solid(Shade::HalfMined), "held by half-mined".to_string()),
+            (solid(Shade::Falls), format!("will fall ({})", c.falls)),
+            (solid(Shade::Heap), "sand resting".to_string()),
+            (Some(Shade::dot_colour()), "too weak".to_string()),
+        ]);
+    } else {
+        parts.push((None, "crumble is off (F5 > Crumble)".to_string()));
+    }
+    let swatch = 12.0;
+    let gap = 10.0;
+    let width: f32 = parts
+        .iter()
+        .map(|(sw, text)| {
+            measure_text(text, None, font as u16, 1.0).width
+                + gap
+                + if sw.is_some() { swatch + 4.0 } else { 0.0 }
+        })
+        .sum();
+    let y = screen_height() - 16.0;
+    let mut x = (screen_width() - width - 16.0).max(8.0);
+    draw_rectangle(
+        x - 6.0,
+        y - 19.0,
+        width + 6.0,
+        25.0,
+        Color::new(0.0, 0.0, 0.0, 0.7),
+    );
+    for (sw, text) in parts {
+        if let Some(c) = sw {
+            draw_rectangle(x, y - swatch, swatch, swatch, rgba_colour(c));
+            x += swatch + 4.0;
+        }
+        draw_text(&text, x, y, font, WHITE);
+        x += measure_text(&text, None, font as u16, 1.0).width + gap;
+    }
+}
+
+/// Where digging and placing will happen. Circle mining: a ring for the bite. Block mining: the block cell being
+/// mined, plus a faint box showing how far the random "noise" chips can reach. Vacuum: a pale blue ring for its
+/// reach. Then what "place" does: the block cell outline in the colour of the block you'd place, or (Pour) a ring
+/// in that colour for the pour radius.
+pub fn draw_cursor(
+    screen: &Screen,
+    session: &Session,
+    aim: (f64, f64),
+    material: Material,
+    tools: Tools,
+) {
+    let (ax, ay) = session.action_point(aim);
+    let (sx, sy) = screen.at(ax, ay);
+    let t = session.tuning();
+    let [r, g, b] = session.materials.colour(material);
+    let place_colour = Color::from_rgba(r, g, b, 200);
+    match tools.remove {
+        RemoveTool::Vacuum => {
+            let ring = screen.len(t.vacuum_radius_px).max(2.0);
+            draw_circle_lines(sx, sy, ring, 1.0, Color::new(0.6, 0.85, 1.0, 0.8));
+        }
+        RemoveTool::Dig => draw_dig_cursor(screen, t, (ax, ay)),
+    }
+    match tools.place {
+        PlaceTool::Pour => {
+            let ring = screen.len(t.pour_radius_px).max(2.0);
+            draw_circle_lines(sx, sy, ring, 2.0, place_colour);
+        }
+        PlaceTool::Block => {
+            let (bx, by) = (
+                (ax / BLOCK_PX as f64).floor() * BLOCK_PX as f64,
+                (ay / BLOCK_PX as f64).floor() * BLOCK_PX as f64,
+            );
+            let (cx, cy) = screen.at(bx, by);
+            let size = screen.len(BLOCK_PX as f64);
+            draw_rectangle_lines(cx, cy, size, size, 2.0, place_colour);
+        }
+    }
+}
+
+/// The dig cursor (see [`draw_cursor`]).
+fn draw_dig_cursor(screen: &Screen, t: &sa_server::Tuning, (ax, ay): (f64, f64)) {
+    let (sx, sy) = screen.at(ax, ay);
+    if t.mining_mode == sa_net::MiningMode::Circle {
+        draw_circle_lines(
+            sx,
+            sy,
+            screen.len(DIG_RADIUS_PX),
+            1.0,
+            Color::new(1.0, 1.0, 1.0, 0.8),
+        );
+    } else {
+        // The 1, 2 or 4 blocks that will be mined (white), and a faint box for the fringe chips' reach.
+        let ((c0x, c0y), (c1x, c1y)) = sa_server::mining_cells(ax, ay, t.mining_edge_px);
+        let b = BLOCK_PX as f64;
+        let f = t.mining_fringe_px as f64;
+        let (w, h) = ((c1x - c0x + 1) as f64 * b, (c1y - c0y + 1) as f64 * b);
+        let (fx, fy) = screen.at(c0x as f64 * b - f, c0y as f64 * b - f);
+        draw_rectangle_lines(
+            fx,
+            fy,
+            screen.len(w + 2.0 * f),
+            screen.len(h + 2.0 * f),
+            1.0,
+            Color::new(1.0, 1.0, 1.0, 0.25),
+        );
+        for cy in c0y..=c1y {
+            for cx in c0x..=c1x {
+                let (x, y) = screen.at(cx as f64 * b, cy as f64 * b);
+                draw_rectangle_lines(
+                    x,
+                    y,
+                    screen.len(b),
+                    screen.len(b),
+                    1.0,
+                    Color::new(1.0, 1.0, 1.0, 0.7),
+                );
+            }
+        }
+    }
+}

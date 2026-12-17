@@ -1,0 +1,36 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Aim(x, y) is measured from the player's centre, y DOWN; AimStart(x, y) and `from: Start` from
+// the scenario's start corner (where its structures are measured from). Run it:
+//   cargo run -p sa_harness -- fringe-on-head            (no window, prints PASS/FAIL)
+//   agent window: see scripts/README.md
+//
+// From the start corner: the shaft is x -8..16, rows 0..32 (its floor at 32); the player stands on that floor, so
+// the box covers rows 10..31 and the top of the head is row 10.
+#![enable(implicit_some)]
+(
+    title: "A stalactite under a falling slab rests on your head, never inside it",
+    description: "M4 scale review V-0010, H3: a piece's collider used to leave out blocks under the hold line, so a stalactite hanging under a slab had no collider at all. The player waits at the bottom of a shaft; the slab drops in and lands on their head; the stalactite sat inside the head on most ticks. Now every cell of a piece with pixels collides (a box round just its pixels): the stalactite rests on the head, the player is never inside the piece, nothing made or lost.",
+    scenario: "fringe-shaft",
+    steps: [
+        // The slice 2 world (M4 slices 3–4 have their own scripts): pieces stay pieces once they land; no chips.
+        Debug(Particles(Settle(false))),
+        Debug(Particles(ChipMaxPx(0))),
+        Debug(BreakOffAtLoad(true)),     // the slab is part of the world as loaded
+        Debug(CrumbFadeS(0.0)),
+        Wait(1),
+        Mark("the slab falls"),
+        Wait(240),
+        Check(BrokenOff(min: 1, max: 99)),
+        Check(OnGround(true)),
+        Check(MovedY(min: 5, max: 60)),             // dropped into the shaft (it was already falling at the mark)
+        Check(NeverInPiece),
+        Check(InPiece(false)),
+        // The slab is in the shaft, held up by the head: something of it just above the head, nothing lower.
+        Check(PiecesIn(dx: 4, dy: 0, rx: 12, ry: 9, min: 1, max: 1, from: Start)),
+        Check(PiecesIn(dx: 4, dy: 21, rx: 12, ry: 10, min: 0, max: 0, from: Start)),
+        Check(LostPieces(min: 0, max: 0)),
+        Check(PixelsConserved),
+        Check(ClientPiecesMatch),
+        Screenshot("the slab on the head"),
+    ],
+)

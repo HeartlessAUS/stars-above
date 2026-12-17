@@ -1,0 +1,14 @@
+// A scenario (sa_scenarios; how-to: scenarios/README.md). Spike 1 M0, part D2 (plan G-0020): the simulation zone.
+#![enable(implicit_some)]
+(
+    title: "Zone track (a long flat floor and a sand tower)",
+    description: "A flat stone floor 272 blocks long (2,176 px) with the sky cleared above it, and a tower of sand 4 blocks wide and 20 tall hanging just left of the start, which collapses into a pile as soon as the world runs. Built for the simulation zone scripts (zone-return, zone-return-full-speed, zone-guest): walk far enough away and the pile carries on at the far-chunk rate.",
+    seed: 1,
+    start_block_x: 512,
+    zoom: 3,
+    structures: [
+        (material: "air", x: -40, y: -40, w: 272, h: 40),    // clear the sky above the track
+        (material: "stone", x: -40, y: 0, w: 272, h: 4),     // the flat floor (the tower lands 34 blocks from its left end)
+        (material: "sand", x: -6, y: -36, w: 4, h: 20),      // the tower: 5,120 px of sand, 128 px off the floor
+    ],
+)

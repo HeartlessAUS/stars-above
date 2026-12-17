@@ -1,0 +1,29 @@
+// Speed check (Spike 0, P-1): the HOST of a two-window pair (run with --host 779x). ship-pad: wait for the guest
+// window to join (it appears at the start), fly the ship so the guest sees a rider, its flame and the seat, land,
+// wait for the guest's pictures. About 4,000 ticks.
+#![enable(implicit_some)]
+(
+    title: "Speed: two windows, the host flies",
+    description: "Speed check: host + guest windows on one PC; the host flies the ship.",
+    scenario: "ship-pad",
+    steps: [
+        Debug(BreakOffAtLoad(true)),
+        Debug(GuestSpawn(ScenarioStart)),
+        Wait(1500),
+        Hold(Right), Wait(60), Release(Right),
+        Hold(Interact), Wait(1), Release(Interact), Wait(1),
+        Hold(Thrust),
+        Wait(40), Hold(TiltLeft), Wait(2), Release(TiltLeft),
+        Wait(38), Hold(TiltLeft), Wait(2), Release(TiltLeft),
+        Wait(38),
+        Release(Thrust),
+        Wait(72),
+        Hold(Thrust),
+        Wait(40), Hold(TiltLeft), Wait(2), Release(TiltLeft),
+        Wait(38), Hold(TiltLeft), Wait(2), Release(TiltLeft),
+        Wait(18),
+        Release(Thrust),
+        Wait(480),
+        Wait(1500),
+    ],
+)

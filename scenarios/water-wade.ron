@@ -1,0 +1,36 @@
+// A dev scenario: how a test session starts. Edit freely; every field is optional.
+// Fields: title, description, seed, start_block_x, start_block_y (blocks from the top; leave out = on the
+// ground), zoom (0.25, 0.5, 1, 2, 3, 4, 6, 8), gravity (in g, 1.0 = Earth), structures (M3, below).
+// STRUCTURES: rectangles built into the world before the game starts, in order (later ones overwrite earlier ones):
+//   (material: "sand", x: 4, y: -6, w: 4, h: 2)        material: air, grass, dirt, stone, sand, bedrock, water, gravel
+//   x, y, w, h in BLOCKS (8 px) measured from the start block: x = 0 is start_block_x, y = 0 is the ground's top
+//   block row there (negative y = up). Optional: px: true (units are pixels), loose: true (crumbs that fall, then pack
+//   or fade), fixed: true (sand/gravel that stays put). The player starts just above the ground at the start column
+//   (and is pushed up out of anything built there). Start it with:  run.cmd --scenario water-wade
+//
+// WADING POOL (water-lite plan G-0014, W1: the player pushes water). A shallow pool you can walk into and back out
+// of: its sides go down in 4 px steps (you walk over bumps up to 5 px), 16 px deep in the middle. The water stops
+// 4 px below the floor, so the water you push aside stays in the pool. Sizes in PIXELS from the start corner:
+//
+//   floor ..|16 ledge 24|24 step 32|32 step 40|40  bottom (16 deep)  104|104 step 112|..|120 ledge 128|.. floor
+//   water: 960 px, surface at y = 4 (96 px wide)
+#![enable(implicit_some)]
+(
+    title: "Wading pool (the player pushes water)",
+    description: "A shallow stepped pool you can walk into and out of. Walk in: the water level rises by the water you push aside. Walk out: it falls back. Water-lite plan (G-0014).",
+    seed: 1,
+    start_block_x: 512,
+    zoom: 3,
+    structures: [
+        (material: "air", x: -40, y: -24, w: 80, h: 24),          // clear the room
+        (material: "stone", x: -40, y: 0, w: 80, h: 4),           // a flat stone floor, 4 blocks thick
+        // The pool, dug into the floor in 4 px steps (pixels from here on).
+        (material: "air", x: 16, y: 0, w: 112, h: 4, px: true),   // the dry ledge ring (depth 4)
+        (material: "air", x: 24, y: 4, w: 96, h: 4, px: true),    // depth 8
+        (material: "air", x: 32, y: 8, w: 80, h: 4, px: true),    // depth 12
+        (material: "air", x: 40, y: 12, w: 64, h: 4, px: true),   // depth 16: the bottom
+        (material: "water", x: 24, y: 4, w: 96, h: 4, px: true),
+        (material: "water", x: 32, y: 8, w: 80, h: 4, px: true),
+        (material: "water", x: 40, y: 12, w: 64, h: 4, px: true),
+    ],
+)

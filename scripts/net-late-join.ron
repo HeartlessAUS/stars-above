@@ -1,0 +1,32 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. `clients: 2` = this session hosts; Join(1) brings client 1 in later (M7).
+// Run it:  cargo run -p sa_harness -- net-late-join            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "A late joiner gets the fallen tower",
+    description: "M7 (G-0017): the host knocks the collapse-lab tower down first; only then does client 1 join. Its Welcome rebuilds the planet as it started, then the outbox sends every chunk that changed since the start and the resting piece. The guest must equal the server within its catch-up time (the log and the PASS line say how long it took), inside the byte budget.",
+    scenario: "collapse-lab",
+    clients: 2,
+    steps: [
+        Debug(CrumbFadeS(0.0)),
+        Debug(GuestSpawn(ScenarioStart)),
+        Wait(1200),                     // the room's cave sand stops trickling (10-20 s)
+        AimStart(28, -4),               // the tower's neck
+        Hold(Dig),
+        Wait(60),
+        Release(Dig),
+        Wait(180),                      // the tower has fallen and come to rest
+        Check(BrokenOff(min: 1, max: 1)),
+        Check(PiecesAwake(min: 0, max: 0)),
+        Check(Players(min: 1, max: 1)),
+        Mark("joining"),
+        Join(1),
+        WaitUntilAgree(300),
+        Check(ClientsAgree),
+        Check(Players(min: 2, max: 2)),
+        Check(SeesPlayer(client: 1, player: 0)),
+        Check(BytesPerSecond(client: 1, max: 95000)),
+        Check(BytesTotal(client: 1, min: 1, max: 200000)),
+        Check(Backlog(client: 1, max_chunks: 0, max_age: 0)),
+    ],
+)

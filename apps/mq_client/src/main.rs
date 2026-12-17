@@ -1,0 +1,850 @@
+//! # Stars Above — the front end (macroquad), Spike 0
+//!
+//! macroquad was chosen after trying the same demo in Bevy and measuring both (decision D-0016; the physics
+//! choice, Rapier, came first). Everything that isn't drawing, input or sound lives in the engine-free crates
+//! (`crates/`): the world, the server, the camera maths. So this app stays small.
+//!
+//! How macroquad works, in one paragraph: it's a small library with one plain loop. Each frame you read input,
+//! update your variables and draw, top to bottom, then `next_frame().await`. Files:
+//! - `main.rs` (this file): the loop: input → the session (which runs the built-in server) → camera → drawing.
+//! - `input.rs`: key bindings (they're settings, so any key can be changed).
+//! - `world_view.rs`: drawing the planet, the player and the dig/place cursor.
+//! - `lab_view.rs`: the physics lab (Tab).
+//! - `agent.rs`: agent mode (`--agent --script <name>`): a test script plays the game in its own window.
+//! - `world_saves.rs` (M6): closing the window saves the world; `run.cmd` continues it (`--new` starts fresh,
+//!   `--load <world>` picks a save); the F5 World tab and the status line.
+//! - `net_window.rs` (M7): playing together on this PC: `--host`, `--join`, `--settings`, the window's title, the F5
+//!   Network tab with "Open a second window", and a guest's "Joining… %" / "The host has left".
+//! - `particle_view.rs` (M4 slices 3–4): the flying pixel particles (a guest draws the frames its host sends it).
+//!
+//! Default keys (all changeable): A/D run, Space or W jump, left mouse dig, right mouse place, Q/E pick the block,
+//! F4 free camera, mouse wheel or +/- zoom, F3 overlay, F5 debug panel, F6 support view (M4: what holds each block
+//! up), number keys pick a scenario, Tab physics lab, Esc quit (the world saves first).
+//!
+//! Dev tools: the F3 overlay's first line is the **build stamp** (`build 5014735, built 12 min ago`, I-0055), and a
+//! line at the bottom says when newer code has been committed (restart `run.cmd` to get it). Saving
+//! `data/materials.ron` changes the running game within a second (**live reload**, I-0054); a broken file shows a
+//! red line and keeps the old values. Both are settings (Debug category).
+
+mod agent;
+mod debug_panel;
+mod groundwork; // Spike 1 M0: settings → server, F3 zone/picture lines, the "nothing made or lost" warning
+mod input;
+mod lab_view;
+mod net_window;
+mod particle_view;
+mod ship_view;
+mod speed_log;
+mod world_saves;
+mod world_view;
+
+use lab_view::LabView;
+use macroquad::miniquad::conf::Platform;
+use macroquad::prelude::*;
+use sa_client::build_info::{BuildStamp, age_text};
+use sa_client::camera::{ViewCamera, follow_target, min_zoom_index};
+use sa_client::session::{Session, scenario_dir};
+use sa_client::support_view::SupportView;
+use sa_client::view::SPACE_RGB;
+use sa_net::PlayerInput;
+use sa_server::{PLACEABLE, PLAYER_H, PLAYER_W};
+use sa_settings::{Settings, Value, spike0_defs};
+use sa_world::BLOCK_PX;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+use world_view::{
+    PieceLayer, Screen, SupportLayer, WorldView, draw_active_chunks, draw_colliders, draw_cursor,
+    draw_others, draw_player, draw_support_legend,
+};
+
+/// Window setup. macroquad reads this before opening the window, so settings are loaded here too.
+fn window_conf() -> Conf {
+    let (settings, _) = Settings::load(spike0_defs(), &agent::settings_path());
+    Conf {
+        // Says the role too (M7): "Stars Above: host", "Stars Above: guest (P1)" (net_window.rs).
+        window_title: net_window::window_title(agent::agent_mode()),
+        window_width: 1280,
+        window_height: 720,
+        // V-sync setting: Some(0) = draw as fast as possible (benchmarks), None = the platform default (on).
+        platform: Platform {
+            swap_interval: if settings.bool("display.vsync") {
+                None
+            } else {
+                Some(0)
+            },
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+}
+
+/// Everything the loop keeps between frames.
+struct Game {
+    settings: Settings,
+    settings_path: PathBuf,
+    session: Session,
+    view: WorldView,
+    cam: ViewCamera,
+    seen_generation: u32,
+    /// Free camera (look around) instead of following the player.
+    free_camera: bool,
+    /// Index into `PLACEABLE`.
+    material: usize,
+    last_mouse: Option<Vec2>,
+    fps_smoothed: f32,
+    lab: Option<LabView>,
+    /// The F5 debug panel is open.
+    debug_open: bool,
+    /// Which F5 tab is showing (kept here, so the panel opens where you left it).
+    debug_tab: u32,
+    /// The F6 support view is on (M4 slice 1): every block tinted by what holds it up.
+    support_on: bool,
+    /// The F6 view's colours (worked out from our copy of the world) and their picture on the graphics card.
+    support_view: SupportView,
+    support_layer: SupportLayer,
+    /// Falling pieces' pictures (M4 slice 2).
+    pieces: PieceLayer,
+    /// What the place and dig buttons do (F5 "Tools" tab: Block or Pour, Dig or Vacuum).
+    tools: debug_panel::Tools,
+    /// Which page of scenarios the number keys load from (9 per page; 0 flips the page). M3 took the list past 9,
+    /// and without pages the later ones (wrap-seam, whole-planet…) had no key.
+    scenario_page: usize,
+    /// Agent mode: a test script plays instead of the keyboard (see agent.rs).
+    agent: Option<agent::AgentRun>,
+    /// Which build this is, and whether newer code has been committed since (I-0055).
+    stamp: BuildStamp,
+    /// Saving (M6): autosave on quit, the F5 World tab, the status line. See world_saves.rs.
+    saves: world_saves::WorldSaves,
+    /// Playing together (M7): hosting, the second window, the F5 Network tab. See net_window.rs.
+    net: net_window::NetWindow,
+    /// Spike 1 M0: the server settings sent for this world, and the "nothing made or lost" check. See groundwork.rs.
+    groundwork: groundwork::Groundwork,
+}
+
+#[macroquad::main(window_conf)]
+async fn main() {
+    let settings_path = agent::settings_path();
+    let (settings, warnings) = Settings::load(spike0_defs(), &settings_path);
+    for w in &warnings {
+        eprintln!("settings: {w}");
+    }
+    let project_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    // The build stamp: the commit build.rs stamped in, and this program file's date. Printed so run.cmd's window
+    // shows it too.
+    let stamp = BuildStamp::for_this_program(env!("SA_BUILD_COMMIT"), &project_root);
+    println!("Stars Above: {}", stamp.line(SystemTime::now()));
+    // Closing the window asks first (is_quit_requested below), so the world can be saved before quitting (M6).
+    prevent_quit();
+    let mut saves = world_saves::WorldSaves::new(&stamp.commit);
+    // M7: `--host` / `--join` (net_window.rs). A guest joins instead of starting a world of its own.
+    let launch = net_window::Launch::from_args(&settings);
+    let (mut session, agent) = if agent::agent_mode() {
+        match agent::AgentRun::start(&project_root, &launch) {
+            Ok((run, session)) => (session, Some(run)),
+            Err(e) => {
+                eprintln!("agent mode: {e}");
+                std::process::exit(2);
+            }
+        }
+    } else {
+        let dir = scenario_dir(&project_root.join("scenarios"));
+        match launch {
+            net_window::Launch::Join(addr) => (net_window::join_or_exit(dir, addr), None),
+            _ => (saves.start_session(dir, &settings), None),
+        }
+    };
+    let mut net = net_window::NetWindow::new(&settings, agent.is_some());
+    net.begin(&mut session, &launch, &settings);
+    // The loading line for the physics terrain (M4 slice 2): built once, at load, for the whole planet.
+    println!(
+        "physics terrain built in {:.0} ms",
+        session.crumble_stats().physics.build_ms
+    );
+    // The physics lab: opened with Tab, or straight away with `--lab N` (1-9).
+    let lab = std::env::args().position(|a| a == "--lab").map(|i| {
+        let n: usize = std::env::args()
+            .nth(i + 1)
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1);
+        let mut l = LabView::new();
+        l.select(n.max(1) - 1);
+        l
+    });
+    for w in &session.material_warnings {
+        eprintln!("{w}");
+    }
+    let mut bench = physbench::lab::BenchRecorder::from_args("macroquad");
+    let mut g = Game {
+        settings,
+        settings_path,
+        session,
+        view: WorldView::default(),
+        cam: ViewCamera::new(0.0, 0.0, 3.0),
+        seen_generation: u32::MAX,
+        free_camera: false,
+        material: 0,
+        last_mouse: None,
+        fps_smoothed: 60.0,
+        lab,
+        debug_open: false,
+        debug_tab: 0,
+        support_on: false,
+        support_view: SupportView::new(),
+        support_layer: SupportLayer::default(),
+        pieces: PieceLayer::default(),
+        tools: debug_panel::Tools::default(),
+        scenario_page: 0,
+        agent,
+        stamp,
+        saves,
+        net,
+        groundwork: groundwork::Groundwork::default(),
+    };
+
+    loop {
+        if is_key_pressed(KeyCode::Escape) || is_quit_requested() {
+            break;
+        }
+        global_keys(&mut g);
+        if let Some(l) = g.lab.as_mut() {
+            run_lab(l, &g.settings, &mut g.last_mouse, &mut g.fps_smoothed);
+            if let Some(b) = bench.as_mut()
+                && b.frame(get_frame_time() as f64, &mut l.lab)
+            {
+                break; // benchmark mode finished
+            }
+        } else {
+            play_frame(&mut g);
+        }
+        // Agent mode: take any screenshot of the frame just drawn; quit when the script is done.
+        if let Some(code) = g
+            .agent
+            .as_mut()
+            .and_then(|a| a.after_draw(&g.session, g.view.queue.stats))
+        {
+            g.session.leave_game(); // M7: tell the other window at once (exit skips the end of main)
+            std::process::exit(code);
+        }
+        next_frame().await;
+    }
+    // Quitting (Esc or the window's close button): save the world first, if "Save when you quit" is on.
+    // (Merge note: on_quit takes `&mut Session` since slices 3–4 (a save lands flying particles first) and skips a
+    // guest (M7: its world is the host's).)
+    g.saves.on_quit(&mut g.session, &g.settings);
+    // M7: a guest says goodbye to its host; a host tells its guests "the host has left". After the save, so the
+    // host's own copy is saved before its guests are told.
+    g.session.leave_game();
+}
+
+/// Keys that work everywhere: F3 overlay, Tab lab, number keys (scenario or lab scene).
+fn global_keys(g: &mut Game) {
+    if is_key_pressed(KeyCode::F3) {
+        let show = !g.settings.bool("debug.show_overlay");
+        let _ = g.settings.set("debug.show_overlay", Value::Bool(show));
+        let _ = g.settings.save(&g.settings_path);
+    }
+    if is_key_pressed(KeyCode::Tab) {
+        g.lab = if g.lab.is_some() {
+            None
+        } else {
+            Some(LabView::new())
+        };
+    }
+    if g.settings.bool("debug.show_overlay") {
+        let digits = [
+            KeyCode::Key1,
+            KeyCode::Key2,
+            KeyCode::Key3,
+            KeyCode::Key4,
+            KeyCode::Key5,
+            KeyCode::Key6,
+            KeyCode::Key7,
+            KeyCode::Key8,
+            KeyCode::Key9,
+        ];
+        if let Some(i) = digits.iter().position(|k| is_key_pressed(*k)) {
+            if let Some(l) = g.lab.as_mut() {
+                l.select(i);
+            } else {
+                // Leaving this world saves it first, like quitting (M6).
+                g.saves.on_leave(&mut g.session, &g.settings);
+                if let Err(e) = g.session.load_numbered(g.scenario_page * 9 + i) {
+                    eprintln!("{e}");
+                }
+            }
+        }
+        // 0: next page of scenarios (wraps back to the first).
+        if g.lab.is_none() && is_key_pressed(KeyCode::Key0) {
+            let pages = g.session.scenario_names.len().div_ceil(9).max(1);
+            g.scenario_page = (g.scenario_page + 1) % pages;
+        }
+    }
+}
+
+/// One frame on the planet: input → server ticks → camera → drawing.
+fn play_frame(g: &mut Game) {
+    let dt = get_frame_time() as f64;
+    let width = g.session.world.size().width_px() as f64;
+    let s = &g.settings;
+
+    // A new world (or a loaded save): put the camera on the player.
+    if camera_to_new_world(&mut g.cam, &mut g.seen_generation, &g.session) {
+        // A loaded save brings back the block and tools the player had chosen (M6).
+        world_saves::take_choices(&mut g.saves, &mut g.material, &mut g.tools);
+    }
+    g.saves.tick(dt, &mut g.session, s);
+    // Spike 1 M0: a new world gets the server settings (place into water, the simulation zone) as F5 commands.
+    g.groundwork
+        .frame(&g.settings, &mut g.session, g.agent.is_some());
+    let s = &g.settings;
+    if input::pressed(s, "keys.free_camera") {
+        g.free_camera = !g.free_camera;
+    }
+    if input::pressed(s, "keys.debug_panel") {
+        g.debug_open = !g.debug_open;
+    }
+    if input::pressed(s, "keys.support_view") {
+        g.support_on = !g.support_on;
+    }
+    // Clicks on the debug panel are for the panel, not for digging or building.
+    let over_panel = debug_panel::mouse_over(g.debug_open);
+    // E also gets in and out of ships (M5): next to a seat, or riding, it doesn't change the block.
+    if input::pressed(s, "keys.next_material") && !ship_view::e_is_for_ship(s, &g.session) {
+        g.material = (g.material + 1) % PLACEABLE.len();
+    }
+    if input::pressed(s, "keys.prev_material") {
+        g.material = (g.material + PLACEABLE.len() - 1) % PLACEABLE.len();
+    }
+
+    // What the player is doing (the free camera leaves the character standing still).
+    // In agent mode the mouse sits in the middle of the window, so the camera doesn't lean anywhere.
+    let mouse = if g.agent.is_some() {
+        vec2(screen_width() / 2.0, screen_height() / 2.0)
+    } else {
+        Vec2::from(mouse_position())
+    };
+    let aim = Screen::new(&g.cam, width).world_at(mouse.x, mouse.y);
+    let input = if g.free_camera {
+        PlayerInput {
+            aim_x: aim.0,
+            aim_y: aim.1,
+            ..Default::default()
+        }
+    } else {
+        PlayerInput {
+            move_x: input::down(s, "keys.right") as i8 - input::down(s, "keys.left") as i8,
+            // "held or pressed this frame": a press and release inside one frame still counts.
+            jump: input::active(s, "keys.jump") || input::active(s, "keys.jump_alt"),
+            aim_x: aim.0,
+            aim_y: aim.1,
+            dig: input::active(s, "keys.dig") && !over_panel,
+            place: input::active(s, "keys.place") && !over_panel,
+            place_material: PLACEABLE[g.material] as u8,
+            place_tool: g.tools.place,
+            remove_tool: g.tools.remove,
+            ..ship_view::ship_input(s) // M5: E in/out, W thrust, A/D tilt, keys or mouse
+        }
+    };
+    // Agent mode: the script plays one tick per frame instead of the keyboard and the clock.
+    let (aim, material, tools) = match g.agent.as_mut() {
+        Some(a) => {
+            a.advance(&mut g.session);
+            // A script's Load happens inside the tick: snap the camera now, so this frame's screenshot shows it.
+            camera_to_new_world(&mut g.cam, &mut g.seen_generation, &g.session);
+            let i = a.input(&g.session);
+            // The script decides whether the F6 view and the collider drawing are on.
+            g.support_on = a.view().support_view;
+            g.tools.show_colliders = a.view().colliders;
+            // Show the script's chosen block in the "Block:" line too.
+            if let Some(k) = PLACEABLE.iter().position(|b| *b as u8 == i.place_material) {
+                g.material = k;
+            }
+            let tools = debug_panel::Tools {
+                place: i.place_tool,
+                remove: i.remove_tool,
+                show_colliders: g.tools.show_colliders,
+            };
+            (
+                (i.aim_x, i.aim_y),
+                sa_world::Material::from_u8(i.place_material),
+                tools,
+            )
+        }
+        None => {
+            g.session.update(dt, input);
+            // Live reload of data/materials.ron (I-0054). Not in agent mode: scripts must give the same result
+            // every run.
+            if s.bool("debug.reload_data")
+                && g.session.watch_data_files(dt)
+                && let Some(st) = &g.session.data_status
+            {
+                eprintln!("{}", st.text);
+            }
+            (aim, PLACEABLE[g.material], g.tools)
+        }
+    };
+    if s.bool("debug.update_hint") {
+        g.stamp.poll(dt); // reads .git once a minute
+    }
+    // The world's size again: a guest's world only arrives with the host's Welcome, during this frame's ticks (M7;
+    // until then it's one tile), and zooming must be limited by the real planet's width, not the placeholder's.
+    let width = g.session.world.size().width_px() as f64;
+    let height = g.session.world.size().height_px() as f64;
+
+    // Camera: zoom always; then either free movement or following the player.
+    let (sw, sh) = (screen_width(), screen_height());
+    let wheel = mouse_wheel().1;
+    let mut steps = wheel.signum() as i32 * (wheel != 0.0) as i32;
+    steps += is_key_pressed(KeyCode::Equal) as i32 + is_key_pressed(KeyCode::KpAdd) as i32;
+    steps -= is_key_pressed(KeyCode::Minus) as i32 + is_key_pressed(KeyCode::KpSubtract) as i32;
+    let mouse_off = ((mouse.x - sw / 2.0) as f64, (mouse.y - sh / 2.0) as f64);
+    if g.free_camera {
+        g.cam
+            .zoom_steps(steps, min_zoom_index(sw as f64, width), Some(mouse_off));
+        let axis = |neg: [KeyCode; 2], pos: [KeyCode; 2]| {
+            (pos.iter().any(|k| is_key_down(*k)) as i32
+                - neg.iter().any(|k| is_key_down(*k)) as i32) as f64
+        };
+        let dx = axis([KeyCode::A, KeyCode::Left], [KeyCode::D, KeyCode::Right]);
+        let dy = axis([KeyCode::W, KeyCode::Up], [KeyCode::S, KeyCode::Down]);
+        let boost = if is_key_down(KeyCode::LeftShift) {
+            3.0
+        } else {
+            1.0
+        };
+        let step = s.int("camera.pan_speed") as f64 * boost * dt;
+        g.cam.pan_screen(dx * step, dy * step);
+        if (is_mouse_button_down(MouseButton::Right) || is_mouse_button_down(MouseButton::Middle))
+            && let Some(before) = g.last_mouse
+        {
+            let moved = mouse - before;
+            g.cam.pan_screen(-moved.x as f64, -moved.y as f64);
+        }
+    } else {
+        g.cam
+            .zoom_steps(steps, min_zoom_index(sw as f64, width), None);
+        let (px, py) = g.session.player_draw_pos();
+        let centre = (px + PLAYER_W as f64 / 2.0, py + PLAYER_H as f64 / 2.0);
+        let target = follow_target(
+            centre,
+            mouse_off,
+            g.cam.zoom(),
+            s.float("camera.look_ahead"),
+        );
+        g.cam.glide_to(target, width, dt, 12.0);
+    }
+    g.last_mouse = Some(mouse);
+    g.cam.clamp_y(height, 256.0);
+
+    // Draw.
+    clear_background(Color::from_rgba(
+        SPACE_RGB[0],
+        SPACE_RGB[1],
+        SPACE_RGB[2],
+        255,
+    ));
+    // Spike 1 M0 (D1): at most `graphics.chunk_pictures_per_frame` chunk pictures rebuilt, nearest the camera first.
+    let budget = g
+        .settings
+        .int("graphics.chunk_pictures_per_frame")
+        .clamp(4, 256) as usize;
+    let cam_at = (g.cam.wrapped_x(width), g.cam.y);
+    g.view.sync(&mut g.session, budget, cam_at);
+    let screen = Screen::new(&g.cam, width);
+    g.view.draw(&screen);
+    if g.support_on {
+        draw_support(g, &screen);
+    }
+    // Pieces after the F6 tint: they're not in the grid, so the support colours don't belong on them.
+    g.pieces.sync(&g.session);
+    g.pieces.draw(&screen, &g.session);
+    ship_view::draw_ships(&screen, &g.session); // M5: seats and thruster flames
+    particle_view::draw_particles(&screen, &g.session); // flying pixels (M4 slices 3–4)
+    draw_others(&screen, &g.session); // M7: everyone else, in another colour with their tag
+    draw_player(&screen, &g.session);
+    if g.tools.show_colliders {
+        draw_colliders(&screen, &g.session);
+    }
+    if g.settings.bool("debug.show_overlay") {
+        draw_active_chunks(&screen, &g.session);
+    }
+    if !g.free_camera {
+        draw_cursor(&screen, &g.session, aim, material, tools);
+    }
+    draw_overlay(g, width);
+    ship_view::draw_hint(&g.session, &g.settings); // M5: "E: get in", or the flying keys
+    g.saves.draw_status();
+    net_window::draw_banner(&g.session); // M7: a guest's "Joining… 63%" or "The host has left"
+    g.net.frame(&g.session);
+    if g.support_on {
+        draw_support_legend(&g.support_view, g.session.tuning().support.on);
+    }
+    if g.debug_open {
+        let world = g.saves.info(&g.session, &g.settings);
+        let tab = &mut g.debug_tab;
+        if let Some(a) = debug_panel::show(&mut g.session, &mut g.tools, tab, &world, &mut g.net) {
+            g.saves
+                .act(a, &mut g.session, &mut g.settings, &g.settings_path);
+        }
+    }
+}
+
+/// If the session has a new world (a scenario started, a save loaded), put the camera on the player at the
+/// scenario's zoom. Returns true if it did.
+fn camera_to_new_world(cam: &mut ViewCamera, seen: &mut u32, session: &Session) -> bool {
+    if *seen == session.generation {
+        return false;
+    }
+    let (px, py) = session.player_draw_pos();
+    let (x, y) = (px + PLAYER_W as f64 / 2.0, py + PLAYER_H as f64 / 2.0);
+    *cam = ViewCamera::new(x, y, session.scenario.zoom as f64);
+    *seen = session.generation;
+    true
+}
+
+/// The F6 support view (M4 slice 1): bring its colours up to date (every 10 frames at most, and only when chunks or
+/// numbers changed; in agent mode at once before a screenshot), then tint the world. Nothing is drawn while F5
+/// "crumble" is off.
+fn draw_support(g: &mut Game, screen: &Screen) {
+    let tuning = g.session.tuning().support;
+    if !tuning.on {
+        return;
+    }
+    let s = &g.session;
+    if g.agent.as_ref().is_some_and(|a| a.shot_pending()) {
+        g.support_view
+            .refresh_now(&s.world, &s.materials, &tuning, s.generation);
+    } else {
+        g.support_view
+            .refresh(&s.world, &s.materials, &tuning, s.generation);
+    }
+    g.support_layer.sync(&g.support_view);
+    g.support_layer.draw(screen, &g.support_view);
+}
+
+/// The F3 overlay; and, always: the selected block, a broken materials file, and the "newer build" hint.
+fn draw_overlay(g: &mut Game, width: f64) {
+    let s = &g.settings;
+    let block = PLACEABLE[g.material];
+    let mut y = screen_height() - 16.0;
+    draw_text(
+        format!(
+            "Block: {} ({}/{})",
+            block.name(),
+            input::label(s, "keys.prev_material"),
+            input::label(s, "keys.next_material")
+        ),
+        16.0,
+        y,
+        22.0,
+        WHITE,
+    );
+    // Lines that matter even with the overlay hidden, stacked above the block line, each on a dark strip so it
+    // reads over any ground colour.
+    let mut warn = |text: String, colour: Color| {
+        y -= 26.0;
+        let w = measure_text(&text, None, 22, 1.0).width;
+        draw_rectangle(
+            10.0,
+            y - 19.0,
+            w + 12.0,
+            25.0,
+            Color::new(0.0, 0.0, 0.0, 0.7),
+        );
+        draw_text(text, 16.0, y, 22.0, colour);
+    };
+    if let Some(st) = g.session.data_status.as_ref().filter(|st| !st.ok) {
+        warn(
+            format!("Data: {}", st.text),
+            Color::new(1.0, 0.45, 0.45, 1.0),
+        );
+    }
+    // Spike 1 M0: with `debug.conservation_check` on, a red line if anything was made or lost by mistake.
+    if let Some(text) = g.groundwork.conservation_warning(s, &g.session) {
+        warn(text, groundwork::WARNING);
+    }
+    if s.bool("debug.update_hint")
+        && let Some(newer) = g.stamp.newer()
+    {
+        warn(
+            format!(
+                "Newer code is ready ({newer}; this is {}). Close the game and start run.cmd again to get it.",
+                g.stamp.commit
+            ),
+            YELLOW,
+        );
+    }
+
+    g.fps_smoothed = g.fps_smoothed * 0.95 + (1.0 / get_frame_time().max(1e-6)) * 0.05;
+    if !s.bool("debug.show_overlay") {
+        return;
+    }
+    let me = g.session.me();
+    let size = g.session.world.size();
+    let list: Vec<String> = g
+        .session
+        .scenario_names
+        .iter()
+        .skip(g.scenario_page * 9)
+        .take(9)
+        .enumerate()
+        .map(|(i, n)| format!("{} {}", i + 1, n))
+        .collect();
+    let data_line = match &g.session.data_status {
+        Some(st) => format!(
+            "Data: {} ({})",
+            st.text,
+            age_text(st.at.elapsed().as_secs())
+        ),
+        None => format!(
+            "Data: materials.ron {} (F5 > Sand & water > reload)",
+            if s.bool("debug.reload_data") {
+                "reloads when saved"
+            } else {
+                "live reload off"
+            }
+        ),
+    };
+    let (sim_a, sim_b) = sim_lines(&g.session);
+    let mut lines = vec![
+        format!(
+            "Stars Above - Spike 0 | {}",
+            g.stamp.line(SystemTime::now())
+        ),
+        format!(
+            "{:.0} fps ({:.1} ms) | server tick {}",
+            g.fps_smoothed,
+            1000.0 / g.fps_smoothed,
+            g.session.tick_count()
+        ),
+        format!(
+            "Scenario: {} - {} (seed {})",
+            g.session.scenario_name, g.session.scenario.title, g.session.scenario.seed
+        ),
+        format!(
+            "Player: block x {} of {}, y {} | {} | laps: {} | zoom {}",
+            (me.x / BLOCK_PX as f64).floor(),
+            size.width_blocks(),
+            (me.y / BLOCK_PX as f64).floor(),
+            footing_text(&me),
+            g.cam.laps(width),
+            g.cam.zoom()
+        ),
+        format!(
+            "Run: {}/{} | jump: {} or {} | dig: {} | place: {}",
+            input::label(s, "keys.left"),
+            input::label(s, "keys.right"),
+            input::label(s, "keys.jump"),
+            input::label(s, "keys.jump_alt"),
+            input::label(s, "keys.dig"),
+            input::label(s, "keys.place")
+        ),
+        format!(
+            "Camera: {} ({} to switch) | zoom: wheel or + / -",
+            if g.free_camera {
+                "free (WASD / right-drag)"
+            } else {
+                "following you"
+            },
+            input::label(s, "keys.free_camera")
+        ),
+        format!(
+            "Scenarios page {} of {} (1-9 load, 0 next page):",
+            g.scenario_page + 1,
+            g.session.scenario_names.len().div_ceil(9).max(1)
+        ),
+        format!("  {}", list.join("  ")),
+        format!(
+            "Gravity: {:.2} g | step-up: {} px | mining: {:?}, {:?} | {}: debug panel",
+            g.session.tuning().planet_g,
+            g.session.tuning().step_up_px,
+            g.session.tuning().mining_mode,
+            g.session.tuning().mining_order,
+            input::label(s, "keys.debug_panel")
+        ),
+        sim_a,
+        sim_b,
+    ];
+    // Spike 1 M0: the simulation zone and the picture budget.
+    lines.extend(g.groundwork.f3_lines(&g.session, g.view.queue.stats));
+    lines.extend([
+        data_line,
+        format!(
+            "Tab: physics lab | F3: hide this | {}: support view | Esc: quit",
+            input::label(s, "keys.support_view")
+        ),
+    ]);
+    // M7: what the link to each player costs, in bytes per second (above the last line).
+    let at = lines.len() - 1;
+    lines.splice(at..at, g.session.net_lines());
+    // The box grows to fit the longest line (scenario names vary in length). At least 600 px so it doesn't twitch as
+    // numbers change; it used to be at least 800, which ran under the F5 panel (V-0006).
+    let widest = lines
+        .iter()
+        .map(|l| measure_text(l, None, 20, 1.0).width)
+        .fold(0.0_f32, f32::max);
+    draw_rectangle(
+        10.0,
+        8.0,
+        widest.max(600.0) + 20.0,
+        12.0 + 20.0 * lines.len() as f32,
+        Color::new(0.0, 0.0, 0.0, 0.55),
+    );
+    for (i, line) in lines.iter().enumerate() {
+        draw_text(line, 16.0, 28.0 + 20.0 * i as f32, 20.0, WHITE);
+    }
+}
+
+/// F3's "where are your feet" word. A rider's own box is out of the world (its `on_ground` is false), so without the
+/// first arm F3 said "in the air" for the whole flight, even parked on the pad (found after M5, 17 Dec).
+fn footing_text(me: &sa_net::PlayerState) -> &'static str {
+    match (me.riding, me.on_ground) {
+        (Some(_), _) => "riding a ship",
+        (None, true) => "on the ground",
+        (None, false) => "in the air",
+    }
+}
+
+/// The overlay's two sand-simulation lines: paused or speed first (so it's never the part hidden), then active
+/// chunks (outlined in yellow) and time per tick; then pixels moved and crumbs. Two lines because one ran under the
+/// F5 panel (V-0006).
+fn sim_lines(session: &Session) -> (String, String) {
+    let st = session.sim_stats();
+    let t = session.tuning();
+    let state = if t.sim_paused {
+        "PAUSED".to_string()
+    } else {
+        format!("speed {}", t.sim_speed)
+    };
+    (
+        format!(
+            "Sand/water: {state} | {} active chunks (yellow) | {} µs per tick",
+            st.active_chunks, st.step_us
+        ),
+        format!(
+            "  {} px moved | crumbs in {} chunks",
+            st.moved_px, st.crumb_chunks
+        ),
+    )
+}
+
+/// One frame of the physics lab: input, physics, drawing, overlay.
+fn run_lab(
+    l: &mut LabView,
+    settings: &Settings,
+    last_mouse: &mut Option<Vec2>,
+    fps_smoothed: &mut f32,
+) {
+    if is_key_pressed(KeyCode::R) {
+        let i = l.lab.current;
+        l.select(i);
+    }
+    let mouse = Vec2::from(mouse_position());
+    if is_mouse_button_pressed(MouseButton::Left) {
+        let (x, y) = l.to_metres(mouse.x, mouse.y);
+        l.lab.explode(x, y, 4.0);
+    }
+    // Camera: the same shared maths as the planet view (keys, right-drag, wheel).
+    let axis = |neg: [KeyCode; 2], pos: [KeyCode; 2]| {
+        (pos.iter().any(|k| is_key_down(*k)) as i32 - neg.iter().any(|k| is_key_down(*k)) as i32)
+            as f64
+    };
+    let dx = axis([KeyCode::A, KeyCode::Left], [KeyCode::D, KeyCode::Right]);
+    let dy = axis([KeyCode::W, KeyCode::Up], [KeyCode::S, KeyCode::Down]);
+    let boost = if is_key_down(KeyCode::LeftShift) {
+        3.0
+    } else {
+        1.0
+    };
+    let step = settings.int("camera.pan_speed") as f64 * boost * get_frame_time() as f64;
+    l.cam.pan_screen(dx * step, dy * step);
+    if (is_mouse_button_down(MouseButton::Right) || is_mouse_button_down(MouseButton::Middle))
+        && let Some(before) = *last_mouse
+    {
+        let moved = mouse - before;
+        l.cam.pan_screen(-moved.x as f64, -moved.y as f64);
+    }
+    *last_mouse = Some(mouse);
+    let wheel = mouse_wheel().1;
+    let mut steps = wheel.signum() as i32 * (wheel != 0.0) as i32;
+    steps += is_key_pressed(KeyCode::Equal) as i32 - is_key_pressed(KeyCode::Minus) as i32;
+    let (sw, sh) = (screen_width(), screen_height());
+    l.cam.zoom_steps(
+        steps,
+        0,
+        Some(((mouse.x - sw / 2.0) as f64, (mouse.y - sh / 2.0) as f64)),
+    );
+
+    clear_background(Color::from_rgba(
+        SPACE_RGB[0],
+        SPACE_RGB[1],
+        SPACE_RGB[2],
+        255,
+    ));
+    l.update_and_draw(get_frame_time());
+
+    *fps_smoothed = *fps_smoothed * 0.95 + (1.0 / get_frame_time().max(1e-6)) * 0.05;
+    if settings.bool("debug.show_overlay") {
+        let names: Vec<String> = l
+            .lab
+            .scenes
+            .iter()
+            .enumerate()
+            .map(|(i, s)| format!("{} {}", i + 1, s.name))
+            .collect();
+        let lines = [
+            "PHYSICS LAB (Rapier)".to_string(),
+            format!(
+                "{:.0} fps ({:.1} ms per frame) | physics {:.2} ms per step",
+                fps_smoothed,
+                1000.0 / *fps_smoothed,
+                l.lab.physics_ms()
+            ),
+            format!(
+                "{} - {:.1} s - {} bodies, {:.0}% asleep",
+                l.lab.scene_name(),
+                l.lab.time(),
+                l.lab.body_count(),
+                l.lab.asleep_pct()
+            ),
+            l.lab.scene_about().chars().take(110).collect(),
+            format!("Scenes: {}", names[..5].join("  ")),
+            format!("        {}", names[5..].join("  ")),
+            "Left-click: explosion | R: restart | Tab: back to the planet | F3: hide | Esc: quit"
+                .to_string(),
+        ];
+        draw_rectangle(
+            10.0,
+            8.0,
+            900.0,
+            12.0 + 20.0 * lines.len() as f32,
+            Color::new(0.0, 0.0, 0.0, 0.55),
+        );
+        for (i, line) in lines.iter().enumerate() {
+            draw_text(line, 16.0, 28.0 + 20.0 * i as f32, 20.0, WHITE);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::footing_text;
+    use sa_net::PlayerState;
+
+    /// F3's footing word: riding wins over everything (a rider's own box is never "on the ground").
+    #[test]
+    fn footing_text_says_riding_while_in_a_ship() {
+        let walking = PlayerState {
+            on_ground: true,
+            ..Default::default()
+        };
+        assert_eq!(footing_text(&walking), "on the ground");
+        let jumping = PlayerState::default();
+        assert_eq!(footing_text(&jumping), "in the air");
+        let riding = PlayerState {
+            riding: Some(7),
+            ..Default::default()
+        };
+        assert_eq!(footing_text(&riding), "riding a ship");
+    }
+}

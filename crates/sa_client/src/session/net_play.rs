@@ -1,0 +1,290 @@
+//! # Playing together over UDP, from the session's side (M7 step C, G-0017)
+//!
+//! **What it's for.** Steps A–B joined a guest in memory (the test harness). This file is what a real game window
+//! needs on top, so the window code stays small:
+//! - **Hosting over UDP** ([`Session::host_on_udp`]): the built-in server's guests connect from another window on
+//!   this PC (`127.0.0.1`, port 7777 or the next free one). **Stop hosting** ([`Session::stop_hosting`]) tells every
+//!   guest "the host has left" and takes their players out.
+//! - **Joining over UDP** ([`Session::join_udp`]): a guest session whose link is a real socket.
+//! - **Leaving** ([`Session::leave_game`]): closing the window tells the other side at once (netcode's goodbye), not
+//!   after netcode's 15 s silence.
+//! - **Other players, drawn smoothly** ([`Others`], [`Session::others_draw`]): each other player is blended from its
+//!   last position to the newest over as many ticks as the gap between them. WHY over the gap: on UDP, positions can
+//!   arrive bunched or a tick late; blending over one tick would make them jump and then stand still.
+//! - **What the F5 Network tab shows** ([`Session::guest_rows`], [`Session::join_banner`]).
+
+use super::Session;
+use sa_link::{NetHost, NetJoin};
+use sa_net::{HostStats, PlayerId, PlayerState};
+use sa_server::{NET_BUDGET_MAX_KB, TICK_DT};
+use sa_world::shortest_dx;
+use std::collections::BTreeMap;
+use std::net::SocketAddr;
+use std::path::PathBuf;
+
+/// renet's own per-connection allowance on both ends: the top of the F5 budget range, so renet never throttles
+/// (our outbox keeps to the budget; see `Session::start_hosting`).
+fn renet_allowance() -> u32 {
+    (NET_BUDGET_MAX_KB * 1000) as u32
+}
+
+/// One guest's line on the host's F5 Network tab.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GuestRow {
+    pub id: PlayerId,
+    /// Payload bytes sent to it in the last second, and the most in any second.
+    pub bytes_per_s: u64,
+    pub peak_per_s: u64,
+    /// Chunks waiting in its outbox, and how long the oldest has waited (seconds).
+    pub waiting_chunks: usize,
+    pub oldest_wait_s: f64,
+    /// renet's round-trip time (ms) and packet loss (%).
+    pub rtt_ms: f64,
+    pub loss_pct: f64,
+}
+
+/// One other player as drawn: blended from `from` to `to` over `gap` ticks, `since` ticks after `to` arrived.
+#[derive(Clone, Copy, Debug)]
+struct Blend {
+    from: PlayerState,
+    to: PlayerState,
+    gap: f64,
+    since: f64,
+}
+
+/// Every other player's blend (see the file header). Ours is drawn by `Session::player_draw_pos` as before.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Others {
+    list: BTreeMap<PlayerId, Blend>,
+    /// The server tick of the latest positions.
+    last_tick: Option<u64>,
+}
+
+impl Others {
+    /// A local tick went by.
+    pub(super) fn tick(&mut self) {
+        for b in self.list.values_mut() {
+            b.since += 1.0;
+        }
+    }
+
+    /// New positions (server tick `tick`): each player blends from where it was last told to be to here, over the
+    /// ticks since the last positions. Players not in the list have left.
+    pub(super) fn arrived(&mut self, tick: u64, players: &[PlayerState], me: PlayerId) {
+        let gap = self.last_tick.map_or(1, |t| tick.saturating_sub(t).max(1)) as f64;
+        self.last_tick = Some(tick);
+        self.list
+            .retain(|id, _| players.iter().any(|p| p.id == *id && p.id != me));
+        for p in players.iter().filter(|p| p.id != me) {
+            let from = self.list.get(&p.id).map_or(*p, |b| b.to);
+            self.list.insert(
+                p.id,
+                Blend {
+                    from,
+                    to: *p,
+                    gap,
+                    since: 0.0,
+                },
+            );
+        }
+    }
+
+    /// A new world (a `Welcome`): nobody to blend from.
+    pub(super) fn clear(&mut self) {
+        self.list.clear();
+        self.last_tick = None;
+    }
+
+    /// Where to draw each other player (top-left of its box): `frac` = how far into the next tick we are (0–1).
+    fn draw(&self, frac: f64, width: f64) -> Vec<(PlayerId, f64, f64, i8)> {
+        (self.list.iter())
+            .map(|(&id, b)| {
+                let a = ((b.since + frac) / b.gap).clamp(0.0, 1.0);
+                let dx = shortest_dx(b.from.x, b.to.x, width);
+                let x = (b.from.x + dx * a).rem_euclid(width);
+                let y = b.from.y + (b.to.y - b.from.y) * a;
+                (id, x, y, b.to.facing)
+            })
+            .collect()
+    }
+}
+
+impl Session {
+    /// Start hosting over UDP on 127.0.0.1: `port`, or the next free one (`tries` ports in all). Returns the address
+    /// guests join. Already hosting: the address it has. A guest can't host (it has no server).
+    pub fn host_on_udp(
+        &mut self,
+        build: &str,
+        port: u16,
+        tries: u16,
+    ) -> Result<SocketAddr, String> {
+        if let Some(addr) = self.host.as_ref().and_then(NetHost::addr) {
+            return Ok(addr);
+        }
+        let Some(server) = self.server.as_ref() else {
+            return Err("you joined someone else's game: only its host can host".into());
+        };
+        if self.host.is_some() {
+            return Err("already hosting in memory (a test run)".into());
+        }
+        let host = NetHost::udp(
+            build,
+            renet_allowance(),
+            server.tuning.net.max_players,
+            port,
+            tries,
+        )?;
+        let addr = host.addr().ok_or("the host has no address")?;
+        self.host = Some(host);
+        Ok(addr)
+    }
+
+    /// Stop hosting: every guest is told "the host has left" and disconnected, and their players are taken out of
+    /// the world. Alone afterwards (the F5 "Host" button starts again).
+    pub fn stop_hosting(&mut self) {
+        let Some(mut host) = self.host.take() else {
+            return;
+        };
+        let guests = host.players();
+        host.shutdown();
+        if let Some(server) = self.server.as_mut() {
+            for id in guests {
+                server.remove_player(id);
+            }
+        }
+    }
+
+    /// A guest session joining the game hosted at `addr` (127.0.0.1 only) over UDP, as program build `build`. The
+    /// world arrives a few ticks later ([`Session::join_banner`] says how far it has got).
+    pub fn join_udp(
+        scenario_dir: PathBuf,
+        build: &str,
+        addr: SocketAddr,
+    ) -> Result<Session, String> {
+        let join = NetJoin::udp(build, addr, renet_allowance())?;
+        Ok(Session::guest(scenario_dir, join))
+    }
+
+    /// The window is closing: a guest says goodbye to its host; a host tells its guests it has left.
+    pub fn leave_game(&mut self) {
+        if let Some(g) = self.guest.as_mut() {
+            g.join.leave();
+        }
+        self.stop_hosting();
+    }
+
+    /// The UDP address of this game: where guests join (hosting), or the host we joined (a guest). None alone or in
+    /// memory.
+    pub fn net_addr(&self) -> Option<SocketAddr> {
+        match (&self.host, &self.guest) {
+            (Some(h), _) => h.addr(),
+            (_, Some(g)) => g.join.server_addr(),
+            _ => None,
+        }
+    }
+
+    /// One row per connected guest for the host's F5 Network tab (empty unless hosting).
+    pub fn guest_rows(&self) -> Vec<GuestRow> {
+        let (Some(host), Some(server)) = (self.host.as_ref(), self.srv()) else {
+            return Vec::new();
+        };
+        (host.players().into_iter())
+            .map(|id| {
+                let out = server.client_stats(id).unwrap_or_default();
+                let link = host.link_stats(id).unwrap_or_default();
+                GuestRow {
+                    id,
+                    bytes_per_s: out.bytes_per_s,
+                    peak_per_s: out.peak_per_s,
+                    waiting_chunks: out.waiting_chunks,
+                    oldest_wait_s: out.oldest_wait as f64 * TICK_DT,
+                    rtt_ms: link.rtt_s * 1000.0,
+                    loss_pct: link.loss * 100.0,
+                }
+            })
+            .collect()
+    }
+
+    /// The host's numbers, as this guest was last sent them (None unless a guest, or before the first arrives).
+    pub fn host_stats(&self) -> Option<HostStats> {
+        self.guest.as_ref().and_then(|g| g.host_stats)
+    }
+
+    /// What a guest's window shows big in the middle: "Joining 127.0.0.1:7777…", "Joining… 63%", or why it isn't in
+    /// the game ("The host has left"). None once it's playing (and always alone or hosting).
+    pub fn join_banner(&self) -> Option<String> {
+        let g = self.guest.as_ref()?;
+        if let Some(why) = &g.problem {
+            return Some(capitalised(why));
+        }
+        if !g.welcomed {
+            return Some(match g.join.server_addr() {
+                Some(a) => format!("Joining {a}…"),
+                None => "Joining…".into(),
+            });
+        }
+        g.catch_up_percent().map(|p| format!("Joining… {p}%"))
+    }
+
+    /// Every other player (not ours) and where to draw it (top-left of its box, blended between positions; see the
+    /// file header), with the way it faces.
+    pub fn others_draw(&self) -> Vec<(PlayerId, f64, f64, i8)> {
+        let width = self.world.size().width_px() as f64;
+        self.others.draw(self.left_over / TICK_DT, width)
+    }
+}
+
+/// "the host has left" → "The host has left".
+fn capitalised(s: &str) -> String {
+    let mut c = s.chars();
+    match c.next() {
+        Some(first) => first.to_uppercase().chain(c).collect(),
+        None => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(id: PlayerId, x: f64) -> PlayerState {
+        PlayerState {
+            id,
+            x,
+            ..PlayerState::default()
+        }
+    }
+
+    #[test]
+    fn another_player_blends_over_the_gap_and_never_jumps() {
+        let mut o = Others::default();
+        o.arrived(10, &[at(0, 0.0), at(1, 100.0)], 0);
+        assert_eq!(
+            o.draw(0.5, 1000.0),
+            vec![(1, 100.0, 0.0, 0)],
+            "only the other one"
+        );
+        // The next positions come 3 ticks later (two were lost or late): blend over all 3.
+        o.arrived(13, &[at(0, 0.0), at(1, 130.0)], 0);
+        assert_eq!(o.draw(0.0, 1000.0)[0].1, 100.0, "starts where it was");
+        o.tick();
+        assert_eq!(o.draw(0.5, 1000.0)[0].1, 115.0, "half way after 1.5 ticks");
+        o.tick();
+        o.tick();
+        assert_eq!(o.draw(0.9, 1000.0)[0].1, 130.0, "there, and stays");
+        // Across the wrap seam it goes the short way round.
+        o.arrived(14, &[at(1, 995.0)], 0);
+        o.arrived(15, &[at(1, 5.0)], 0);
+        let x = o.draw(0.5, 1000.0)[0].1;
+        assert!(!(10.0..=990.0).contains(&x), "the short way: {x}");
+        // A player who left is gone.
+        o.arrived(16, &[at(0, 0.0)], 0);
+        assert!(o.draw(0.0, 1000.0).is_empty());
+    }
+
+    #[test]
+    fn reasons_start_with_a_capital() {
+        assert_eq!(capitalised("the host has left"), "The host has left");
+        assert_eq!(capitalised(""), "");
+    }
+}

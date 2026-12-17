@@ -1,0 +1,39 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. AimStart(x, y) and `from: Start` are measured from the scenario's start corner, y DOWN. Run it:
+//   cargo run -p sa_harness -- place-in-pool-refused            (no window, prints PASS/FAIL)
+//
+// Spike 1 M0, part A2 (plan G-0020): the second choice of `editing.place_into_liquid`, "refused": a block can't go
+// where there's water at all (the water stays exactly as it was), but still goes into dry air.
+#![enable(implicit_some)]
+(
+    title: "With 'refused', a block can't be placed in water, only in air",
+    description: "In the water pool, once the lump has levelled out, switch placing-into-water to refused and try to place stone on the basin floor under the water: nothing changes. Then place one in the dry air above the pool: it's placed. The water total never changes.",
+    scenario: "water-pool",
+    steps: [
+        Wait(600),
+        Check(ActiveChunks(min: 0, max: 0)),
+        Debug(PlaceIntoLiquid(Refused)),
+        Wait(1),
+        Mark("before placing"),
+        Select("stone"),
+        AimStart(44, -4),                            // under the water: refused
+        Hold(Place),
+        Wait(10),
+        Release(Place),
+        Wait(1),
+        Check(WorldUnchanged),
+        Check(CountAround(what: Firm("stone"), dx: 44, dy: -4, rx: 3, ry: 3, min: 0, max: 0, from: Start)),
+        Check(CountAround(what: Material("water"), dx: 44, dy: -4, rx: 3, ry: 3, min: 49, max: 49, from: Start)),
+        AimStart(44, -36),                           // dry air above the pool: placed as usual
+        Hold(Place),
+        Wait(2),
+        Release(Place),
+        Wait(1),
+        Check(CountAround(what: Firm("stone"), dx: 44, dy: -36, rx: 3, ry: 3, min: 49, max: 49, from: Start)),
+        Check(PixelsTotal(material: "water", min: 1536, max: 1536)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+        Check(ClientMatchesServer),
+        Screenshot("refused in water, placed in air"),
+    ],
+)

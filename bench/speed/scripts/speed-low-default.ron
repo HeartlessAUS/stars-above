@@ -1,0 +1,16 @@
+// Speed check, LOW preset (see speed-default.ron; preset in speed-check.md): the default start (seed 1).
+#![enable(implicit_some)]
+(
+    title: "Speed (low): default start (seed 1)",
+    description: "Speed check at the low preset.",
+    scenario: "default",
+    steps: [
+        Debug(BreakOffAtLoad(true)),
+        Debug(SupportBudget(5000)), Debug(MaxPieces(50)), Debug(PieceSubsteps(2)), Debug(WaterSearch(64)),
+        Debug(Particles(MaxParticles(1000))), Debug(Particles(SplashAmount(Low))), Debug(Particles(SettlePxPerTick(128))),
+        Wait(900),
+        Hold(Right), Wait(600), Release(Right),
+        Hold(Left), Wait(300), Release(Left),
+        Wait(300),
+    ],
+)

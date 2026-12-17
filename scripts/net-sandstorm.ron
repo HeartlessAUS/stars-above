@@ -1,0 +1,22 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. `clients: 2` = this session hosts and client 1 joins it over renet's in-memory link (M7).
+// Run it:  cargo run -p sa_harness -- net-sandstorm            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "A guest in a sandstorm",
+    description: "M7 (G-0017): the sandstorm benchmark with a guest. 49,152 pixels of sand fall at once, far more change than 95,000 B a second can carry. The budget must hold. How late chunks near the guest get, and how long the guest takes to catch up after it all settles, are reported, not limited (report, don't fix): pass rule 4 (near chunks at most 15 ticks late) is for collapses, and a sandstorm is 3-5x over budget (plan risk table). Measured 2026-12-16: the nearest 4 chunks at most 14 ticks late, chunks 5-6 away 16-17 ticks; caught up 0 ticks after settling.",
+    scenario: "sandstorm",
+    clients: 2,
+    steps: [
+        Mark("storm"),
+        Wait(2400),                     // the slab falls, piles up and stops creeping (about 40 s)
+        Check(ActiveChunks(min: 0, max: 0)),
+        Check(BytesPerSecond(client: 1, max: 95000)),
+        // A loose ceiling, not pass rule 4 (see the description): the log line has the wait at each distance.
+        Check(NearChunksFresh(client: 1, radius: 12, max_age: 30)),
+        Mark("catching up"),
+        WaitUntilAgree(7200),           // no real limit: the time it takes is the number to report
+        Check(ClientsAgree),
+        Check(ClientMatchesServer),
+    ],
+)

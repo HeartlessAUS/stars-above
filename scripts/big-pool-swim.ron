@@ -1,0 +1,66 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Aim(x, y) is measured from the player's centre, y DOWN; AimStart(x, y) and `from: Start` from
+// the scenario's start corner (where its structures are measured from). Run it:
+//   cargo run -p sa_harness -- big-pool-swim            (no window, prints PASS/FAIL)
+//   agent window: see scripts/README.md
+#![enable(implicit_some)]
+(
+    title: "A swimmer in a big pool only wakes the water round them",
+    description: "Water-lite review V-0007, finding 1. In a pool 3 chunks wide and 128 px deep, the player walks the bottom left and right, then swims up and along the surface. The simulation's work while they swim (ChunkSteps: chunks simulated, added up over the ticks; exactly repeatable, unlike timings) must stay under the gate: every water move used to wake 128 px along its row, and any move woke every chunk any player had stood near. Afterwards nothing is lost, the surface is level (to 2 px: see the Level check) and everything sleeps.",
+    scenario: "big-pool",
+    steps: [
+        Wait(180),
+        Check(OnGround(true)),                 // on the bottom
+        Check(ActiveChunks(min: 0, max: 0)),   // settled
+        Check(CountAround(what: Material("water"), dx: 0, dy: -80, rx: 100, ry: 82, min: 24576, max: 24576, from: Start)),
+        // Walk the bottom: right, left, right. 128 px down, the water in your box has nowhere within the 64 px push
+        // reach to go, so it stays (you're simply in water) and nothing wakes.
+        Mark("bottom walk"),
+        Hold(Right),
+        Wait(90),
+        Release(Right),
+        Check(MovedX(min: 40, max: 95)),
+        Hold(Left),
+        Wait(180),
+        Release(Left),
+        Hold(Right),
+        Wait(90),
+        Release(Right),
+        // Gate (V-0007 finding 1): before the fix this walk cost 876 chunk steps; after it, 0 (moving a box that's
+        // full of water leaves no space behind for anything to flow into, so nothing wakes).
+        Check(ChunkSteps(min: 0, max: 100)),
+        // Swim up to the surface (hold jump), then along it, right, left and right.
+        Hold(Jump),
+        Wait(90),
+        Check(OnGround(false)),
+        Screenshot("at the surface"),
+        Mark("surface swim"),
+        Hold(Right),
+        Wait(45),
+        Check(ActiveChunks(min: 0, max: 9)),   // before the fix: 13 here; after: 6
+        Wait(45),
+        Release(Right),
+        Hold(Left),
+        Wait(90),
+        Check(ActiveChunks(min: 0, max: 9)),   // before: 12; after: 5
+        Wait(90),
+        Release(Left),
+        Hold(Right),
+        Wait(90),
+        Release(Right),
+        // Gate: before the fix this swim cost 3,217 chunk steps; after it, 1,600.
+        Check(ChunkSteps(min: 0, max: 2200)),
+        Release(Jump),
+        Screenshot("swum about"),
+        // Stop: sink back to the bottom; everything settles.
+        Wait(600),
+        Check(OnGround(true)),
+        Check(CountAround(what: Material("water"), dx: 0, dy: -80, rx: 100, ry: 82, min: 24576, max: 24576, from: Start)),
+        // Level to 2 px, not 1: the pool (192 px) is wider than the 128 px a surface pixel looks for a lower spot, so
+        // a 1 px step can be left between its two ends (a known water-lite limit; full water, Spike 1, fixes it).
+        Check(Level(what: Material("water"), dx: 0, dy: -80, rx: 95, ry: 78, max_diff: 2, from: Start)),
+        Check(ActiveChunks(min: 0, max: 0)),
+        Check(ClientMatchesServer),
+        Screenshot("settled"),
+    ],
+)

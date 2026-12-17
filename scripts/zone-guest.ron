@@ -1,0 +1,32 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. `clients: 2` = this session hosts and client 1 joins it over renet's in-memory link (M7).
+// Run it:  cargo run -p sa_harness -- zone-guest            (no window, prints PASS/FAIL)
+//
+// Spike 1 M0, part D2 (plan G-0020): the zone is round EVERY player, guests too. Far chunks are set to "asleep" (they
+// don't step at all), the host runs 25 chunks away and stays there, and the guest stays by the sand tower. If only
+// the host's zone counted, the tower would hang in mid-air; because the guest's zone keeps its chunks at full speed,
+// the pile settles and goes to sleep while the host is still away.
+#![enable(implicit_some)]
+(
+    title: "A guest's zone keeps the sand near them going",
+    description: "On the zone track, zone 1 render tile, far chunks asleep: a guest joins at the start, beside the sand tower; the host runs 25 chunks away and stays. The tower still collapses, settles and sleeps, every pixel kept, and both windows agree.",
+    scenario: "zone-track",
+    clients: 2,
+    steps: [
+        Debug(ZoneRadius(1)),
+        Debug(FarChunks(Asleep)),
+        Debug(RunSpeed(400.0)),
+        Debug(Gravity(0.16)),                        // Moon: the tower falls slowly, so most of it falls while you are away
+        Debug(GuestSpawn(ScenarioStart)),
+        Join(1),                                     // the guest appears at the start, by the tower
+        As(0),
+        Hold(Right), Wait(240), Release(Right),      // the host leaves: 25 chunks away
+        Check(MovedX(min: 1280, max: 1800)),
+        Wait(2400),                                  // ... and stays away (40 s: the Moon pile is slow)
+        Check(CountAround(what: Material("sand"), dx: -24, dy: -64, rx: 120, ry: 64, min: 5120, max: 5120, from: Start)),
+        Check(CountAround(what: Material("sand"), dx: -32, dy: -200, rx: 60, ry: 80, min: 0, max: 0, from: Start)),  // the tower came down
+        Check(ActiveChunks(min: 0, max: 0, within: Some((6, 6)))),   // and the pile sleeps
+        Check(MaterialTotal),
+        WaitUntilAgree(120),
+    ],
+)

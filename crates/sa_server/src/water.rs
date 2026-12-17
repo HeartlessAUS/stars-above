@@ -1,0 +1,612 @@
+//! The player's body in water (water-lite plan G-0014, W1): how deep a body is, and pushing water aside.
+//!
+//! Part of the water-lite boundary (decision D-0017): this file and `sa_sim/src/motion/liquid.rs` are the only
+//! places that know how water works, so full water (Spike 1) can replace them. `player.rs` decides WHEN to use these
+//! functions; this file only knows pixels.
+//!
+//! - **Pushing water aside** ([`displace`], Archimedes in pixels): after the player moves, every water pixel inside
+//!   the box goes to the nearest free spot outside it, up or down its own column (through water) or sideways along
+//!   its row (through water), at most `displace_lift_px` away, never ahead of the body and never into another
+//!   player's box. Jump into a pool and the water you push out piles up over you and spreads, so the level rises;
+//!   swim up and the water flows round you into the space below; walk along the bottom and it goes behind you. The
+//!   simulation treats the box as solid for water meanwhile, so the water stays out until you leave, then flows
+//!   back into the gap (the level falls again). Lines round the box found to have no room are remembered for the
+//!   rest of the push, so deep water (nowhere to go) stays cheap.
+//! - **Every move is a swap** (water with air), so not one pixel of water is made or lost. Each swapped position is
+//!   noted in `touched`, so the server can wake the simulation there and send the changed chunks.
+//! - **How deep you are** ([`submerged`], and row by row [`wet_rows`] for the player's surface rules: exit jump,
+//!   treading water, X-0017): with water pushed out of the box, the water's depth is read from the
+//!   columns just beside the box instead of inside it. Only a body of water counts there, not a thin stream or a
+//!   drop on your head (review V-0007).
+
+use crate::player::{PLAYER_H, PLAYER_W};
+use sa_sim::PixelMask;
+use sa_world::{Behaviour, MaterialTable, World};
+
+/// Is this pixel byte a liquid (water)?
+fn is_liquid(table: &MaterialTable, cell: u8) -> bool {
+    table.kind(cell) == Behaviour::Liquid
+}
+
+/// How much of the box with its top-left pixel at (x0, y0) is in water, from 0.0 to 1.0.
+///
+/// `around` (push-water on): water is never left inside the box, so a row of the box counts as wet if there's water
+/// in it, or a body of water just beside the box (left or right) on that row: at least 2 px thick, or 1 px held in
+/// by a wall and reaching down to your feet row without a gap. In a flooded shaft no wider than you (rock on both
+/// sides of a row), the row counts as wet when there's a real column of water over your head (both rows above the
+/// box, all the way across). Otherwise (push-water off, the M3 behaviour): the share of the box's own pixels that
+/// are water.
+///
+/// WHY not "water on your head = under water" everywhere: dropping back into a pool pushes water up over your
+/// head for a moment. Counting that as fully under made holding jump at the surface launch you out again and again
+/// (found by the swim-up script).
+/// WHY thin water doesn't count: a 1 px stream beside you (a waterfall, air beyond it) counted as fully under, so
+/// you could swim up a waterfall; and one drop on your head in a dry shaft did the same (review V-0007, finding 5).
+/// A 1 px slot of water between you and a wall is a flooded channel, so that still counts.
+pub(crate) fn submerged(
+    world: &World,
+    table: &MaterialTable,
+    x0: i64,
+    y0: i64,
+    around: bool,
+) -> f64 {
+    if !around {
+        // Push-water off (the M3 behaviour): the share of the box's own pixels that are water.
+        let n = (y0..y0 + PLAYER_H)
+            .flat_map(|y| (x0..x0 + PLAYER_W).map(move |x| (x, y)))
+            .filter(|&(x, y)| is_liquid(table, world.get_cell(x, y)))
+            .count();
+        return n as f64 / (PLAYER_W * PLAYER_H) as f64;
+    }
+    let rows = wet_rows(world, table, x0, y0, around);
+    rows.iter().filter(|&&w| w).count() as f64 / PLAYER_H as f64
+}
+
+/// Which rows of the box with its top-left pixel at (x0, y0) are in water (index 0 = the top row, the last one =
+/// the feet). The same rules as [`submerged`] (with push-water off: a row with any water in it); the player's
+/// surface rules (exit jump, treading water) need to know about single rows, the feet especially.
+pub(crate) fn wet_rows(
+    world: &World,
+    table: &MaterialTable,
+    x0: i64,
+    y0: i64,
+    around: bool,
+) -> [bool; PLAYER_H as usize] {
+    let wet = |x: i64, y: i64| is_liquid(table, world.get_cell(x, y));
+    let mut out = [false; PLAYER_H as usize];
+    if !around {
+        for (i, row) in out.iter_mut().enumerate() {
+            let y = y0 + i as i64;
+            *row = (x0..x0 + PLAYER_W).any(|x| wet(x, y));
+        }
+        return out;
+    }
+    let feet = y0 + PLAYER_H - 1;
+    // Rows (index 0 = the top row of the box) with a body of water beside the box, on the side whose nearest
+    // column is `near` and the one past it `far`. Walks up from the feet so "reaches down to the feet row without a
+    // gap" is one running flag.
+    let side = |near: i64, far: i64| {
+        let mut rows = [false; PLAYER_H as usize];
+        let mut down_to_feet = true;
+        for y in (y0..=feet).rev() {
+            let here = wet(near, y);
+            down_to_feet &= here;
+            let thick = here && wet(far, y);
+            let walled_in = down_to_feet && world.get(far, y).is_solid();
+            rows[(y - y0) as usize] = thick || walled_in;
+        }
+        rows
+    };
+    let (left, right) = (side(x0 - 1, x0 - 2), side(x0 + PLAYER_W, x0 + PLAYER_W + 1));
+    let water_overhead = (x0..x0 + PLAYER_W).all(|x| wet(x, y0 - 1) && wet(x, y0 - 2));
+    let shaft = |y: i64| world.get(x0 - 1, y).is_solid() && world.get(x0 + PLAYER_W, y).is_solid();
+    for (i, row) in out.iter_mut().enumerate() {
+        let y = y0 + i as i64;
+        *row = left[i]
+            || right[i]
+            || (x0..x0 + PLAYER_W).any(|x| wet(x, y))
+            || (water_overhead && shaft(y));
+    }
+    out
+}
+
+/// A body pushing water out of its box this tick: where it is, how it moved, how far water may go, and who else is
+/// about (see [`displace`]).
+pub(crate) struct Body<'a> {
+    /// The top-left pixel of the box.
+    pub corner: (i64, i64),
+    /// How the box moved this tick (pixels; only the signs matter): water is never pushed AHEAD of the body.
+    pub moved: (i64, i64),
+    /// How far (px) past the box a pushed water pixel may go (`displace_lift_px`).
+    pub reach: i64,
+    /// The top-left pixels of every OTHER player's box. Pushed water never lands inside one (they count as walls).
+    pub others: &'a [(i64, i64)],
+    /// Where the pieces are (None = no pieces). Their pixels count as walls too: a piece's pixels aren't in the
+    /// world, so without this, pushed water landed INSIDE a resting piece (review V-0010, L5).
+    pub pieces: Option<&'a PixelMask>,
+}
+
+/// Push every water pixel out of the `body`'s box, each to the nearest free spot outside it within `body.reach`
+/// px (see the file header). Water is never pushed AHEAD of the body, only behind or beside it, and never into
+/// another player's box. Returns how many pixels moved; both ends of every swap are added to `touched`. A pixel
+/// with nowhere to go stays put.
+///
+/// WHY not ahead: without this rule, a body rising out of the water pushed the water entering its top rows up onto
+/// its head, again every tick, and carried a "hat" of water up into the air with it (found by the swim-up script:
+/// the swimmer rose 69 px out of a 56 px pool). Water flows round a moving body into the space it leaves.
+/// WHY not into another box: it's dry in there (that player pushed their water out), so it looked like room; then
+/// that player pushed it straight back, and two players standing close passed the same water to and fro for ever,
+/// sending chunks every tick (review V-0007, finding 3).
+pub(crate) fn displace(
+    world: &mut World,
+    table: &MaterialTable,
+    body: &Body,
+    touched: &mut Vec<(i64, i64)>,
+) -> usize {
+    let (x0, y0) = body.corner;
+    let mut finder = RoomFinder::new(world, body);
+    let mut count = 0;
+    for y in y0..y0 + PLAYER_H {
+        for x in x0..x0 + PLAYER_W {
+            let cell = world.get_cell(x, y);
+            if !is_liquid(table, cell) {
+                continue;
+            }
+            // `move_cell` (Spike 1 M0): the room is always air inside the world, but if it ever weren't, the water
+            // stays where it is instead of being lost.
+            if let Some((tx, ty)) = finder.nearest_room(world, table, (x, y))
+                && world.move_cell((x, y), (tx, ty))
+            {
+                touched.push((x, y));
+                touched.push((tx, ty));
+                count += 1;
+            }
+        }
+    }
+    count
+}
+
+/// Finds room for the water pushed out of one body (see [`displace`]).
+///
+/// It remembers which lines (a column above or below the box, a row left or right of it) turned out to have no
+/// room, so a box full of water with nowhere to put it (a sealed tank, or deeper than the reach) looks along each
+/// line once per tick instead of once per water pixel: up to 220 pixels × 4 lines × the reach every tick, about
+/// 1 ms per player at a reach of 512 (review V-0007, finding 7). WHY that's safe: the lines start outside the box,
+/// and pushing water only ever fills air on them, so a line with no room can't gain any during the same push.
+struct RoomFinder<'a> {
+    body: &'a Body<'a>,
+    width: i64,
+    height: i64,
+    /// Lines with no room, per direction (up, down, left, right) and per column (up, down) or row (left, right).
+    full: [[bool; PLAYER_H as usize]; 4],
+}
+
+impl<'a> RoomFinder<'a> {
+    fn new(world: &World, body: &'a Body<'a>) -> RoomFinder<'a> {
+        RoomFinder {
+            body,
+            width: world.size().width_px(),
+            height: world.size().height_px(),
+            full: [[false; PLAYER_H as usize]; 4],
+        }
+    }
+
+    /// Is (x, y) inside another player's box?
+    fn in_other_box(&self, x: i64, y: i64) -> bool {
+        self.body.others.iter().any(|&(ox, oy)| {
+            (x - ox).rem_euclid(self.width) < PLAYER_W && y >= oy && y < oy + PLAYER_H
+        })
+    }
+
+    /// The nearest free (air) pixel outside the box for the water pixel at `at`: looking up and down its column
+    /// from the box's edge, and left and right along its row from the box's sides, through water only, at most
+    /// `reach` px past the box, never in the direction the box moved, never into another player's box. Ties go up
+    /// first (water piles on top), then down, left, right. None = nowhere close enough.
+    fn nearest_room(
+        &mut self,
+        world: &World,
+        table: &MaterialTable,
+        at: (i64, i64),
+    ) -> Option<(i64, i64)> {
+        let ((x0, y0), (x, y), moved) = (self.body.corner, at, self.body.moved);
+        // (start, step, line) for each direction: the first pixel past the box's edge, which way to keep going,
+        // and which column (up, down) or row (left, right) of the box this line belongs to.
+        let directions = [
+            ((x, y0 - 1), (0, -1), x - x0),       // up
+            ((x, y0 + PLAYER_H), (0, 1), x - x0), // down
+            ((x0 - 1, y), (-1, 0), y - y0),       // left
+            ((x0 + PLAYER_W, y), (1, 0), y - y0), // right
+        ];
+        let mut best: Option<((i64, i64), i64)> = None;
+        for (dir, ((sx, sy), (dx, dy), line)) in directions.into_iter().enumerate() {
+            let ahead = (dx != 0 && dx == moved.0.signum()) || (dy != 0 && dy == moved.1.signum());
+            if ahead || self.full[dir][line as usize] {
+                continue; // never push water in front of the moving body; or already known to have no room
+            }
+            // Sideways, never as far as the world is wide: in a world narrower than the reach, the look would come
+            // round the planet and find the box's own (dry) inside.
+            let most = if dx != 0 {
+                self.body.reach.min(self.width - PLAYER_W)
+            } else {
+                self.body.reach
+            };
+            let first = (sx - x).abs() + (sy - y).abs(); // distance from the water pixel to the first spot
+            let mut no_room = true;
+            for k in 0..most.max(0) {
+                if best.is_some_and(|(_, d)| first + k >= d) {
+                    no_room = false; // can't beat the nearest spot found so far: stop looking this way
+                    break;
+                }
+                let (px, py) = (sx + dx * k, sy + dy * k);
+                let in_piece = self.body.pieces.is_some_and(|m| m.contains(px, py));
+                if py < 0 || py >= self.height || self.in_other_box(px, py) || in_piece {
+                    break; // never off the top or bottom of the world (the pixel would be lost); a player or a
+                    // piece is a wall
+                }
+                let c = world.get_cell(px, py);
+                if c == 0 {
+                    best = Some(((px, py), first + k));
+                    no_room = false;
+                    break;
+                }
+                if !is_liquid(table, c) {
+                    break; // a wall, the floor, sand: no room this way
+                }
+            }
+            if no_room {
+                self.full[dir][line as usize] = true;
+            }
+        }
+        best.map(|(p, _)| p)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sa_world::{Material, WorldSize};
+
+    const WATER: u8 = Material::Water as u8;
+
+    /// A 2×2-chunk world: air, a stone floor from row 100 down, and water from `top` to the floor between x 20..100.
+    fn pool(top: i64) -> World {
+        let mut w = World::new_filled(
+            WorldSize {
+                chunks_x: 2,
+                chunks_y: 2,
+            },
+            0,
+            Material::Air,
+        );
+        for y in 100..128 {
+            for x in 0..128 {
+                w.set(x, y, Material::Stone);
+            }
+        }
+        for y in top..100 {
+            for x in 0..20 {
+                w.set(x, y, Material::Stone);
+            }
+            for x in 100..128 {
+                w.set(x, y, Material::Stone);
+            }
+            for x in 20..100 {
+                w.set_cell(x, y, WATER);
+            }
+        }
+        w
+    }
+
+    fn water_count(w: &World) -> usize {
+        (0..128)
+            .flat_map(|y| (0..128).map(move |x| (x, y)))
+            .filter(|&(x, y)| w.get_cell(x, y) == WATER)
+            .count()
+    }
+
+    fn water_in_box(w: &World, x0: i64, y0: i64) -> usize {
+        (y0..y0 + PLAYER_H)
+            .flat_map(|y| (x0..x0 + PLAYER_W).map(move |x| (x, y)))
+            .filter(|&(x, y)| w.get_cell(x, y) == WATER)
+            .count()
+    }
+
+    /// Push the water out of the box at (x0, y0) that moved by `moved`, with a 64 px reach and no other players.
+    fn push(
+        w: &mut World,
+        table: &MaterialTable,
+        (x0, y0): (i64, i64),
+        moved: (i64, i64),
+        touched: &mut Vec<(i64, i64)>,
+    ) -> usize {
+        let body = Body {
+            corner: (x0, y0),
+            moved,
+            reach: 64,
+            others: &[],
+            pieces: None,
+        };
+        displace(w, table, &body, touched)
+    }
+
+    /// V-0010 L5: a piece resting just over the pool (its pixels aren't in the world, so they look like air). Water
+    /// pushed out of a box jumping in must go round the piece, never into it.
+    #[test]
+    fn pushed_water_never_lands_inside_a_piece() {
+        let table = MaterialTable::builtin();
+        let mut w = pool(80);
+        let before = water_count(&w);
+        let mut piece = PixelMask::new(w.size());
+        for y in 70..80 {
+            for x in 40..70 {
+                piece.insert(x, y); // a 30 × 10 slab lying on the water over the box
+            }
+        }
+        let (x0, y0) = (50, 78);
+        let body = Body {
+            corner: (x0, y0),
+            moved: (0, 3),
+            reach: 64,
+            others: &[],
+            pieces: Some(&piece),
+        };
+        displace(&mut w, &table, &body, &mut Vec::new());
+        let inside = (70..80)
+            .flat_map(|y| (40..70).map(move |x| (x, y)))
+            .filter(|&(x, y)| w.get_cell(x, y) == WATER)
+            .count();
+        assert_eq!(inside, 0, "water inside the piece");
+        assert_eq!(water_count(&w), before, "nothing made or lost");
+    }
+
+    #[test]
+    fn a_box_jumping_into_a_pool_pushes_its_water_up_and_nothing_is_lost() {
+        let table = MaterialTable::builtin();
+        let mut w = pool(80); // 20 px deep
+        let before = water_count(&w);
+        let (x0, y0) = (50, 78); // box bottom at 100 (the floor): 20 of its 22 rows in water
+        let mut touched = Vec::new();
+        let moved = push(&mut w, &table, (x0, y0), (0, 3), &mut touched); // falling in
+        assert_eq!(moved, 200, "every water pixel in the box (10 × 20)");
+        assert_eq!(water_in_box(&w, x0, y0), 0, "the box is dry");
+        assert_eq!(water_count(&w), before, "nothing made or lost");
+        assert_eq!(touched.len(), 400, "both ends of every swap");
+        // It went up its own columns, over the box (the simulation spreads it from there).
+        assert_eq!(w.get_cell(55, y0 - 1), WATER);
+    }
+
+    #[test]
+    fn deep_under_water_the_water_goes_round_the_box_instead() {
+        let table = MaterialTable::builtin();
+        let mut w = pool(0); // water from the very top of the world to the floor: no surface within reach
+        // A box that has just swum up 3 px: the 3 rows under it are air, its top 3 rows are in water.
+        let (x0, y0) = (50, 60);
+        for y in y0..y0 + PLAYER_H {
+            for x in x0..x0 + PLAYER_W {
+                w.set_cell(x, y, if y < y0 + 3 { WATER } else { 0 });
+            }
+        }
+        for y in y0 + PLAYER_H..y0 + PLAYER_H + 3 {
+            for x in x0..x0 + PLAYER_W {
+                w.set_cell(x, y, 0);
+            }
+        }
+        let before = water_count(&w);
+        let mut touched = Vec::new();
+        assert_eq!(push(&mut w, &table, (x0, y0), (0, -3), &mut touched), 30);
+        assert_eq!(water_count(&w), before);
+        assert_eq!(water_in_box(&w, x0, y0), 0);
+        let below = (y0 + PLAYER_H..y0 + PLAYER_H + 3)
+            .flat_map(|y| (x0..x0 + PLAYER_W).map(move |x| (x, y)))
+            .filter(|&(x, y)| w.get_cell(x, y) == WATER)
+            .count();
+        assert_eq!(below, 30, "into the space it just left");
+    }
+
+    #[test]
+    fn water_with_nowhere_close_enough_stays() {
+        let table = MaterialTable::builtin();
+        let mut w = pool(0); // full to the top of the world: no air anywhere near
+        let mut touched = Vec::new();
+        assert_eq!(push(&mut w, &table, (50, 60), (0, 0), &mut touched), 0);
+        assert!(touched.is_empty());
+        assert_eq!(
+            water_in_box(&w, 50, 60),
+            220,
+            "never pushed off the top of the world"
+        );
+    }
+
+    #[test]
+    fn depth_is_read_beside_the_box_when_the_water_is_pushed_out() {
+        let table = MaterialTable::builtin();
+        let mut w = pool(89); // 11 px deep
+        let (x0, y0) = (50, 78);
+        let inside = submerged(&w, &table, x0, y0, false);
+        assert!((inside - 0.5).abs() < 1e-9, "11 of 22 rows: {inside}");
+        let mut touched = Vec::new();
+        push(&mut w, &table, (x0, y0), (0, 0), &mut touched);
+        assert_eq!(
+            submerged(&w, &table, x0, y0, false),
+            0.0,
+            "nothing left inside"
+        );
+        let around = submerged(&w, &table, x0, y0, true);
+        assert!(
+            around >= 0.5,
+            "still about half under, read beside the box: {around}"
+        );
+        // A splash on your head while the water round you is lower: no deeper than before.
+        w.set_cell(x0 + 3, y0 - 1, WATER);
+        assert_eq!(submerged(&w, &table, x0, y0, true), around);
+    }
+
+    #[test]
+    fn a_thin_stream_beside_you_is_not_being_in_water() {
+        // V-0007 finding 5: a dry box standing beside a 1 px column of water (a thin waterfall, air beyond it)
+        // counted as fully under water, so you could swim up a waterfall.
+        let table = MaterialTable::builtin();
+        let mut w = pool(100); // no water at all: the floor is at row 100
+        let (x0, y0) = (50, 78);
+        for y in 40..100 {
+            w.set_cell(x0 - 1, y, WATER); // touching your side, from high above down to the floor
+        }
+        assert_eq!(submerged(&w, &table, x0, y0, true), 0.0);
+        // Two pixels thick it's a body of water, not a stream: then it counts.
+        for y in 40..100 {
+            w.set_cell(x0 - 2, y, WATER);
+        }
+        assert_eq!(submerged(&w, &table, x0, y0, true), 1.0);
+    }
+
+    #[test]
+    fn a_one_pixel_slot_of_water_against_a_wall_counts_if_it_reaches_your_feet() {
+        // Standing in a flooded channel just 1 px wider than you: that thin water is held in by the wall and goes
+        // down to your feet, so you are in water (only the rows it covers).
+        let table = MaterialTable::builtin();
+        let mut w = pool(100);
+        let (x0, y0) = (50, 78);
+        for y in 40..100 {
+            w.set(x0 - 2, y, Material::Stone);
+        }
+        for y in 89..100 {
+            w.set_cell(x0 - 1, y, WATER); // the bottom 11 rows of the slot
+        }
+        let half = submerged(&w, &table, x0, y0, true);
+        assert!((half - 0.5).abs() < 1e-9, "11 of 22 rows: {half}");
+        w.set_cell(x0 - 1, 95, 0); // a gap: the water above it doesn't reach your feet
+        let low = submerged(&w, &table, x0, y0, true);
+        assert!(
+            (low - 4.0 / 22.0).abs() < 1e-9,
+            "only the 4 rows under the gap: {low}"
+        );
+    }
+
+    #[test]
+    fn a_drop_on_your_head_in_a_dry_shaft_is_not_being_in_water() {
+        // V-0007 finding 5: in a dry shaft as narrow as you, one drop of water on your head counted as fully under.
+        let table = MaterialTable::builtin();
+        let mut w = pool(100);
+        let (x0, y0) = (50, 78);
+        for y in 40..100 {
+            w.set(x0 - 1, y, Material::Stone);
+            w.set(x0 + PLAYER_W, y, Material::Stone);
+        }
+        w.set_cell(x0 + 3, y0 - 1, WATER);
+        assert_eq!(submerged(&w, &table, x0, y0, true), 0.0);
+    }
+
+    #[test]
+    fn in_a_flooded_shaft_as_narrow_as_you_water_overhead_counts() {
+        let table = MaterialTable::builtin();
+        let mut w = pool(40);
+        let (x0, y0) = (50, 60);
+        for y in 40..100 {
+            w.set(x0 - 1, y, Material::Stone);
+            w.set(x0 + PLAYER_W, y, Material::Stone);
+        }
+        let mut touched = Vec::new();
+        push(&mut w, &table, (x0, y0), (0, 0), &mut touched);
+        assert_eq!(water_in_box(&w, x0, y0), 0, "pushed up the shaft");
+        assert_eq!(submerged(&w, &table, x0, y0, true), 1.0);
+    }
+
+    #[test]
+    fn a_rising_body_never_pushes_water_up_ahead_of_itself() {
+        let table = MaterialTable::builtin();
+        let mut w = pool(40); // surface at 40
+        // A box swimming up, 11 px under the surface: it has just risen 2 px, so its top 2 rows are in water and the
+        // 2 rows under it are air. Up to the surface (11 px) is nearer than down (22 px), but up is ahead.
+        let (x0, y0) = (50, 51);
+        for y in y0 + 2..y0 + PLAYER_H + 2 {
+            for x in x0..x0 + PLAYER_W {
+                w.set_cell(x, y, 0);
+            }
+        }
+        let mut touched = Vec::new();
+        assert_eq!(push(&mut w, &table, (x0, y0), (0, -2), &mut touched), 20);
+        assert!(
+            (20..100).all(|x| w.get_cell(x, 39) == 0),
+            "nothing pushed up over the surface"
+        );
+        assert_eq!(water_in_box(&w, x0, y0), 0);
+        let below = (y0 + PLAYER_H..y0 + PLAYER_H + 2)
+            .flat_map(|y| (x0..x0 + PLAYER_W).map(move |x| (x, y)))
+            .filter(|&(x, y)| w.get_cell(x, y) == WATER)
+            .count();
+        assert_eq!(below, 20, "it flowed round, into the space below");
+    }
+
+    /// Empty a box's pixels (as if that player had already pushed its water out).
+    fn dry_box(w: &mut World, x0: i64, y0: i64) {
+        for y in y0..y0 + PLAYER_H {
+            for x in x0..x0 + PLAYER_W {
+                w.set_cell(x, y, 0);
+            }
+        }
+    }
+
+    #[test]
+    fn pushed_water_never_lands_inside_another_players_box() {
+        // V-0007 finding 3: player B stands 2 px to the right of A, dry inside. For A's lower water, B's box was the
+        // nearest "room" (3 px away, against 20 up to the surface), so B got it, pushed it back, and so on for ever.
+        let table = MaterialTable::builtin();
+        let (a, b) = ((50, 78), (62, 78));
+        let setup = || {
+            let mut w = pool(80);
+            dry_box(&mut w, b.0, b.1);
+            w
+        };
+        // Without telling A about B, A's water lands in B's box (the old bug)...
+        let mut w = setup();
+        push(&mut w, &table, a, (0, 0), &mut Vec::new());
+        assert!(water_in_box(&w, b.0, b.1) > 0, "the test needs this setup");
+        // ...with B counted as a wall, it goes up to the surface instead.
+        let mut w = setup();
+        let before = water_count(&w);
+        let body = Body {
+            corner: a,
+            moved: (0, 0),
+            reach: 64,
+            others: &[b],
+            pieces: None,
+        };
+        displace(&mut w, &table, &body, &mut Vec::new());
+        assert_eq!(water_in_box(&w, b.0, b.1), 0, "B stays dry");
+        assert_eq!(water_in_box(&w, a.0, a.1), 0, "A is dry too");
+        assert_eq!(water_count(&w), before, "nothing made or lost");
+    }
+
+    #[test]
+    fn in_a_world_narrower_than_the_reach_the_sideways_look_never_comes_round_into_the_box() {
+        // V-0007 finding 7: a world 64 px wide, full of water, with a box that's dry except for 5 px of one row.
+        // Looking left 64 px went right round the planet into the box's own dry right half.
+        let table = MaterialTable::builtin();
+        let size = WorldSize {
+            chunks_x: 1,
+            chunks_y: 2,
+        };
+        let mut w = World::new_filled(size, 0, Material::Air);
+        for y in 0..128 {
+            for x in 0..64 {
+                if y < 100 {
+                    w.set_cell(x, y, WATER);
+                } else {
+                    w.set(x, y, Material::Stone); // the floor
+                }
+            }
+        }
+        let (x0, y0) = (20, 40);
+        dry_box(&mut w, x0, y0);
+        for x in x0..x0 + 5 {
+            w.set_cell(x, 50, WATER);
+        }
+        let mut touched = Vec::new();
+        assert_eq!(
+            push(&mut w, &table, (x0, y0), (0, 0), &mut touched),
+            0,
+            "nowhere to go"
+        );
+        assert_eq!(water_in_box(&w, x0, y0), 5, "so it stays where it was");
+    }
+}

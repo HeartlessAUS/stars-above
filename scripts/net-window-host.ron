@@ -1,0 +1,28 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. The HOST half of the real two-window check (M7 step C, G-0017): run it in an agent window
+// that hosts over UDP, then start the guest half in a second agent window that joins it:
+//   cargo run --profile play --target-dir target/agent -p mq_client -- --agent --host 7790 --script net-window-host
+//   cargo run --profile play --target-dir target/agent -p mq_client -- --agent --join 127.0.0.1:7790
+//       --settings target/agent/settings-guest.ron --script net-window-guest
+// Pictures: target/agent/shots/net-window-host/ (the host's F3 has a "Net: hosting 127.0.0.1:7790 | P1 …" line).
+// Without a window (cargo run -p sa_harness -- net-window-host) it just plays alone and passes.
+#![enable(implicit_some)]
+(
+    title: "Two windows: the host's half",
+    description: "M7 step C real-window check, host side: collapse-lab, hosting over UDP (--host). Waits for the guest window to join (it appears at the scenario start, where the host stands, and walks a little left), takes a picture, digs the tower's neck so both windows see it fall, takes another, then waits for the guest's pictures before closing (the guest then shows 'The host has left'). Times are in ticks, and an agent window runs one tick per frame, so the two halves keep in step whatever the screen's refresh rate.",
+    scenario: "collapse-lab",
+    steps: [
+        Debug(CrumbFadeS(0.0)),
+        Debug(GuestSpawn(ScenarioStart)),
+        Wait(1200),                     // the guest window starts (a few seconds later), joins and walks left
+        Screenshot("host, guest joined"),
+        AimStart(28, -4),               // the tower's neck
+        Hold(Dig),
+        Wait(60),
+        Release(Dig),
+        Wait(240),
+        Check(BrokenOff(min: 1, max: 1)),
+        Screenshot("host, tower fallen"),
+        Wait(1500),                     // the guest takes its pictures
+    ],
+)

@@ -1,0 +1,37 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. AimStart(x, y) and `from: Start` are measured from the scenario's start corner, y DOWN. Run it:
+//   cargo run -p sa_harness -- zone-return            (no window, prints PASS/FAIL)
+//
+// Spike 1 M0, part D2 (plan G-0020, P-0013's cheapest experiment, I-0075): the simulation zone. The zone is shrunk to
+// 1 render tile (8 chunks) so a short run leaves it, and gravity is the Moon's so the sand tower is still collapsing
+// while you're 25 chunks away, at the far-chunk rate (every 4th tick, the default). The work while you're away is
+// gated: 849 chunk steps when written, against 3,415 for the same 10 s with the zone off (zone-return-full-speed).
+// WHY only while away: the zone delays far work rather than skipping it, so over the whole script the totals are
+// close (13,918 vs 14,179); the saving is in the ticks nobody is near. Come back: the pile is settled and asleep, and
+// nothing was made or lost.
+#![enable(implicit_some)]
+(
+    title: "Walk away from falling sand and come back: it settled, nothing lost",
+    description: "On the zone track, on the Moon, with the zone shrunk to 1 render tile (8 chunks) and far chunks at every 4th tick: the sand tower starts to collapse, you run 25 chunks to the right (far outside the zone), wait 10 seconds, and run back. While you were away the simulation did a quarter of the work it does with the zone off; back by the pile, it is settled and asleep and every pixel of sand is still there.",
+    scenario: "zone-track",
+    steps: [
+        Debug(ZoneRadius(1)),
+        Debug(FarChunks(Every4th)),
+        Debug(RunSpeed(400.0)),
+        Debug(Gravity(0.16)),                        // Moon: the tower falls slowly, so most of it falls while you are away
+        Wait(20),                                    // the tower starts to fall
+        Hold(Right), Wait(240), Release(Right),      // 1,600 px: 25 chunks away
+        Check(MovedX(min: 1280, max: 1800)),
+        Mark("away"),
+        Wait(600),                                   // far away: the pile carries on at a quarter speed
+        Check(ChunkSteps(min: 0, max: 1200)),        // the work while away: 849 when written, vs 3,415 with the zone off
+        Hold(Left), Wait(240), Release(Left),
+        Wait(2400),                                  // back by the pile: let it finish (slow, on the Moon)
+        Check(CountAround(what: Material("sand"), dx: -24, dy: -64, rx: 120, ry: 64, min: 5120, max: 5120, from: Start)),  // every pixel of the tower
+        Check(MaterialTotal),
+        Check(CountAround(what: Material("sand"), dx: -32, dy: -200, rx: 60, ry: 80, min: 0, max: 0, from: Start)),  // nothing left up in the air
+        Check(ActiveChunks(min: 0, max: 0, within: Some((6, 6)))),   // settled and asleep
+        Check(ClientMatchesServer),
+        Screenshot("back at the settled pile"),
+    ],
+)

@@ -1,0 +1,14 @@
+// Speed check (Spike 0, P-1): the GUEST of a two-window pair (run with --join 127.0.0.1:779x --settings ...).
+// Its scenario is the host's; it only waits and takes pictures. About 4,000 ticks.
+#![enable(implicit_some)]
+(
+    title: "Speed: two windows, the guest watches",
+    description: "Speed check: the guest window of a host + guest pair.",
+    scenario: "ship-pad",
+    steps: [
+        Wait(900),
+        Wait(700),
+        Wait(600),
+        Wait(1800),
+    ],
+)

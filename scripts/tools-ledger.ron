@@ -1,0 +1,52 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Aim(x, y) is measured from the player's centre, AimStart(x, y) from the scenario's start
+// corner; y DOWN. Run it:
+//   cargo run -p sa_harness -- tools-ledger            (no window, prints PASS/FAIL)
+//
+// Spike 1 M0, part A3 (plan G-0020, V-0012 #16): the five things that make or remove pixels on purpose (dig, place,
+// pour, vacuum, crumb fade) each write what they did in the server's ledger, so `MaterialTotal` (every material's
+// total − ledger = its start) holds on EVERY tick while all five are used. The MaterialTotal line lists the ledger.
+#![enable(implicit_some)]
+(
+    title: "All five tools are in the ledger: nothing else made or lost, every tick",
+    description: "On the crumbs ledge (break-off off, crumb fade 1 s): mine the ledge (dig; its nub falls as crumbs), place a stone block, pour sand for a second, vacuum some of it back up, then wait for the crumbs to fade. On every tick, every material's total less the tools' ledger equals its start.",
+    scenario: "crumbs-ledge",
+    steps: [
+        Debug(BreakOff(false)),          // the ledge floats (scenario older than M4); this script is about the tools
+        Debug(CrumbFadeS(1.0)),
+        Wait(60),
+        Mark("before the tools"),
+        // 1. Dig: mine the ledge; the 2 × 2 nub left touching nothing falls as crumbs.
+        AimStart(28, -28),
+        Hold(Dig), Wait(90), Release(Dig),
+        Wait(30),
+        Check(CountAround(what: Loose, dx: 28, dy: -10, rx: 30, ry: 10, min: 1, max: 99, from: Start)),  // crumbs to fade
+        // 2. Place: a stone block one block left of you, at chest height.
+        Select("stone"),
+        Aim(-16, -8),
+        Hold(Place), Wait(2), Release(Place),
+        Wait(2),
+        Check(SolidAround(dx: -16, dy: -8, radius: 0, min: 1, max: 1)),
+        // 3. Pour: sand for a second, three blocks to the left.
+        PlaceTool(Pour),
+        Select("sand"),
+        Aim(-28, -20),
+        Hold(Place), Wait(60), Release(Place),
+        Wait(90),
+        Check(CountAround(what: Material("sand"), dx: -28, dy: 0, rx: 16, ry: 16, min: 100, max: 240)),
+        // 4. Vacuum: suck up the heap's middle for half a second.
+        RemoveTool(Vacuum),
+        Aim(-28, 8),
+        Hold(Dig), Wait(30), Release(Dig),
+        Wait(30),
+        Check(MaterialTotal),
+        // 5. Crumb fade: 10 s at a 1 s fade time and the crumbs are gone.
+        Wait(600),
+        Check(CountAround(what: Loose, dx: 28, dy: -10, rx: 60, ry: 30, min: 0, max: 0, from: Start)),
+        Check(MaterialTotal),
+        Check(WaterTotal),
+        Check(ActiveChunks(min: 0, max: 0)),
+        Check(ClientMatchesServer),
+        Screenshot("after all five tools"),
+    ],
+)

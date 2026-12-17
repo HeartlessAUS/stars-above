@@ -1,0 +1,21 @@
+// Speed check (Spike 0, P-1): big-pool swim (big-pool-swim's moves without its checks). About 1,650 ticks.
+#![enable(implicit_some)]
+(
+    title: "Speed: big pool swim",
+    description: "Speed check: walk the pool's bottom, swim up, swim about the surface, sink back.",
+    scenario: "big-pool",
+    steps: [
+        Debug(BreakOffAtLoad(true)),
+        Wait(180),
+        Hold(Right), Wait(90), Release(Right),
+        Hold(Left), Wait(180), Release(Left),
+        Hold(Right), Wait(90), Release(Right),
+        Hold(Jump), Wait(90),
+        Hold(Right), Wait(90), Release(Right),
+        Hold(Left), Wait(180), Release(Left),
+        Hold(Right), Wait(90), Release(Right),
+        Release(Jump),
+        Wait(600),
+        Screenshot("end"),
+    ],
+)

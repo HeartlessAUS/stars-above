@@ -1,0 +1,12 @@
+// A dev scenario: how a test session starts. Edit freely; every field is optional.
+// gravity is in g (1.0 = Earth). Start it with:  run.cmd --scenario moon-gravity
+// (or change gravity live in the debug panel, F5)
+#![enable(implicit_some)]
+(
+    title: "Moon gravity",
+    description: "Seed 1 at 0.16 g: very floaty. Jumps clear several blocks; landing takes ages.",
+    seed: 1,
+    start_block_x: 512,
+    zoom: 3,
+    gravity: 0.16,
+)

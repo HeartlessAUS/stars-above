@@ -1,0 +1,18 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- sand-buries-you      (agent window: see scripts/README.md)
+#![enable(implicit_some)]
+(
+    title: "With 'sand buries you' on, you dig out instead",
+    description: "Q-0014 switch sand_buries_player (F5, off by default): the same sand shaft as sand-shaft-climb, but sand acts like rock to your body (no pushing, sinking or struggling), so jumping into the sand gets nowhere; the sand still never ends up inside you.",
+    scenario: "sand-shaft",
+    steps: [
+        Debug(SandBuriesPlayer(true)),
+        Wait(150),
+        Mark("buried"),
+        Hold(Jump), Wait(25), Release(Jump), Wait(15),
+        Hold(Jump), Wait(25), Release(Jump), Wait(60),
+        Check(MovedY(min: -2, max: 2)),
+        Check(InsideSolid(false)),
+        Check(CountAround(what: Material("sand"), dx: 0, dy: -20, rx: 4, ry: 8, min: 60, max: 999)),
+    ],
+)

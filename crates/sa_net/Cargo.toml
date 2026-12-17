@@ -1,0 +1,16 @@
+[package]
+name = "sa_net"
+description = "Stars Above: messages between server and clients (commands in; chunk changes and players out), their bytes (postcard), run-length packing and the byte budget's tools. Engine-free."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Lets test scripts (sa_harness) name debug commands in text files, and turns messages into bytes (M7).
+serde.workspace = true
+postcard.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

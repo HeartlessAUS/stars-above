@@ -1,0 +1,19 @@
+[package]
+name = "sa_client"
+description = "Stars Above: engine-free client helpers (tile colours, camera maths, scenario sessions) shared by every front end."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+sa_world.workspace = true
+sa_scenarios.workspace = true
+sa_net.workspace = true
+sa_server.workspace = true
+# M6 saves (G-0018): the save format, and the scenario written into a save as RON text.
+sa_save.workspace = true
+ron.workspace = true
+# M7: the network link (the only crate that knows renet).
+sa_link.workspace = true

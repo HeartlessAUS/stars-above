@@ -1,0 +1,17 @@
+[package]
+name = "sa_sim"
+description = "Stars Above: falling sand, water and structural support (what breaks off). Engine-free."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+sa_world.workspace = true
+# M6 saves: the sand/water and support numbers are saved with the world (as RON text, by the server).
+serde.workspace = true
+
+[dev-dependencies]
+# The support exactness test (random steps, M4). Already the workspace's pinned version (sa_world's tests use it).
+proptest.workspace = true

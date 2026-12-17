@@ -1,0 +1,22 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Aim(x, y) is measured from the player's centre, y DOWN. Run it:
+//   cargo run -p sa_harness -- walk-right            (no window, prints PASS/FAIL)
+//   agent window: see scripts/README.md
+#![enable(implicit_some)]
+(
+    title: "Walk right for a second",
+    description: "Hold Right for 60 ticks on the default planet; the player should cover roughly 60-100 px and stay on the ground.",
+    scenario: "default",
+    steps: [
+        Wait(120),
+        Mark("standing"),
+        Hold(Right),
+        Wait(60),
+        Release(Right),
+        Wait(30),
+        Check(MovedX(min: 40, max: 140)),
+        Check(OnGround(true)),
+        Check(WorldUnchanged),
+        Screenshot("walked"),
+    ],
+)

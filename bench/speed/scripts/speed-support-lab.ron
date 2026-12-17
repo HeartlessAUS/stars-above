@@ -1,0 +1,13 @@
+// Speed check (Spike 0, P-1): support-lab with break-off at load ON (the biggest collapse we have: the lab's red
+// blocks and every cave's sand round the planet break off in the first ticks). 1,800 ticks.
+#![enable(implicit_some)]
+(
+    title: "Speed: support lab, break-off at load",
+    description: "Speed check: the biggest collapse, from the first tick.",
+    scenario: "support-lab",
+    steps: [
+        Debug(BreakOffAtLoad(true)),
+        Wait(1800),
+        Screenshot("end"),
+    ],
+)

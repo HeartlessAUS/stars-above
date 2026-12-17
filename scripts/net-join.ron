@@ -1,0 +1,33 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. `clients: 2` = this session hosts and client 1 joins it over renet's in-memory link (M7).
+// As(1) makes the following Hold/Aim/... steps drive client 1; As(0) the host again. Run it:
+//   cargo run -p sa_harness -- net-join            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "A second player joins and both walk",
+    description: "M7 (G-0017): client 1 joins the default planet at the start (Hello, Welcome, the planet rebuilt from the scenario, then the chunks that changed). It appears next to P0. Both walk, in opposite directions; afterwards both clients' worlds equal the server's, each sees the other, and the guest's bytes stay inside the budget.",
+    scenario: "default",
+    clients: 2,
+    steps: [
+        Wait(120),
+        Check(Players(min: 2, max: 2)),
+        Check(SeesPlayer(client: 1, player: 0)),
+        Check(SeesPlayer(client: 1, player: 1)),
+        Check(SeesPlayer(client: 0, player: 1)),
+        WaitUntilAgree(120),
+        Mark("walking"),
+        Hold(Right),
+        As(1), Hold(Left), As(0),
+        Wait(60),
+        Release(Right),
+        As(1), Release(Left), As(0),
+        Wait(30),
+        Check(MovedX(min: 40, max: 140)),
+        Check(OnGround(true)),
+        WaitUntilAgree(120),
+        Check(ClientsAgree),
+        Check(ClientMatchesServer),
+        Check(BytesPerSecond(client: 1, max: 95000)),
+        Check(NearChunksFresh(client: 1, radius: 12, max_age: 15)),
+    ],
+)

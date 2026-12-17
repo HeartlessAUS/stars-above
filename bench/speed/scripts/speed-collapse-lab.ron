@@ -1,0 +1,15 @@
+// Speed check (Spike 0, P-1): collapse-lab, the tower falling (dig its neck as net-window-host does). 1,500 ticks.
+#![enable(implicit_some)]
+(
+    title: "Speed: collapse lab, the tower falls",
+    description: "Speed check: dig the tower's neck; it breaks off, falls, chips and settles.",
+    scenario: "collapse-lab",
+    steps: [
+        Debug(BreakOffAtLoad(true)),
+        Wait(120),
+        AimStart(28, -4),
+        Hold(Dig), Wait(60), Release(Dig),
+        Wait(1320),
+        Screenshot("end"),
+    ],
+)

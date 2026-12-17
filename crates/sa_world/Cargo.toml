@@ -1,0 +1,16 @@
+[package]
+name = "sa_world"
+description = "Stars Above: the world's data (materials, 8×8-pixel blocks, chunks, wrap maths, generation, saves). Engine-free."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Reading data/materials.ron (already used across the workspace; MIT/Apache-2.0).
+serde.workspace = true
+ron.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

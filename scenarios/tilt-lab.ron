@@ -1,0 +1,27 @@
+// A dev scenario: how a test session starts. Edit freely; every field is optional.
+// Fields: title, description, seed, start_block_x, start_block_y (blocks from the top; leave out = on the
+// ground), zoom (0.25, 0.5, 1, 2, 3, 4, 6, 8), gravity (in g, 1.0 = Earth), structures (M3, below).
+// STRUCTURES: rectangles built into the world before the game starts, in order (later ones overwrite earlier ones):
+//   (material: "sand", x: 4, y: -6, w: 4, h: 2)        material: air, grass, dirt, stone, sand, bedrock, water, gravel
+//   x, y, w, h in BLOCKS (8 px) measured from the start block: x = 0 is start_block_x, y = 0 is the ground's top
+//   block row there (negative y = up). Optional: px: true (units are pixels), loose: true (crumbs that fall, then pack
+//   or fade), fixed: true (sand/gravel that stays put). The player starts just above the ground at the start column
+//   (and is pushed up out of anything built there). Start it with:  run.cmd --scenario tilt-lab
+#![enable(implicit_some)]
+(
+    title: "Tilt lab: a slab lands at about 30 degrees and settles (M4 slice 3)",
+    description: "A beam sticks out of a wall high on the left; a 4-block neck hangs from its right end, and a stone slab 8 blocks long hangs from the neck. Under the slab's left end stands a ledge 3 blocks tall. Dig the neck's bottom block (block 2, -8; within reach from the start): the slab drops onto the ledge, tips over its corner and comes to rest with its right end on the floor, about 30 degrees off level (a stop block keeps it from sliding away). Half a second later it settles back into pixels through three shears.",
+    seed: 1,
+    start_block_x: 600,
+    zoom: 2,
+    structures: [
+        (material: "air", x: -32, y: -24, w: 64, h: 24),     // clear the room
+        (material: "stone", x: -32, y: 0, w: 64, h: 6),      // the floor, 6 blocks thick
+        (material: "stone", x: -6, y: -12, w: 2, h: 12),     // the wall on the left
+        (material: "stone", x: -4, y: -12, w: 7, h: 1),      // the beam (row -12), out to block 2
+        (material: "stone", x: 2, y: -11, w: 1, h: 4),       // the neck, rows -11..-8
+        (material: "stone", x: 2, y: -7, w: 8, h: 1),        // the slab, row -7 (px 16..79), hanging from the neck
+        (material: "stone", x: 2, y: -3, w: 2, h: 3),        // the ledge under its left end (top at px -24)
+        (material: "stone", x: 11, y: -1, w: 1, h: 1),       // the stop block, past where the slab's end lands
+    ],
+)

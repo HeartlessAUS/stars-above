@@ -1,0 +1,43 @@
+// A dev scenario: how a test session starts. Edit freely; every field is optional.
+// Fields: title, description, seed, start_block_x, start_block_y (blocks from the top; leave out = on the
+// ground), zoom (0.25, 0.5, 1, 2, 3, 4, 6, 8), gravity (in g, 1.0 = Earth), structures (M3, below).
+// STRUCTURES: rectangles built into the world before the game starts, in order (later ones overwrite earlier ones):
+//   (material: "sand", x: 4, y: -6, w: 4, h: 2)        material: air, grass, dirt, stone, sand, bedrock, water, gravel
+//   x, y, w, h in BLOCKS (8 px) measured from the start block: x = 0 is start_block_x, y = 0 is the ground's top
+//   block row there (negative y = up). Optional: px: true (units are pixels), loose: true (crumbs that fall, then pack
+//   or fade), fixed: true (sand/gravel that stays put). The player starts just above the ground at the start column
+//   (and is pushed up out of anything built there). Start it with:  run.cmd --scenario test-bench
+//
+// THE TEST BENCH (M3b plan section 4, Hearty: "a sand place and remover, water placer and remover, and both").
+// One long flat stone room. Three bays are sunk into its floor (4 blocks = 32 px deep, 12 blocks wide), with floor to
+// stand on between them. From left to right:
+//
+//   end wall | free floor | SAND bay (full) | start | WATER bay (3/4 full) | floor | SAND + WATER bay | free floor | end wall
+//   x: -32     -30..-15     -15..-3           -3..3   3..15                  15..19  19..31             31..60       60
+//
+// Try it: F5 → "Tools": Place = Pour, Dig = Vacuum (the vacuum only takes sand, gravel, water and crumbs, never the
+// stone, so you can't wreck the bench). Q/E picks what you pour. Walk into the sand bay to feel the depth rules.
+#![enable(implicit_some)]
+(
+    title: "Test bench (sand and water)",
+    description: "A long stone room with three bays in the floor: sand, water, and sand under water. Pour and vacuum (F5 Tools) to see how sand and water behave together. Built for Hearty and the M3b scripts.",
+    seed: 1,
+    start_block_x: 512,
+    zoom: 2,
+    structures: [
+        (material: "air", x: -32, y: -30, w: 94, h: 30),     // clear the room
+        (material: "stone", x: -32, y: 0, w: 94, h: 7),      // the floor, 7 blocks thick
+        (material: "stone", x: -34, y: -30, w: 2, h: 37),    // end wall, left
+        (material: "stone", x: 62, y: -30, w: 2, h: 37),     // end wall, right
+        // The sand bay, left of the start: full to the brim with loose sand (32 px deep: deeper than the wall depth).
+        (material: "air", x: -15, y: 0, w: 12, h: 4),
+        (material: "sand", x: -15, y: 0, w: 12, h: 4),
+        // The water bay, right of the start: 24 px of water, 8 px below the floor.
+        (material: "air", x: 3, y: 0, w: 12, h: 4),
+        (material: "water", x: 3, y: 1, w: 12, h: 3),
+        // Sand + water: 16 px of sand on the bottom, 8 px of water on top.
+        (material: "air", x: 19, y: 0, w: 12, h: 4),
+        (material: "sand", x: 19, y: 2, w: 12, h: 2),
+        (material: "water", x: 19, y: 1, w: 12, h: 1),
+    ],
+)

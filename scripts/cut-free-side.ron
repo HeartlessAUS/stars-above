@@ -1,0 +1,30 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Aim(x, y) is measured from the player's centre, y DOWN; AimStart(x, y) and `from: Start` from
+// the scenario's start corner (where its structures are measured from). Run it:
+//   cargo run -p sa_harness -- cut-free-side            (no window, prints PASS/FAIL)
+//   agent window: see scripts/README.md
+#![enable(implicit_some)]
+(
+    title: "A block carved free along one side passes no support that way (B1)",
+    description: "M4 slice 1 (G-0015, Q-0016 B1): in the support lab two 4-block ledges stick out of stone walls. Each ledge's first block is carved free along the wall: one keeps 2 pixels touching (held), the other 1 (unsupported, red in F6: B1 needs 2). With F5 'touch' at 1 the second is held too; back at 2 it's red again.",
+    scenario: "support-lab",
+    steps: [
+        Wait(30),
+        SupportView(true),
+        // Ledge held by 2 pixels: blocks x 18..21, row -5 (px 144..176, -40..-32).
+        Check(Unsupported(dx: 160, dy: -36, rx: 15, ry: 3, min: 0, max: 0, from: Start)),
+        // Ledge held by 1 pixel: blocks x 26..29 (px 208..240).
+        Check(Unsupported(dx: 224, dy: -36, rx: 15, ry: 3, min: 4, max: 4, from: Start)),
+        Screenshot("2 pixels hold, 1 doesn't"),
+        Mark("touch 1"),
+        Debug(SupportTouchPx(1)),
+        Wait(1),
+        Check(Unsupported(dx: 224, dy: -36, rx: 15, ry: 3, min: 0, max: 0, from: Start)),
+        Debug(SupportTouchPx(2)),
+        Wait(1),
+        Check(Unsupported(dx: 224, dy: -36, rx: 15, ry: 3, min: 4, max: 4, from: Start)),
+        Check(Unsupported(dx: 160, dy: -36, rx: 15, ry: 3, min: 0, max: 0, from: Start)),
+        Check(FullSweeps(min: 2, max: 2)), // each change of a number rebuilds the links and sweeps once
+        Check(ClientSupportMatches),
+    ],
+)

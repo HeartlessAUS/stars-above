@@ -1,0 +1,68 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Aim(x, y) is measured from the player's centre, y DOWN; AimStart(x, y) and `from: Start` from
+// the scenario's start corner (where its structures are measured from). Run it:
+//   cargo run -p sa_harness -- save-load-pieces            (no window, prints PASS/FAIL)
+//   agent window: see scripts/README.md
+#![enable(implicit_some)]
+(
+    title: "Save while a piece is falling; load: the same piece, still falling",
+    description: "M6 (G-0018): in the drop lab a stone slab breaks off and falls 19 blocks onto a peg, tips and lands. The world is saved twice: while the slab falls fast, and while it tumbles off the peg. Loading either puts the slab back exactly (pixels, pose, speed: SameAsSaved; every material's total as saved), and from there it lands on the floor again, with nothing made or lost.",
+    scenario: "drop-lab",
+    steps: [
+        Debug(CrumbFadeS(0.0)),         // crumbs never fade, so every pixel can be counted
+        // Merge with M4 slices 3-4: this script follows the slab as a piece after it lands, so it stays one (as in
+        // the slice 2 scripts): no settling back into pixels, no chips. Both are saved with the F5 numbers.
+        Debug(Particles(Settle(false))),
+        Debug(Particles(ChipMaxPx(0))),
+        Wait(20),
+        // The slab broke off and is falling: its piece is high above the floor, well clear of the peg.
+        Check(BrokenOff(min: 1, max: 1)),
+        Check(PiecesIn(dx: 56, dy: -150, rx: 40, ry: 40, min: 1, max: 1, from: Start)),
+        Check(PiecesAwake(min: 1, max: 1)),
+        Mark("falling"),
+        Save("falling"),
+        Screenshot("saved falling"),
+        Wait(26),
+        // It has hit the peg and is tipping over.
+        Check(PieceTilt(min: 2, max: 45)),
+        Save("tipping"),
+        Screenshot("saved tipping"),
+        Wait(300),
+        // Landed on the floor, at rest.
+        Check(PiecesAwake(min: 0, max: 0)),
+        Check(PiecesIn(dx: 40, dy: -2, rx: 80, ry: 1, min: 1, max: 1, from: Start)),
+        Check(PixelsConserved),         // since mark "falling"
+        Screenshot("landed"),
+        // Load the falling moment: back in the air, exactly.
+        Load("falling"),
+        Check(SameAsSaved),
+        Check(PiecesIn(dx: 56, dy: -150, rx: 40, ry: 40, min: 1, max: 1, from: Start)),
+        Check(PiecesAwake(min: 1, max: 1)),
+        Check(ClientPiecesMatch),
+        Check(ClientMatchesServer),
+        Screenshot("loaded falling"),
+        Mark("loaded falling"),
+        Wait(326),
+        Check(PixelsConserved),
+        Check(PiecesAwake(min: 0, max: 0)),
+        Check(PiecesIn(dx: 40, dy: -2, rx: 80, ry: 1, min: 1, max: 1, from: Start)),   // it lands again
+        Check(NeverInPiece),
+        Check(ClientPiecesMatch),
+        Check(ClientMatchesServer),
+        // Load the tipping moment: tilted on the peg again, then down.
+        Load("tipping"),
+        Check(SameAsSaved),
+        Check(PieceTilt(min: 2, max: 45)),
+        Check(ClientPiecesMatch),
+        Screenshot("loaded tipping"),
+        Mark("loaded tipping"),
+        Wait(300),
+        Check(PixelsConserved),
+        Check(PiecesAwake(min: 0, max: 0)),
+        Check(PiecesIn(dx: 40, dy: -2, rx: 80, ry: 1, min: 1, max: 1, from: Start)),
+        Check(Unsupported(dx: 40, dy: -100, rx: 100, ry: 100, min: 0, max: 0, from: Start)),
+        Check(ClientPiecesMatch),
+        Check(ClientMatchesServer),
+        Screenshot("landed after loading"),
+    ],
+)

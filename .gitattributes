@@ -1,0 +1,13 @@
+# Normalise line endings: LF everywhere, except Windows batch files which need CRLF.
+* text=auto eol=lf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+*.png binary
+*.jpg binary
+*.gif binary
+*.ico binary
+*.zip binary
+*.exe binary
+# Saved worlds (M6) are packed binary: never touch their bytes (a changed byte fails the save's checksum).
+*.sav binary

@@ -1,0 +1,35 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Aim(x, y) is measured from the player's centre, y DOWN; AimStart(x, y) and `from: Start` from
+// the scenario's start corner (where its structures are measured from). Run it:
+//   cargo run -p sa_harness -- moon-sand-falls-slower            (no window, prints PASS/FAIL)
+//   agent window: see scripts/README.md
+#![enable(implicit_some)]
+(
+    title: "Sand falls with the planet's gravity",
+    description: "M3b (G-0013) section 1: on the Moon (0.16 g) a placed sand block drifts down (about 0.56 px a tick), still near where it was placed a fifth of a second later (about 7 px down); on Earth the same block has fallen about 42 px by then (3.5 px a tick) and lands. The Moon sand still lands, settles and the simulation goes to sleep.",
+    scenario: "arena",
+    steps: [
+        Wait(30),
+        Select("sand"),
+        Debug(Gravity(0.16)),
+        // Block A, up and to the left: the cell 16..8 px left of the start corner, 56..48 px up.
+        AimStart(-12, -52),
+        Hold(Place), Wait(1), Release(Place),
+        Wait(12),                       // a fifth of a second
+        Check(CountAround(what: Material("sand"), dx: -12, dy: -52, rx: 4, ry: 16, min: 60, max: 64, from: Start)),
+        Screenshot("moon sand drifting"),
+        Wait(240),                      // it lands (48 px at about 0.56 px a tick) and settles
+        Check(CountAround(what: Material("sand"), dx: -12, dy: -52, rx: 4, ry: 16, min: 0, max: 0, from: Start)),
+        Check(CountAround(what: Material("sand"), dx: -12, dy: -8, rx: 20, ry: 8, min: 64, max: 64, from: Start)),
+        Check(ActiveChunks(min: 0, max: 0)),
+        // Block B on Earth, up and to the right: same height, same wait.
+        Debug(Gravity(1.0)),
+        Wait(1),
+        AimStart(36, -52),
+        Hold(Place), Wait(1), Release(Place),
+        Wait(12),                       // a fifth of a second
+        Check(CountAround(what: Material("sand"), dx: 36, dy: -52, rx: 4, ry: 16, min: 0, max: 0, from: Start)),
+        Check(CountAround(what: Material("sand"), dx: 36, dy: -8, rx: 20, ry: 8, min: 56, max: 64, from: Start)),   // most of it down
+        Check(ClientMatchesServer),
+    ],
+)

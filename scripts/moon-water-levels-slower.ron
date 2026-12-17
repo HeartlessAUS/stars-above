@@ -1,0 +1,25 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Aim(x, y) is measured from the player's centre, y DOWN; AimStart(x, y) and `from: Start` from
+// the scenario's start corner (where its structures are measured from). Run it:
+//   cargo run -p sa_harness -- moon-water-levels-slower            (no window, prints PASS/FAIL)
+//   agent window: see scripts/README.md
+#![enable(implicit_some)]
+(
+    title: "Water spreads and levels slower on the Moon",
+    description: "Water-lite W2 (G-0014): the same lump of water as water-levels, on the Moon (0.16 g). Water flows at √g × Earth speed (0.4 × on the Moon). After 8 s, when Earth water has long been level and asleep (about 1.3 s) and Moon water without the gravity link would be too (about 7 s), it is still on the move. Given longer (it takes about 12 s) it still ends level to within a pixel, loses nothing, and the simulation goes to sleep.",
+    scenario: "water-pool",
+    steps: [
+        Debug(Gravity(0.16)),
+        Wait(480),
+        Check(ActiveChunks(min: 1, max: 999)),     // still moving (Earth, or the Moon without the gravity link: asleep)
+        Screenshot("moon water after 8 s"),
+        Wait(1500),
+        Check(Level(what: Material("water"), dx: 80, dy: -24, rx: 55, ry: 23, max_diff: 1, from: Start)),
+        Check(CountAround(what: Material("water"), dx: 80, dy: -60, rx: 80, ry: 60, min: 1536, max: 1536, from: Start)),
+        Check(CountAround(what: Material("water"), dx: 8, dy: -24, rx: 8, ry: 23, min: 0, max: 0, from: Start)),     // none spilled over the left wall
+        Check(CountAround(what: Material("water"), dx: 148, dy: -24, rx: 8, ry: 23, min: 0, max: 0, from: Start)),   // or the right
+        Check(ActiveChunks(min: 0, max: 0)),
+        Check(ClientMatchesServer),
+        Screenshot("moon water level"),
+    ],
+)

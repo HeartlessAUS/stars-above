@@ -1,0 +1,12 @@
+// Speed check (Spike 0, P-1): sandstorm (49,152 px of sand falling at once, then creeping for ~40 s). 2,400 ticks.
+#![enable(implicit_some)]
+(
+    title: "Speed: sandstorm",
+    description: "Speed check: the sandstorm scenario from the start until the pile has nearly stopped.",
+    scenario: "sandstorm",
+    steps: [
+        Debug(BreakOffAtLoad(true)),
+        Wait(2400),
+        Screenshot("end"),
+    ],
+)

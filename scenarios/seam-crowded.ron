@@ -1,0 +1,58 @@
+// A dev scenario: how a test session starts. Edit freely; every field is optional.
+// Fields: title, description, seed, start_block_x, start_block_y (blocks from the top; leave out = on the
+// ground), zoom (0.25, 0.5, 1, 2, 3, 4, 6, 8), gravity (in g, 1.0 = Earth), structures (M3, below).
+// STRUCTURES: rectangles built into the world before the game starts, in order (later ones overwrite earlier ones):
+//   (material: "sand", x: 4, y: -6, w: 4, h: 2)        material: air, grass, dirt, stone, sand, bedrock, water, gravel
+//   x, y, w, h in BLOCKS (8 px) measured from the start block: x = 0 is start_block_x, y = 0 is the ground's top
+//   block row there (negative y = up). Optional: px: true (units are pixels), loose: true (crumbs that fall, then pack
+//   or fade), fixed: true (sand/gravel that stays put). The player starts just above the ground at the start column
+//   (and is pushed up out of anything built there). Start it with:  run.cmd --scenario seam-crowded
+#![enable(implicit_some)]
+(
+    title: "Pieces crowded round the whole planet (M4 review V-0010, H1)",
+    description: "A flat stone floor right round the planet (block row 120, below every hill), with a 2 x 1 stone island floating 12 blocks above it every 32 blocks (256 px): 32 of them, too close together for the physics seam window's old 'biggest gap' rule. One more island, 4 blocks long, lies across the planet's wrap seam (block columns 1021..1023 and 0). Switch 'break off at load' on and they all fall at once. Before the V-0010 fix the seam window had nowhere to go and the piece across the seam fell out of the bottom of the world.",
+    seed: 1,
+    start_block_x: 16,
+    start_block_y: 120,
+    zoom: 0.5,
+    structures: [
+        // Clear the sky down to the floor right round the planet (hills on seed 1 reach row 45), then the floor.
+        (material: "air", x: -16, y: -80, w: 1024, h: 80),
+        (material: "stone", x: -16, y: 0, w: 1024, h: 6),
+        // The island across the wrap seam: block columns 1021, 1022, 1023 and 0 (x -19..-16 from the start).
+        (material: "stone", x: -19, y: -16, w: 4, h: 1),
+        // A 2 x 1 island every 32 blocks: block columns 8, 40, 72, ... 1000 (x = 32k - 8 from the start).
+        (material: "stone", x: -8, y: -12, w: 2, h: 1),
+        (material: "stone", x: 24, y: -12, w: 2, h: 1),
+        (material: "stone", x: 56, y: -12, w: 2, h: 1),
+        (material: "stone", x: 88, y: -12, w: 2, h: 1),
+        (material: "stone", x: 120, y: -12, w: 2, h: 1),
+        (material: "stone", x: 152, y: -12, w: 2, h: 1),
+        (material: "stone", x: 184, y: -12, w: 2, h: 1),
+        (material: "stone", x: 216, y: -12, w: 2, h: 1),
+        (material: "stone", x: 248, y: -12, w: 2, h: 1),
+        (material: "stone", x: 280, y: -12, w: 2, h: 1),
+        (material: "stone", x: 312, y: -12, w: 2, h: 1),
+        (material: "stone", x: 344, y: -12, w: 2, h: 1),
+        (material: "stone", x: 376, y: -12, w: 2, h: 1),
+        (material: "stone", x: 408, y: -12, w: 2, h: 1),
+        (material: "stone", x: 440, y: -12, w: 2, h: 1),
+        (material: "stone", x: 472, y: -12, w: 2, h: 1),
+        (material: "stone", x: 504, y: -12, w: 2, h: 1),
+        (material: "stone", x: 536, y: -12, w: 2, h: 1),
+        (material: "stone", x: 568, y: -12, w: 2, h: 1),
+        (material: "stone", x: 600, y: -12, w: 2, h: 1),
+        (material: "stone", x: 632, y: -12, w: 2, h: 1),
+        (material: "stone", x: 664, y: -12, w: 2, h: 1),
+        (material: "stone", x: 696, y: -12, w: 2, h: 1),
+        (material: "stone", x: 728, y: -12, w: 2, h: 1),
+        (material: "stone", x: 760, y: -12, w: 2, h: 1),
+        (material: "stone", x: 792, y: -12, w: 2, h: 1),
+        (material: "stone", x: 824, y: -12, w: 2, h: 1),
+        (material: "stone", x: 856, y: -12, w: 2, h: 1),
+        (material: "stone", x: 888, y: -12, w: 2, h: 1),
+        (material: "stone", x: 920, y: -12, w: 2, h: 1),
+        (material: "stone", x: 952, y: -12, w: 2, h: 1),
+        (material: "stone", x: 984, y: -12, w: 2, h: 1),
+    ],
+)

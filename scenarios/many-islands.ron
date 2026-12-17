@@ -1,0 +1,62 @@
+// A dev scenario: how a test session starts. Edit freely; every field is optional.
+// Fields: title, description, seed, start_block_x, start_block_y (blocks from the top; leave out = on the
+// ground), zoom (0.25, 0.5, 1, 2, 3, 4, 6, 8), gravity (in g, 1.0 = Earth), structures (M3, below).
+// STRUCTURES: rectangles built into the world before the game starts, in order (later ones overwrite earlier ones):
+//   x, y, w, h in BLOCKS (8 px) measured from the start block: x = 0 is start_block_x, y = 0 is the ground's top
+//   block row there (negative y = up). See collapse-lab.ron for the full list of options.
+#![enable(implicit_some)]
+(
+    title: "Many islands (M7 network test)",
+    description: "300 floating stone islands, each 2 x 2 blocks, in a grid of 30 x 10 to the right of the start, in a big cleared room with a thick stone floor. Nothing holds them up: with F5 'break off at load' on they all break off at once and fall (at most 'max pieces' at a time, the rest wait their turn). The worst case for piece messages: V-0010 measured 381 KB/s of them before M7. Built from one stone block with air rows and columns cut through it.",
+    seed: 1,
+    start_block_x: 600,
+    zoom: 1,
+    structures: [
+        (material: "air", x: -16, y: -56, w: 160, h: 56),      // clear the room
+        (material: "stone", x: -16, y: 0, w: 160, h: 6),       // the floor, 6 blocks thick
+        // The islands: a 120 x 40 block stone slab (x 8..127, rows -44..-5)...
+        (material: "stone", x: 8, y: -44, w: 120, h: 40),
+        // ...with 2-block air rows cut through it (every 4th row from -42)...
+        (material: "air", x: 8, y: -42, w: 120, h: 2),
+        (material: "air", x: 8, y: -38, w: 120, h: 2),
+        (material: "air", x: 8, y: -34, w: 120, h: 2),
+        (material: "air", x: 8, y: -30, w: 120, h: 2),
+        (material: "air", x: 8, y: -26, w: 120, h: 2),
+        (material: "air", x: 8, y: -22, w: 120, h: 2),
+        (material: "air", x: 8, y: -18, w: 120, h: 2),
+        (material: "air", x: 8, y: -14, w: 120, h: 2),
+        (material: "air", x: 8, y: -10, w: 120, h: 2),
+        (material: "air", x: 8, y: -6, w: 120, h: 2),
+        // ...and 2-block air columns (every 4th column from 10): 30 columns x 10 rows = 300 islands of 2 x 2.
+        (material: "air", x: 10, y: -44, w: 2, h: 40),
+        (material: "air", x: 14, y: -44, w: 2, h: 40),
+        (material: "air", x: 18, y: -44, w: 2, h: 40),
+        (material: "air", x: 22, y: -44, w: 2, h: 40),
+        (material: "air", x: 26, y: -44, w: 2, h: 40),
+        (material: "air", x: 30, y: -44, w: 2, h: 40),
+        (material: "air", x: 34, y: -44, w: 2, h: 40),
+        (material: "air", x: 38, y: -44, w: 2, h: 40),
+        (material: "air", x: 42, y: -44, w: 2, h: 40),
+        (material: "air", x: 46, y: -44, w: 2, h: 40),
+        (material: "air", x: 50, y: -44, w: 2, h: 40),
+        (material: "air", x: 54, y: -44, w: 2, h: 40),
+        (material: "air", x: 58, y: -44, w: 2, h: 40),
+        (material: "air", x: 62, y: -44, w: 2, h: 40),
+        (material: "air", x: 66, y: -44, w: 2, h: 40),
+        (material: "air", x: 70, y: -44, w: 2, h: 40),
+        (material: "air", x: 74, y: -44, w: 2, h: 40),
+        (material: "air", x: 78, y: -44, w: 2, h: 40),
+        (material: "air", x: 82, y: -44, w: 2, h: 40),
+        (material: "air", x: 86, y: -44, w: 2, h: 40),
+        (material: "air", x: 90, y: -44, w: 2, h: 40),
+        (material: "air", x: 94, y: -44, w: 2, h: 40),
+        (material: "air", x: 98, y: -44, w: 2, h: 40),
+        (material: "air", x: 102, y: -44, w: 2, h: 40),
+        (material: "air", x: 106, y: -44, w: 2, h: 40),
+        (material: "air", x: 110, y: -44, w: 2, h: 40),
+        (material: "air", x: 114, y: -44, w: 2, h: 40),
+        (material: "air", x: 118, y: -44, w: 2, h: 40),
+        (material: "air", x: 122, y: -44, w: 2, h: 40),
+        (material: "air", x: 126, y: -44, w: 2, h: 40),
+    ],
+)

@@ -1,0 +1,23 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Aim(x, y) is measured from the player's centre, y DOWN; AimStart(x, y) and `from: Start` from
+// the scenario's start corner (where its structures are measured from). Run it:
+//   cargo run -p sa_harness -- sandstorm            (no window, prints PASS/FAIL)
+//   agent window: see scripts/README.md
+#![enable(implicit_some)]
+(
+    title: "Sandstorm (benchmark)",
+    description: "49,152 pixels of sand drop from the sky and pile up. Reports the simulation's time per tick (the PASS line: sim avg / max). Passes if no sand is lost, the client matches, the player isn't trapped, and it all settles and sleeps.",
+    scenario: "sandstorm",
+    steps: [
+        Wait(60),
+        Screenshot("falling"),
+        Wait(240),
+        Screenshot("landing"),
+        Wait(2100),                     // a pile this big takes about 40 s to stop creeping
+        Check(CountAround(what: Material("sand"), dx: 240, dy: -240, rx: 400, ry: 240, min: 49152, max: 49152, from: Start)),
+        Check(ClientMatchesServer),
+        Check(InsideSolid(false)),
+        Check(ActiveChunks(min: 0, max: 0)),
+        Screenshot("settled"),
+    ],
+)

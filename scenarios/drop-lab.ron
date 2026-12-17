@@ -1,0 +1,24 @@
+// A dev scenario: how a test session starts. Edit freely; every field is optional.
+// Fields: title, description, seed, start_block_x, start_block_y (blocks from the top; leave out = on the
+// ground), zoom (0.25, 0.5, 1, 2, 3, 4, 6, 8), gravity (in g, 1.0 = Earth), structures (M3, below).
+// STRUCTURES: rectangles built into the world before the game starts, in order (later ones overwrite earlier ones):
+//   (material: "sand", x: 4, y: -6, w: 4, h: 2)        material: air, grass, dirt, stone, sand, bedrock, water, gravel
+//   x, y, w, h in BLOCKS (8 px) measured from the start block: x = 0 is start_block_x, y = 0 is the ground's top
+//   block row there (negative y = up). Optional: px: true (units are pixels), loose: true (crumbs that fall, then pack
+//   or fade), fixed: true (sand/gravel that stays put). The player starts just above the ground at the start column
+//   (and is pushed up out of anything built there). Start it with:  run.cmd --scenario drop-lab
+#![enable(implicit_some)]
+(
+    title: "Drop lab (M6 saves)",
+    description: "A stone slab (6 x 2 blocks) hangs high over a stone floor, with a block of sand beside it. The sand falls at once, which wakes the slab: it breaks off and falls 19 blocks onto a short peg under its left end, tips away from the start and lands on the floor. Made so a save can catch a piece in mid-air (falling fast, then tumbling) without waiting on the planet's own cave collapses.",
+    seed: 1,
+    start_block_x: 600,
+    zoom: 1,
+    structures: [
+        (material: "air", x: -24, y: -32, w: 48, h: 32),     // clear the room
+        (material: "stone", x: -24, y: 0, w: 48, h: 4),      // the floor, 4 blocks thick
+        (material: "stone", x: 4, y: -24, w: 6, h: 2),       // the slab (rows -24, -23)
+        (material: "sand", x: 3, y: -24, w: 1, h: 1),        // sand beside it: falls at once and wakes the slab
+        (material: "stone", x: 5, y: -3, w: 1, h: 3),        // a peg under the slab's left end: it tips away from you
+    ],
+)

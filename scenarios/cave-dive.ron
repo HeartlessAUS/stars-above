@@ -1,0 +1,12 @@
+// A dev scenario: how a test session starts. Edit freely; every field is optional.
+// Fields: title, description, seed, start_block_x, start_block_y (blocks from the top; leave out = on the
+// ground), zoom (0.25, 0.5, 1, 2, 3, 4, 6, 8). Start it with:  run.cmd --scenario cave-dive
+#![enable(implicit_some)]
+(
+    title: "Cave dive",
+    description: "Starts deep underground (seed 7) to look at caves, sand pockets and the bedrock floor.",
+    seed: 7,
+    start_block_x: 300,
+    start_block_y: 200,
+    zoom: 2,
+)

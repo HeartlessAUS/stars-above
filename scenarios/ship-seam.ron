@@ -1,0 +1,29 @@
+// A dev scenario: how a test session starts. Edit freely; every field is optional.
+// Fields: title, description, seed, start_block_x, start_block_y (blocks from the top; leave out = on the
+// ground), zoom (0.25, 0.5, 1, 2, 3, 4, 6, 8), gravity (in g, 1.0 = Earth), structures (M3), ships (M5).
+//   x, y, w, h in BLOCKS (8 px) measured from the start block: x = 0 is start_block_x, y = 0 is the ground's top.
+// Start it with:  run.cmd --scenario ship-seam
+//
+// SHIP SEAM (M5, G-0019): the ship pad, moved up against the planet's wrap seam. The planet is 1024 blocks round;
+// you start at block column 1000, the ship stands on columns 1006..1012, and the seam (where column 1023 meets
+// column 0) is 24 blocks (192 px) to your right. The stone floor runs across it, so the ship can land either side.
+//
+//   start   ship               seam
+//     @     HHHHHHH              |
+//   ========HHHTHHH==============|=============   stone floor, columns 960..1023 and 0..39
+//   1000    1006                1024 = 0
+#![enable(implicit_some)]
+(
+    title: "Ship by the wrap seam (fly across it)",
+    description: "The tiny ship with its crate, 18 blocks short of the planet's wrap seam, on a stone floor that runs across the seam. Get in (E), fly right across the seam and land on the far side. The physics engine's own world doesn't wrap, so its seam window moves out of the way as the ship nears it (F5 Crumble > show colliders draws it in magenta).",
+    seed: 1,
+    start_block_x: 1000,
+    zoom: 3,
+    structures: [
+        (material: "air", x: -40, y: -80, w: 104, h: 80),    // clear the sky above the floor
+        (material: "stone", x: -40, y: 0, w: 104, h: 4),     // a flat stone floor across the seam
+    ],
+    ships: [
+        (x: 6, y: -5),                                        // the tiny ship, crate aboard
+    ],
+)

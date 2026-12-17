@@ -1,0 +1,49 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Aim(x, y) is measured from the player's centre, y DOWN; AimStart(x, y) and `from: Start` from
+// the scenario's start corner (where its structures are measured from). Run it:
+//   cargo run -p sa_harness -- water-jump-in            (no window, prints PASS/FAIL)
+//   agent window: see scripts/README.md
+#![enable(implicit_some)]
+(
+    title: "Jumping in raises the water; climbing out lets it fall back",
+    description: "Water-lite W1 (plan G-0014's 'water rises when you jump in' and 'water falls back'; review V-0007 finding 10). The player runs and jumps into the deep end of the dive pool: their body pushes the water aside, so the surface rises above where it was (rows 1..3 get water). They walk out up the steps on the far side: the water flows into the space they left, the surface is back at 4 px and level, all 2,016 px are still there, and everything sleeps.",
+    scenario: "dive-pool",
+    steps: [
+        Wait(30),
+        Check(OnGround(true)),
+        Check(CountAround(what: Material("water"), dx: 72, dy: 2, rx: 48, ry: 1, min: 0, max: 0, from: Start)),   // nothing above the surface yet
+        Check(CountAround(what: Material("water"), dx: 76, dy: 16, rx: 56, ry: 16, min: 2016, max: 2016, from: Start)),
+        Mark("on the floor"),
+        // Run and jump in.
+        Hold(Right),
+        Wait(6),
+        Hold(Jump),
+        Wait(12),
+        Release(Jump),
+        Wait(14),
+        Release(Right),
+        Screenshot("jumping in"),
+        Wait(180),
+        Check(MovedX(min: 30, max: 65)),       // in the deep end (x 24..72)
+        Check(OnGround(true)),                 // sunk to the bottom
+        Check(CountAround(what: Material("water"), dx: 0, dy: 0, rx: 3, ry: 9, min: 0, max: 0)),   // your box is dry
+        Check(CountAround(what: Material("water"), dx: 72, dy: 2, rx: 48, ry: 1, min: 100, max: 400, from: Start)),  // the surface rose
+        Check(CountAround(what: Material("water"), dx: 76, dy: 16, rx: 56, ry: 16, min: 2016, max: 2016, from: Start)), // nothing made or lost
+        Check(ActiveChunks(min: 0, max: 0)),   // settled, with the player standing in it
+        Screenshot("in the deep end"),
+        // Walk out up the steps on the right, onto the floor past the pool.
+        Mark("in the pool"),
+        Hold(Right),
+        Wait(120),
+        Release(Right),
+        Wait(300),
+        Check(MovedX(min: 75, max: 250)),      // out past the pool's far edge (x 128), onto the floor
+        Check(OnGround(true)),
+        Check(CountAround(what: Material("water"), dx: 72, dy: 2, rx: 48, ry: 1, min: 0, max: 0, from: Start)),   // fell back
+        Check(Level(what: Material("water"), dx: 72, dy: 8, rx: 47, ry: 7, max_diff: 0, from: Start)),
+        Check(CountAround(what: Material("water"), dx: 76, dy: 16, rx: 56, ry: 16, min: 2016, max: 2016, from: Start)),
+        Check(ActiveChunks(min: 0, max: 0)),
+        Check(ClientMatchesServer),
+        Screenshot("climbed out"),
+    ],
+)

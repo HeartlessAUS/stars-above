@@ -1,0 +1,24 @@
+// A dev scenario: how a test session starts. Edit freely; every field is optional.
+// Fields: title, description, seed, start_block_x, start_block_y (blocks from the top; leave out = on the
+// ground), zoom (0.25, 0.5, 1, 2, 3, 4, 6, 8), gravity (in g, 1.0 = Earth), structures (M3, below).
+// STRUCTURES: rectangles built into the world before the game starts, in order (later ones overwrite earlier ones):
+//   (material: "sand", x: 4, y: -6, w: 4, h: 2)        material: air, grass, dirt, stone, sand, bedrock, water, gravel
+//   x, y, w, h in BLOCKS (8 px) measured from the start block: x = 0 is start_block_x, y = 0 is the ground's top
+//   block row there (negative y = up). Optional: px: true (units are pixels), loose: true (crumbs that fall, then pack
+//   or fade), fixed: true (sand/gravel that stays put). The player starts just above the ground at the start column
+//   (and is pushed up out of anything built there). Start it with:  run.cmd --scenario fringe-shaft
+#![enable(implicit_some)]
+(
+    title: "A slab with a stalactite over a shaft (M4 review V-0010, H3)",
+    description: "You start over a shaft 3 blocks wide and 4 deep, and drop to its bottom. A 3 x 1 block stone slab floats 15 blocks up, right over the shaft, with a 4 x 6 px stalactite hanging under its middle (weak blocks: it goes with the slab). With 'break off at load' on, the slab falls into the shaft and lands on your head. The stalactite used to have no collider and sank into your head; now it rests on it.",
+    seed: 1,
+    start_block_x: 300,
+    zoom: 2,
+    structures: [
+        (material: "air", x: -16, y: -24, w: 32, h: 24),     // clear the room
+        (material: "stone", x: -16, y: 0, w: 32, h: 8),      // the floor, 8 blocks thick
+        (material: "air", x: -1, y: 0, w: 3, h: 4),          // the shaft: px -8..16, 32 deep
+        (material: "stone", x: -1, y: -15, w: 3, h: 1),      // the slab, 120 px up
+        (material: "stone", x: 2, y: -112, w: 4, h: 6, px: true), // the stalactite under its middle
+    ],
+)

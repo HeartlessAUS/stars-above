@@ -1,0 +1,26 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Aim(x, y) is measured from the player's centre, y DOWN; AimStart(x, y) and `from: Start` from
+// the scenario's start corner (where its structures are measured from). Run it:
+//   cargo run -p sa_harness -- save-small            (no window, prints PASS/FAIL)
+//   agent window: see scripts/README.md
+#![enable(implicit_some)]
+(
+    title: "An untouched world saves small; one hole adds only its chunks",
+    description: "M6 (G-0018): saves hold only the chunks that changed since the world was generated (the rest is generated again from the seed). The default planet, untouched, saves no chunks at all and under 10 KB. Digging one hole adds only the chunks the hole touched (1 or 2, all of them round the hole), and the save stays under 20 KB.",
+    scenario: "default",
+    steps: [
+        Wait(60),
+        Check(OnGround(true)),
+        Save("small"),
+        Check(SaveChunks(min: 0, max: 0)),
+        Check(SaveBytes(min: 1, max: 10240)),
+        Aim(-4, 16), Hold(Dig), Wait(90), Release(Dig),
+        Wait(30),
+        Save("small"),
+        Check(SaveChunks(min: 1, max: 2, near: (-4, 16, 16))),
+        Check(SaveBytes(min: 1, max: 20480)),
+        Load("small"),
+        Check(SameAsSaved),
+        Check(ClientMatchesServer),
+    ],
+)

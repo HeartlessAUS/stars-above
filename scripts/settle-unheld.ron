@@ -1,0 +1,44 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Aim(x, y) is measured from the player's centre, y DOWN; AimStart(x, y) and `from: Start` from
+// the scenario's start corner (where its structures are measured from). Run it:
+//   cargo run -p sa_harness -- settle-unheld            (no window, prints PASS/FAIL)
+//   agent window: see scripts/README.md
+#![enable(implicit_some)]
+(
+    title: "A slab that lands where nothing can hold it becomes rubble, and nothing breaks off again",
+    description: "M4 slice 3 (G-0015): in the chandelier room the player mines the neck a slab hangs from, right over their head. The slab drops onto the player's head and rests there. When it settles back into pixels the hold check finds nothing holding its blocks up (a head isn't ground), so its pixels become rubble: loose stone that falls like sand and slides off. Then everything sleeps, and no piece ever breaks off again (no break-off loop: Pieces stays 0). The rubble never fades (only crumbs from mining do). Every material's total is unchanged.",
+    scenario: "chandelier",
+    steps: [
+        Debug(CrumbFadeS(1.0)),         // mining crumbs fade fast; rubble must NOT fade (only mining crumbs do)
+        Wait(120),
+        Check(OnGround(true)),
+        Check(Pieces(min: 0, max: 0)),
+        Screenshot("before digging"),
+        AimStart(4, -52),               // the neck's bottom block (0, -7), above the slab
+        Hold(Dig),
+        Wait(40),                       // the neck goes weak and the slab breaks off
+        Release(Dig),
+        Check(BrokenOff(min: 1, max: 1)),
+        Mark("falling"),
+        Wait(15),
+        Check(Pieces(min: 1, max: 1)),  // resting on the player's head
+        Check(NeverInPiece),
+        Check(InPiece(false)),
+        Screenshot("on the head"),
+        Wait(45),
+        Check(Settled(min: 1, max: 1)),
+        Check(Rubble(min: 180, max: 260)),   // the slab's 192 px (and any of the neck that went with it)
+        Check(Pieces(min: 0, max: 0)),
+        Check(PixelsConserved),
+        Screenshot("rubble"),
+        Wait(600),
+        Check(Pieces(min: 0, max: 0)),       // stays 0: rubble never breaks off
+        Check(BrokenOff(min: 0, max: 0)),    // nothing more broke off since the slab fell
+        Check(Particles(min: 0, max: 0)),
+        Check(PixelsConserved),              // and none of the rubble faded in 10 s of 1-second crumb fading
+        Check(ActiveChunks(min: 0, max: 0, within: Some((3, 3)))),
+        Check(InsideSolid(false)),
+        Check(ClientMatchesServer),
+        Screenshot("asleep"),
+    ],
+)

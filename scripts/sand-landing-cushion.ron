@@ -1,0 +1,34 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Aim(x, y) is measured from the player's centre, y DOWN; AimStart(x, y) and `from: Start` from
+// the scenario's start corner (where its structures are measured from). Run it:
+//   cargo run -p sa_harness -- sand-landing-cushion            (no window, prints PASS/FAIL)
+//   agent window: see scripts/README.md
+#![enable(implicit_some)]
+(
+    title: "Landing in sand cushions you",
+    description: "M3b (G-0013) section 2: walking off a 120 px pillar onto deep sand, you don't stop dead on the surface: you sink in further than your feet do when standing (the landing cushion: 6 px at 300 px/s at 1 g, more from higher falls). You're never inside the sand, nothing is lost, and you can still get out.",
+    scenario: "sand-landing",
+    steps: [
+        Wait(30),
+        Check(OnGround(true)),          // on top of the pillar
+        Mark("on the pillar"),
+        Hold(Right),
+        Wait(12),                       // step off the edge
+        Release(Right),
+        Wait(90),                       // fall about 0.5 s, land, settle
+        Report("landed"),
+        Check(OnGround(true)),
+        Check(InsideSolid(false)),
+        // The pillar's top is 120 px above the sand: 120 px of fall, then the cushion (> the 3 px a stand sinks).
+        Check(MovedY(min: 125, max: 132)),
+        Check(CountAround(what: Material("sand"), dx: 0, dy: -40, rx: 320, ry: 40, min: 19200, max: 19200, from: Start)),
+        Screenshot("landed in the sand"),
+        Mark("landed"),
+        Hold(Jump), Wait(40), Release(Jump), Wait(5), Hold(Jump), Wait(40), Release(Jump),
+        Hold(Right), Hold(Jump), Wait(60), Release(Jump), Release(Right),
+        Wait(30),
+        Check(MovedX(min: 10, max: 200)),    // got out of the crater
+        Check(InsideSolid(false)),
+        Check(ClientMatchesServer),
+    ],
+)

@@ -1,0 +1,59 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Aim(x, y) is measured from the player's centre, y DOWN; AimStart(x, y) and `from: Start` from
+// the scenario's start corner (where its structures are measured from). Run it:
+//   cargo run -p sa_harness -- collapse-tower            (no window, prints PASS/FAIL)
+//   agent window: see scripts/README.md
+#![enable(implicit_some)]
+(
+    title: "Dig out a tower's neck: the tower falls as one piece, then settles back into pixels",
+    description: "M4 slices 2-3 (G-0015): in the collapse lab the player mines the one-block neck under a 2 x 8 block stone tower. The tower waits the grace time (0.1 s), breaks off as ONE piece (its rock leaves the grid), falls onto the floor and comes to rest. Slice 3: half a second later it SETTLES back into pixels (three shears, snapped to the block grid where it fits), the floor holds its blocks so it stands as ground again (a row that can't be held becomes rubble), and everything goes to sleep: 0 pieces, 0 particles, nothing breaks off again. Every material's pixel count (world + pieces + particles) stays exactly the same once the digging stops; the player is never inside the piece; nothing is left floating; the client sees exactly the server's world.",
+    scenario: "collapse-lab",
+    steps: [
+        Debug(CrumbFadeS(0.0)),         // crumbs never fade, so every pixel can be counted
+        Wait(120),                      // land; the room settles
+        Check(OnGround(true)),
+        Check(Pieces(min: 0, max: 0)),
+        // The tower: blocks x 3..4 (px 24..39), rows -9..-2 (px -72..-9): 1024 firm stone, plus the neck's top row
+        // (8 px of row -8) inside this rectangle.
+        Check(CountAround(what: Firm("stone"), dx: 32, dy: -40, rx: 12, ry: 32, min: 1032, max: 1032, from: Start)),
+        SupportView(true),
+        Screenshot("before digging"),
+        Mark("digging"),
+        AimStart(28, -4),               // the middle of the neck (block 3, -1)
+        Hold(Dig),
+        Wait(60),                       // stone mines at about 56 px a second: the neck goes weak (under 32 px) in ~0.6 s
+        Release(Dig),
+        Check(BrokenOff(min: 1, max: 1)),
+        // The tower's 16 x 64 px, plus any rock of the dug neck that hung only on it (the weak-block rule).
+        Check(PiecePixels(min: 1024, max: 1088)),
+        Mark("falling"),
+        Screenshot("falling"),
+        Wait(20),
+        Check(Pieces(min: 1, max: 1)),  // still a piece while it falls and lands
+        Wait(160),
+        Check(PixelsConserved),         // nothing made or lost since the digging stopped (world + pieces + particles)
+        Check(NeverInPiece),
+        // Slice 3: it came to rest and turned back into pixels, upright and square to the grid.
+        Check(Settled(min: 1, max: 1)),
+        Check(SettleTilt(min: 0, max: 0)),
+        Check(Pieces(min: 0, max: 0)),
+        Check(PiecesAwake(min: 0, max: 0)),
+        Screenshot("settled"),
+        Wait(240),                      // any rubble falls and comes to rest; every chip has landed
+        Check(Particles(min: 0, max: 0)),
+        Check(Pieces(min: 0, max: 0)),
+        Check(BrokenOff(min: 0, max: 0)),   // no break-off loop: the settled tower never breaks off again
+        Check(PixelsConserved),
+        Check(ActiveChunks(min: 0, max: 0, within: Some((3, 3)))),  // asleep
+        // The tower is ground again, standing where it fell (16 x 64 px of firm stone, 8 px lower than before; a row
+        // that couldn't be held is rubble now).
+        Check(CountAround(what: Firm("stone"), dx: 32, dy: -36, rx: 12, ry: 36, min: 960, max: 1088, from: Start)),
+        // Nothing left floating round it.
+        Check(Unsupported(dx: 32, dy: -40, rx: 60, ry: 40, min: 0, max: 0, from: Start)),
+        Check(ClientPiecesMatch),
+        Check(ClientMatchesServer),
+        Screenshot("landed"),
+        Colliders(true),                // agent window: what the physics sees (green terrain blocks)
+        Screenshot("landed, colliders"),
+    ],
+)

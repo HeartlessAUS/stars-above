@@ -1,0 +1,36 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Aim(x, y) is measured from the player's centre, y DOWN; AimStart(x, y) and `from: Start` from
+// the scenario's start corner (where its structures are measured from). Run it:
+//   cargo run -p sa_harness -- sand-rests-on-player            (no window, prints PASS/FAIL)
+//   agent window: see scripts/README.md
+#![enable(implicit_some)]
+(
+    title: "Falling sand rests on you; you struggle up and walk out",
+    description: "Q-0014 A1: a lump of sand drops on the player's head. It rests there (never inside the player) and slides down round them. Since M3b (G-0013) the pile beside you slows you down (that used to be 'wading' at full speed; wall-deep sand would stop you), so holding jump struggles up out of it while you walk out; the sand left on the head falls once the player has gone.",
+    scenario: "sand-over-player",
+    steps: [
+        Wait(180),                      // the sand falls 9 blocks and settles
+        Check(InsideSolid(false)),
+        Check(CountAround(what: Material("sand"), dx: 0, dy: -14, rx: 4, ry: 2, min: 5, max: 99)),   // on the head
+        Check(CountAround(what: Material("sand"), dx: 0, dy: 0, rx: 4, ry: 10, min: 0, max: 0)),     // never inside
+        Screenshot("sand on head"),
+        Mark("buried"),
+        Hold(Right),
+        Wait(30),
+        Check(MovedX(min: 0, max: 35)), // M3b: the sand piled beside you slows you down (full speed would be ~45 px)
+        Hold(Jump),                     // struggle up out of it (and hop), still holding right
+        Wait(150),
+        Release(Jump),
+        Release(Right),
+        Wait(30),
+        Check(MovedX(min: 30, max: 600)),
+        Check(InsideSolid(false)),
+        Wait(120),
+        // Where the head was (start column, 23..30 px above the floor): the sand there fell.
+        Check(CountAround(what: Material("sand"), dx: 4, dy: -27, rx: 4, ry: 3, min: 0, max: 0, from: Start)),
+        Check(CountAround(what: Material("sand"), dx: 0, dy: -40, rx: 60, ry: 40, min: 256, max: 256, from: Start)),
+        Check(ClientMatchesServer),
+        Check(ActiveChunks(min: 0, max: 0)),
+        Screenshot("walked out"),
+    ],
+)

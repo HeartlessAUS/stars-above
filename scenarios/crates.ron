@@ -1,0 +1,23 @@
+// A dev scenario: how a test session starts. Edit freely; every field is optional.
+// Fields: title, description, seed, start_block_x, start_block_y (blocks from the top; leave out = on the
+// ground), zoom (0.25, 0.5, 1, 2, 3, 4, 6, 8), gravity (in g, 1.0 = Earth), structures (M3, below).
+// STRUCTURES: rectangles built into the world before the game starts, in order (later ones overwrite earlier ones):
+//   (material: "sand", x: 4, y: -6, w: 4, h: 2)        material: air, grass, dirt, stone, sand, bedrock, water, gravel
+//   x, y, w, h in BLOCKS (8 px) measured from the start block: x = 0 is start_block_x, y = 0 is the ground's top
+//   block row there (negative y = up). Optional: px: true (units are pixels), loose: true (crumbs that fall, then pack
+//   or fade), fixed: true (sand/gravel that stays put). The player starts just above the ground at the start column
+//   (and is pushed up out of anything built there). Start it with:  run.cmd --scenario crates
+#![enable(implicit_some)]
+(
+    title: "Two stone crates on a flat floor (M4 review V-0010, H4)",
+    description: "A flat stone floor 40 blocks wide. A 2 x 2 block stone crate floats 1 block up, 5 blocks to your right; a 1 x 1 crate floats 1 block up, 6 blocks to your left. With 'break off at load' on they drop onto the floor and rest there as pieces. Walk into them: they're walls (too tall to step onto), and you can't shove them.",
+    seed: 1,
+    start_block_x: 300,
+    zoom: 2,
+    structures: [
+        (material: "air", x: -20, y: -16, w: 40, h: 16),    // clear the room
+        (material: "stone", x: -20, y: 0, w: 40, h: 6),     // the floor
+        (material: "stone", x: 5, y: -3, w: 2, h: 2),       // the 2 x 2 crate: px 40..56, falls 8 px
+        (material: "stone", x: -7, y: -2, w: 1, h: 1),      // the 1 x 1 crate: px -56..-48, falls 8 px
+    ],
+)

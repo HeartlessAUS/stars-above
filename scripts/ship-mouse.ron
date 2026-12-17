@@ -1,0 +1,41 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- ship-mouse            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "Mouse steering: the ship turns its up towards the pointer",
+    description: "M5-1 (G-0019), the mouse controls (Hearty, Q-0018: 'or ship faces the mouse', picked in settings). With Ship controls set to mouse, the ship turns its up towards where you point: up and to the right, then up and to the left, then straight up, settling within a few degrees each time without wobbling. W still fires the thruster.",
+    scenario: "ship-pad",
+    steps: [
+        Wait(30),
+        Hold(Right), Wait(60), Release(Right),
+        Hold(Interact), Wait(1), Release(Interact), Wait(1),
+        Check(RidingShip(true)),
+        ShipControls(Mouse),
+        // The pointer is aimed from the rider (who moves with the ship), 500 px away, like a player keeping the
+        // mouse at one spot on the screen while the camera follows the ship.
+        Aim(0, -500),                   // straight up: the ship stays level
+        Debug(Ship(Thrust(1.4))),       // room to spare when tilted 45°, so it doesn't sink back onto the pad
+        Hold(Thrust),
+        Wait(30),
+        Check(ShipTilt(min: -4, max: 4)),
+        Mark("steering"),
+        Aim(500, -500),                 // up and to the right, 45°
+        Wait(80),
+        Check(ShipFacesAim(max_deg: 5)),
+        Check(ShipTilt(min: 38, max: 52)),
+        Screenshot("facing up-right"),
+        Aim(-500, -500),                // up and to the left: a 90° swing, about 2 s at the tilt keys' strength
+        Wait(120),
+        Check(ShipFacesAim(max_deg: 5)),
+        Check(ShipTilt(min: -52, max: -38)),
+        Screenshot("facing up-left"),
+        Aim(0, -500),                   // straight up again
+        Wait(90),
+        Check(ShipFacesAim(max_deg: 4)),
+        Check(ShipSpin(max: 10)),       // arrived without swinging past
+        Check(ShipMovedY(min: -4000, max: -100)),           // and W still fired the thruster: it climbed all along
+        Check(PieceInside(inner: Crate, outer: Ship)),
+        Check(CratesPutBack(min: 0, max: 0)),
+        Screenshot("facing up again"),
+    ],
+)

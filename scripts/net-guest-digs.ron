@@ -1,0 +1,53 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. `clients: 2` = this session hosts and client 1 joins it over renet's in-memory link (M7).
+// `As(1)` makes the following Hold/Aim/Select steps drive client 1 (the guest); `As(0)` the host again.
+// Run it:  cargo run -p sa_harness -- net-guest-digs            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "The guest digs and builds; the host sees it",
+    description: "M7 (G-0017): on the arena's flat stone floor, client 1 (the guest, 3 blocks right of the host) digs a hole under its feet and places a dirt block one block right of itself at chest height. Its input travels to the host (the last 3 ticks in every message); the host's server does the digging and building, so the host's world shows both, and the guest's copy equals the server's afterwards.",
+    scenario: "arena",
+    clients: 2,
+    steps: [
+        Wait(120),                      // both land; the guest is welcomed and caught up
+        WaitUntilAgree(120),
+        Check(Players(min: 2, max: 2)),
+        // The guest's placed block will be 3 + 2 blocks right of the host's centre: nothing there yet. Under the
+        // guest (24 px right of the host), the floor's top two blocks are solid stone.
+        Check(CountAround(what: Firm("dirt"), dx: 40, dy: -8, rx: 8, ry: 8, min: 0, max: 0)),
+        Check(CountAround(what: Firm("stone"), dx: 24, dy: 18, rx: 7, ry: 7, min: 225, max: 225)),
+        Mark("guest works"),
+        As(1),
+        Aim(-4, 16),                    // below the guest's left foot
+        Hold(Dig),
+        As(0),
+        Wait(150),
+        As(1),
+        Aim(4, 16),                     // below its right foot
+        As(0),
+        Wait(150),
+        As(1),
+        Release(Dig),
+        As(0),
+        Wait(60),                       // the guest drops into its hole
+        Check(WorldChanged),
+        // The hole: under the guest, most of that stone is gone (measured: 42 of 225 pixels left).
+        Check(CountAround(what: Firm("stone"), dx: 24, dy: 18, rx: 7, ry: 7, min: 0, max: 120)),
+        As(1),
+        Select("dirt"),
+        Aim(16, -8),                    // one block right of the guest, chest height
+        Hold(Place),
+        As(0),
+        Wait(2),
+        As(1),
+        Release(Place),
+        As(0),
+        Wait(30),
+        Check(CountAround(what: Firm("dirt"), dx: 40, dy: 0, rx: 12, ry: 24, min: 64, max: 64)),
+        WaitUntilAgree(120),
+        Check(ClientsAgree),
+        Check(ClientMatchesServer),
+        Check(MovedX(min: 0, max: 0)),  // the host never moved
+        Check(BytesPerSecond(client: 1, max: 95000)),
+    ],
+)

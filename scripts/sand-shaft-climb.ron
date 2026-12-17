@@ -1,0 +1,29 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Aim(x, y) is measured from the player's centre, y DOWN; AimStart(x, y) and `from: Start` from
+// the scenario's start corner (where its structures are measured from). Run it:
+//   cargo run -p sa_harness -- sand-shaft-climb            (no window, prints PASS/FAIL)
+//   agent window: see scripts/README.md
+#![enable(implicit_some)]
+(
+    title: "Buried in sand, climb out by jumping",
+    description: "Q-0014 A1 'sand never traps you', the hard case: sand fills a narrow stone shaft over the player's head. Since M3b (G-0013) holding jump struggles up in uneven bursts (the sand over your head goes under your feet), and once you're shallow enough the held jump hops you out on top. With 'sand buries you' on, the same jumps get nowhere.",
+    scenario: "sand-shaft",
+    steps: [
+        Wait(150),
+        Check(CountAround(what: Material("sand"), dx: 0, dy: -20, rx: 4, ry: 8, min: 60, max: 999)),   // sand over the head
+        Check(InsideSolid(false)),
+        Mark("buried"),
+        Screenshot("buried"),
+        Hold(Jump), Wait(25), Release(Jump), Wait(15),
+        Hold(Jump), Wait(25), Release(Jump), Wait(15),
+        Hold(Jump), Wait(25), Release(Jump), Wait(15),
+        Hold(Jump), Wait(25), Release(Jump), Wait(15),
+        Hold(Jump), Wait(25), Release(Jump), Wait(60),
+        Check(MovedY(min: -60, max: -20)),          // climbed up through the sand
+        Check(CountAround(what: Material("sand"), dx: 0, dy: -20, rx: 4, ry: 8, min: 0, max: 0)),       // nothing over the head now
+        Check(InsideSolid(false)),
+        Check(CountAround(what: Material("sand"), dx: 4, dy: -40, rx: 20, ry: 40, min: 768, max: 768, from: Start)), // none lost
+        Check(ClientMatchesServer),
+        Screenshot("climbed out"),
+    ],
+)

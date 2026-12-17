@@ -1,0 +1,34 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Aim(x, y) is measured from the player's centre, y DOWN; AimStart(x, y) and `from: Start` from
+// the scenario's start corner (where its structures are measured from). Run it:
+//   cargo run -p sa_harness -- dig-out-the-base            (no window, prints PASS/FAIL)
+//   agent window: see scripts/README.md
+#![enable(implicit_some)]
+(
+    title: "Dig out a pillar's base: the pillar turns red",
+    description: "M4 slice 1 (G-0015): in the support lab the player mines the bottom block of a 6-block stone pillar. The 5 blocks above are then unsupported (red in F6), found by the support search alone (no full sweep, cost gate on block visits). Nothing falls yet (slice 2). The client's own answer matches the server's.",
+    scenario: "support-lab",
+    steps: [
+        Debug(BreakOff(false)),         // M4 slice 2: slice 1 detection test: the dug pillar stays (red) to be counted; collapse-tower is the same dig with falling
+        Wait(300),                      // land; the lab's surroundings settle (generated sand under the cleared room falls)
+        Check(OnGround(true)),
+        Check(ActiveChunks(min: 0, max: 0)), // so the visits below are the dig's alone
+        SupportView(true),
+        // The pillar: block column x 3 (px 24..32), rows -6..-1.
+        Check(Unsupported(dx: 28, dy: -24, rx: 3, ry: 23, min: 0, max: 0, from: Start)),
+        Screenshot("before digging"),
+        Mark("digging"),
+        AimStart(28, -4),               // the middle of the pillar's bottom block
+        Hold(Dig),
+        Wait(150),                      // stone mines at about 56 px a second: a block takes just over a second
+        Release(Dig),
+        Wait(30),
+        Check(CountAround(what: Firm("stone"), dx: 28, dy: -4, rx: 2, ry: 2, min: 0, max: 0, from: Start)), // the base is gone
+        Check(Unsupported(dx: 28, dy: -24, rx: 3, ry: 23, min: 5, max: 5, from: Start)),
+        Check(SupportVisits(min: 1, max: 600)), // 270 when written: the searches go down through the floor to bedrock
+        Check(FullSweeps(min: 0, max: 0)),
+        Check(ClientSupportMatches),
+        Check(ClientMatchesServer),
+        Screenshot("the pillar is red"),
+    ],
+)

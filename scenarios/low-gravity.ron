@@ -1,0 +1,12 @@
+// A dev scenario: how a test session starts. Edit freely; every field is optional.
+// gravity is in g (1.0 = Earth). Start it with:  run.cmd --scenario low-gravity
+// (or change gravity live in the debug panel, F5)
+#![enable(implicit_some)]
+(
+    title: "Low gravity (Mars-like)",
+    description: "Seed 1 at 0.38 g: floaty, high jumps. For testing how movement and falling feel on a light planet.",
+    seed: 1,
+    start_block_x: 512,
+    zoom: 3,
+    gravity: 0.38,
+)

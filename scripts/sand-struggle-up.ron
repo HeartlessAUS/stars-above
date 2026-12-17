@@ -1,0 +1,32 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Aim(x, y) is measured from the player's centre, y DOWN; AimStart(x, y) and `from: Start` from
+// the scenario's start corner (where its structures are measured from). Run it:
+//   cargo run -p sa_harness -- sand-struggle-up            (no window, prints PASS/FAIL)
+//   agent window: see scripts/README.md
+#![enable(implicit_some)]
+(
+    title: "Buried, you struggle up in rough bursts",
+    description: "M3b (G-0013) section 2: under a heap of sand, holding jump doesn't jump: it struggles up a few pixels at a time with uneven pauses (a jump would rise about 28 px in a quarter of a second). Sand never traps you (Q-0014 A1): a few seconds of holding jump gets you out on top.",
+    scenario: "sand-burial",
+    steps: [
+        Wait(240),                      // the lump falls on you, spreads round you and settles
+        Check(InsideSolid(false)),
+        Check(CountAround(what: Material("sand"), dx: 0, dy: -20, rx: 4, ry: 8, min: 40, max: 999)),   // sand over the head
+        Screenshot("buried"),
+        Mark("buried"),
+        Hold(Jump),
+        Wait(15),
+        Report("a quarter of a second in"),
+        Check(MovedY(min: -10, max: -1)),    // a struggle, not a jump
+        Wait(345),                      // 6 s in all
+        Report("6 s of struggling"),
+        Check(MovedY(min: -200, max: -20)),  // well up
+        Check(CountAround(what: Material("sand"), dx: 0, dy: -14, rx: 4, ry: 2, min: 0, max: 0)),       // nothing over the head
+        Release(Jump),
+        Wait(60),
+        Check(InsideSolid(false)),
+        Check(CountAround(what: Material("sand"), dx: 4, dy: -60, rx: 120, ry: 60, min: 2240, max: 2240, from: Start)),
+        Check(ClientMatchesServer),
+        Screenshot("out on top"),
+    ],
+)

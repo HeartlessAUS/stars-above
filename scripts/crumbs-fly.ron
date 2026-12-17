@@ -1,0 +1,33 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. AimStart(x, y) is measured from the scenario's start corner, y DOWN. Run it:
+//   cargo run -p sa_harness -- crumbs-fly            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "Crumbs fly as particles (F5 switch)",
+    description: "I-0059 / feature M3-crumbs: crumbs-fall with the F5 Particles switch \"crumbs fly\" on. The 2 x 2 nub left by mining leaves the grid as flying particles, they land (ground collision only) as loose pixels with nothing made or lost, and those mining crumbs still fade (fade time set to 1 s once they have landed).",
+    scenario: "crumbs-ledge",
+    steps: [
+        Debug(BreakOff(false)),             // the ledge floats (scenario made before M4); this script is about crumbs
+        Debug(Particles(CrumbsFly(true))),  // the switch under test (off by default)
+        Debug(CrumbFadeS(60.0)),            // the default: nothing fades while we count pixels
+        Wait(60),
+        Mark("before digging"),             // count particles made from here
+        AimStart(28, -28),                  // the ledge block (3, -4)
+        Hold(Dig),
+        Wait(90),
+        Release(Dig),
+        Check(ParticlesMade(min: 4, max: 40)),   // the nub flew (4 px), plus crumbs from the dug block's edges (21 on 17 Dec)
+        Mark("crumbs flying"),              // pixel totals from here: some may still be flying
+        Wait(60),
+        Check(Particles(min: 0, max: 0)),   // every crumb has landed
+        Check(PixelsConserved),             // landing made and lost nothing
+        Check(CountAround(what: Solid, dx: 33, dy: -28, rx: 1, ry: 1, min: 0, max: 0, from: Start)),     // nub gone from the air
+        Check(CountAround(what: Loose, dx: 28, dy: -6, rx: 40, ry: 6, min: 1, max: 99, from: Start)),    // landed crumbs lie on the floor
+        Check(ClientMatchesServer),
+        Debug(CrumbFadeS(1.0)),             // now let mining crumbs fade fast
+        Wait(600),
+        Check(CountAround(what: Loose, dx: 28, dy: -10, rx: 60, ry: 30, min: 0, max: 0, from: Start)),   // and they faded
+        Check(CountAround(what: Solid, dx: 28, dy: 8, rx: 30, ry: 7, min: 915, max: 915, from: Start)),  // the floor is untouched
+        Check(ClientMatchesServer),
+    ],
+)

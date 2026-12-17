@@ -1,0 +1,38 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Aim(x, y) is measured from the player's centre, y DOWN; AimStart(x, y) and `from: Start` from
+// the scenario's start corner (where its structures are measured from). Run it:
+//   cargo run -p sa_harness -- water-wade            (no window, prints PASS/FAIL)
+//   agent window: see scripts/README.md
+#![enable(implicit_some)]
+(
+    title: "Wading in pushes the water up; wading out lets it fall back",
+    description: "Water-lite W1 (G-0014): walking into the middle of the wading pool, the player's body pushes water aside, so the surface rises above where it was (rows 1..3 get water); not one pixel is made or lost and the pool settles with the player standing in it. Walking back out, the water flows into the space the player left: the surface is back at 4 px, level, all 960 px still there, and everything sleeps.",
+    scenario: "water-wade",
+    steps: [
+        Wait(30),
+        Check(CountAround(what: Material("water"), dx: 72, dy: 2, rx: 56, ry: 1, min: 0, max: 0, from: Start)),   // nothing above the surface yet
+        Mark("on the floor"),
+        Hold(Right),
+        Wait(50),
+        Release(Right),
+        Wait(240),
+        Check(MovedX(min: 45, max: 90)),       // in the middle of the pool
+        Check(CountAround(what: Material("water"), dx: 0, dy: 0, rx: 3, ry: 9, min: 0, max: 0)),   // your box is dry (water-push-off: it's full; ±3×±9 stays inside the 10×22 box)
+        Check(CountAround(what: Material("water"), dx: 72, dy: 2, rx: 56, ry: 1, min: 60, max: 400, from: Start)),  // the surface rose
+        Check(CountAround(what: Material("water"), dx: 72, dy: 8, rx: 56, ry: 8, min: 960, max: 960, from: Start)), // nothing made or lost
+        Check(ActiveChunks(min: 0, max: 0)),   // settled, with the player standing in it
+        Screenshot("standing in the pool"),
+        Mark("in the pool"),
+        Hold(Left),
+        Wait(60),
+        Release(Left),
+        Wait(300),
+        Check(MovedX(min: -120, max: -45)),    // back out on the floor
+        Check(CountAround(what: Material("water"), dx: 72, dy: 2, rx: 56, ry: 1, min: 0, max: 0, from: Start)),   // fell back
+        Check(Level(what: Material("water"), dx: 72, dy: 8, rx: 47, ry: 7, max_diff: 0, from: Start)),
+        Check(CountAround(what: Material("water"), dx: 72, dy: 8, rx: 56, ry: 8, min: 960, max: 960, from: Start)),
+        Check(ActiveChunks(min: 0, max: 0)),
+        Check(ClientMatchesServer),
+        Screenshot("back out"),
+    ],
+)

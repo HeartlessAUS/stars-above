@@ -1,0 +1,38 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Aim(x, y) is measured from the player's centre, y DOWN; AimStart(x, y) and `from: Start` from
+// the scenario's start corner (where its structures are measured from). Run it:
+//   cargo run -p sa_harness -- slab-on-sand            (no window, prints PASS/FAIL)
+//   agent window: see scripts/README.md
+#![enable(implicit_some)]
+(
+    title: "A slab resting on sand is held; vacuum the sand away and it isn't",
+    description: "M4 slice 1 (G-0015, A-0015): in the support lab a 3-block stone slab rests on a sand bed in a stone tub. Sand holds up what rests on it, so the slab is held (green in F6, the sand faint tan). The vacuum (F5 Tools) takes all the sand; then the slab rests on nothing and is unsupported (red), found without a full sweep. Nothing falls yet (slice 2).",
+    scenario: "support-lab",
+    steps: [
+        Debug(BreakOff(false)),         // M4 slice 2: slice 1 detection test: the slab stays (red) to be counted once the sand is gone; piece-on-sand tests falling onto sand
+        Wait(300),                      // the lab's surroundings settle (generated sand under the cleared room falls)
+        Check(ActiveChunks(min: 0, max: 0)), // so the visits below are the vacuum's alone
+        SupportView(true),
+        // The slab: blocks x -7..-5, row -3 (px -56..-32, -24..-16).
+        Check(Unsupported(dx: -44, dy: -20, rx: 11, ry: 3, min: 0, max: 0, from: Start)),
+        // The sand bed: 6 x 2 blocks inside the tub (px -64..-16, -16..0; the rectangle also takes in the right wall and the floor's top row).
+        Check(CountAround(what: Material("sand"), dx: -40, dy: -8, rx: 24, ry: 8, min: 768, max: 768, from: Start)),
+        Screenshot("the slab rests on sand"),
+        Mark("vacuum"),
+        RemoveTool(Vacuum),
+        Debug(VacuumRadius(32.0)),      // the whole tub from one spot
+        Debug(VacuumRate(5000.0)),
+        AimStart(-40, -8),
+        Hold(Dig),
+        Wait(60),
+        Release(Dig),
+        Wait(30),
+        Check(CountAround(what: Material("sand"), dx: -40, dy: -8, rx: 24, ry: 8, min: 0, max: 0, from: Start)),
+        Check(CountAround(what: Firm("stone"), dx: -44, dy: -20, rx: 11, ry: 3, min: 161, max: 161, from: Start)), // the slab is still there (all 23 x 7 px of it in this rectangle)
+        Check(Unsupported(dx: -44, dy: -20, rx: 11, ry: 3, min: 3, max: 3, from: Start)),
+        Check(SupportVisits(min: 1, max: 5000)), // 2,320 when written: sand blocks flip from heap to weak as they drain
+        Check(FullSweeps(min: 0, max: 0)),
+        Check(ClientSupportMatches),
+        Screenshot("sand gone: the slab is red"),
+    ],
+)

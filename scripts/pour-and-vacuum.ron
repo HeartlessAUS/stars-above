@@ -1,0 +1,62 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Aim(x, y) is measured from the player's centre, y DOWN; AimStart(x, y) and `from: Start` from
+// the scenario's start corner (where its structures are measured from). Run it:
+//   cargo run -p sa_harness -- pour-and-vacuum            (no window, prints PASS/FAIL)
+//   agent window: see scripts/README.md
+#![enable(implicit_some)]
+(
+    title: "The Pour and Vacuum tools",
+    description: "M3b (G-0013) test bench tools (F5 Tools tab): Pour streams sand from the cursor (240 px a second), Vacuum sucks it back up (and water too), and the vacuum never takes the bench's stone. Whole-bench counts: 4,608 sand, 3,072 water and 32,840 stone pixels to start with.",
+    scenario: "test-bench",
+    steps: [
+        Wait(60),
+        Check(CountAround(what: Firm("stone"), dx: 120, dy: -92, rx: 375, ry: 147, min: 32840, max: 32840, from: Start)),
+        // 1. Pour sand for 1 s onto the floor just left of you.
+        PlaceTool(Pour),
+        Select("sand"),
+        AimStart(-12, -30),
+        Hold(Place),
+        Wait(30),
+        Screenshot("pouring sand"),
+        Wait(30),
+        Release(Place),
+        Wait(90),
+        Check(CountAround(what: Material("sand"), dx: 120, dy: -92, rx: 375, ry: 147, min: 4808, max: 4848, from: Start)),
+        Check(CountAround(what: Material("sand"), dx: -12, dy: -10, rx: 11, ry: 10, min: 120, max: 240, from: Start)), // a heap there
+        Screenshot("a heap of poured sand"),
+        // 2. Vacuum it up again (2 s on the heap's foot: the rest slides into the hole).
+        RemoveTool(Vacuum),
+        AimStart(-12, -3),
+        Hold(Dig),
+        Wait(120),
+        Release(Dig),
+        Wait(60),
+        // Most of the 228 poured pixels are gone (a thin tail of the heap lies beyond the vacuum's 6 px reach).
+        Check(CountAround(what: Material("sand"), dx: 120, dy: -92, rx: 375, ry: 147, min: 4608, max: 4670, from: Start)),
+        Check(CountAround(what: Material("sand"), dx: -12, dy: -10, rx: 6, ry: 10, min: 0, max: 5, from: Start)),
+        // 3. The vacuum never takes rock: hold it on the stone floor.
+        AimStart(-12, 4),
+        Hold(Dig),
+        Wait(30),
+        Release(Dig),
+        Check(CountAround(what: Firm("stone"), dx: 120, dy: -92, rx: 375, ry: 147, min: 32840, max: 32840, from: Start)),
+        // 4. Pour water into the water bay for 1 s, then vacuum water out for 1 s.
+        Select("water"),
+        AimStart(32, -10),
+        Hold(Place),
+        Wait(60),
+        Release(Place),
+        Wait(60),
+        Check(CountAround(what: Material("water"), dx: 120, dy: -92, rx: 375, ry: 147, min: 3272, max: 3312, from: Start)),
+        AimStart(32, 14),
+        Hold(Dig),
+        Wait(60),
+        Release(Dig),
+        Wait(30),
+        Check(CountAround(what: Material("water"), dx: 120, dy: -92, rx: 375, ry: 147, min: 2600, max: 2800, from: Start)),
+        Check(CountAround(what: Firm("stone"), dx: 120, dy: -92, rx: 375, ry: 147, min: 32840, max: 32840, from: Start)),
+        Check(InsideSolid(false)),
+        Check(ClientMatchesServer),
+        Screenshot("after vacuuming"),
+    ],
+)

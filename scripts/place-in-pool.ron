@@ -1,0 +1,41 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. AimStart(x, y) and `from: Start` are measured from the scenario's start corner, y DOWN. Run it:
+//   cargo run -p sa_harness -- place-in-pool            (no window, prints PASS/FAIL)
+//   agent window: see scripts/README.md
+//
+// Spike 1 M0, part A2 (plan G-0020, V-0012 #15): placing a block into water used to OVERWRITE the water (64 pixels
+// lost per block). This script failed on the code before M0 (water 1536 -> 1472 at the first PixelsTotal after the
+// place). Now the default `editing.place_into_liquid` = push aside moves the water out of the block's cell first.
+#![enable(implicit_some)]
+(
+    title: "Placing stone in a pool pushes the water aside; none is lost",
+    description: "In the water pool, once the lump has levelled out (about 14 px deep), place a stone block on the basin floor, under the water. The block is placed (all of it stone), the water total stays 1,536, the pool levels again (a little higher), none spills over the walls, and everything goes back to sleep.",
+    scenario: "water-pool",
+    steps: [
+        Wait(600),                                   // the lump spreads across the basin and settles
+        Check(ActiveChunks(min: 0, max: 0)),
+        Check(PixelsTotal(material: "water", min: 1536, max: 1536)),
+        Check(CountAround(what: Material("water"), dx: 44, dy: -4, rx: 3, ry: 3, min: 49, max: 49, from: Start)),   // the target cell is under water
+        Mark("before placing"),
+        Select("stone"),
+        AimStart(44, -4),                            // block (5, -1): the basin floor, under the water
+        Hold(Place),
+        Wait(2),
+        Release(Place),
+        Wait(1),
+        Check(CountAround(what: Firm("stone"), dx: 44, dy: -4, rx: 3, ry: 3, min: 49, max: 49, from: Start)),     // placed
+        Check(PixelsTotal(material: "water", min: 1536, max: 1536)),                                             // nothing lost
+        Check(WaterTotal),                           // and on every tick since the start
+        Check(MaterialTotal),                        // the 64 stone pixels are in the tools' ledger; nothing else changed
+        Screenshot("placed in the pool"),
+        Wait(600),
+        Check(PixelsTotal(material: "water", min: 1536, max: 1536)),
+        Check(CountAround(what: Material("water"), dx: 80, dy: -60, rx: 80, ry: 60, min: 1536, max: 1536, from: Start)),  // all in the basin
+        Check(CountAround(what: Material("water"), dx: 8, dy: -24, rx: 8, ry: 23, min: 0, max: 0, from: Start)),          // none spilled left
+        Check(CountAround(what: Material("water"), dx: 148, dy: -24, rx: 8, ry: 23, min: 0, max: 0, from: Start)),        // or right
+        Check(Level(what: Material("water"), dx: 80, dy: -24, rx: 55, ry: 23, max_diff: 1, from: Start)),
+        Check(ActiveChunks(min: 0, max: 0)),
+        Check(ClientMatchesServer),
+        Screenshot("levelled again"),
+    ],
+)

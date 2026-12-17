@@ -1,0 +1,28 @@
+// Stars Above: MATERIALS (moddable). Read when a game starts; edit, then start a new game to see the change.
+//
+// One entry per material. Leave one out and it keeps its built-in numbers; if this file can't be read, the game
+// uses the built-in table and prints a warning (it never crashes). New materials can't be ADDED here yet (their
+// ids live in code); only these properties change. Air always stays empty and bedrock always stays put.
+//
+//   behaviour     Static (stays put) | Powder (falls and piles up, like sand) | Liquid (falls, spreads, levels out)
+//   density       heavier sinks through lighter: a powder swaps places with a lighter liquid (water = 1.0)
+//   mining_speed  multiplier on the F5 "mine" speed: 1.0 normal, 0.5 takes twice as long (bedrock: never mined)
+//   colour        base colour (red, green, blue); the picture adds a little variation per block and per pixel
+//   crumbs_fade   do crumbs (stray pixels left by mining) of this material fade away if they don't pack into a block
+//   scan_density  how dense it looks to the planet scanner (idea I-0031; not used yet)
+(
+    materials: {
+        "air":     (behaviour: Static, density: 0.0, mining_speed: 1.0, colour: (0, 0, 0),       crumbs_fade: false, scan_density: 0.0),
+        "grass":   (behaviour: Static, density: 1.4, mining_speed: 1.0, colour: (86, 160, 70),   crumbs_fade: true,  scan_density: 1.4),
+        "dirt":    (behaviour: Static, density: 1.5, mining_speed: 1.0, colour: (128, 88, 56),   crumbs_fade: true,  scan_density: 1.5),
+        "stone":   (behaviour: Static, density: 2.6, mining_speed: 0.7, colour: (118, 118, 126), crumbs_fade: true,  scan_density: 2.6),
+        "sand":    (behaviour: Powder, density: 1.6, mining_speed: 1.5, colour: (212, 190, 120), crumbs_fade: false, scan_density: 1.6),
+        "bedrock": (behaviour: Static, density: 3.0, mining_speed: 0.0, colour: (48, 44, 52),    crumbs_fade: false, scan_density: 3.0),
+        "water":   (behaviour: Liquid, density: 1.0, mining_speed: 1.0, colour: (52, 112, 200),  crumbs_fade: false, scan_density: 1.0),
+        "gravel":  (behaviour: Powder, density: 2.0, mining_speed: 1.2, colour: (140, 134, 128), crumbs_fade: false, scan_density: 2.0),
+        // M5 ships: the hull and the loose crate. They live inside ship and crate pictures (never in the ground), so
+        // the density (their weight) and the colour are what matter.
+        "hull":    (behaviour: Static, density: 2.0, mining_speed: 0.5, colour: (150, 160, 174), crumbs_fade: false, scan_density: 2.0),
+        "crate":   (behaviour: Static, density: 0.7, mining_speed: 1.0, colour: (156, 108, 60),  crumbs_fade: true,  scan_density: 0.7),
+    },
+)

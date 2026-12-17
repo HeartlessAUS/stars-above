@@ -1,0 +1,47 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. `clients: 2` = this session hosts and client 1 joins it over renet's in-memory link (M7).
+// Run it:  cargo run -p sa_harness -- net-splash            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "A guest sees the splash: particle frames inside its budget",
+    description: "M4 slices 3-4 + M7 (G-0015, G-0017): the splash set-up with a guest watching. In the fall lab the host mines the neck of the left-hand slab; it falls into the water bay and throws water out as particles. The host draws every particle every tick; the guest gets particle frames on its fast channel, inside its byte budget (never more than F5 'burst share' of it, the particles nearest it first), so it sees the splash too. The guest is sent at most 95,000 B in any second. Every drop lands back as water (an ordinary chunk change, so nothing depends on a frame arriving); once everything has landed and settled, the guest draws no particle, its world and pieces equal the server's, and the water total never changed.",
+    scenario: "fall-lab",
+    clients: 2,
+    steps: [
+        Debug(CrumbFadeS(0.0)),         // crumbs never fade, so every pixel can be counted
+        Debug(GuestSpawn(ScenarioStart)),
+        Wait(1),                        // the spawn setting applies on the first tick; then the guest joins
+        Join(1),
+        Wait(120),
+        Check(Players(min: 2, max: 2)),
+        WaitUntilAgree(120),
+        Check(PixelsTotal(material: "water", min: 1728, max: 1728)),
+        Mark("digging"),
+        AimStart(-12, -92),             // the left neck (-2, -12)
+        Hold(Dig),
+        Wait(60),
+        Release(Dig),
+        Check(BrokenOff(min: 1, max: 1)),
+        Mark("falling"),
+        Wait(38),                       // it hits the water on the 7th tick; the drops fly for about half a second
+        Check(Splashed(min: 20, max: 1000)),
+        Check(SeesParticles(client: 0, min: 20, max: 100000)),    // the host: every particle
+        Check(SeesParticles(client: 1, min: 10, max: 100000)),    // the guest sees the splash too
+        Check(PixelsTotal(material: "water", min: 1728, max: 1728)),   // water in the world + water in flight
+        Check(BytesPerSecond(client: 1, max: 95000)),
+        Wait(600),                      // every drop lands; the slab settles on the bottom; the water levels out
+        Check(Particles(min: 0, max: 0)),
+        Check(Pieces(min: 0, max: 0)),
+        Check(PixelsConserved),
+        Check(PixelsTotal(material: "water", min: 1728, max: 1728)),
+        WaitUntilAgree(120),
+        Mark("landed"),
+        Wait(10),
+        Check(SeesParticles(client: 1, min: 0, max: 0)),          // the empty frame reached the guest: none left
+        Check(ClientsAgree),
+        Check(ClientPiecesMatch),
+        Check(ClientMatchesServer),
+        Check(BytesPerSecond(client: 1, max: 95000)),
+        Check(SeesPlayer(client: 1, player: 0)),
+    ],
+)

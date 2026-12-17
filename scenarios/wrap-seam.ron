@@ -1,0 +1,11 @@
+// A dev scenario: how a test session starts. Edit freely; every field is optional.
+// Fields: title, description, seed, start_block_x, start_block_y (blocks from the top; leave out = on the
+// ground), zoom (0.25, 0.5, 1, 2, 3, 4, 6, 8). Start it with:  run.cmd --scenario wrap-seam
+#![enable(implicit_some)]
+(
+    title: "The wrap seam",
+    description: "Starts a few blocks left of where the strip joins up. Hold D (or right arrow) and cross it: there should be no visible join.",
+    seed: 1,
+    start_block_x: 1016,
+    zoom: 4,
+)

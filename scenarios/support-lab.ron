@@ -1,0 +1,70 @@
+// A dev scenario: how a test session starts. Edit freely; every field is optional.
+// Fields: title, description, seed, start_block_x, start_block_y (blocks from the top; leave out = on the
+// ground), zoom (0.25, 0.5, 1, 2, 3, 4, 6, 8), gravity (in g, 1.0 = Earth), structures (M3, below).
+// STRUCTURES: rectangles built into the world before the game starts, in order (later ones overwrite earlier ones):
+//   (material: "sand", x: 4, y: -6, w: 4, h: 2)        material: air, grass, dirt, stone, sand, bedrock, water, gravel
+//   x, y, w, h in BLOCKS (8 px) measured from the start block: x = 0 is start_block_x, y = 0 is the ground's top
+//   block row there (negative y = up). Optional: px: true (units are pixels), loose: true (crumbs that fall, then pack
+//   or fade), fixed: true (sand/gravel that stays put). The player starts just above the ground at the start column
+//   (and is pushed up out of anything built there). Start it with:  run.cmd --scenario support-lab
+//
+// THE SUPPORT LAB (M4 slice 1, G-0015): one of everything the support rule (B1) has to get right. Press F6 to see
+// what holds each block up: green held, yellow held only through half-mined blocks, red about to fall, faint tan
+// sand resting on something, grey dot too few pixels to count. Nothing falls yet (slice 2).
+//
+// It sits ACROSS THE WRAP SEAM on purpose (start block 1020; the planet is 1024 blocks round), so the F6 view is
+// checked there too: the seam runs between the dig-out pillar (x 3) and the 32-pixel pillar (x 4 onwards).
+//
+//   x:  -28..-23   -16..-13          -9..-2              0       3          8      12      17..21       25..29
+//       arch       lump under sand   slab on a sand bed  start   dig-out    32 px  31 px   ledge held   ledge held
+//                  (lump red)        (held: rests on     (you)   pillar     base   base    by 2 px      by 1 px
+//                                    sand, A-0015)               (held)     (yellow)(red)  (held)       (red)
+//
+// The 32-pixel pillar shows yellow in F6, not green: it's held, but only through a block under the 48-pixel yellow
+// line (F5 Crumble). Everything is at most 6 blocks tall so the F3 overlay doesn't cover it in screenshots.
+// At load the lab has 11 red blocks: the 31-pixel pillar (5), the 1-pixel ledge (4) and the lump (2).
+// Scripts: half-block-holds, cut-free-side, dig-out-the-base, slab-on-sand.
+#![enable(implicit_some)]
+(
+    title: "Support lab (M4)",
+    description: "One of everything the support rule (B1) must get right, across the wrap seam: pillars on 32- and 31-pixel bases, ledges held by 2 and by 1 touching pixels, an arch, a slab on a sand bed, a lump hanging under sand, and a pillar to dig out. Press F6 to see what holds each block up.",
+    seed: 1,
+    start_block_x: 1020,
+    zoom: 2,
+    structures: [
+        (material: "air", x: -32, y: -24, w: 64, h: 24),     // clear the room
+        (material: "stone", x: -32, y: 0, w: 64, h: 6),      // the floor, 6 blocks thick, on the real ground
+        // The arch: two feet and a lintel across them.
+        (material: "stone", x: -28, y: -5, w: 1, h: 5),
+        (material: "stone", x: -23, y: -5, w: 1, h: 5),
+        (material: "stone", x: -28, y: -6, w: 6, h: 1),
+        // A beam held by its column; fixed sand under it; a stone lump under the sand. Nothing hangs from sand: red.
+        // (Everything in the lab is at most 6 blocks tall, so the F3 overlay doesn't hide it in screenshots.)
+        (material: "stone", x: -16, y: -6, w: 1, h: 6),
+        (material: "stone", x: -15, y: -6, w: 3, h: 1),
+        (material: "sand", x: -14, y: -5, w: 2, h: 1, fixed: true),
+        (material: "stone", x: -14, y: -4, w: 2, h: 1),
+        // A sand bed in a stone tub (2 blocks deep, 6 wide), and a 3-block stone slab resting on the sand only.
+        (material: "stone", x: -9, y: -2, w: 1, h: 2),
+        (material: "stone", x: -2, y: -2, w: 1, h: 2),
+        (material: "sand", x: -8, y: -2, w: 6, h: 2),
+        (material: "stone", x: -7, y: -3, w: 3, h: 1),
+        // The pillar the player digs out (dig-out-the-base): 6 blocks on the floor, 3 blocks right of the start.
+        (material: "stone", x: 3, y: -6, w: 1, h: 6),
+        // A pillar on a base of 32 rock pixels (the left half of a block, 4 x 8 px): held.
+        (material: "stone", x: 64, y: -8, w: 4, h: 8, px: true),
+        (material: "stone", x: 8, y: -6, w: 1, h: 5),
+        // A pillar on 31 pixels (the same half block, one pixel short): the base doesn't count, so red.
+        (material: "stone", x: 96, y: -8, w: 4, h: 8, px: true),
+        (material: "air", x: 99, y: -8, w: 1, h: 1, px: true),
+        (material: "stone", x: 12, y: -6, w: 1, h: 5),
+        // A wall with a 4-block ledge whose first block is carved free along the wall except 2 pixels: held.
+        (material: "stone", x: 17, y: -6, w: 1, h: 6),
+        (material: "stone", x: 18, y: -5, w: 4, h: 1),
+        (material: "air", x: 144, y: -40, w: 1, h: 6, px: true),
+        // The same with only 1 pixel left touching: B1 needs 2, so red.
+        (material: "stone", x: 25, y: -6, w: 1, h: 6),
+        (material: "stone", x: 26, y: -5, w: 4, h: 1),
+        (material: "air", x: 208, y: -40, w: 1, h: 7, px: true),
+    ],
+)

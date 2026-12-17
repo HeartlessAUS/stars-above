@@ -1,0 +1,18 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Aim(x, y) is measured from the player's centre, y DOWN. Run it:
+//   cargo run -p sa_harness -- stand-still            (no window, prints PASS/FAIL)
+//   agent window: see scripts/README.md
+#![enable(implicit_some)]
+(
+    title: "Standing still doesn't jitter",
+    description: "Regression for the M2 jitter Hearty found (L-0014): once landed, the player's height must not wobble, in normal and low gravity.",
+    scenario: "default",
+    steps: [
+        Wait(120),
+        WatchStill(ticks: 300, tolerance: 0.01),
+        Debug(Gravity(0.16)),           // Moon gravity
+        Wait(60),
+        WatchStill(ticks: 300, tolerance: 0.01),
+        Check(OnGround(true)),
+    ],
+)

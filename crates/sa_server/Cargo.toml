@@ -1,0 +1,25 @@
+[package]
+name = "sa_server"
+description = "Stars Above: the game server (fixed 60 Hz tick, players, digging and placing; rigid bodies via Rapier from M4). Engine-free."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+sa_world.workspace = true
+sa_net.workspace = true
+sa_sim.workspace = true
+# M4 slice 2: falling pieces. "parallel" so the same Rapier code runs in every build (physbench turns it on for the
+# whole workspace anyway); the server then gives it ONE worker thread, so a run is exactly repeatable.
+rapier2d = { workspace = true, features = ["parallel"] }
+# M6 saves (G-0018): the save format, and the tuning numbers written into a save as RON text.
+sa_save.workspace = true
+serde.workspace = true
+ron.workspace = true
+
+[dev-dependencies]
+# The outbox exactness test (M7, clients.rs): random edits, pieces, budgets and gaps; and the three-shear test (random
+# bitmaps and angles, M4 slice 3). The workspace's pinned version (sa_world and sa_sim's tests use it too).
+proptest.workspace = true

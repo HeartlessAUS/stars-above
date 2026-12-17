@@ -1,0 +1,24 @@
+// A dev scenario: how a test session starts. Edit freely; every field is optional.
+// Fields: title, description, seed, start_block_x, start_block_y (blocks from the top; leave out = on the
+// ground), zoom (0.25, 0.5, 1, 2, 3, 4, 6, 8), gravity (in g, 1.0 = Earth), structures (M3, below).
+// STRUCTURES: rectangles built into the world before the game starts, in order (later ones overwrite earlier ones):
+//   (material: "sand", x: 4, y: -6, w: 4, h: 2)        material: air, grass, dirt, stone, sand, bedrock, water, gravel
+//   x, y, w, h in BLOCKS (8 px) measured from the start block: x = 0 is start_block_x, y = 0 is the ground's top
+//   block row there (negative y = up). Optional: px: true (units are pixels), loose: true (crumbs that fall, then pack
+//   or fade), fixed: true (sand/gravel that stays put). The player starts just above the ground at the start column
+//   (and is pushed up out of anything built there). Start it with:  run.cmd --scenario high-dive
+#![enable(implicit_some)]
+(
+    title: "High dive: a tower over a pool (M4 slice 4)",
+    description: "You start on top of a stone tower 14 blocks tall. To its right is a pool 10 blocks wide and 5 deep, with a block of air above the water. Walk right off the tower: you fall 9 blocks and hit the water fast enough to splash (F5 Particles 'splash speed', 300 px/s). Inside the pool, hold jump to swim up and out (the exit jump) and fall back in.",
+    seed: 1,
+    start_block_x: 512,
+    zoom: 2,
+    structures: [
+        (material: "air", x: -40, y: -24, w: 80, h: 24),     // clear the room
+        (material: "stone", x: -40, y: 0, w: 80, h: 4),      // a flat stone floor
+        (material: "stone", x: -2, y: -14, w: 3, h: 14),     // the tower (px -16..7); you start on top of it
+        (material: "stone", x: 11, y: -6, w: 1, h: 6),       // the pool's right wall
+        (material: "water", x: 1, y: -5, w: 10, h: 5),       // the pool (px 8..87, rows -5..-1: 3200 px)
+    ],
+)

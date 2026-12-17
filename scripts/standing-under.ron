@@ -1,0 +1,51 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Aim(x, y) is measured from the player's centre, y DOWN; AimStart(x, y) and `from: Start` from
+// the scenario's start corner (where its structures are measured from). Run it:
+//   cargo run -p sa_harness -- standing-under            (no window, prints PASS/FAIL)
+//   agent window: see scripts/README.md
+#![enable(implicit_some)]
+(
+    title: "A shelf lands on the player: never inside them, and they can walk out",
+    description: "M4 slice 2 (G-0015): the player stands under a stone shelf and mines the top of the wall it hangs from. The shelf breaks off and lands on the player (a box the physics engine knows about; no damage yet). The player is never inside it, not even for one tick. They walk out from under it to the right; the shelf drops to the floor behind them.",
+    scenario: "shelf-overhead",
+    steps: [
+        // The slice 2 world (M4 slices 3–4 have their own scripts): pieces stay pieces once they land; no chips.
+        Debug(Particles(Settle(false))),
+        Debug(Particles(ChipMaxPx(0))),
+        Debug(CrumbFadeS(0.0)),
+        Wait(120),
+        Check(OnGround(true)),
+        Check(MovedY(min: 0, max: 30)), // landed on the floor under the shelf, not on top of it
+        SupportView(true),
+        Screenshot("under the shelf"),
+        Mark("digging"),
+        AimStart(-20, -44),             // the middle of the wall's top block (-3, -6)
+        Hold(Dig),
+        Wait(70),
+        Release(Dig),
+        Check(BrokenOff(min: 1, max: 1)),
+        Wait(30),                       // it has landed on the player by now
+        Check(InPiece(false)),
+        Check(NeverInPiece),
+        Check(PieceTilt(min: 0, max: 5)), // balanced on the head, about level
+        // The shelf is held up by the player: its bottom row is above the floor (px -1), at about head height.
+        Check(PiecesIn(dx: 8, dy: -1, rx: 24, ry: 0, min: 0, max: 0, from: Start)),
+        Check(PiecesIn(dx: 8, dy: -23, rx: 24, ry: 2, min: 1, max: 1, from: Start)),
+        Screenshot("the shelf on the player's head"),
+        Mark("walk out"),
+        Hold(Right),
+        Wait(60),
+        Release(Right),
+        Wait(90),
+        Check(MovedX(min: 30, max: 400)),
+        Check(NeverInPiece),
+        Check(InPiece(false)),
+        // Behind the player, the shelf has dropped to the floor and come to rest.
+        Check(PiecesIn(dx: 8, dy: -1, rx: 32, ry: 0, min: 1, max: 1, from: Start)),
+        Check(PiecesAwake(min: 0, max: 0)),
+        Check(PixelsConserved),
+        Check(ClientPiecesMatch),
+        Check(ClientMatchesServer),
+        Screenshot("walked out, the shelf on the floor"),
+    ],
+)

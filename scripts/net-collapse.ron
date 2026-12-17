@@ -1,0 +1,39 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. `clients: 2` = this session hosts and client 1 joins it over renet's in-memory link (M7).
+// Run it:  cargo run -p sa_harness -- net-collapse            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "Two players see the same tower fall",
+    description: "M7 (G-0017): collapse-tower with a guest watching. The guest appears at the scenario's start (F5 'guests appear'), not 3 blocks right, which is where the tower stands. The host digs the tower's neck; the tower falls as one piece. From the dig on, the guest is sent at most 95,000 B in any second and no chunk near it waits more than 15 ticks; once it has landed, the guest's world and pieces equal the server's within 2 s, and no pixel was made or lost.",
+    scenario: "collapse-lab",
+    clients: 2,
+    steps: [
+        Debug(CrumbFadeS(0.0)),         // crumbs never fade, so every pixel can be counted
+        Debug(GuestSpawn(ScenarioStart)),
+        Wait(1),                        // the spawn setting applies on the first tick; then the guest joins
+        Join(1),
+        Wait(1200),                     // land; the room's cave sand stops trickling (10-20 s); the guest is caught up
+        Check(Players(min: 2, max: 2)),
+        Check(ActiveChunks(min: 0, max: 0)),
+        WaitUntilAgree(120),
+        Mark("digging"),
+        AimStart(28, -4),               // the middle of the neck (block 3, -1)
+        Hold(Dig),
+        Wait(60),
+        Release(Dig),
+        Check(BrokenOff(min: 1, max: 1)),
+        Check(BytesPerSecond(client: 1, max: 95000)),       // while digging (since mark 'digging')
+        Check(NearChunksFresh(client: 1, radius: 12, max_age: 15)),
+        Mark("falling"),
+        Wait(180),
+        Check(PixelsConserved),
+        Check(PiecesAwake(min: 0, max: 0)),
+        WaitUntilAgree(120),
+        Check(ClientsAgree),
+        Check(ClientPiecesMatch),
+        Check(ClientMatchesServer),
+        Check(BytesPerSecond(client: 1, max: 95000)),
+        Check(NearChunksFresh(client: 1, radius: 12, max_age: 15)),
+        Check(SeesPlayer(client: 1, player: 0)),
+    ],
+)

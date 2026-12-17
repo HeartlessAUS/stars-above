@@ -1,0 +1,24 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. The GUEST half of the real two-window check (M7 step C, G-0017): see net-window-host.ron for
+// the two commands. In a window started with --join, the scenario below is ignored (the host's world is used) and
+// this script only waits and takes pictures: target/agent/shots/net-window-guest/ (F3: "Net: joined
+// 127.0.0.1:7790 as P1 …" and the host's numbers; the host's player drawn in another colour with its P0 tag).
+// Without a window (cargo run -p sa_harness -- net-window-guest) it just plays alone and passes.
+#![enable(implicit_some)]
+(
+    title: "Two windows: the guest's half",
+    description: "M7 step C real-window check, guest side (--join): walks a little left (its input travels to the host over UDP), then pictures after joining, after the host knocks the tower down, and after the host has closed ('The host has left'). Start it a few seconds after the host half.",
+    scenario: "collapse-lab",
+    steps: [
+        Wait(500),
+        Hold(Left),
+        Wait(25),
+        Release(Left),
+        Wait(75),
+        Screenshot("guest, joined"),
+        Wait(960),
+        Screenshot("guest, tower fallen"),
+        Wait(1640),
+        Screenshot("guest, host left"),
+    ],
+)

@@ -1,0 +1,16 @@
+[package]
+name = "sa_link"
+description = "Stars Above: the network link (M7). The only crate that knows renet: it carries sa_net's messages as bytes between the host's server and a guest, in memory (tests) or over UDP on this PC (renet_netcode). Engine-free."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+sa_net.workspace = true
+# Connections, two channels (reliable world changes, unreliable positions), message slicing, acks, round-trip time
+# (MIT OR Apache-2.0; G-0017). Pinned: renet is ~2,300 readable lines, and its API changes between majors.
+renet.workspace = true
+# renet's UDP transport (netcode 1.02 standard; MIT OR Apache-2.0). Unsecure mode on 127.0.0.1 only (step C).
+renet_netcode.workspace = true

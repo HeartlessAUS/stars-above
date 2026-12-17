@@ -1,0 +1,2314 @@
+//! # sa_harness: the AGENT TEST HARNESS (idea I-0058, built 2026-12-11)
+//!
+//! **What it's for.** Agents need to *play* the game to test it, the way Hearty does, but repeatably and
+//! without touching Hearty's window. A **script** (a small text file in `scripts/`) says what to press and when
+//! ("hold Right for 60 ticks, aim below your feet, hold Dig for 90 ticks") and what should be true afterwards
+//! ("the player moved right", "there's a hole"). The harness plays it through the **real** game code: the same
+//! [`Session`] and built-in server the game uses, just without a window.
+//!
+//! **Why it's repeatable.** The world comes from the scenario's seed, the server is deterministic, and the
+//! harness runs exactly one 60 Hz tick per step ([`Session::step`]), never following the clock. So a script gives
+//! the same result every run, on any PC. Every bug Hearty reports can become a script that fails until it's fixed.
+//!
+//! **Two ways to run a script:**
+//! - **Headless** (this crate): `cargo run -p sa_harness -- dig-hole` (or `--all`), and inside `cargo test`, which
+//!   runs every script in `scripts/`. Prints a summary and writes a report to `target/agent/reports/`.
+//! - **Agent window** (`mq_client --agent --script dig-hole`): the same [`Runner`] drives the game window, so
+//!   `Screenshot` steps save pictures. Agents build that into `target/agent`, never Hearty's `target/play`.
+//!
+//! **Script format** (RON, like the scenarios): see `scripts/README.md` and the example scripts.
+//!
+//! **Cost gates** (V-0007): timings in µs change from PC to PC, so a script can't fail on them. `ChunkSteps` counts
+//! the simulation's work instead (chunks simulated, added up over the ticks), which is exactly repeatable. The support
+//! check (M4) has two more: `SupportVisits` (blocks its searches looked at) and `FullSweeps`.
+//!
+//! **Views for screenshots** (agent window only): `SupportView(true)` switches the F6 support view on, so a
+//! `Screenshot` can show it. Headless runs ignore it.
+//!
+//! **Saves** (M6, `saves.rs`): `Save("name")` / `Load("name")` use the game's own saving, into a folder of the
+//! script's own under `target/agent/harness-saves/`; `SameAsSaved` checks a load gave back exactly the saved moment.
+//!
+//! **Bytes** (M7): the PASS line shows what every client was sent (total, the busiest second, the average), and the
+//! outboxes' time per tick. `net.rs` has the counting and, from step B, the two-client mode.
+
+pub mod net;
+mod saves;
+
+use net::{NetBytes, agree_text, bytes_text, net_bytes};
+use sa_client::session::Session;
+use sa_client::support_view::SupportView;
+use sa_net::{DebugCmd, PlaceTool, PlayerInput, PlayerState, RemoveTool};
+use sa_server::{PLACEABLE, PLAYER_H, PLAYER_W};
+use sa_world::{BLOCK_PX, Material, is_loose, shortest_dx};
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+mod particle_checks;
+// Spike 1 M0: nothing made or lost, checked on every tick (`conservation_checks.rs`).
+mod conservation_checks;
+// M5: the ship checks (`ship_checks.rs`).
+mod ship_checks;
+pub use ship_checks::Body;
+
+// ------------------------------------------------------------------------------------------------------------
+// The script file
+// ------------------------------------------------------------------------------------------------------------
+
+/// One test script: which scenario to start, then the steps, in order.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Script {
+    /// Shown in reports.
+    #[serde(default)]
+    pub title: String,
+    /// What this script checks, in a sentence or two.
+    #[serde(default)]
+    pub description: String,
+    /// Which scenario (`scenarios/<name>.ron`) to start in.
+    pub scenario: String,
+    /// M7: how many clients: 1 (the default) = the session alone, as before; 2 or more = the session hosts and
+    /// clients 1, 2… join it through renet's in-memory pair (no sockets). A client with a `Join(n)` step joins then;
+    /// the others join at the start.
+    #[serde(default = "one_client")]
+    pub clients: u32,
+    pub steps: Vec<Step>,
+}
+
+/// Scripts run one client unless they say otherwise.
+fn one_client() -> u32 {
+    1
+}
+
+/// The buttons a script can hold down.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+pub enum Key {
+    Left,
+    Right,
+    Jump,
+    Dig,
+    Place,
+    // ---- M5: ships ----
+    /// E: get into a ship (next to its seat) or out of it.
+    Interact,
+    /// W while riding: fire the thruster.
+    Thrust,
+    /// A / D while riding with key controls: tilt the ship left / right.
+    TiltLeft,
+    TiltRight,
+}
+
+/// One step. Steps that take time (`Wait`, `WatchStill`) run ticks; every other step happens instantly.
+#[derive(Clone, Debug, Deserialize)]
+pub enum Step {
+    /// Let this many ticks pass (60 ticks = 1 second), holding whatever is held.
+    Wait(u32),
+    /// Start holding a button (stays held until `Release`).
+    Hold(Key),
+    Release(Key),
+    /// Point the "mouse" at a spot measured from the player's centre, in pixels (x right, y DOWN). The aim
+    /// follows the player as it moves. Example: `Aim(0, 20)` = just below your feet.
+    Aim(f64, f64),
+    /// Point at a fixed world pixel instead.
+    AimWorld(f64, f64),
+    /// Point at a spot measured from the scenario's START corner (the top-left of the start block on the ground
+    /// row; scenario structures are measured from there too), in pixels, y DOWN. Doesn't follow the player.
+    AimStart(f64, f64),
+    /// Which block to place: "dirt", "stone", "sand", "gravel" or "water".
+    Select(String),
+    /// What "place" does (F5 "Tools" tab): `PlaceTool(Block)` (default) or `PlaceTool(Pour)` (a stream of pixels).
+    PlaceTool(PlaceTool),
+    /// What "dig" does (F5 "Tools" tab): `RemoveTool(Dig)` (default) or `RemoveTool(Vacuum)` (only loose stuff).
+    RemoveTool(RemoveTool),
+    /// A debug-panel command (F5), e.g. `Debug(Gravity(0.38))` or `Debug(MiningMode(Circle))`.
+    Debug(DebugCmd),
+    /// Remember where the player and the world are now; `Moved…` and `World…` checks compare against the
+    /// latest mark. (The script starts with an automatic mark called "start".)
+    Mark(String),
+    /// Check something is true now. A failed check is recorded and the script carries on.
+    Check(Check),
+    /// Run `ticks` ticks and check the player's height never varies by more than `tolerance` pixels (catches
+    /// jitter while standing).
+    WatchStill {
+        ticks: u32,
+        tolerance: f64,
+    },
+    /// Write the player's state into the report under this label.
+    Report(String),
+    /// Save a picture (agent window only; headless runs just note it).
+    Screenshot(String),
+    /// Agent window only: switch the F6 support view on or off, so a `Screenshot` shows it. (There's no step for the
+    /// F5 panel: macroquad draws its panels after the screenshot is taken, so a picture could never show it.)
+    SupportView(bool),
+    /// Agent window only: switch the collider debug drawing on or off (F5 Crumble "show colliders", M4 slice 2):
+    /// piece rectangles in cyan, physics terrain blocks in green, the physics seam in magenta.
+    Colliders(bool),
+    /// Save the world as the game does when you quit (M6), under this name (into the harness's own folder under
+    /// `target/`, never `saves/`). `SameAsSaved` after a `Load` compares with this moment. Flying particles land
+    /// first (M4 slices 3–4: a save holds none in mid-air), so "this moment" is the world just after they landed.
+    Save(String),
+    /// Load what `Save` wrote under this name, in place of the current world (M6).
+    Load(String),
+    // ---- Two clients (M7; scripts with `clients: 2`) ----
+    /// The following `Hold`/`Release`/`Aim…`/`Select`/`…Tool` steps drive client n (`As(0)` = the host again).
+    As(u32),
+    /// Client n joins now (a late join; without a `Join(n)` step it joins at the start).
+    Join(u32),
+    /// Client n leaves now (closes its window).
+    Leave(u32),
+    /// Run ticks until every client's world and pieces equal the server's; fails if that takes longer than this
+    /// many ticks. The log says how long it took.
+    WaitUntilAgree(u32),
+    // ---- M4 slices 3–4 ----
+    /// Land every flying particle at once, each in its nearest free cell (what a save does first, M6; M4 slices 3–4).
+    LandParticles,
+    // ---- M5: ships ----
+    /// How the driven client steers a ship (the `ships.controls` setting): `ShipControls(Keys)` (default) or
+    /// `ShipControls(Mouse)` (the ship turns its up towards the aim).
+    ShipControls(sa_net::ShipControls),
+}
+
+/// Things a script can check.
+#[derive(Clone, Debug, Deserialize)]
+pub enum Check {
+    /// The player is (true) or isn't (false) standing on something.
+    OnGround(bool),
+    /// The player moved this far sideways since the last `Mark` (pixels; positive = right, wraps correctly).
+    MovedX { min: f64, max: f64 },
+    /// The player moved this far up/down since the last `Mark` (pixels; positive = DOWN).
+    MovedY { min: f64, max: f64 },
+    /// The HIGHEST the player got since the last `Mark`, in pixels UP: above where the box was at the mark (default,
+    /// `from: Player`), or the feet's height above the start corner (`from: Start`). Catches jumps and launches that
+    /// a check at one moment would miss. Example: `Peak(min: 83, max: 85, from: Start)` (water exit jump, X-0017).
+    Peak {
+        min: f64,
+        max: f64,
+        #[serde(default)]
+        from: At,
+    },
+    /// Some pixel of the world changed since the last `Mark`.
+    WorldChanged,
+    /// Nothing in the world changed since the last `Mark`.
+    WorldUnchanged,
+    /// The client's copy of the world is exactly the server's (the multiplayer promise).
+    ClientMatchesServer,
+    /// Count solid pixels in a square of half-size `radius` around a point measured from the player's centre.
+    SolidAround {
+        dx: f64,
+        dy: f64,
+        radius: i64,
+        min: usize,
+        max: usize,
+    },
+    /// Count pixels of a kind (`what`) in a rectangle: centre at (dx, dy) from the player's centre (or from the
+    /// start corner with `from: Start`), reaching `rx` px left and right and `ry` px up and down (so it's
+    /// 2·rx+1 wide). Example: `CountAround(what: Material("sand"), dx: 0, dy: -20, rx: 8, ry: 8, min: 1, max: 999)`.
+    CountAround {
+        what: Pixels,
+        dx: f64,
+        dy: f64,
+        rx: i64,
+        ry: i64,
+        min: usize,
+        max: usize,
+        #[serde(default)]
+        from: At,
+    },
+    /// Is the surface of `what` level? In the same kind of rectangle as `CountAround`, find the top pixel of `what`
+    /// in every column that has one; the highest and lowest may differ by at most `max_diff` px.
+    Level {
+        what: Pixels,
+        dx: f64,
+        dy: f64,
+        rx: i64,
+        ry: i64,
+        max_diff: i64,
+        #[serde(default)]
+        from: At,
+    },
+    /// The player's box overlaps solid pixels (true) or is free (false). `InsideSolid(false)` = not stuck inside
+    /// sand or rock.
+    InsideSolid(bool),
+    /// How many chunks the sand simulation will look at next tick. `ActiveChunks(min: 0, max: 0)` = everything has
+    /// settled and the simulation costs nothing. `within: Some((rx, ry))` counts only chunks at most rx columns and
+    /// ry rows from the start corner's chunk (M4 slice 2: a cave collapse far below a test area is not the test's).
+    ActiveChunks {
+        min: usize,
+        max: usize,
+        #[serde(default)]
+        within: Option<(i64, i64)>,
+    },
+    /// The simulation's work since the last `Mark`: every tick, the number of chunks it simulated, added up (a
+    /// "chunk step" is one chunk simulated for one tick). Unlike the µs timings this is exactly the same on every
+    /// run and every PC, so it can gate cost: `ChunkSteps(min: 0, max: 900)` (V-0007, finding 1).
+    ChunkSteps { min: u64, max: u64 },
+    /// Count the strong blocks nothing holds up (red in the F6 view) whose 8 × 8 cell overlaps a rectangle: the same
+    /// kind of rectangle as `CountAround` (centre dx, dy from the player, or from the start corner with
+    /// `from: Start`; ±rx, ±ry px). `at:` works as well as `from:`. Example:
+    /// `Unsupported(dx: 28, dy: -24, rx: 3, ry: 23, min: 5, max: 5, from: Start)` (M4).
+    Unsupported {
+        dx: f64,
+        dy: f64,
+        rx: i64,
+        ry: i64,
+        min: usize,
+        max: usize,
+        #[serde(default, alias = "at")]
+        from: At,
+    },
+    /// The support check's work since the last `Mark`: blocks its searches looked at, added up over the ticks.
+    /// Exactly repeatable, like `ChunkSteps`, so it can gate cost: `SupportVisits(min: 1, max: 3000)` (M4).
+    SupportVisits { min: u64, max: u64 },
+    /// Full support sweeps since the last `Mark` (a threshold change, a tick over the search budget, or the F5
+    /// button). `FullSweeps(min: 0, max: 0)` = the searches did all the work (M4).
+    FullSweeps { min: u64, max: u64 },
+    /// The client's own answer (the full sweep the F6 view shows, on the client's copy of the world) equals the
+    /// server's, block for block (M4).
+    ClientSupportMatches,
+    // ---- Falling pieces (M4 slice 2) ----
+    /// How many pieces there are now (falling or resting).
+    Pieces { min: usize, max: usize },
+    /// How many pieces broke off since the last `Mark`.
+    BrokenOff { min: u64, max: u64 },
+    /// How many pieces cover at least one pixel of a rectangle (the same kind as `CountAround`). Example: the
+    /// tower's piece lies on the ground: `PiecesIn(dx: 40, dy: -4, rx: 40, ry: 4, min: 1, max: 1, from: Start)`.
+    PiecesIn {
+        dx: f64,
+        dy: f64,
+        rx: i64,
+        ry: i64,
+        min: usize,
+        max: usize,
+        #[serde(default, alias = "at")]
+        from: At,
+    },
+    /// Pixels inside every piece together (its own bitmap; not the world).
+    PiecePixels { min: usize, max: usize },
+    /// Pieces Rapier still has moving (0 = everything has come to rest).
+    PiecesAwake { min: usize, max: usize },
+    /// The most any piece is tilted, in degrees (0 = level; a piece on its side counts as level too, so 0..45).
+    PieceTilt { min: f64, max: f64 },
+    /// One material's pixels, counted in the whole world, inside every piece AND every flying particle (slices 3–4):
+    /// `PixelsTotal(material: "stone", min: 1000, max: 1000)`.
+    PixelsTotal {
+        material: String,
+        min: u64,
+        max: u64,
+    },
+    /// Every material's total (world + pieces + particles) is exactly what it was at the last `Mark`: nothing made or
+    /// lost.
+    PixelsConserved,
+    /// Spike 1 M0 (A3): on EVERY tick of the script so far, each material's total (world + pieces + particles), less
+    /// what tools made and removed (the server's ledger: dig, place, pour, vacuum, crumb fade), equalled its total at
+    /// the start. Unlike `PixelsConserved` the tools are allowed; anything else making or losing a pixel fails it.
+    MaterialTotal,
+    /// The same as `MaterialTotal`, for water only (Spike 1 M2's water scripts build on it).
+    WaterTotal,
+    /// The player's box overlaps a piece right now (true) or doesn't (false).
+    InPiece(bool),
+    /// The player's box hasn't overlapped a piece on any tick since the last `Mark`.
+    NeverInPiece,
+    /// The client's pieces are exactly the server's (same ids, same pixels, same poses).
+    ClientPiecesMatch,
+    /// Pieces the server had to freeze because they fell out of the bottom of the world (review V-0010, H1: a safety
+    /// net that should never fire). `LostPieces(min: 0, max: 0)`.
+    LostPieces { min: u64, max: u64 },
+    // ---- Saves (M6) ----
+    /// After a `Load`: the world is exactly as at the matching `Save` (every pixel, every piece and its pose, every
+    /// player's position and speed, every material's total, the tick).
+    SameAsSaved,
+    /// The last `Save` held this many chunks (only chunks changed since generation are saved). With
+    /// `near: Some((dx, dy, r))` every saved chunk must also overlap the square of radius `r` px round the point
+    /// (dx, dy) from the player's centre: "digging one hole saves only the chunks it touched".
+    SaveChunks {
+        min: usize,
+        max: usize,
+        #[serde(default)]
+        near: Option<(f64, f64, i64)>,
+    },
+    /// The last `Save`'s file size in bytes: `SaveBytes(min: 1, max: 10240)` = under 10 KB.
+    SaveBytes { min: u64, max: u64 },
+    // ---- Bytes and two clients (M7) ----
+    /// Every client's world copy and pieces equal the server's now.
+    ClientsAgree,
+    /// The most payload bytes sent to `client` in any 60 ticks in a row since the last `Mark`.
+    BytesPerSecond { client: u32, max: u64 },
+    /// Payload bytes sent to `client` since the last `Mark`.
+    BytesTotal { client: u32, min: u64, max: u64 },
+    /// `client`'s outbox now: chunks waiting, and the oldest wait in ticks.
+    Backlog {
+        client: u32,
+        max_chunks: usize,
+        max_age: u64,
+    },
+    /// No chunk within `radius` chunks of `client`'s player waited longer than `max_age` ticks since the last `Mark`.
+    NearChunksFresh {
+        client: u32,
+        radius: u32,
+        max_age: u64,
+    },
+    /// Likewise for pieces: no new piece or pose within `radius` chunks of `client`'s player waited longer than
+    /// `max_age` ticks since the last `Mark` (V-0010 M5: "poses still near-first").
+    NearPiecesFresh {
+        client: u32,
+        radius: u32,
+        max_age: u64,
+    },
+    /// How many players the server has now.
+    Players { min: usize, max: usize },
+    /// `client` knows where `player` is (it has been sent that player's position).
+    SeesPlayer { client: u32, player: u32 },
+    // ---- Settling and pixel particles (M4 slices 3–4) ----
+    /// How many pixel particles are flying right now. `Particles(min: 0, max: 0)` = every one has landed.
+    Particles { min: usize, max: usize },
+    /// Particles made since the last `Mark`, of every kind (settle clashes, chips, splashes, flying crumbs).
+    ParticlesMade { min: u64, max: u64 },
+    /// Splash particles (water thrown by pieces and players) made since the last `Mark`.
+    Splashed { min: u64, max: u64 },
+    /// Pixels knocked off pieces by hard landings since the last `Mark`.
+    Chipped { min: u64, max: u64 },
+    /// Pieces that settled back into pixels since the last `Mark`.
+    Settled { min: u64, max: u64 },
+    /// Settled pixels that became rubble (their block couldn't be held) since the last `Mark`.
+    Rubble { min: u64, max: u64 },
+    /// The angle the LAST piece settled at, in degrees off level (0..45; like `PieceTilt`).
+    SettleTilt { min: f64, max: f64 },
+    /// The most flying particles client n drew at once since the last `Mark` (from the particle frames its outbox
+    /// sent it; client 0 = the host's own view). Merge of slices 3–4 with M7: a guest sees particles too.
+    SeesParticles { client: u32, min: usize, max: usize },
+    // ---- M7 step D ----
+    /// How many player boxes the physics world holds now (`net-leave`: a player who left leaves none behind).
+    PlayerBoxes { min: usize, max: usize },
+    /// The host's every tick since the last `Mark` took at most `max_ms` milliseconds (its server and outboxes; a
+    /// guest's own work, such as building the planet when it joins, happens in its own window; `collapse-budget`).
+    /// 16.7 ms is one tick at 60 a second. Unlike `ChunkSteps` this is a time, so it depends on the PC: keep the
+    /// bound for "inside the budget", not for small differences.
+    TickBudget { max_ms: f64 },
+    // ---- Ships (M5; `ship_checks.rs`). They look at the scenario's first ship and first crate. ----
+    /// The player is (true) or isn't (false) riding a ship.
+    RidingShip(bool),
+    /// A ship's seat is (true) or isn't (false) within reach, so E would get the player in.
+    CanBoard(bool),
+    /// `inner`'s middle is inside `outer`, in a hollow of its picture: `PieceInside(inner: Crate, outer: Ship)` =
+    /// the crate is in the hold (not outside the hull, not stuck in it).
+    PieceInside { inner: Body, outer: Body },
+    /// The ship moved this far sideways since the last `Mark` (px, right +, the short way round the planet).
+    ShipMovedX { min: f64, max: f64 },
+    /// The ship moved this far up/down since the last `Mark` (px, DOWN +: `ShipMovedY(min: -999, max: -50)` = it
+    /// rose at least 50 px).
+    ShipMovedY { min: f64, max: f64 },
+    /// The ship's tilt now, in degrees, clockwise + (so tilting right is positive), −180..180.
+    ShipTilt { min: f64, max: f64 },
+    /// The ship turns no faster than this, in degrees per second (its spin has died down).
+    ShipSpin { max: f64 },
+    /// The ship's up points at most this many degrees away from where the driven client aims.
+    ShipFacesAim { max_deg: f64 },
+    /// The crate moved at least this far inside the ship (in the ship's own frame) since the last `Mark`: it slid
+    /// or tumbled in the hold.
+    CrateMoved { min: f64 },
+    /// The crate has continuous collision on (true) or off (false).
+    CrateCcd(bool),
+    /// How many times the crate safety net put a crate thrown out through the hull back in its hold since the last
+    /// `Mark` (`sa_server` `ship/crates.rs`). `CratesPutBack(min: 0, max: 0)` = it never had to.
+    CratesPutBack { min: u64, max: u64 },
+    /// `client` shows `player` riding a ship (true) or walking (false): the riding state travels in `PlayerState`.
+    SeesRiding {
+        client: u32,
+        player: u32,
+        riding: bool,
+    },
+}
+
+/// Which pixels a count looks for.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub enum Pixels {
+    /// Anything you can't walk through (not air, not water).
+    Solid,
+    /// Loose crumbs, of any material.
+    Loose,
+    /// One material by name, crumbs of it included: `Material("sand")`, `Material("water")`.
+    Material(String),
+    /// One material by name, NOT counting loose crumbs of it: `Firm("dirt")` (e.g. a block that crumbs packed into).
+    Firm(String),
+}
+
+/// What a position in a check is measured from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+pub enum At {
+    /// The player's centre (moves with the player).
+    #[default]
+    Player,
+    /// The scenario's start corner (fixed; where structures are measured from).
+    Start,
+}
+
+/// Read a script from its text.
+pub fn parse(text: &str) -> Result<Script, String> {
+    ron::from_str(text).map_err(|e| format!("script couldn't be read: {e}"))
+}
+
+/// Load `scripts/<name>.ron` (or a path ending in `.ron`).
+pub fn load(dir: &Path, name: &str) -> Result<Script, String> {
+    let path = if name.ends_with(".ron") {
+        PathBuf::from(name)
+    } else {
+        dir.join(format!("{name}.ron"))
+    };
+    let text = std::fs::read_to_string(&path)
+        .map_err(|e| format!("no script '{name}' ({}: {e})", path.display()))?;
+    parse(&text).map_err(|e| format!("{name}: {e}"))
+}
+
+/// Names of every script in `dir`, alphabetical.
+pub fn list(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .filter_map(|e| e.ok())
+                .filter_map(|e| {
+                    e.file_name()
+                        .to_str()
+                        .and_then(|n| n.strip_suffix(".ron"))
+                        .map(String::from)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    names
+}
+
+/// Start the session a script asks for. A missing scenario is an error here (the game would quietly fall back
+/// to the default, but a test must not test the wrong world).
+///
+/// Scripts start with F5 "break off at load" OFF (M4 slice 2): blocks the planet was generated unsupported (in
+/// caves) wait until something changes next to them, instead of collapsing in the first ticks. WHY: two of those
+/// collapses start cave sandfalls near the start that run for ~25 s, which broke every script's "everything has
+/// settled" and cost checks. A script can switch it back on with `Debug(BreakOffAtLoad(true))` as its first step.
+pub fn start_session(script: &Script, scenario_dir: &Path) -> Result<Session, String> {
+    let (mut session, problem) = Session::start(scenario_dir.to_path_buf(), &script.scenario);
+    session.debug(DebugCmd::BreakOffAtLoad(false));
+    match problem {
+        Some(p) => Err(p),
+        None => Ok(session),
+    }
+}
+
+// ------------------------------------------------------------------------------------------------------------
+// Running a script
+// ------------------------------------------------------------------------------------------------------------
+
+/// What one call to [`Runner::advance`] did.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Advance {
+    /// One tick ran.
+    Ticked,
+    /// The script wants a picture of the screen NOW (before the next tick). Headless runs ignore it.
+    Screenshot(String),
+    /// The script has finished.
+    Done,
+}
+
+/// Where the script is pointing.
+#[derive(Clone, Copy, Debug)]
+enum Aim {
+    FromPlayer(f64, f64),
+    World(f64, f64),
+    FromStart(f64, f64),
+}
+
+/// What one client is holding and pointing at: the buttons, the aim, the block to place, and the tools chosen with
+/// `PlaceTool(...)` / `RemoveTool(...)` (like the F5 "Tools" tab).
+#[derive(Clone, Debug)]
+struct Controls {
+    held: Vec<Key>,
+    aim: Aim,
+    material: u8,
+    place_tool: PlaceTool,
+    remove_tool: RemoveTool,
+    /// M5: keys or mouse (`ShipControls(...)`).
+    ship_controls: sa_net::ShipControls,
+}
+
+impl Default for Controls {
+    fn default() -> Controls {
+        Controls {
+            held: Vec::new(),
+            aim: Aim::FromPlayer(0.0, 0.0),
+            material: PLACEABLE[0] as u8,
+            place_tool: PlaceTool::default(),
+            remove_tool: RemoveTool::default(),
+            ship_controls: sa_net::ShipControls::default(),
+        }
+    }
+}
+
+/// The player and world at a `Mark`, and the highest the player has been since (for `Peak`).
+#[derive(Clone, Debug)]
+struct Mark {
+    name: String,
+    x: f64,
+    y: f64,
+    world: u64,
+    /// The smallest y (highest point; y grows downward) the player's box has had since this mark.
+    top_y: f64,
+    /// Every material's total, world + pieces (for `PixelsConserved`), and the pieces made so far (`BrokenOff`).
+    totals: [u64; 64],
+    broken_off: u64,
+    /// The particles' and the pieces' slice 3–4 counters at the mark (the checks count from here).
+    particles: sa_server::ParticleStats,
+    crumble: sa_server::CrumbleStats,
+    /// M5: where the ship was and where its crate sat in it (`ship_checks.rs`).
+    ship: ship_checks::ShipMark,
+}
+
+/// A labelled snapshot for the report.
+#[derive(Clone, Debug, Serialize)]
+pub struct Snapshot {
+    pub label: String,
+    pub tick: u64,
+    pub x: f64,
+    pub y: f64,
+    pub on_ground: bool,
+}
+
+/// What the agent window should show, as set by the script's `SupportView` / `Colliders` steps. Headless runs ignore
+/// it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ViewState {
+    /// The F6 support view is on.
+    pub support_view: bool,
+    /// The F5 Crumble tab's collider debug drawing is on (M4 slice 2).
+    pub colliders: bool,
+}
+
+/// Plays a script against a session, one tick at a time. Keeps the log, the check results and tick timings.
+pub struct Runner {
+    script: Script,
+    next: usize,
+    /// Ticks left in the current `Wait` / `WatchStill`.
+    ticks_left: u32,
+    /// Height range seen during a `WatchStill`: (lowest y, highest y, tolerance).
+    watching: Option<(f64, f64, f64)>,
+    /// What each client is holding and pointing at (index = client; 0 = the host's own player), and which client
+    /// the script's `Hold`/`Aim`/`Select`… steps drive now (`As(n)`, M7).
+    ctl: Vec<Controls>,
+    driving: usize,
+    /// M7 two-client mode: the guests, joined to this session through renet's in-memory pair (`net.rs`).
+    guests: net::Guests,
+    /// A `WaitUntilAgree` in progress: the tick count when it started.
+    agree_from: Option<u64>,
+    mark: Option<Mark>,
+    pub log: Vec<String>,
+    pub failures: Vec<String>,
+    pub checks_passed: u32,
+    pub ticks: u64,
+    tick_times: Vec<Duration>,
+    /// The host's own part of each tick (M7 step D, `TickBudget`): its server and outboxes, not the guests' work.
+    host_tick_times: Vec<Duration>,
+    /// The sand simulation's time per tick (µs) and the most chunks it had awake.
+    sim_times: Vec<u64>,
+    max_active_chunks: usize,
+    /// Chunk steps (chunks simulated, added up over the ticks): in the whole run, and since the latest `Mark`.
+    chunk_steps: u64,
+    chunk_steps_since_mark: u64,
+    /// The support check (M4): its time per tick (µs); block visits in the whole run and since the latest `Mark`;
+    /// full sweeps likewise; and the server's sweep counter after the last tick (to see how many each tick ran).
+    support_times: Vec<u64>,
+    support_visits: u64,
+    support_visits_since_mark: u64,
+    full_sweeps: u64,
+    full_sweeps_since_mark: u64,
+    sweeps_seen: u64,
+    /// Falling pieces (M4 slice 2): ticks the player's box overlapped a piece since the latest `Mark`; the pieces'
+    /// time per tick (µs: physics step + footprints + break-off) and the physics step alone; the most pieces at once;
+    /// and the bytes the piece messages would take.
+    in_piece_ticks_since_mark: u64,
+    /// The server's count of players moved out of pieces, after the last tick.
+    players_moved_seen: u64,
+    crumble_times: Vec<u64>,
+    physics_times: Vec<u64>,
+    max_pieces: usize,
+    piece_bytes: u64,
+    /// M7: bytes sent to each client every tick (index = client: 0 = this session's own player), so `BytesPerSecond`
+    /// can look at any 60 ticks since a `Mark`; the outboxes' time per tick; per client, the longest any chunk had
+    /// waited, by its distance in chunks from that player, since the latest `Mark` (`NearChunksFresh`); and how many
+    /// ticks each `WaitUntilAgree` took.
+    net_bytes: Vec<Vec<u64>>,
+    net_times: Vec<u64>,
+    chunk_waits: Vec<Vec<u64>>,
+    piece_waits: Vec<Vec<u64>>,
+    agree_ticks: Vec<u64>,
+    /// The tick count (`self.ticks`) at the latest `Mark`.
+    mark_tick: u64,
+    /// Per client: the most flying particles it drew at once since the latest `Mark` (`SeesParticles`).
+    particles_seen: Vec<usize>,
+    /// The most `ParticleFrame` bytes in one tick (M4 slices 3–4; for M7's budget).
+    particle_bytes_max: usize,
+    /// Pieces settled so far, and the slowest whole tick in which one settled (µs): the report's "settle tick max".
+    settled_seen: u64,
+    settle_tick_max_us: u64,
+    /// The start corner (for `AimStart` and `from: Start`), read when the script starts.
+    origin: (i64, i64),
+    pub snapshots: Vec<Snapshot>,
+    /// What the agent window should show (F6 support view, F5 panel).
+    pub view: ViewState,
+    /// This run's saves (M6, `saves.rs`): its own folder under `target/`, what it saved, the last save's report.
+    saves: saves::Saves,
+    /// Spike 1 M0: nothing made or lost, watched on every tick (`conservation_checks.rs`), and whether the end-of-script
+    /// verdict has been written.
+    watch: conservation_checks::Watch,
+    watch_done: bool,
+}
+
+impl Runner {
+    pub fn new(script: Script) -> Runner {
+        let clients = script.clients.clamp(1, net::MOST_CLIENTS) as usize;
+        Runner {
+            script,
+            next: 0,
+            ticks_left: 0,
+            watching: None,
+            ctl: vec![Controls::default(); clients],
+            driving: 0,
+            guests: net::Guests::new(clients - 1),
+            agree_from: None,
+            mark: None,
+            log: Vec::new(),
+            failures: Vec::new(),
+            checks_passed: 0,
+            ticks: 0,
+            tick_times: Vec::new(),
+            host_tick_times: Vec::new(),
+            sim_times: Vec::new(),
+            max_active_chunks: 0,
+            chunk_steps: 0,
+            chunk_steps_since_mark: 0,
+            support_times: Vec::new(),
+            support_visits: 0,
+            support_visits_since_mark: 0,
+            full_sweeps: 0,
+            full_sweeps_since_mark: 0,
+            sweeps_seen: 0,
+            in_piece_ticks_since_mark: 0,
+            players_moved_seen: 0,
+            crumble_times: Vec::new(),
+            physics_times: Vec::new(),
+            max_pieces: 0,
+            piece_bytes: 0,
+            net_bytes: vec![Vec::new(); clients],
+            net_times: Vec::new(),
+            chunk_waits: vec![Vec::new(); clients],
+            piece_waits: vec![Vec::new(); clients],
+            agree_ticks: Vec::new(),
+            mark_tick: 0,
+            particles_seen: vec![0; clients],
+            particle_bytes_max: 0,
+            settled_seen: 0,
+            settle_tick_max_us: 0,
+            origin: (0, 0),
+            snapshots: Vec::new(),
+            view: ViewState::default(),
+            saves: saves::Saves::new(),
+            watch: conservation_checks::Watch::default(),
+            watch_done: false,
+        }
+    }
+
+    pub fn script(&self) -> &Script {
+        &self.script
+    }
+
+    /// Move the script forward: do instant steps until one needs a tick (run it), a picture, or the end.
+    pub fn advance(&mut self, s: &mut Session) -> Advance {
+        if self.mark.is_none() {
+            self.origin = s.origin_px();
+            self.sweeps_seen = s.support_stats().full_sweeps;
+            let late: Vec<u32> = (self.script.steps.iter())
+                .filter_map(|st| match st {
+                    Step::Join(n) => Some(*n),
+                    _ => None,
+                })
+                .collect();
+            // Two-client mode: host, and every guest the script doesn't `Join` later joins now.
+            if let Err(e) = self.guests.start(s, &late) {
+                self.fail(e);
+            }
+            self.mark = Some(mark_now(s, "start"));
+        }
+        loop {
+            if self.ticks_left > 0 {
+                self.tick(s);
+                if self.agree_from.is_some() {
+                    self.watch_agreement(s);
+                }
+                return Advance::Ticked;
+            }
+            if let Some(from) = self.agree_from.take() {
+                let ticks = self.ticks - from;
+                self.fail(format!(
+                    "WaitUntilAgree: the clients still differ after {ticks} ticks: {}",
+                    self.guests.differences(s).join("; ")
+                ));
+            }
+            if let Some((lo, hi, tol)) = self.watching.take() {
+                self.check_result(
+                    hi - lo <= tol,
+                    format!(
+                        "WatchStill: height varied {:.2} px (allowed {tol})",
+                        hi - lo
+                    ),
+                );
+            }
+            let Some(step) = self.script.steps.get(self.next).cloned() else {
+                self.finish_watch(s);
+                return Advance::Done;
+            };
+            self.next += 1;
+            if let Some(shot) = self.do_step(step, s) {
+                return Advance::Screenshot(shot);
+            }
+        }
+    }
+
+    /// Run the whole script without a window (screenshots are only noted).
+    pub fn run_to_end(&mut self, s: &mut Session) {
+        while self.advance(s) != Advance::Done {}
+    }
+
+    /// Running in an agent window (Spike 1 M0): the slow full pixel count of the "nothing made or lost" watch runs
+    /// only at the end, so it doesn't spoil the speed log (`conservation_checks.rs`). Headless runs keep it every 120
+    /// ticks.
+    pub fn set_window_mode(&mut self, on: bool) {
+        self.watch.window_mode = on;
+    }
+
+    /// The end of the script (Spike 1 M0): one last full scan of the running counts, then a `Conservation` failure
+    /// if any total broke on any tick or any running count was wrong. Every script gets this check (P-0016).
+    fn finish_watch(&mut self, s: &Session) {
+        if std::mem::replace(&mut self.watch_done, true) {
+            return;
+        }
+        self.watch.full_scan(s, self.ticks);
+        if let Some(problem) = self.watch.final_problem() {
+            self.fail(problem);
+        }
+    }
+
+    /// Carry out one step. Returns a screenshot label if the step asks for one.
+    fn do_step(&mut self, step: Step, s: &mut Session) -> Option<String> {
+        let c = self.driving;
+        match step {
+            Step::Wait(n) => self.ticks_left = n,
+            Step::Hold(k) => {
+                if !self.ctl[c].held.contains(&k) {
+                    self.ctl[c].held.push(k);
+                }
+            }
+            Step::Release(k) => self.ctl[c].held.retain(|h| *h != k),
+            Step::Aim(dx, dy) => self.ctl[c].aim = Aim::FromPlayer(dx, dy),
+            Step::AimWorld(x, y) => self.ctl[c].aim = Aim::World(x, y),
+            Step::AimStart(dx, dy) => self.ctl[c].aim = Aim::FromStart(dx, dy),
+            Step::Select(name) => match PLACEABLE.iter().find(|m| m.name() == name) {
+                Some(m) => self.ctl[c].material = *m as u8,
+                None => self.fail(format!("Select: '{name}' isn't a placeable block")),
+            },
+            Step::PlaceTool(tool) => self.ctl[c].place_tool = tool,
+            Step::RemoveTool(tool) => self.ctl[c].remove_tool = tool,
+            Step::Debug(cmd) => s.debug(cmd), // applies on the next tick, like the F5 panel
+            Step::Mark(name) => {
+                self.mark = Some(mark_now(s, &name));
+                self.chunk_steps_since_mark = 0;
+                self.support_visits_since_mark = 0;
+                self.full_sweeps_since_mark = 0;
+                self.in_piece_ticks_since_mark = 0;
+                self.mark_tick = self.ticks;
+                self.chunk_waits.iter_mut().for_each(Vec::clear);
+                self.piece_waits.iter_mut().for_each(Vec::clear);
+                self.particles_seen.iter_mut().for_each(|n| *n = 0);
+            }
+            Step::Check(c) => self.check(&c, s),
+            Step::WatchStill { ticks, tolerance } => {
+                let y = s.me().y;
+                self.watching = Some((y, y, tolerance));
+                self.ticks_left = ticks;
+            }
+            Step::Report(label) => {
+                let me = s.me();
+                self.snapshots.push(Snapshot {
+                    label,
+                    tick: s.tick_count(),
+                    x: me.x,
+                    y: me.y,
+                    on_ground: me.on_ground,
+                });
+            }
+            Step::Screenshot(label) => {
+                self.log
+                    .push(format!("tick {}: screenshot '{label}'", s.tick_count()));
+                return Some(label);
+            }
+            Step::SupportView(on) => self.view.support_view = on,
+            Step::Colliders(on) => self.view.colliders = on,
+            Step::Save(name) => match self.saves.save(s, &name) {
+                Ok(line) => self.log.push(line),
+                Err(e) => self.fail(format!("Save('{name}'): {e}")),
+            },
+            Step::Load(name) => match self.saves.load(s, &name) {
+                Ok(line) => self.log.push(line),
+                Err(e) => self.fail(format!("Load('{name}'): {e}")),
+            },
+            Step::As(n) => match (n as usize) < self.ctl.len() {
+                true => self.driving = n as usize,
+                false => self.fail(format!(
+                    "As({n}): this script has {} clients",
+                    self.ctl.len()
+                )),
+            },
+            Step::Join(n) => {
+                if let Err(e) = self.guests.join(s, n) {
+                    self.fail(e);
+                }
+            }
+            Step::Leave(n) => {
+                if let Err(e) = self.guests.leave(s, n) {
+                    self.fail(e);
+                }
+            }
+            Step::WaitUntilAgree(n) => {
+                self.agree_from = Some(self.ticks);
+                self.ticks_left = n;
+                self.watch_agreement(s); // already agreeing: done at once
+            }
+            Step::LandParticles => {
+                let n = s.land_all_particles();
+                self.log
+                    .push(format!("tick {}: landed {n} particles", s.tick_count()));
+            }
+            Step::ShipControls(how) => self.ctl[c].ship_controls = how, // M5
+        }
+        None
+    }
+
+    /// During `WaitUntilAgree`: once every client equals the server, stop waiting and record how long it took.
+    fn watch_agreement(&mut self, s: &Session) {
+        let Some(from) = self.agree_from else {
+            return;
+        };
+        if self.guests.differences(s).is_empty() {
+            let ticks = self.ticks - from;
+            self.agree_from = None;
+            self.ticks_left = 0;
+            self.agree_ticks.push(ticks);
+            self.check_result(
+                true,
+                format!("WaitUntilAgree: every client equals the server after {ticks} ticks"),
+            );
+        }
+    }
+
+    /// Run one tick with each client's held buttons and aim, and time it. Two-client mode: the guests send their
+    /// input, the host ticks and sends, the guests apply (`net.rs`).
+    fn tick(&mut self, s: &mut Session) {
+        let input = self.input_for(s.me());
+        let guest_inputs: Vec<PlayerInput> = (1..self.ctl.len())
+            .map(|c| self.input_of(c, self.guests.me(c as u32)))
+            .collect();
+        let started = Instant::now();
+        let host_time = self.guests.tick(s, input, &guest_inputs);
+        self.tick_times.push(started.elapsed());
+        self.host_tick_times.push(host_time);
+        let sim = s.sim_stats();
+        self.sim_times.push(sim.step_us);
+        self.max_active_chunks = self.max_active_chunks.max(sim.active_chunks);
+        self.chunk_steps += sim.active_chunks as u64;
+        self.chunk_steps_since_mark += sim.active_chunks as u64;
+        self.count_support_work(s);
+        let crumble = s.crumble_stats();
+        self.crumble_times.push(crumble.step_us + crumble.break_us);
+        self.physics_times.push(crumble.physics.step_us);
+        self.max_pieces = self.max_pieces.max(crumble.pieces);
+        self.piece_bytes += crumble.last_bytes as u64;
+        self.count_net(s);
+        self.watch.observe(s, self.ticks + 1); // Spike 1 M0: nothing made or lost, every tick
+        let particles = s.particle_stats();
+        self.particle_bytes_max = self.particle_bytes_max.max(particles.last_frame_bytes);
+        if crumble.settled > self.settled_seen {
+            let us = self.tick_times.last().map_or(0, |d| d.as_micros() as u64);
+            self.settle_tick_max_us = self.settle_tick_max_us.max(us);
+            self.settled_seen = crumble.settled;
+        }
+        // A player caught inside a piece is moved out by the server in the same tick, so also count those moves:
+        // "never inside a piece" must mean never, not "moved out before anyone looked".
+        let moved_out = crumble.players_moved > self.players_moved_seen;
+        self.players_moved_seen = crumble.players_moved;
+        if moved_out {
+            self.log.push(format!(
+                "tick {}: the player was inside a piece and was moved out",
+                s.tick_count()
+            ));
+        }
+        if moved_out || player_in_piece(s) {
+            self.in_piece_ticks_since_mark += 1;
+        }
+        if let Some(mark) = self.mark.as_mut() {
+            mark.top_y = mark.top_y.min(s.me().y);
+        }
+        self.ticks += 1;
+        self.ticks_left -= 1;
+        if let Some((lo, hi, _)) = self.watching.as_mut() {
+            let y = s.me().y;
+            *lo = lo.min(y);
+            *hi = hi.max(y);
+        }
+    }
+
+    /// M7: the bytes each client was sent in the tick that just ran (every client's outbox lives on this session's
+    /// server: client n is player n), the outboxes' time, and how long each client's waiting chunks have waited.
+    fn count_net(&mut self, s: &Session) {
+        self.net_times.push(s.net_us());
+        for (client, most) in self.particles_seen.iter_mut().enumerate() {
+            *most = (*most).max(self.guests.particles_drawn(s, client as u32));
+        }
+        let players = s.all_players();
+        let size = s.world.size();
+        for (client, list) in self.net_bytes.iter_mut().enumerate() {
+            let id = client as u32;
+            list.push(s.net_stats(id).map_or(0, |n| n.last_tick_bytes));
+            let Some(me) = players.iter().find(|p| p.id == id) else {
+                continue;
+            };
+            let at = sa_server::player_chunk(me, size);
+            net::note_waits(
+                &mut self.chunk_waits[client],
+                at,
+                s.net_chunk_waits(id),
+                size,
+            );
+            net::note_waits(
+                &mut self.piece_waits[client],
+                at,
+                s.net_piece_waits(id),
+                size,
+            );
+        }
+    }
+
+    /// Add up the support check's work in the tick that just ran: its time, its block visits, and how many full
+    /// sweeps it ran. WHY sweeps from the counter's change: the counter starts again from scratch when F5 "crumble"
+    /// is switched off and on (the fresh count is itself one sweep).
+    fn count_support_work(&mut self, s: &Session) {
+        let st = s.support_stats();
+        self.support_times.push(st.last_us);
+        self.support_visits += st.last_visits;
+        self.support_visits_since_mark += st.last_visits;
+        let swept = if st.full_sweeps >= self.sweeps_seen {
+            st.full_sweeps - self.sweeps_seen
+        } else {
+            st.full_sweeps
+        };
+        self.sweeps_seen = st.full_sweeps;
+        self.full_sweeps += swept;
+        self.full_sweeps_since_mark += swept;
+    }
+
+    /// The input a keyboard and mouse would send for what the script is holding and pointing at (the host's own
+    /// player, client 0). (The agent window also uses it to draw the cursor where the script is pointing.)
+    pub fn input_for(&self, me: PlayerState) -> PlayerInput {
+        self.input_of(0, me)
+    }
+
+    /// The input client `c` sends, from what the script has it holding and pointing at.
+    fn input_of(&self, c: usize, me: PlayerState) -> PlayerInput {
+        let ctl = &self.ctl[c];
+        let down = |k| ctl.held.contains(&k);
+        let (aim_x, aim_y) = match ctl.aim {
+            Aim::FromPlayer(dx, dy) => (
+                me.x + PLAYER_W as f64 / 2.0 + dx,
+                me.y + PLAYER_H as f64 / 2.0 + dy,
+            ),
+            Aim::World(x, y) => (x, y),
+            Aim::FromStart(dx, dy) => (self.origin.0 as f64 + dx, self.origin.1 as f64 + dy),
+        };
+        PlayerInput {
+            move_x: down(Key::Right) as i8 - down(Key::Left) as i8,
+            jump: down(Key::Jump),
+            aim_x,
+            aim_y,
+            dig: down(Key::Dig),
+            place: down(Key::Place),
+            place_material: ctl.material,
+            place_tool: ctl.place_tool,
+            remove_tool: ctl.remove_tool,
+            // M5: ships.
+            interact: down(Key::Interact),
+            thrust: down(Key::Thrust),
+            tilt: down(Key::TiltRight) as i8 - down(Key::TiltLeft) as i8,
+            ship_controls: ctl.ship_controls,
+        }
+    }
+
+    /// Evaluate a check and record pass or fail.
+    fn check(&mut self, c: &Check, s: &Session) {
+        let me = s.me();
+        let mark = self
+            .mark
+            .clone()
+            .expect("a mark is set before the first step");
+        let width = s.world.size().width_px() as f64;
+        let since = format!("since mark '{}'", mark.name);
+        let (ok, what) = match c {
+            Check::OnGround(want) => (
+                me.on_ground == *want,
+                format!("OnGround({want}): on_ground is {}", me.on_ground),
+            ),
+            Check::MovedX { min, max } => {
+                let dx = shortest_dx(mark.x, me.x, width);
+                (
+                    (*min..=*max).contains(&dx),
+                    format!("MovedX {min}..{max}: moved {dx:.1} px {since}"),
+                )
+            }
+            Check::MovedY { min, max } => {
+                let dy = me.y - mark.y;
+                (
+                    (*min..=*max).contains(&dy),
+                    format!("MovedY {min}..{max}: moved {dy:.1} px {since}"),
+                )
+            }
+            Check::Peak { min, max, from } => {
+                let (up, what) = match from {
+                    At::Player => (mark.y - mark.top_y, "above the mark"),
+                    At::Start => (
+                        self.origin.1 as f64 - (mark.top_y + PLAYER_H as f64),
+                        "feet above the start corner",
+                    ),
+                };
+                (
+                    (*min..=*max).contains(&up),
+                    format!("Peak {min}..{max}: highest {up:.1} px {what} {since}"),
+                )
+            }
+            Check::WorldChanged => (
+                s.world.fingerprint() != mark.world,
+                format!("WorldChanged {since}"),
+            ),
+            Check::WorldUnchanged => (
+                s.world.fingerprint() == mark.world,
+                format!("WorldUnchanged {since}"),
+            ),
+            Check::ClientMatchesServer => (
+                s.world.fingerprint() == s.server_fingerprint(),
+                "ClientMatchesServer".to_string(),
+            ),
+            Check::SolidAround {
+                dx,
+                dy,
+                radius,
+                min,
+                max,
+            } => {
+                let n = solid_around(s, me, *dx, *dy, *radius);
+                (
+                    (*min..=*max).contains(&n),
+                    format!("SolidAround({dx}, {dy}, r {radius}) {min}..{max}: {n} solid pixels"),
+                )
+            }
+            Check::CountAround {
+                what,
+                dx,
+                dy,
+                rx,
+                ry,
+                min,
+                max,
+                from,
+            } => {
+                let rect = self.rect(s, *from, (*dx, *dy), (*rx, *ry));
+                let n = count_in(s, what, rect);
+                (
+                    (*min..=*max).contains(&n),
+                    format!(
+                        "CountAround({what:?} at {dx}, {dy} from {from:?}, ±{rx}×±{ry}) {min}..{max}: {n} pixels"
+                    ),
+                )
+            }
+            Check::Level {
+                what,
+                dx,
+                dy,
+                rx,
+                ry,
+                max_diff,
+                from,
+            } => {
+                let rect = self.rect(s, *from, (*dx, *dy), (*rx, *ry));
+                match surface_range(s, what, rect) {
+                    Some((lo, hi, cols)) => (
+                        hi - lo <= *max_diff,
+                        format!(
+                            "Level({what:?}) within {max_diff} px: tops from y {lo} to {hi} over {cols} columns"
+                        ),
+                    ),
+                    None => (false, format!("Level({what:?}): none found")),
+                }
+            }
+            Check::InsideSolid(want) => {
+                let inside = s.world.any_solid(
+                    me.x.floor() as i64,
+                    me.y.floor() as i64,
+                    me.x.floor() as i64 + PLAYER_W,
+                    me.y.floor() as i64 + PLAYER_H,
+                );
+                (
+                    inside == *want,
+                    format!("InsideSolid({want}): inside is {inside}"),
+                )
+            }
+            Check::ActiveChunks { min, max, within } => {
+                let (ox, oy) = (self.origin.0.div_euclid(64), self.origin.1.div_euclid(64));
+                let cols = s.world.size().chunks_x as i64;
+                let n = s
+                    .active_chunks()
+                    .into_iter()
+                    .filter(|&(cx, cy)| {
+                        within.is_none_or(|(rx, ry)| {
+                            let dx = (cx - ox).rem_euclid(cols);
+                            dx.min(cols - dx) <= rx && (cy - oy).abs() <= ry
+                        })
+                    })
+                    .count();
+                let area = match within {
+                    Some((rx, ry)) => format!(" within ±{rx}×±{ry} chunks of the start"),
+                    None => String::new(),
+                };
+                (
+                    (*min..=*max).contains(&n),
+                    format!("ActiveChunks {min}..{max}: {n} chunks awake{area}"),
+                )
+            }
+            Check::ChunkSteps { min, max } => {
+                let n = self.chunk_steps_since_mark;
+                (
+                    (*min..=*max).contains(&n),
+                    format!("ChunkSteps {min}..{max}: {n} chunk steps {since}"),
+                )
+            }
+            Check::Unsupported {
+                dx,
+                dy,
+                rx,
+                ry,
+                min,
+                max,
+                from,
+            } => {
+                let rect = self.rect(s, *from, (*dx, *dy), (*rx, *ry));
+                let n = unsupported_in(s, rect);
+                (
+                    (*min..=*max).contains(&n),
+                    format!(
+                        "Unsupported(at {dx}, {dy} from {from:?}, ±{rx}×±{ry}) {min}..{max}: {n} unsupported blocks"
+                    ),
+                )
+            }
+            Check::SupportVisits { min, max } => {
+                let n = self.support_visits_since_mark;
+                (
+                    (*min..=*max).contains(&n),
+                    format!("SupportVisits {min}..{max}: {n} block visits {since}"),
+                )
+            }
+            Check::FullSweeps { min, max } => {
+                let n = self.full_sweeps_since_mark;
+                (
+                    (*min..=*max).contains(&n),
+                    format!("FullSweeps {min}..{max}: {n} full sweeps {since}"),
+                )
+            }
+            Check::ClientSupportMatches => client_support_matches(s),
+            Check::Pieces { min, max } => {
+                let n = s.server_pieces().len();
+                (
+                    (*min..=*max).contains(&n),
+                    format!("Pieces {min}..{max}: {n} pieces"),
+                )
+            }
+            Check::BrokenOff { min, max } => {
+                let n = s.crumble_stats().broken_off - mark.broken_off;
+                (
+                    (*min..=*max).contains(&n),
+                    format!("BrokenOff {min}..{max}: {n} pieces broke off {since}"),
+                )
+            }
+            Check::PiecesIn {
+                dx,
+                dy,
+                rx,
+                ry,
+                min,
+                max,
+                from,
+            } => {
+                let rect = self.rect(s, *from, (*dx, *dy), (*rx, *ry));
+                let n = pieces_in(s, rect);
+                (
+                    (*min..=*max).contains(&n),
+                    format!(
+                        "PiecesIn(at {dx}, {dy} from {from:?}, ±{rx}×±{ry}) {min}..{max}: {n} pieces (rect x {}..{}, y {}..{})",
+                        rect.0, rect.2, rect.1, rect.3
+                    ),
+                )
+            }
+            Check::PiecePixels { min, max } => {
+                let n: usize = s.server_pieces().values().map(|p| p.bitmap.count()).sum();
+                (
+                    (*min..=*max).contains(&n),
+                    format!("PiecePixels {min}..{max}: {n} pixels in pieces"),
+                )
+            }
+            Check::PieceTilt { min, max } => {
+                // Fold every angle to 0..45 degrees from the nearest quarter turn.
+                let tilt = s
+                    .server_pieces()
+                    .values()
+                    .map(|p| {
+                        let d = p.pose.angle.to_degrees().rem_euclid(90.0);
+                        d.min(90.0 - d)
+                    })
+                    .fold(0.0f64, f64::max);
+                (
+                    (*min..=*max).contains(&tilt),
+                    format!(
+                        "PieceTilt {min}..{max}: the most tilted piece is {tilt:.1} degrees off level"
+                    ),
+                )
+            }
+            Check::PiecesAwake { min, max } => {
+                let n = s.crumble_stats().awake;
+                (
+                    (*min..=*max).contains(&n),
+                    format!("PiecesAwake {min}..{max}: {n} pieces still moving"),
+                )
+            }
+            Check::PixelsTotal { material, min, max } => match Material::from_name(material) {
+                Some(m) => {
+                    let n = s.material_totals()[m as usize];
+                    (
+                        (*min..=*max).contains(&n),
+                        format!(
+                            "PixelsTotal({material}) {min}..{max}: {n} pixels (world + pieces + particles)"
+                        ),
+                    )
+                }
+                None => (false, format!("PixelsTotal: no material '{material}'")),
+            },
+            Check::MaterialTotal => self.watch.material_total(), // Spike 1 M0 (`conservation_checks.rs`)
+            Check::WaterTotal => self.watch.water_total(),
+            Check::PixelsConserved => {
+                // Air (material 0) isn't a pixel anyone made or lost: a piece breaking off turns world pixels into
+                // air while its own bitmap holds them, so counting air failed any Mark taken before a break-off
+                // (review V-0010, L2).
+                let now = s.material_totals();
+                let changed: Vec<String> = (1..64)
+                    .filter(|&i| now[i] != mark.totals[i])
+                    .map(|i| {
+                        format!(
+                            "{} {} → {}",
+                            Material::from_u8(i as u8).name(),
+                            mark.totals[i],
+                            now[i]
+                        )
+                    })
+                    .collect();
+                (
+                    changed.is_empty(),
+                    if changed.is_empty() {
+                        format!(
+                            "PixelsConserved {since}: every material's total (world + pieces + particles) unchanged"
+                        )
+                    } else {
+                        format!("PixelsConserved {since}: {}", changed.join(", "))
+                    },
+                )
+            }
+            Check::InPiece(want) => {
+                let inside = player_in_piece(s);
+                (
+                    inside == *want,
+                    format!("InPiece({want}): inside a piece is {inside}"),
+                )
+            }
+            Check::NeverInPiece => (
+                self.in_piece_ticks_since_mark == 0,
+                format!(
+                    "NeverInPiece: inside a piece on {} ticks {since}",
+                    self.in_piece_ticks_since_mark
+                ),
+            ),
+            Check::ClientPiecesMatch => client_pieces_match(s),
+            Check::LostPieces { min, max } => {
+                let n = s.crumble_stats().lost_pieces;
+                (
+                    (*min..=*max).contains(&n),
+                    format!("LostPieces {min}..{max}: {n} pieces fell out of the world"),
+                )
+            }
+            Check::SameAsSaved => self.saves.same_as_saved(s),
+            Check::SaveChunks { min, max, near } => self.save_chunks(s, (*min, *max), *near),
+            Check::SaveBytes { min, max } => match &self.saves.last {
+                Some(r) => (
+                    (*min..=*max).contains(&r.bytes),
+                    format!("SaveBytes {min}..{max}: the last save is {} bytes", r.bytes),
+                ),
+                None => (false, "SaveBytes: nothing saved yet".into()),
+            },
+            Check::ClientsAgree => {
+                let diffs = self.guests.differences(s);
+                (
+                    diffs.is_empty(),
+                    format!(
+                        "ClientsAgree: {}",
+                        if diffs.is_empty() {
+                            "every client equals the server".to_string()
+                        } else {
+                            diffs.join("; ")
+                        }
+                    ),
+                )
+            }
+            Check::BytesPerSecond { client, max } => {
+                let peak = net::peak_window(self.bytes_since_mark(*client));
+                (
+                    peak <= *max,
+                    format!(
+                        "BytesPerSecond(client {client}) ≤ {max}: peak {peak} B in 60 ticks {since}"
+                    ),
+                )
+            }
+            Check::BytesTotal { client, min, max } => {
+                let total: u64 = self.bytes_since_mark(*client).iter().sum();
+                (
+                    (*min..=*max).contains(&total),
+                    format!("BytesTotal(client {client}) {min}..{max}: {total} B {since}"),
+                )
+            }
+            Check::Backlog {
+                client,
+                max_chunks,
+                max_age,
+            } => {
+                let st = s.net_stats(*client).unwrap_or_default();
+                (
+                    st.waiting_chunks <= *max_chunks && st.oldest_wait <= *max_age,
+                    format!(
+                        "Backlog(client {client}) ≤ {max_chunks} chunks, ≤ {max_age} ticks: {} waiting, oldest {} ticks",
+                        st.waiting_chunks, st.oldest_wait
+                    ),
+                )
+            }
+            Check::NearChunksFresh {
+                client,
+                radius,
+                max_age,
+            } => {
+                let worst = net::worst_within(self.chunk_waits.get(*client as usize), *radius);
+                // The longest wait at each distance 0..radius (chunks), to see where the budget ran short.
+                let by_distance: Vec<u64> = (self.chunk_waits.get(*client as usize))
+                    .map_or(Vec::new(), |w| {
+                        w.iter().take(*radius as usize + 1).copied().collect()
+                    });
+                (
+                    worst <= *max_age,
+                    format!(
+                        "NearChunksFresh(client {client}, {radius} chunks) ≤ {max_age} ticks: longest wait {worst} {since} (by distance: {by_distance:?})"
+                    ),
+                )
+            }
+            Check::NearPiecesFresh {
+                client,
+                radius,
+                max_age,
+            } => {
+                let worst = net::worst_within(self.piece_waits.get(*client as usize), *radius);
+                (
+                    worst <= *max_age,
+                    format!(
+                        "NearPiecesFresh(client {client}, {radius} chunks) ≤ {max_age} ticks: longest wait {worst} {since}"
+                    ),
+                )
+            }
+            Check::Players { min, max } => {
+                let n = s.all_players().len();
+                (
+                    (*min..=*max).contains(&n),
+                    format!("Players {min}..{max}: {n} on the server"),
+                )
+            }
+            Check::SeesPlayer { client, player } => {
+                let seen = self.guests.sees(s, *client, *player);
+                (
+                    seen,
+                    format!("SeesPlayer: client {client} knows where player {player} is: {seen}"),
+                )
+            }
+            Check::SeesRiding {
+                client,
+                player,
+                riding,
+            } => {
+                // M5: the riding state travels to every client in `PlayerState`.
+                let seen = self
+                    .guests
+                    .seen_state(s, *client, *player)
+                    .map(|p| p.riding);
+                let ok = seen.is_some_and(|r| r.is_some() == *riding);
+                let what = format!("SeesRiding({riding}): client {client} shows player {player}");
+                (ok, format!("{what} riding {seen:?}"))
+            }
+            Check::SeesParticles { client, min, max } => {
+                let n = self
+                    .particles_seen
+                    .get(*client as usize)
+                    .copied()
+                    .unwrap_or(0);
+                (
+                    (*min..=*max).contains(&n),
+                    format!(
+                        "SeesParticles {min}..{max}: client {client} drew up to {n} flying particles at once"
+                    ),
+                )
+            }
+            // M4 slices 3–4: settling and particles (`particle_checks.rs`).
+            c @ (Check::Particles { .. }
+            | Check::ParticlesMade { .. }
+            | Check::Splashed { .. }
+            | Check::Chipped { .. }
+            | Check::Settled { .. }
+            | Check::Rubble { .. }
+            | Check::SettleTilt { .. }) => particle_checks::check(c, s, &mark, &since),
+            // M7 step D.
+            Check::PlayerBoxes { min, max } => {
+                let n = s.physics_player_boxes();
+                (
+                    (*min..=*max).contains(&n),
+                    format!("PlayerBoxes {min}..{max}: {n} player boxes in the physics world"),
+                )
+            }
+            Check::TickBudget { max_ms } => {
+                let from = (self.mark_tick as usize).min(self.host_tick_times.len());
+                let times = &self.host_tick_times[from..];
+                let worst = times.iter().max().map_or(0.0, |d| d.as_secs_f64() * 1000.0);
+                let avg = match times.len() {
+                    0 => 0.0,
+                    n => times.iter().map(Duration::as_secs_f64).sum::<f64>() * 1000.0 / n as f64,
+                };
+                (
+                    worst <= *max_ms,
+                    format!(
+                        "TickBudget ≤ {max_ms} ms: slowest tick {worst:.2} ms, average {avg:.2} ms over {} ticks",
+                        times.len()
+                    ),
+                )
+            }
+            // M5: ships (`ship_checks.rs`).
+            c @ (Check::RidingShip(_)
+            | Check::CanBoard(_)
+            | Check::PieceInside { .. }
+            | Check::ShipMovedX { .. }
+            | Check::ShipMovedY { .. }
+            | Check::ShipTilt { .. }
+            | Check::ShipSpin { .. }
+            | Check::ShipFacesAim { .. }
+            | Check::CrateMoved { .. }
+            | Check::CratesPutBack { .. }
+            | Check::CrateCcd(_)) => {
+                let aim = self.input_for(me); // the host's own player's aim
+                ship_checks::check(c, s, &mark, &since, (aim.aim_x, aim.aim_y))
+            }
+        };
+        self.check_result(ok, what);
+    }
+
+    /// The `SaveChunks` check: how many chunks the last save held, and (with `near`) that each overlaps the square of
+    /// radius r px round (dx, dy) from the player's centre.
+    fn save_chunks(
+        &self,
+        s: &Session,
+        (min, max): (usize, usize),
+        near: Option<(f64, f64, i64)>,
+    ) -> (bool, String) {
+        let Some(r) = &self.saves.last else {
+            return (false, "SaveChunks: nothing saved yet".into());
+        };
+        let n = r.chunk_list.len();
+        let mut ok = (min..=max).contains(&n);
+        let mut what = format!("SaveChunks {min}..{max}: the last save holds {n} chunks");
+        if let Some((dx, dy, rad)) = near {
+            let (x0, y0, x1, y1) = self.rect(s, At::Player, (dx, dy), (rad, rad));
+            let width = s.world.size().width_px();
+            let chunk = sa_world::CHUNK_PX;
+            let far: Vec<(i64, i64)> = r
+                .chunk_list
+                .iter()
+                .copied()
+                .filter(|&(cx, cy)| {
+                    // Overlap in x round the planet: the chunk starts within the rectangle's reach, or the
+                    // rectangle starts inside the chunk.
+                    let from_rect = (cx * chunk - x0).rem_euclid(width);
+                    let from_chunk = (x0 - cx * chunk).rem_euclid(width);
+                    let x_overlap = from_rect <= x1 - x0 || from_chunk < chunk;
+                    let y_overlap = cy * chunk <= y1 && (cy + 1) * chunk > y0;
+                    !(x_overlap && y_overlap)
+                })
+                .collect();
+            ok &= far.is_empty();
+            what.push_str(&format!(
+                ", {} of them away from ({dx}, {dy}) ±{rad} px {far:?}",
+                far.len()
+            ));
+        }
+        (ok, what)
+    }
+
+    /// Bytes per tick to `client` since the latest `Mark`.
+    fn bytes_since_mark(&self, client: u32) -> &[u64] {
+        let from = self.mark_tick as usize;
+        (self.net_bytes.get(client as usize)).map_or(&[], |list| &list[from.min(list.len())..])
+    }
+
+    /// The rectangle (x0, y0, x1, y1), ends included, for a CountAround / Level check.
+    fn rect(
+        &self,
+        s: &Session,
+        from: At,
+        (dx, dy): (f64, f64),
+        (rx, ry): (i64, i64),
+    ) -> (i64, i64, i64, i64) {
+        let me = s.me();
+        let (px, py) = match from {
+            At::Player => (me.x + PLAYER_W as f64 / 2.0, me.y + PLAYER_H as f64 / 2.0),
+            At::Start => (self.origin.0 as f64, self.origin.1 as f64),
+        };
+        let (cx, cy) = ((px + dx).round() as i64, (py + dy).round() as i64);
+        (cx - rx, cy - ry, cx + rx, cy + ry)
+    }
+
+    fn check_result(&mut self, ok: bool, what: String) {
+        if ok {
+            self.checks_passed += 1;
+            self.log.push(format!("pass  {what}"));
+        } else {
+            self.fail(what);
+        }
+    }
+
+    fn fail(&mut self, what: String) {
+        self.log.push(format!("FAIL  {what}"));
+        self.failures.push(what);
+    }
+
+    /// Delete this run's saves now (M6). Dropping the runner does it too, but the agent window ends with
+    /// `process::exit`, which skips that.
+    pub fn delete_saves(&mut self) {
+        self.saves.delete_all();
+    }
+
+    /// Everything that happened, ready to save or print.
+    pub fn report(&self, s: &Session) -> Report {
+        let total: Duration = self.tick_times.iter().sum();
+        let me = s.me();
+        Report {
+            title: self.script.title.clone(),
+            scenario: self.script.scenario.clone(),
+            passed: self.failures.is_empty(),
+            checks_passed: self.checks_passed,
+            failures: self.failures.clone(),
+            ticks: self.ticks,
+            avg_tick_us: total.as_micros() as f64 / self.ticks.max(1) as f64,
+            max_tick_us: self
+                .tick_times
+                .iter()
+                .max()
+                .map_or(0, |d| d.as_micros() as u64),
+            sim_avg_us: self.sim_times.iter().sum::<u64>() as f64
+                / self.sim_times.len().max(1) as f64,
+            sim_max_us: self.sim_times.iter().copied().max().unwrap_or(0),
+            max_active_chunks: self.max_active_chunks,
+            chunk_steps: self.chunk_steps,
+            support_avg_us: self.support_times.iter().sum::<u64>() as f64
+                / self.support_times.len().max(1) as f64,
+            support_max_us: self.support_times.iter().copied().max().unwrap_or(0),
+            support_visits: self.support_visits,
+            full_sweeps: self.full_sweeps,
+            broken_off: s.crumble_stats().broken_off,
+            max_pieces: self.max_pieces,
+            crumble_avg_us: self.crumble_times.iter().sum::<u64>() as f64
+                / self.crumble_times.len().max(1) as f64,
+            crumble_max_us: self.crumble_times.iter().copied().max().unwrap_or(0),
+            physics_max_us: self.physics_times.iter().copied().max().unwrap_or(0),
+            piece_bytes: self.piece_bytes,
+            settled: s.crumble_stats().settled,
+            max_settle_ticks: s.crumble_stats().max_settle_ticks,
+            settle_tick_max_us: self.settle_tick_max_us,
+            settle_max_us: s.crumble_stats().max_settle_us,
+            peak_particles: s.particle_stats().peak,
+            particle_bytes: s.particle_stats().total_frame_bytes,
+            particle_bytes_max: self.particle_bytes_max,
+            net: (self.net_bytes.iter().enumerate())
+                .map(|(c, list)| net_bytes(c as u32, list))
+                .collect(),
+            outbox_avg_us: self.net_times.iter().sum::<u64>() as f64
+                / self.net_times.len().max(1) as f64,
+            outbox_max_us: self.net_times.iter().copied().max().unwrap_or(0),
+            agree_ticks: self.agree_ticks.clone(),
+            fingerprint: format!("{:016x}", s.server_full_fingerprint()),
+            final_x: me.x,
+            final_y: me.y,
+            final_on_ground: me.on_ground,
+            snapshots: self.snapshots.clone(),
+            saves: self.saves.lines.clone(),
+            log: self.log.clone(),
+        }
+    }
+}
+
+/// The player's position and the world's fingerprint, right now.
+fn mark_now(s: &Session, name: &str) -> Mark {
+    let me = s.me();
+    Mark {
+        name: name.to_string(),
+        x: me.x,
+        y: me.y,
+        world: s.world.fingerprint(),
+        top_y: me.y,
+        totals: s.material_totals(),
+        broken_off: s.crumble_stats().broken_off,
+        particles: s.particle_stats(),
+        crumble: s.crumble_stats(),
+        ship: ship_checks::mark(s),
+    }
+}
+
+/// Does the player's box overlap any piece's footprint (the server's pieces)? A rider never does (M5): their box is
+/// out of the world, drawn in the seat (a tilted ship's hollow doesn't fit an upright box).
+fn player_in_piece(s: &Session) -> bool {
+    let me = s.me();
+    if me.riding.is_some() {
+        return false;
+    }
+    let (x0, y0) = (me.x.floor() as i64, me.y.floor() as i64);
+    let width = s.world.size().width_px();
+    s.server_pieces().values().any(|p| {
+        p.footprint
+            .iter()
+            .any(|&(x, y)| (x - x0).rem_euclid(width) < PLAYER_W && y >= y0 && y < y0 + PLAYER_H)
+    })
+}
+
+/// How many pieces cover at least one pixel of the rectangle (ends included; x wraps).
+fn pieces_in(s: &Session, (x0, y0, x1, y1): (i64, i64, i64, i64)) -> usize {
+    let width = s.world.size().width_px();
+    s.server_pieces()
+        .values()
+        .filter(|p| {
+            p.footprint
+                .iter()
+                .any(|&(x, y)| (x - x0).rem_euclid(width) <= x1 - x0 && y >= y0 && y <= y1)
+        })
+        .count()
+}
+
+/// The `ClientPiecesMatch` check: the client's pieces against the server's.
+fn client_pieces_match(s: &Session) -> (bool, String) {
+    let server = s.server_pieces();
+    let same = server.len() == s.pieces.len()
+        && server.values().all(|sp| {
+            s.pieces.get(&sp.id).is_some_and(|cp| {
+                cp.cells == sp.bitmap.cells
+                    && (cp.pose.x, cp.pose.y, cp.pose.angle)
+                        == (sp.pose.x, sp.pose.y, sp.pose.angle)
+            })
+        });
+    (
+        same,
+        format!(
+            "ClientPiecesMatch: {} pieces on the client, {} on the server",
+            s.pieces.len(),
+            server.len()
+        ),
+    )
+}
+
+/// Solid pixels in the square around (player centre + offset).
+fn solid_around(s: &Session, me: PlayerState, dx: f64, dy: f64, r: i64) -> usize {
+    let cx = (me.x + PLAYER_W as f64 / 2.0 + dx).round() as i64;
+    let cy = (me.y + PLAYER_H as f64 / 2.0 + dy).round() as i64;
+    let mut n = 0;
+    for y in cy - r..=cy + r {
+        for x in cx - r..=cx + r {
+            n += s.world.get(x, y).is_solid() as usize; // water isn't solid (you swim through it)
+        }
+    }
+    n
+}
+
+/// Does a pixel byte match what a check is looking for?
+fn matches(what: &Pixels, cell: u8) -> bool {
+    match what {
+        Pixels::Solid => Material::from_u8(cell).is_solid(),
+        Pixels::Loose => is_loose(cell),
+        Pixels::Material(name) => Material::from_u8(cell).name() == name,
+        Pixels::Firm(name) => Material::from_u8(cell).name() == name && !is_loose(cell),
+    }
+}
+
+/// How many pixels in the rectangle (ends included) match `what`.
+fn count_in(s: &Session, what: &Pixels, (x0, y0, x1, y1): (i64, i64, i64, i64)) -> usize {
+    (y0..=y1)
+        .flat_map(|y| (x0..=x1).map(move |x| (x, y)))
+        .filter(|&(x, y)| matches(what, s.world.get_cell(x, y)))
+        .count()
+}
+
+/// The top pixel of `what` in every column of the rectangle that has one: (highest y, lowest y, columns).
+fn surface_range(
+    s: &Session,
+    what: &Pixels,
+    (x0, y0, x1, y1): (i64, i64, i64, i64),
+) -> Option<(i64, i64, usize)> {
+    let tops: Vec<i64> = (x0..=x1)
+        .filter_map(|x| (y0..=y1).find(|&y| matches(what, s.world.get_cell(x, y))))
+        .collect();
+    Some((*tops.iter().min()?, *tops.iter().max()?, tops.len()))
+}
+
+/// How many unsupported strong blocks (the server's answer) have an 8 × 8 cell overlapping the rectangle (pixels,
+/// ends included; x wraps). 0 while F5 "crumble" is off.
+fn unsupported_in(s: &Session, (x0, y0, x1, y1): (i64, i64, i64, i64)) -> usize {
+    let Some(support) = s.server_support() else {
+        return 0;
+    };
+    let (bx0, bx1) = (x0.div_euclid(BLOCK_PX), x1.div_euclid(BLOCK_PX));
+    let (by0, by1) = (y0.div_euclid(BLOCK_PX), y1.div_euclid(BLOCK_PX));
+    (by0..=by1)
+        .flat_map(|by| (bx0..=bx1).map(move |bx| (bx, by)))
+        .filter(|&(bx, by)| support.is_unsupported(bx, by))
+        .count()
+}
+
+/// The `ClientSupportMatches` check: the F6 view's own full sweep, on the client's copy of the world, against the
+/// server's answer (kind and grounded flag of every block).
+fn client_support_matches(s: &Session) -> (bool, String) {
+    let Some(server) = s.server_support() else {
+        return (
+            false,
+            "ClientSupportMatches: crumble is off, so the server has no answer".to_string(),
+        );
+    };
+    let mut view = SupportView::new();
+    view.refresh(&s.world, &s.materials, &s.tuning().support, s.generation);
+    let Some(client) = view.support() else {
+        return (
+            false,
+            "ClientSupportMatches: the view didn't work".to_string(),
+        );
+    };
+    let same = client.grounded() == server.grounded() && client.kinds() == server.kinds();
+    (
+        same,
+        format!(
+            "ClientSupportMatches: {} unsupported blocks on the client, {} on the server",
+            client.unsupported_count(),
+            server.unsupported_count()
+        ),
+    )
+}
+
+// ------------------------------------------------------------------------------------------------------------
+// The report
+// ------------------------------------------------------------------------------------------------------------
+
+/// What a script run found. Saved as RON (readable by people and agents) in `target/agent/reports/`.
+#[derive(Clone, Debug, Serialize)]
+pub struct Report {
+    pub title: String,
+    pub scenario: String,
+    pub passed: bool,
+    pub checks_passed: u32,
+    pub failures: Vec<String>,
+    pub ticks: u64,
+    /// Average and slowest server tick, microseconds (a 60 Hz tick has 16,667 µs).
+    pub avg_tick_us: f64,
+    pub max_tick_us: u64,
+    /// The sand and water simulation's share of each tick: average and slowest (µs), and the most chunks it had
+    /// awake at once.
+    pub sim_avg_us: f64,
+    pub sim_max_us: u64,
+    pub max_active_chunks: usize,
+    /// The simulation's whole work in this run, in chunk steps (see `Check::ChunkSteps`): the same on every PC.
+    pub chunk_steps: u64,
+    /// The support check's share of each tick (M4): average and slowest (µs); its block visits and full sweeps in
+    /// this run (both exactly repeatable).
+    pub support_avg_us: f64,
+    pub support_max_us: u64,
+    pub support_visits: u64,
+    pub full_sweeps: u64,
+    /// Falling pieces (M4 slice 2): pieces made in the run (including the ones generation left floating, which
+    /// break off in the first ticks) and the most at once; the pieces' share of each tick (physics step, footprints,
+    /// pushing aside, break-off: average and slowest µs) and the slowest physics step alone; the real encoded bytes of
+    /// the piece messages over the run (M7; they were an estimate before).
+    pub broken_off: u64,
+    pub max_pieces: usize,
+    pub crumble_avg_us: f64,
+    pub crumble_max_us: u64,
+    pub physics_max_us: u64,
+    pub piece_bytes: u64,
+    /// Settling and particles (M4 slices 3–4): pieces that settled back into pixels, the longest from breaking off
+    /// to settling (ticks), the slowest whole tick in which a piece settled and the slowest settling alone (µs), the
+    /// most particles flying at once, and the `ParticleFrame` bytes in the run and in the busiest tick (the real
+    /// encoded size of the whole frame, as the local player gets it; a guest's share is in `net`).
+    pub settled: u64,
+    pub max_settle_ticks: u64,
+    pub settle_tick_max_us: u64,
+    pub settle_max_us: u64,
+    pub peak_particles: usize,
+    pub particle_bytes: u64,
+    pub particle_bytes_max: usize,
+    /// M7: the bytes each client was sent (client 0 = the session's own player, on the in-process link), and the
+    /// outboxes' time per tick (average and slowest µs).
+    pub net: Vec<NetBytes>,
+    pub outbox_avg_us: f64,
+    pub outbox_max_us: u64,
+    /// How many ticks each `WaitUntilAgree` took (two-client scripts).
+    pub agree_ticks: Vec<u64>,
+    /// The server's fingerprint of the world AND the pieces at the end: two runs of a script must give the same one.
+    pub fingerprint: String,
+    pub final_x: f64,
+    pub final_y: f64,
+    pub final_on_ground: bool,
+    pub snapshots: Vec<Snapshot>,
+    /// Every `Save` and `Load` (M6): size, chunks, pieces and time. The PASS line shows them too.
+    pub saves: Vec<String>,
+    pub log: Vec<String>,
+}
+
+impl Report {
+    /// One line: PASS/FAIL, checks, ticks, timing (whole tick, and the sand simulation's part of it), the
+    /// simulation's work in chunk steps, the support check's time, block visits and full sweeps (the counts are
+    /// exactly repeatable, unlike the timings), the pieces' numbers, the bytes each client was sent and the outboxes'
+    /// time (M7), and the end fingerprint (world + pieces).
+    pub fn summary(&self, name: &str) -> String {
+        let saves = if self.saves.is_empty() {
+            String::new()
+        } else {
+            format!(" | {}", self.saves.join(" | "))
+        };
+        format!(
+            "{} {name}: {} checks passed, {} failed, {} ticks, tick avg {:.0} µs / max {} µs, sim avg {:.0} µs / max {} µs, up to {} active chunks, {} chunk steps, support avg {:.0} µs / max {} µs, {} support visits, {} full sweeps, {} pieces broke off (max {} at once), pieces avg {:.0} µs / max {} µs, physics max {} µs, {} piece bytes, {} settled (slowest {} ticks after breaking off; settle tick max {} µs, settling max {} µs), particles peak {}, {} particle bytes (max {} a tick), bytes {}, outbox avg {:.0} µs / max {} µs{}, fingerprint {}{saves}",
+            if self.passed { "PASS" } else { "FAIL" },
+            self.checks_passed,
+            self.failures.len(),
+            self.ticks,
+            self.avg_tick_us,
+            self.max_tick_us,
+            self.sim_avg_us,
+            self.sim_max_us,
+            self.max_active_chunks,
+            self.chunk_steps,
+            self.support_avg_us,
+            self.support_max_us,
+            self.support_visits,
+            self.full_sweeps,
+            self.broken_off,
+            self.max_pieces,
+            self.crumble_avg_us,
+            self.crumble_max_us,
+            self.physics_max_us,
+            self.piece_bytes,
+            self.settled,
+            self.max_settle_ticks,
+            self.settle_tick_max_us,
+            self.settle_max_us,
+            self.peak_particles,
+            self.particle_bytes,
+            self.particle_bytes_max,
+            bytes_text(&self.net),
+            self.outbox_avg_us,
+            self.outbox_max_us,
+            agree_text(&self.agree_ticks),
+            self.fingerprint
+        )
+    }
+
+    /// Write the report to `<dir>/<name>.ron`. Returns the path.
+    pub fn save(&self, dir: &Path, name: &str) -> Result<PathBuf, String> {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        let path = dir.join(format!("{name}.ron"));
+        let text = ron::ser::to_string_pretty(self, ron::ser::PrettyConfig::default())
+            .map_err(|e| e.to_string())?;
+        std::fs::write(&path, text).map_err(|e| e.to_string())?;
+        Ok(path)
+    }
+}
+
+/// Load, start and run one script headless. The convenience used by the command line and the tests.
+pub fn run_headless(
+    scripts: &Path,
+    scenarios: &Path,
+    name: &str,
+) -> Result<(Report, Session), String> {
+    let script = load(scripts, name)?;
+    let mut session = start_session(&script, scenarios)?;
+    let mut runner = Runner::new(script);
+    runner.run_to_end(&mut session);
+    Ok((runner.report(&session), session))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dirs() -> (PathBuf, PathBuf) {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        (root.join("scripts"), root.join("scenarios"))
+    }
+
+    /// Every script in `scripts/` must pass. This is how bug-repro scripts become regression tests.
+    #[test]
+    fn every_script_passes() {
+        let (scripts, scenarios) = dirs();
+        let names = list(&scripts);
+        assert!(
+            !names.is_empty(),
+            "no scripts found in {}",
+            scripts.display()
+        );
+        for name in names {
+            let (report, _) = run_headless(&scripts, &scenarios, &name).unwrap();
+            assert!(
+                report.passed,
+                "{}\n{}",
+                report.summary(&name),
+                report.log.join("\n")
+            );
+        }
+    }
+
+    /// The same script twice gives exactly the same world and position (the harness is repeatable).
+    #[test]
+    fn scripts_are_repeatable() {
+        let (scripts, scenarios) = dirs();
+        let (a, sa) = run_headless(&scripts, &scenarios, "dig-hole").unwrap();
+        let (b, sb) = run_headless(&scripts, &scenarios, "dig-hole").unwrap();
+        assert_eq!(sa.world.fingerprint(), sb.world.fingerprint());
+        assert_eq!(a.fingerprint, b.fingerprint, "world AND pieces");
+        assert_eq!((a.final_x, a.final_y), (b.final_x, b.final_y));
+    }
+
+    /// Two-client scripts repeat exactly too (M7): renet's in-memory pair has no clock and no sockets, so the same
+    /// script sends exactly the same bytes to the guest every run.
+    #[test]
+    fn two_client_scripts_are_repeatable() {
+        let (scripts, scenarios) = dirs();
+        let (a, _) = run_headless(&scripts, &scenarios, "net-join").unwrap();
+        let (b, _) = run_headless(&scripts, &scenarios, "net-join").unwrap();
+        assert!(a.passed, "{}", a.log.join("\n"));
+        assert_eq!(a.fingerprint, b.fingerprint);
+        assert_eq!(a.net, b.net, "the same bytes to every client");
+        assert_eq!(a.net.len(), 2, "the host's own client and the guest");
+        assert!(a.net[1].total > 0, "the guest was sent something");
+    }
+
+    /// A check that should fail does fail (so a passing run means something).
+    #[test]
+    fn a_false_check_is_reported() {
+        let (_, scenarios) = dirs();
+        let script = parse(
+            r#"(scenario: "default", steps: [Wait(120), Check(OnGround(false)), Check(MovedX(min: 500, max: 600))])"#,
+        )
+        .unwrap();
+        let mut s = start_session(&script, &scenarios).unwrap();
+        let mut r = Runner::new(script);
+        r.run_to_end(&mut s);
+        assert_eq!(r.failures.len(), 2, "{:?}", r.log);
+    }
+
+    /// A screenshot step pauses the script before the next tick, so the picture shows the right moment.
+    #[test]
+    fn screenshot_comes_before_the_next_tick() {
+        let (_, scenarios) = dirs();
+        let script =
+            parse(r#"(scenario: "default", steps: [Wait(2), Screenshot("a"), Wait(1)])"#).unwrap();
+        let mut s = start_session(&script, &scenarios).unwrap();
+        let mut r = Runner::new(script);
+        assert_eq!(r.advance(&mut s), Advance::Ticked);
+        assert_eq!(r.advance(&mut s), Advance::Ticked);
+        assert_eq!(r.advance(&mut s), Advance::Screenshot("a".into()));
+        assert_eq!(s.tick_count(), 2);
+        assert_eq!(r.advance(&mut s), Advance::Ticked);
+        assert_eq!(r.advance(&mut s), Advance::Done);
+    }
+
+    /// WatchStill really notices movement (so stand-still.ron passing means the player truly kept still).
+    #[test]
+    fn watch_still_catches_a_moving_player() {
+        let (_, scenarios) = dirs();
+        let script = parse(
+            r#"(scenario: "default", steps: [Wait(120), Hold(Jump), WatchStill(ticks: 30, tolerance: 0.01)])"#,
+        )
+        .unwrap();
+        let mut s = start_session(&script, &scenarios).unwrap();
+        let mut r = Runner::new(script);
+        r.run_to_end(&mut s);
+        assert_eq!(r.failures.len(), 1, "{:?}", r.log);
+    }
+
+    /// V-0010 L2: a piece breaking off AFTER a `Mark` turns world pixels into air (its bitmap holds them), and
+    /// `PixelsConserved` used to count air, so it failed although nothing was made or lost.
+    #[test]
+    fn pixels_conserved_passes_across_a_break_off_after_the_mark() {
+        let (_, scenarios) = dirs();
+        let script = parse(
+            r#"(scenario: "fringe-shaft", steps: [Debug(BreakOffAtLoad(true)), Debug(CrumbFadeS(0.0)), Wait(1), Mark("before"), Wait(30), Check(BrokenOff(min: 1, max: 99)), Check(PixelsConserved)])"#,
+        )
+        .unwrap();
+        let mut s = start_session(&script, &scenarios).unwrap();
+        let mut r = Runner::new(script);
+        r.run_to_end(&mut s);
+        assert!(r.failures.is_empty(), "{:?}", r.log);
+    }
+
+    /// The new M3 checks can fail too (so a passing sand script means something).
+    #[test]
+    fn count_level_and_stuck_checks_report_failures() {
+        let (_, scenarios) = dirs();
+        let script = parse(
+            r#"(scenario: "default", steps: [Wait(60),
+                Check(CountAround(what: Material("water"), dx: 0, dy: 0, rx: 30, ry: 30, min: 1, max: 9999)),
+                Check(CountAround(what: Solid, dx: 0, dy: 40, rx: 4, ry: 4, min: 81, max: 81)),
+                Check(Level(what: Material("water"), dx: 0, dy: 0, rx: 10, ry: 10, max_diff: 5)),
+                Check(InsideSolid(true)),
+                Check(ActiveChunks(min: 1, max: 9))])"#,
+        )
+        .unwrap();
+        let mut s = start_session(&script, &scenarios).unwrap();
+        let mut r = Runner::new(script);
+        r.run_to_end(&mut s);
+        assert_eq!(r.failures.len(), 4, "{:?}", r.log);
+        assert!(
+            r.log
+                .iter()
+                .any(|l| l.starts_with("pass  CountAround(Solid")),
+            "{:?}",
+            r.log
+        );
+    }
+
+    #[test]
+    fn chunk_steps_count_the_work_since_the_mark_and_can_fail() {
+        // A still world after the first second: the simulation does nothing, so "at least one chunk step" fails,
+        // and a placed sand block falling is counted.
+        let (_, scenarios) = dirs();
+        let script = parse(
+            r#"(scenario: "default", steps: [Wait(60), Mark("still"), Wait(30),
+                Check(ChunkSteps(min: 1, max: 999999)),
+                Check(ChunkSteps(min: 0, max: 0))])"#,
+        )
+        .unwrap();
+        let mut s = start_session(&script, &scenarios).unwrap();
+        let mut r = Runner::new(script);
+        r.run_to_end(&mut s);
+        assert_eq!(r.failures.len(), 1, "{:?}", r.log);
+        assert!(
+            r.log
+                .iter()
+                .any(|l| l.starts_with("pass  ChunkSteps 0..0: 0 chunk steps"))
+        );
+    }
+
+    /// The support checks (M4) can fail too, and after a dig the client's own answer (the F6 view's full sweep)
+    /// equals the server's.
+    #[test]
+    fn support_checks_can_fail_and_the_client_answer_matches_after_a_dig() {
+        let (_, scenarios) = dirs();
+        let script = parse(
+            r#"(scenario: "default", steps: [Wait(60), Mark("dig"),
+                Aim(-4, 16), Hold(Dig), Wait(60), Aim(4, 16), Wait(60), Release(Dig), Wait(10),
+                Check(ClientSupportMatches),
+                Check(SupportVisits(min: 1, max: 999999)),
+                Check(SupportVisits(min: 0, max: 0)),
+                Check(FullSweeps(min: 0, max: 0)),
+                Check(Unsupported(dx: 0, dy: 0, rx: 16, ry: 16, min: 1, max: 99)),
+                Check(Unsupported(dx: 0, dy: 0, rx: 16, ry: 16, at: Player, min: 0, max: 0)),
+                Debug(SupportFullSweep), Wait(1),
+                Check(FullSweeps(min: 1, max: 1)),
+                SupportView(true)])"#,
+        )
+        .unwrap();
+        let mut s = start_session(&script, &scenarios).unwrap();
+        let mut r = Runner::new(script);
+        r.run_to_end(&mut s);
+        assert_eq!(r.failures.len(), 2, "{:?}", r.log);
+        assert!(
+            r.failures[0].starts_with("SupportVisits 0..0"),
+            "{:?}",
+            r.failures
+        );
+        assert!(r.failures[1].starts_with("Unsupported"), "{:?}", r.failures);
+        assert!(
+            r.log
+                .iter()
+                .any(|l| l.starts_with("pass  ClientSupportMatches"))
+        );
+        assert!(r.view.support_view);
+    }
+
+    /// Not a check: prints how many strong blocks nothing holds up when each scenario loads (M4 slice 2 must decide
+    /// what happens to them before anything falls). Run with
+    /// `cargo test --release -p sa_harness -- --ignored --nocapture unsupported_at_load`.
+    #[test]
+    #[ignore]
+    fn unsupported_at_load_for_every_scenario() {
+        let (_, scenarios) = dirs();
+        let names = Session::start(scenarios.clone(), "default")
+            .0
+            .scenario_names;
+        for name in names {
+            let (s, problem) = Session::start(scenarios.clone(), &name);
+            assert!(problem.is_none(), "{name}: {problem:?}");
+            let support = s.server_support().expect("crumble is on by default");
+            let near_start = {
+                let (ox, oy) = s.origin_px();
+                let (bx, by) = (ox / BLOCK_PX, oy / BLOCK_PX);
+                support
+                    .unsupported()
+                    .iter()
+                    .filter(|&&(x, y)| {
+                        let dx = (x - bx).rem_euclid(support.size_blocks().0);
+                        (dx <= 64 || dx >= support.size_blocks().0 - 64) && (y - by).abs() <= 40
+                    })
+                    .count()
+            };
+            println!(
+                "unsupported at load: {name}: {} strong blocks ({} within 64 blocks of the start)",
+                support.unsupported_count(),
+                near_start
+            );
+        }
+    }
+
+    /// Not a check: measures the break-offs at load (M4 slice 2: strong blocks generation left floating break off in
+    /// the first ticks): how many pieces, what the first ticks cost, and when everything is still again. The scenario
+    /// is `SA_SCENARIO` (default: the plain planet). Run with
+    /// `cargo test --release -p sa_harness -- --ignored --nocapture at_load_break_offs`.
+    #[test]
+    #[ignore]
+    fn at_load_break_offs() {
+        let (_, scenarios) = dirs();
+        let scenario = std::env::var("SA_SCENARIO").unwrap_or_else(|_| "default".into());
+        let started = Instant::now();
+        let (mut s, problem) = Session::start(scenarios, &scenario);
+        assert!(problem.is_none(), "{problem:?}");
+        println!(
+            "load (generate + support + physics terrain): {:.1} ms; physics terrain build {:.1} ms",
+            started.elapsed().as_secs_f64() * 1000.0,
+            s.crumble_stats().physics.build_ms
+        );
+        let mut worst = (0u64, 0u64);
+        for t in 1..=1800 {
+            let tick = Instant::now();
+            s.step(PlayerInput::default());
+            let us = tick.elapsed().as_micros() as u64;
+            let c = s.crumble_stats();
+            if us > worst.0 {
+                worst = (us, t);
+            }
+            if t <= 12 || t % 60 == 0 {
+                let (ox, oy) = s.origin_px();
+                let near: Vec<(i64, i64)> = s
+                    .active_chunks()
+                    .into_iter()
+                    .filter(|&(cx, cy)| (cx - ox / 64).abs() <= 8 && (cy - oy / 64).abs() <= 8)
+                    .collect();
+                println!("  near the start {:?}: {near:?}", (ox / 64, oy / 64));
+                println!(
+                    "tick {t}: {us} µs (pieces {} µs, physics {} µs, break-off {} µs), {} pieces, {} awake, {} waiting, {} chunks awake, {} px pushed",
+                    c.step_us,
+                    c.physics.step_us,
+                    c.break_us,
+                    c.pieces,
+                    c.awake,
+                    c.waiting,
+                    s.active_chunks().len(),
+                    c.pushed_px
+                );
+            }
+        }
+        println!("slowest tick: {} µs at tick {}", worst.0, worst.1);
+        for p in s.server_pieces().values() {
+            println!(
+                "piece {}: {}×{} px, {} pixels, at ({:.1}, {:.1}) {:.3} rad, asleep {}",
+                p.id,
+                p.bitmap.w,
+                p.bitmap.h,
+                p.bitmap.count(),
+                p.pose.x,
+                p.pose.y,
+                p.pose.angle,
+                p.asleep
+            );
+        }
+        println!("awake chunks: {:?}", s.active_chunks());
+        for (cx, cy) in s.active_chunks() {
+            let cells = s.world.chunk_cells(cx, cy);
+            let count = |m: Material| cells.iter().filter(|&&c| Material::from_u8(c) == m).count();
+            println!(
+                "  chunk ({cx}, {cy}): sand {}, water {}, gravel {}, loose {}",
+                count(Material::Sand),
+                count(Material::Water),
+                count(Material::Gravel),
+                cells.iter().filter(|&&c| is_loose(c)).count()
+            );
+        }
+    }
+
+    /// Not a check: runs the script named in the `SA_SCRIPT` environment variable and prints every piece (where it
+    /// came from and where it is, relative to the start corner). For working out why something broke off.
+    #[test]
+    #[ignore]
+    fn show_pieces_after_a_script() {
+        let (scripts, scenarios) = dirs();
+        let name = std::env::var("SA_SCRIPT").unwrap_or_else(|_| "collapse-tower".into());
+        let (report, s) = run_headless(&scripts, &scenarios, &name).unwrap();
+        let (ox, oy) = s.origin_px();
+        println!("{}", report.summary(&name));
+        for p in s.server_pieces().values() {
+            println!(
+                "piece {}: {}×{} px, {} pixels, from ({}, {}) start-relative, now centre ({:.1}, {:.1}) start-relative, {:.3} rad, asleep {}",
+                p.id,
+                p.bitmap.w,
+                p.bitmap.h,
+                p.bitmap.count(),
+                p.origin.0 - ox,
+                p.origin.1 - oy,
+                p.pose.x - ox as f64,
+                p.pose.y - oy as f64,
+                p.pose.angle,
+                p.asleep
+            );
+        }
+        println!(
+            "awake chunks: {:?}, start chunk ({}, {})",
+            s.active_chunks(),
+            ox / 64,
+            oy / 64
+        );
+    }
+
+    #[test]
+    fn a_missing_scenario_is_an_error_not_a_silent_default() {
+        let (_, scenarios) = dirs();
+        let script = parse(r#"(scenario: "no-such-place", steps: [])"#).unwrap();
+        assert!(start_session(&script, &scenarios).is_err());
+    }
+}

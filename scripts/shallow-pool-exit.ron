@@ -1,0 +1,37 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Aim(x, y) is measured from the player's centre, y DOWN; AimStart(x, y) and `from: Start` from
+// the scenario's start corner (where its structures are measured from). Run it:
+//   cargo run -p sa_harness -- shallow-pool-exit            (no window, prints PASS/FAIL)
+//   agent window: see scripts/README.md
+//
+// Heights are the player's FEET above the start corner (the pool floor; `Peak(from: Start)`). The walls are 24 px
+// high; the right wall is at x 64..72 from the start corner, so "out" is the box's left side past 72 (the player
+// starts at about x 0, so MovedX > 72).
+#![enable(implicit_some)]
+(
+    title: "A pool shallower than you are, between walls: you can always jump out",
+    description: "M4 scale review V-0010, H6: in a pool 12-16 px deep at 1 g, once your exit jump was spent, the pool floor never re-armed it (only a dunk did, and the water is too shallow to be fully under), and treading water overrode the normal jump from the floor. 8 s of jumping at the wall never got out. Now touching the ground re-arms the exit jump. Spend it on the spot, land back in, then walk right jumping: over the 24 px wall and out.",
+    scenario: "shallow-pool",
+    steps: [
+        Wait(120),
+        Check(OnGround(true)),                         // standing on the pool floor, more than half wet
+        Mark("first exit"),
+        Hold(Jump),
+        Wait(120),                                     // swim up, the exit jump, land back in
+        Release(Jump),
+        Check(Peak(min: 24, max: 200, from: Start)),   // that one clears the walls' height
+        Wait(120),
+        Check(OnGround(true)),                         // back on the pool floor, exit jump spent
+        Mark("get out"),
+        Hold(Right),
+        Hold(Jump),
+        Wait(240),
+        Release(Jump),
+        Release(Right),
+        Wait(30),
+        Check(Peak(min: 24, max: 200, from: Start)),   // jumped at least as high as the wall
+        Check(MovedX(min: 73, max: 400)),              // over the right wall and out
+        Check(OnGround(true)),
+        Screenshot("out of the pool"),
+    ],
+)

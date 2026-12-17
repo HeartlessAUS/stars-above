@@ -1,0 +1,74 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:
+//   cargo run -p sa_harness -- ship-lift-off            (no window, prints PASS/FAIL)
+//   agent window: see scripts/README.md
+#![enable(implicit_some)]
+(
+    title: "Walk to the ship, get in, lift off, land, get out",
+    description: "M5-1 (G-0019), Hearty's pass condition: walk to the ship, press E, lift off, fly, land roughly, press E to get out. Two seconds of thrust lift the ship well clear of the pad with its crate still in the hold; let go and it falls, lands and comes to rest as a ship (never settling into pixels, never chipping), and E puts you beside it, not in rock or the hull.",
+    scenario: "ship-pad",
+    steps: [
+        Wait(30),                       // the ship and its crate settle on the pad
+        Check(RidingShip(false)),
+        Check(CanBoard(false)),         // 6 blocks away: too far
+        Check(CrateCcd(true)),
+        Hold(Right),
+        Wait(60),                       // walk up to the hull
+        Release(Right),
+        Check(CanBoard(true)),
+        Screenshot("next to the ship"),
+        Hold(Interact), Wait(1), Release(Interact), Wait(1),
+        Check(RidingShip(true)),
+        Screenshot("in the seat"),
+        Mark("lift off"),
+        // The crate sits right of the ship's middle, so while the thruster pushes, its weight on the floor tips the
+        // ship slowly clockwise (about 5° a second). A pilot keeps it level with short taps of A, as here.
+        Hold(Thrust),
+        Wait(40),
+        Hold(TiltLeft), Wait(2), Release(TiltLeft),
+        Wait(18),
+        Screenshot("lifting off"),
+        Wait(20),
+        Hold(TiltLeft), Wait(2), Release(TiltLeft),
+        Wait(38),
+        Release(Thrust),
+        Check(ShipMovedY(min: -9999, max: -150)),           // rose at least 150 px in 2 s
+        Check(ShipTilt(min: -8, max: 8)),
+        Check(ShipMovedX(min: -200, max: 200)),
+        Check(PieceInside(inner: Crate, outer: Ship)),
+        Check(RidingShip(true)),
+        Screenshot("flying"),
+        // Coast to the top and fall a little, then brake with the thruster and let go just above the pad: a rough
+        // landing (it hits the pad at a few metres a second).
+        Wait(72),
+        Hold(Thrust),
+        Wait(40),
+        Hold(TiltLeft), Wait(2), Release(TiltLeft),
+        Wait(38),
+        Hold(TiltLeft), Wait(2), Release(TiltLeft),
+        Wait(18),
+        Check(ShipTilt(min: -20, max: 20)),
+        Check(ShipMovedY(min: -150, max: 0)),               // let go just above the pad…
+        Check(ShipMovedX(min: -400, max: 400)),             // …and still over it
+        Release(Thrust),
+        Wait(480),                      // lands roughly, comes to rest
+        Check(ShipMovedY(min: -3, max: 3)),                 // back on the pad
+        Check(ShipTilt(min: -10, max: 10)),
+        Check(ShipSpin(max: 1)),
+        Check(PieceInside(inner: Crate, outer: Ship)),
+        Check(Pieces(min: 2, max: 2)),  // the ship and the crate: still bodies
+        Check(Settled(min: 0, max: 0)),
+        Check(Chipped(min: 0, max: 0)),
+        Check(PixelsConserved),
+        Check(ClientPiecesMatch),
+        Check(RidingShip(true)),
+        Screenshot("landed"),
+        Hold(Interact), Wait(1), Release(Interact), Wait(1),
+        Check(RidingShip(false)),
+        Check(InsideSolid(false)),
+        Check(InPiece(false)),
+        Wait(30),
+        Check(OnGround(true)),
+        Screenshot("out beside the ship"),
+    ],
+)

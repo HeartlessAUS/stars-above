@@ -1,0 +1,56 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. `clients: 2` = this session hosts and client 1 joins it over renet's in-memory link (M7).
+// Run it:  cargo run -p sa_harness -- net-guest-flies     (no window, prints PASS/FAIL)
+// Made when M5 (ships) merged with M7 steps C-D: `net-ship` has the HOST fly; this one has the GUEST fly, so the
+// ship keys (interact, thrust, tilt) travel in the guest's `ClientMsg::Inputs` (the last 3 ticks in each message) and
+// the host applies the E press once.
+#![enable(implicit_some)]
+(
+    title: "A guest gets into the ship and flies it; the host sees it rise",
+    description: "M5 with M7 (G-0019, G-0017): the guest walks to the ship, presses E, holds W to lift off, flies and lands, and gets out with E. The host's server has the guest in the seat (PlayerState.riding) and the ship rising; both windows agree with the server mid-flight and after landing, and the guest is never sent more than 95,000 B in a second.",
+    scenario: "ship-pad",
+    clients: 2,
+    steps: [
+        Debug(GuestSpawn(ScenarioStart)),
+        Wait(1),                        // the spawn setting applies on the first tick; then the guest joins
+        Join(1),
+        Wait(120),
+        Check(Players(min: 2, max: 2)),
+        WaitUntilAgree(600),            // the guest is caught up: the pad, the ship and the crate
+        Check(ClientsAgree),
+        Mark("flying"),
+        As(1),                          // from here the keys are the guest's
+        Hold(Right), Wait(60), Release(Right),              // the guest walks to the ship…
+        Hold(Interact), Wait(1), Release(Interact), Wait(4),
+        Check(SeesRiding(client: 0, player: 1, riding: true)),   // …the host's server put it in the seat…
+        Check(SeesRiding(client: 1, player: 1, riding: true)),   // …and the guest knows
+        Check(SeesRiding(client: 1, player: 0, riding: false)),  // the host still walks
+        Screenshot("guest P1 in the seat"),                       // agent window: the host's view draws P1 seated
+        Hold(Thrust),
+        Wait(40),
+        Hold(TiltLeft), Wait(2), Release(TiltLeft),
+        Wait(18),
+        Check(ShipMovedY(min: -9999, max: -60)),           // the host's ship rose: the guest flies it
+        Screenshot("guest P1 flying"),
+        WaitUntilAgree(30),                                 // mid-flight: the guest has the same poses
+        Check(ClientsAgree),
+        Check(NearPiecesFresh(client: 1, radius: 12, max_age: 15)),
+        // net-ship's landing: coast up, brake, drop a little, brake again, let go.
+        Wait(10), Release(Thrust), Wait(30),
+        Hold(Thrust), Wait(40), Release(Thrust), Wait(10),
+        Hold(Thrust), Wait(40), Release(Thrust),
+        Wait(400),
+        Check(ShipMovedY(min: -3, max: 3)),
+        Check(PieceInside(inner: Crate, outer: Ship)),
+        Check(BytesPerSecond(client: 1, max: 95000)),       // the whole flight (since mark 'flying')
+        WaitUntilAgree(120),
+        Check(ClientsAgree),
+        Check(ClientPiecesMatch),
+        Check(ClientMatchesServer),
+        Hold(Interact), Wait(1), Release(Interact), Wait(4),
+        Check(SeesRiding(client: 0, player: 1, riding: false)),  // E got the guest out
+        Check(SeesRiding(client: 1, player: 1, riding: false)),
+        As(0),
+        Check(SeesPlayer(client: 1, player: 0)),
+    ],
+)

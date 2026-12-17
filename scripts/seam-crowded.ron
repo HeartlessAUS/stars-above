@@ -1,0 +1,36 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Aim(x, y) is measured from the player's centre, y DOWN; AimStart(x, y) and `from: Start` from
+// the scenario's start corner (where its structures are measured from). Run it:
+//   cargo run -p sa_harness -- seam-crowded            (no window, prints PASS/FAIL)
+//   agent window: see scripts/README.md
+//
+// The start corner is block column 16 on the floor (x 128 px). The island across the wrap seam covers x -152..-120
+// from there (block columns 1021..1023 and 0; the seam is at -128); the floor's top is the start corner's row, so
+// "resting on the floor" = covering the row just above it (dy -1).
+#![enable(implicit_some)]
+(
+    title: "Pieces crowded round the planet all land, even the one across the seam",
+    description: "M4 scale review V-0010, H1: 33 islands spread right round the planet fall at once. The physics seam window used to need a gap twice its margin wide; there was none, the seam stayed where it was, and the island lying across it fell out of the bottom of the world. Now sleeping pieces need only 1 px of room and, if nothing better, any chunk border no piece crosses will do (ghost terrain as the last resort). Every piece ends on the floor, none is lost, nothing made or lost.",
+    scenario: "seam-crowded",
+    steps: [
+        // The slice 2 world (M4 slices 3–4 have their own scripts): pieces stay pieces once they land; no chips.
+        Debug(Particles(Settle(false))),
+        Debug(Particles(ChipMaxPx(0))),
+        Debug(BreakOffAtLoad(true)),     // the islands are part of the world as loaded
+        Debug(CrumbFadeS(0.0)),
+        Wait(10),
+        Mark("falling"),
+        Wait(590),
+        // Every island (32 + the one across the seam) rests on the floor; nothing is left in the air above it (the
+        // pieces on the floor are 8 px tall, so the band stops 10 px above the floor).
+        Check(PiecesIn(dx: 0, dy: -1, rx: 4096, ry: 0, min: 33, max: 33, from: Start)),
+        Check(PiecesIn(dx: 0, dy: -65, rx: 4096, ry: 55, min: 0, max: 0, from: Start)),
+        // The one across the seam: on the floor, on both sides of the seam.
+        Check(PiecesIn(dx: -148, dy: -1, rx: 2, ry: 0, min: 1, max: 1, from: Start)),
+        Check(PiecesIn(dx: -124, dy: -1, rx: 2, ry: 0, min: 1, max: 1, from: Start)),
+        Check(LostPieces(min: 0, max: 0)),
+        Check(PixelsConserved),
+        Check(ClientPiecesMatch),
+        Screenshot("all landed"),
+    ],
+)

@@ -1,0 +1,42 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- ship-tilt            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "A tilts the ship left, D tilts it right, and the spin dies down",
+    description: "M5-1 (G-0019), key controls (Hearty, Q-0018: W thrust, A/D tilt). Once the ship is off the pad, holding D turns it clockwise (right) and A anticlockwise (left); let go and the spin damping stops it turning within a second. The crate stays in the hold throughout.",
+    scenario: "ship-pad",
+    steps: [
+        Wait(30),
+        Hold(Right), Wait(60), Release(Right),             // walk up to the ship
+        Hold(Interact), Wait(1), Release(Interact), Wait(1),
+        Check(RidingShip(true)),
+        Hold(Thrust),
+        Wait(30),                       // off the pad
+        Mark("tilt"),
+        Check(ShipTilt(min: -5, max: 5)),
+        Hold(TiltRight), Wait(15), Release(TiltRight),
+        Wait(20),
+        Check(ShipTilt(min: 15, max: 60)),                  // D: tilted right
+        Screenshot("tilted right"),
+        Hold(TiltLeft), Wait(36), Release(TiltLeft),
+        Wait(20),
+        Check(ShipTilt(min: -60, max: -10)),                // A: tilted left
+        Screenshot("tilted left"),
+        Release(Thrust),
+        Wait(60),                       // hands off the tilt keys for a second
+        Check(ShipSpin(max: 15)),                           // the spin died down
+        Check(PieceInside(inner: Crate, outer: Ship)),
+        Hold(Thrust),
+        Hold(TiltRight), Wait(4), Release(TiltRight),       // level it again for the landing
+        Wait(30),
+        Release(Thrust),
+        Wait(480),
+        Check(ShipSpin(max: 1)),
+        Check(PieceInside(inner: Crate, outer: Ship)),
+        Check(Chipped(min: 0, max: 0)),
+        Check(Settled(min: 0, max: 0)),
+        Check(PixelsConserved),
+        Check(RidingShip(true)),
+        Screenshot("landed"),
+    ],
+)

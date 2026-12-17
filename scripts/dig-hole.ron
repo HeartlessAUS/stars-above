@@ -1,0 +1,29 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Aim(x, y) is measured from the player's centre, y DOWN. Run it:
+//   cargo run -p sa_harness -- dig-hole            (no window, prints PASS/FAIL)
+//   agent window: see scripts/README.md
+#![enable(implicit_some)]
+(
+    title: "Dig a hole under your feet",
+    description: "Land, dig straight down for 3 seconds, and check a hole appeared, the player sank into it, and the client's copy matches the server.",
+    scenario: "default",
+    steps: [
+        Wait(120),                      // fall and land
+        Check(OnGround(true)),
+        Mark("before digging"),
+        Screenshot("landed"),
+        // The player is 10 px wide, so it usually stands on two 8-px blocks: dig under each foot.
+        Aim(-4, 16),                    // below the left foot (the player is 22 px tall)
+        Hold(Dig),
+        Wait(120),
+        Aim(4, 16),                     // below the right foot
+        Wait(120),
+        Release(Dig),
+        Wait(60),                       // let the player drop into the hole
+        Check(WorldChanged),
+        Check(MovedY(min: 4, max: 200)),
+        Check(ClientMatchesServer),
+        Report("after digging"),
+        Screenshot("hole"),
+    ],
+)

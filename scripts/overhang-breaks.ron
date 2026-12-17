@@ -1,0 +1,47 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Aim(x, y) is measured from the player's centre, y DOWN; AimStart(x, y) and `from: Start` from
+// the scenario's start corner (where its structures are measured from). Run it:
+//   cargo run -p sa_harness -- overhang-breaks            (no window, prints PASS/FAIL)
+//   agent window: see scripts/README.md
+#![enable(implicit_some)]
+(
+    title: "Mine under an overhang: just the overhang falls",
+    description: "M4 slice 2 (G-0015): in the collapse lab an overhang touches its cliff by only 1 pixel (B1 needs 2), so a stone prop under its far end holds it up. The player mines the prop's bottom block. The overhang and the prop above the dug block break off together as ONE piece and fall; the cliff stays exactly as it was. Pixels conserved once the digging stops.",
+    scenario: "collapse-lab",
+    steps: [
+        // The slice 2 world (M4 slices 3–4 have their own scripts): pieces stay pieces once they land; no chips.
+        Debug(Particles(Settle(false))),
+        Debug(Particles(ChipMaxPx(0))),
+        Debug(CrumbFadeS(0.0)),         // crumbs never fade, so every pixel can be counted
+        Wait(120),
+        Check(OnGround(true)),
+        // The cliff: blocks x -12..-11 (px -96..-81), rows -10..-1; this rectangle (x -96..-80, y -80..-2) holds 16 x 79
+        // of its pixels plus the overhang's one touching pixel (x -80, y -49).
+        Check(CountAround(what: Firm("stone"), dx: -88, dy: -41, rx: 8, ry: 39, min: 1265, max: 1265, from: Start)),
+        Check(Unsupported(dx: -60, dy: -40, rx: 40, ry: 40, min: 0, max: 0, from: Start)),
+        SupportView(true),
+        Screenshot("before digging"),
+        Mark("digging"),
+        AimStart(-44, -4),              // the middle of the prop's bottom block (-6, -1)
+        Hold(Dig),
+        Wait(60),
+        Release(Dig),
+        Check(BrokenOff(min: 1, max: 1)),
+        // The overhang (5 x 2 blocks less the 15 carved pixels) and the prop's 5 blocks above the dug one, plus any
+        // rock of the dug block that hung only on them.
+        Check(PiecePixels(min: 945, max: 1009)),
+        Mark("falling"),
+        Wait(180),
+        Check(PixelsConserved),
+        Check(NeverInPiece),
+        Check(PiecesAwake(min: 0, max: 0)),
+        // The cliff is untouched (only the overhang's touching pixel went, with the overhang).
+        Check(CountAround(what: Firm("stone"), dx: -88, dy: -41, rx: 8, ry: 39, min: 1264, max: 1264, from: Start)),
+        // The overhang left the grid.
+        Check(CountAround(what: Firm("stone"), dx: -60, dy: -56, rx: 19, ry: 7, min: 0, max: 0, from: Start)),
+        Check(Unsupported(dx: -60, dy: -40, rx: 40, ry: 40, min: 0, max: 0, from: Start)),
+        Check(ClientPiecesMatch),
+        Check(ClientMatchesServer),
+        Screenshot("fallen"),
+    ],
+)

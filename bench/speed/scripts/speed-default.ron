@@ -1,0 +1,16 @@
+// Speed check (Spike 0, P-1): the default start, as run.cmd gives it (seed 1, break-off at load ON, caves collapse).
+// Stand 15 s (the start's collapses and sandfalls), walk right 10 s, left 5 s, stand 5 s. 2,100 ticks.
+#![enable(implicit_some)]
+(
+    title: "Speed: default start (seed 1)",
+    description: "Speed check: the default planet as the game starts it, standing, then walking.",
+    scenario: "default",
+    steps: [
+        Debug(BreakOffAtLoad(true)),
+        Wait(900),
+        Hold(Right), Wait(600), Release(Right),
+        Hold(Left), Wait(300), Release(Left),
+        Wait(300),
+        Screenshot("end"),
+    ],
+)

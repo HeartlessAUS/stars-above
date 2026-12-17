@@ -1,0 +1,31 @@
+// A dev scenario: how a test session starts. Edit freely; every field is optional.
+// Fields: title, description, seed, start_block_x, start_block_y (blocks from the top; leave out = on the
+// ground), zoom (0.25, 0.5, 1, 2, 3, 4, 6, 8), gravity (in g, 1.0 = Earth), structures (M3), ships (M5, below).
+// SHIPS (M5): (x: 6, y: -5) = a ship's top-left 6 blocks right of the start and 5 blocks up (the tiny ship is 7 x 5
+//   blocks, so it stands on the ground), with a loose crate in its hold. Optional: with_crate: false, and
+//   layout: ["HHH", ...] (letters: H hull, T thruster, S seat, C crate, . empty; see sa_server ship/layout.rs).
+// Start it with:  run.cmd --scenario ship-pad
+//
+// SHIP PAD (M5, G-0019): a flat stone floor 200 blocks wide with the sky cleared 80 blocks up, and the tiny ship
+// waiting 6 blocks to your right:
+//
+//      HHHHHHH
+//      H..H..H        walk right to it, press E (get in), hold W (thrust), A / D (tilt), E again (get out)
+//   @  H..H..H
+//   @  HS.HC.H        S = the seat, C = the crate in the hold, T = the thruster under the floor
+//   ===HHHTHHH=====   stone floor
+#![enable(implicit_some)]
+(
+    title: "Ship pad (a tiny ship with a crate in its hold)",
+    description: "A flat stone floor with the sky cleared, and a tiny ship 6 blocks to your right with a loose crate in its hold. Walk to it and press E to get in; W fires the thruster, A and D tilt it (or set Ship controls to mouse); E again gets you out beside it.",
+    seed: 1,
+    start_block_x: 512,
+    zoom: 3,
+    structures: [
+        (material: "air", x: -100, y: -80, w: 200, h: 80),   // clear the sky above the pad
+        (material: "stone", x: -100, y: 0, w: 200, h: 4),    // a flat stone floor
+    ],
+    ships: [
+        (x: 6, y: -5),                                        // the tiny ship, standing on the floor, crate aboard
+    ],
+)

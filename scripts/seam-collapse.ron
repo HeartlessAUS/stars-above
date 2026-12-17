@@ -1,0 +1,47 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Aim(x, y) is measured from the player's centre, y DOWN; AimStart(x, y) and `from: Start` from
+// the scenario's start corner (where its structures are measured from). Run it:
+//   cargo run -p sa_harness -- seam-collapse            (no window, prints PASS/FAIL)
+//   agent window: see scripts/README.md
+#![enable(implicit_some)]
+(
+    title: "A tower across the wrap seam falls as one piece",
+    description: "M4 slice 2 (G-0015, D-0020 seam window): a 2 x 8 block tower stands across the planet's wrap seam (block columns 1023 and 0) on a one-block neck. The player mines the neck; the tower breaks off as ONE piece (not two halves), falls onto the floor and rests flat on it, on both sides of the seam. Nothing doubled or lost: every material's total is conserved, and the client's copy matches the server's.",
+    scenario: "seam-tower",
+    steps: [
+        // The slice 2 world (M4 slices 3–4 have their own scripts): pieces stay pieces once they land; no chips.
+        Debug(Particles(Settle(false))),
+        Debug(Particles(ChipMaxPx(0))),
+        Debug(CrumbFadeS(0.0)),
+        Wait(120),
+        Check(OnGround(true)),
+        // The tower: px 24..39 from the start (column 1023 = px 24..31, column 0 = px 32..39), rows -72..-9.
+        Check(CountAround(what: Firm("stone"), dx: 32, dy: -40, rx: 12, ry: 32, min: 1032, max: 1032, from: Start)),
+        SupportView(true),
+        Colliders(true),
+        Screenshot("before digging"),
+        Mark("digging"),
+        AimStart(28, -4),               // the middle of the neck (block 1023, row -1)
+        Hold(Dig),
+        Wait(60),
+        Release(Dig),
+        Check(BrokenOff(min: 1, max: 1)),
+        Check(Pieces(min: 1, max: 1)),
+        Check(PiecePixels(min: 1024, max: 1088)), // one piece with both halves
+        Mark("falling"),
+        Wait(180),
+        Check(PixelsConserved),
+        Check(NeverInPiece),
+        Check(PiecesAwake(min: 0, max: 0)),
+        Check(CountAround(what: Firm("stone"), dx: 32, dy: -40, rx: 12, ry: 32, min: 0, max: 0, from: Start)),
+        // It rests flat on the floor (V-0010 fix build: it used to stand upright on both sides of the seam, but the
+        // 8-pixel stub of the neck it takes with it now has a collider (H3) instead of sinking into the floor rock,
+        // so it lands on the stub and topples onto its side, just right of the seam).
+        Check(PieceTilt(min: 0, max: 1)),
+        Check(PiecesIn(dx: 32, dy: -1, rx: 72, ry: 0, min: 1, max: 1, from: Start)),
+        Check(PiecesIn(dx: 32, dy: -40, rx: 72, ry: 22, min: 0, max: 0, from: Start)), // nothing left standing
+        Check(ClientPiecesMatch),
+        Check(ClientMatchesServer),
+        Screenshot("landed across the seam"),
+    ],
+)

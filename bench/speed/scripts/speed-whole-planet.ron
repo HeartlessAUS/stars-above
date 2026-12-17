@@ -1,0 +1,13 @@
+// Speed check (Spike 0, P-1): whole-planet (seed 42, zoom 0.25: the whole planet on screen), break-off at load ON.
+// 1,800 ticks.
+#![enable(implicit_some)]
+(
+    title: "Speed: whole planet on screen",
+    description: "Speed check: the furthest zoom, everything drawn, the planet's cave collapses running.",
+    scenario: "whole-planet",
+    steps: [
+        Debug(BreakOffAtLoad(true)),
+        Wait(1800),
+        Screenshot("end"),
+    ],
+)

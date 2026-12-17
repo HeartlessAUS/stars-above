@@ -1,0 +1,27 @@
+// A dev scenario: how a test session starts. Edit freely; every field is optional.
+// Fields: title, description, seed, start_block_x, start_block_y (blocks from the top; leave out = on the
+// ground), zoom (0.25, 0.5, 1, 2, 3, 4, 6, 8), gravity (in g, 1.0 = Earth), structures (M3, below).
+// STRUCTURES: rectangles built into the world before the game starts, in order (later ones overwrite earlier ones):
+//   (material: "sand", x: 4, y: -6, w: 4, h: 2)        material: air, grass, dirt, stone, sand, bedrock, water, gravel
+//   x, y, w, h in BLOCKS (8 px) measured from the start block: x = 0 is start_block_x, y = 0 is the ground's top
+//   block row there (negative y = up). Optional: px: true (units are pixels), loose: true (crumbs that fall, then pack
+//   or fade), fixed: true (sand/gravel that stays put). The player starts just above the ground at the start column
+//   (and is pushed up out of anything built there). Start it with:  run.cmd --scenario shelf-over-sand
+#![enable(implicit_some)]
+(
+    title: "Shelf over sand (M4 slice 2)",
+    description: "A stone shelf hangs off the top of a short wall, over a sand bed. Dig the wall's top block (block 3, -4) and the shelf falls onto the sand and rests on it.",
+    seed: 1,
+    start_block_x: 600,
+    zoom: 2,
+    structures: [
+        (material: "air", x: -32, y: -24, w: 64, h: 24),     // clear the room
+        (material: "stone", x: -32, y: 0, w: 64, h: 6),      // the floor, 6 blocks thick
+        // Sand bed: a tub 8 wide and 3 deep in the floor, full of sand up to the floor's top.
+        (material: "air", x: 4, y: 0, w: 8, h: 3),
+        (material: "sand", x: 4, y: 0, w: 8, h: 3),
+        // The wall (rows -4..-1) and the shelf hanging off its top block (row -4), over the sand.
+        (material: "stone", x: 3, y: -4, w: 1, h: 4),
+        (material: "stone", x: 4, y: -4, w: 6, h: 1),
+    ],
+)

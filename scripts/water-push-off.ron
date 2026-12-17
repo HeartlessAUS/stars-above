@@ -1,0 +1,26 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Aim(x, y) is measured from the player's centre, y DOWN; AimStart(x, y) and `from: Start` from
+// the scenario's start corner (where its structures are measured from). Run it:
+//   cargo run -p sa_harness -- water-push-off            (no window, prints PASS/FAIL)
+//   agent window: see scripts/README.md
+#![enable(implicit_some)]
+(
+    title: "With 'push water' off, water flows through you as before",
+    description: "Water-lite switch (G-0014): with F5 'push water' off, walking into the wading pool leaves the surface where it was (water fills your box instead, the M3 behaviour), and nothing is made or lost. Proves the old water is one click away for comparing. (V-0007 finding 10: it now also checks the player really walked in, and that the water is inside their box.)",
+    scenario: "water-wade",
+    steps: [
+        Debug(WaterDisplace(false)),
+        Wait(30),
+        Mark("on the floor"),
+        Hold(Right),
+        Wait(50),
+        Release(Right),
+        Wait(240),
+        Check(MovedX(min: 45, max: 90)),       // in the middle of the pool, as in water-wade
+        Check(CountAround(what: Material("water"), dx: 0, dy: 0, rx: 3, ry: 9, min: 40, max: 133)),   // water in your box (±3×±9 stays inside it)
+        Check(CountAround(what: Material("water"), dx: 72, dy: 2, rx: 56, ry: 1, min: 0, max: 0, from: Start)),   // the surface didn't rise
+        Check(CountAround(what: Material("water"), dx: 72, dy: 8, rx: 56, ry: 8, min: 960, max: 960, from: Start)),
+        Check(ActiveChunks(min: 0, max: 0)),
+        Check(ClientMatchesServer),
+    ],
+)

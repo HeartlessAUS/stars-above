@@ -1,0 +1,38 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Aim(x, y) is measured from the player's centre, y DOWN; AimStart(x, y) and `from: Start` from
+// the scenario's start corner (where its structures are measured from). Run it:
+//   cargo run -p sa_harness -- save-load-water            (no window, prints PASS/FAIL)
+//   agent window: see scripts/README.md
+#![enable(implicit_some)]
+(
+    title: "Save while water is sloshing; load: it keeps moving and settles",
+    description: "M6 (G-0018): the lump of water in the water pool is saved while it is still spreading across the basin. It settles; then loading gives back exactly the sloshing moment (SameAsSaved), the water carries on moving (its chunks are still awake), and it ends level, with all 1,536 pixels kept, none spilled over the walls, and the simulation asleep.",
+    scenario: "water-pool",
+    steps: [
+        Wait(40),
+        Check(ActiveChunks(min: 1, max: 99)),   // still moving
+        Mark("sloshing"),
+        Save("sloshing"),
+        Check(SaveChunks(min: 1, max: 6)),
+        Screenshot("saved sloshing"),
+        Wait(560),
+        Check(ActiveChunks(min: 0, max: 0)),
+        Check(Level(what: Material("water"), dx: 80, dy: -24, rx: 55, ry: 23, max_diff: 1, from: Start)),
+        Load("sloshing"),
+        Check(SameAsSaved),
+        Check(WorldUnchanged),                  // since mark "sloshing"
+        Check(ActiveChunks(min: 1, max: 99)),   // the water still moves after loading
+        Check(ClientMatchesServer),
+        Screenshot("loaded sloshing"),
+        Wait(560),
+        // The same checks as water-levels: level, all of it on the basin floor, none spilled, asleep.
+        Check(Level(what: Material("water"), dx: 80, dy: -24, rx: 55, ry: 23, max_diff: 1, from: Start)),
+        Check(CountAround(what: Material("water"), dx: 80, dy: -1, rx: 55, ry: 0, min: 111, max: 111, from: Start)),
+        Check(CountAround(what: Material("water"), dx: 80, dy: -60, rx: 80, ry: 60, min: 1536, max: 1536, from: Start)),
+        Check(CountAround(what: Material("water"), dx: 8, dy: -24, rx: 8, ry: 23, min: 0, max: 0, from: Start)),
+        Check(CountAround(what: Material("water"), dx: 148, dy: -24, rx: 8, ry: 23, min: 0, max: 0, from: Start)),
+        Check(ActiveChunks(min: 0, max: 0)),
+        Check(ClientMatchesServer),
+        Screenshot("level again"),
+    ],
+)

@@ -1,0 +1,20 @@
+[package]
+name = "sa_harness"
+description = "Stars Above: the agent test harness. Plays scripted input (scripts/*.ron) through the real game code without a window and reports what happened. Engine-free."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+sa_client.workspace = true
+sa_net.workspace = true
+sa_server.workspace = true
+sa_world.workspace = true
+# M7: the in-memory link between the host and the guests of a two-client script.
+sa_link.workspace = true
+serde.workspace = true
+ron.workspace = true
+# M6: Save/Load steps read `last.txt` and check save names (the saving itself is the game's own Session code).
+sa_save.workspace = true

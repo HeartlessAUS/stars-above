@@ -1,0 +1,25 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Aim(x, y) is measured from the player's centre, y DOWN; AimStart(x, y) and `from: Start` from
+// the scenario's start corner (where its structures are measured from). Run it:
+//   cargo run -p sa_harness -- water-levels            (no window, prints PASS/FAIL)
+//   agent window: see scripts/README.md
+#![enable(implicit_some)]
+(
+    title: "Water spreads and levels out",
+    description: "A lump of water (1,536 px) falls into the left end of a 112-px-wide basin. After 10 s it covers the whole basin floor, its surface is level to within a pixel, no water is lost, and the simulation has gone to sleep.",
+    scenario: "water-pool",
+    steps: [
+        Wait(40),
+        Screenshot("pouring"),
+        Wait(560),
+        // The basin: blocks 3..16 = pixels 24..136 from the start corner, 48 px deep.
+        Check(Level(what: Material("water"), dx: 80, dy: -24, rx: 55, ry: 23, max_diff: 1, from: Start)),
+        Check(CountAround(what: Material("water"), dx: 80, dy: -1, rx: 55, ry: 0, min: 111, max: 111, from: Start)),  // the whole bottom row
+        Check(CountAround(what: Material("water"), dx: 80, dy: -60, rx: 80, ry: 60, min: 1536, max: 1536, from: Start)),
+        Check(CountAround(what: Material("water"), dx: 8, dy: -24, rx: 8, ry: 23, min: 0, max: 0, from: Start)),     // none spilled over the walls (added 2026-12-12)
+        Check(CountAround(what: Material("water"), dx: 148, dy: -24, rx: 8, ry: 23, min: 0, max: 0, from: Start)),
+        Check(ActiveChunks(min: 0, max: 0)),
+        Check(ClientMatchesServer),
+        Screenshot("level"),
+    ],
+)

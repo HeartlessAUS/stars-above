@@ -1,0 +1,76 @@
+# =====================================================================================================
+#  Stars Above: Cargo workspace (Spike 0 "Wrap & Crumble"; overview: docs/architecture.md)
+#
+#  A workspace is one build with several Rust packages ("crates") in it:
+#    crates/  the ENGINE-FREE core. Plain Rust, tested with `cargo test`. Knows nothing about drawing.
+#    apps/    the front end (macroquad, decision D-0016). It draws, plays sound and reads input.
+#    bench/   the physics comparison (Avian vs Rapier) that chose Rapier; rerun with bench.cmd.
+#  Keeping the core engine-free means the front end stays thin and could be swapped later.
+#
+#  Versions are PINNED (=x.y.z), so upgrades happen on purpose, never by accident.
+#  Licences of every dependency are checked against GPL-3.0-or-later (table in the plan).
+# =====================================================================================================
+[workspace]
+resolver = "3"
+members = ["crates/*", "apps/*", "bench/physbench"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+license = "GPL-3.0-or-later"
+rust-version = "1.100"
+publish = false
+
+[workspace.dependencies]
+# Our own crates (each is listed here once another crate starts using it)
+sa_settings = { path = "crates/sa_settings" }
+sa_world = { path = "crates/sa_world" }
+sa_sim = { path = "crates/sa_sim" }
+sa_scenarios = { path = "crates/sa_scenarios" }
+sa_client = { path = "crates/sa_client" }
+sa_net = { path = "crates/sa_net" }
+sa_server = { path = "crates/sa_server" }
+sa_harness = { path = "crates/sa_harness" }
+sa_save = { path = "crates/sa_save" }
+sa_link = { path = "crates/sa_link" }
+# The physics lab (engine-free part of bench/physbench: scenes + Rapier), without the Avian/Bevy benchmark parts.
+physbench = { path = "bench/physbench", default-features = false }
+
+# Outside crates (MIT/Apache-2.0 unless noted)
+serde = { version = "=1.0.230", features = ["derive"] }
+ron = "=0.12.3"
+proptest = "=1.12.0"
+macroquad = "=0.4.16"
+# Rigid-body physics for M4's falling pieces (chosen by the physics bench, D-0020). Plain Rust, no engine.
+rapier2d = "=0.36.1"
+# postcard: things to compact bytes (MIT OR Apache-2.0; 2.0 is still a release candidate, so 1.2), without its
+# embedded-device extras. Used by M6 saves (G-0018: serde → postcard → lz4_flex) and M7's message bytes (G-0017).
+postcard = { version = "=1.2.0", default-features = false, features = ["use-std"] }
+# M6 saves: lz4_flex (fast compression; MIT), only the parts we use (no frame format).
+lz4_flex = { version = "=0.14.2", default-features = false, features = ["std", "safe-encode", "safe-decode", "checked-decode"] }
+# M7, the second player (G-0017): the connections (renet; only the crate sa_link uses it), and renet_netcode, its
+# UDP transport (netcode 1.02 standard; step C). Licences: MIT OR Apache-2.0. renet_netcode pulls in renetcode 2.0.0
+# (MIT OR Apache-2.0) and RustCrypto's chacha20poly1305 0.10.1 with its parts (MIT OR Apache-2.0; subtle BSD-3-Clause,
+# generic-array MIT); renet itself octets 0.3.7 (BSD-2-Clause) and embedded-io (MIT OR Apache-2.0). Table: G-0017.
+renet = "=2.0.1"
+renet_netcode = "=2.0.1"
+
+# Development builds: our code builds fast (opt-level 1); dependencies are optimised (3) once and cached,
+# so the game still runs smoothly while we iterate. Release builds (run.cmd) are fully optimised.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+
+# "play" = what run.cmd uses: fully optimised for speed, but without the slow whole-program link step, so a
+# small code change rebuilds in seconds instead of ~2 minutes. `release` stays for benchmarks and sharing.
+[profile.play]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true

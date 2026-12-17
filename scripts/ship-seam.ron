@@ -1,0 +1,64 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Aim(x, y) is measured from the player's centre (a rider's moves with the ship), y DOWN.
+// Run it:  cargo run -p sa_harness -- ship-seam            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "Fly the ship across the wrap seam and land on the far side",
+    description: "M5-1 (G-0019): the planet wraps, so flying right for long enough brings you back round. The ship starts 18 blocks short of the seam (where block column 1023 meets column 0) and makes three hops to the right with mouse steering (lean right, burn, lean back, burn, drop), crossing the seam on the second. It lands on the far side as the same ship with its crate inside, nothing lost, and you get out standing on the far side.",
+    scenario: "ship-seam",
+    steps: [
+        Wait(30),
+        Hold(Right), Wait(60), Release(Right),
+        Hold(Interact), Wait(1), Release(Interact), Wait(1),
+        Check(RidingShip(true)),
+        // Mouse steering holds the ship at the angle you point, so the hops come out the same each time (with keys
+        // the crate's weight tips a thrusting ship and the pilot has to correct; ship-lift-off does that).
+        ShipControls(Mouse),
+        Aim(0, -500),
+        Mark("start"),
+        // Hop 1.
+        Hold(Thrust), Wait(30),
+        Aim(250, -500), Wait(30),                           // lean right (about 25°) under thrust
+        Aim(0, -500), Release(Thrust), Wait(30),
+        Aim(-250, -500), Hold(Thrust), Wait(30),            // lean back to brake
+        Aim(0, -500), Release(Thrust), Wait(60),            // level, drop, land
+        Check(ShipMovedX(min: 60, max: 140)),
+        // Hop 2: the ship's left edge starts about 140 px short of the seam.
+        Hold(Thrust), Wait(30),
+        Aim(250, -500), Wait(30),
+        Aim(0, -500), Release(Thrust), Wait(30),
+        Screenshot("over the seam"),
+        Aim(-250, -500), Hold(Thrust), Wait(30),
+        Aim(0, -500), Release(Thrust), Wait(60),
+        Check(ShipMovedX(min: 140, max: 280)),
+        // Hop 3.
+        Hold(Thrust), Wait(30),
+        Aim(250, -500), Wait(30),
+        Aim(0, -500), Release(Thrust), Wait(30),
+        Aim(-250, -500), Hold(Thrust), Wait(30),
+        Aim(0, -500), Release(Thrust), Wait(240),
+        // Landed past the seam: the ship's left edge started 48 px right of the start and the seam is 192 px right
+        // of it, so moving 200+ px puts the whole 56 px wide ship on the far side (the floor runs to 512 px).
+        Check(ShipMovedX(min: 200, max: 420)),
+        Check(ShipMovedY(min: -3, max: 3)),                 // back down at the floor's height
+        Check(ShipTilt(min: -10, max: 10)),
+        Check(ShipSpin(max: 1)),
+        Check(PieceInside(inner: Crate, outer: Ship)),
+        Check(CratesPutBack(min: 0, max: 0)),
+        Check(Pieces(min: 2, max: 2)),
+        Check(LostPieces(min: 0, max: 0)),
+        Check(Settled(min: 0, max: 0)),
+        Check(Chipped(min: 0, max: 0)),
+        Check(PixelsConserved),
+        Check(ClientPiecesMatch),
+        Screenshot("landed past the seam"),
+        Hold(Interact), Wait(1), Release(Interact), Wait(1),
+        Check(RidingShip(false)),
+        Check(InsideSolid(false)),
+        Check(InPiece(false)),
+        Wait(30),
+        Check(OnGround(true)),
+        Check(MovedX(min: 190, max: 420)),                  // standing on the far side of the seam
+        Screenshot("out on the far side"),
+    ],
+)

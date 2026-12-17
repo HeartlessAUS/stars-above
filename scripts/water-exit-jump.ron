@@ -1,0 +1,42 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Aim(x, y) is measured from the player's centre, y DOWN; AimStart(x, y) and `from: Start` from
+// the scenario's start corner (where its structures are measured from). Run it:
+//   cargo run -p sa_harness -- water-exit-jump            (no window, prints PASS/FAIL)
+//   agent window: see scripts/README.md
+//
+// Heights here are the player's FEET above the start corner (`Peak(from: Start)`). In swim-pool the start corner is
+// the pool floor and the water is 56 px deep, so the surface is about 58 px up once your body has pushed its water
+// aside. A normal jump lifts you about 26 px, so an exit jump's feet peak at about 58 + 26 = 84.
+#![enable(implicit_some)]
+(
+    title: "Leaving the water: the same exit jump every time, then dunk to jump again",
+    description: "Hearty's play-test of water-lite (X-0017): holding jump at the surface used to pogo, and how high you got depended on where you crossed the half-way line. Now: swim up from the bottom with jump held and the moment your feet leave the water you get a normal jump's height (F5 'exit jump' x jump speed). Keep holding jump: you tread water at the surface (head out, no second launch) for 4 s. Let go and sink fully under (the dunk), hold jump again from that shallower depth: a second launch exactly as high as the first.",
+    scenario: "swim-pool",
+    steps: [
+        Wait(120),
+        Check(OnGround(true)),                         // on the bottom, 56 px down
+        Mark("on the bottom"),
+        Hold(Jump),
+        Wait(75),                                      // swim up (about 30 ticks), the exit jump, and back down
+        Check(Peak(min: 83, max: 85, from: Start)),    // feet about a normal jump above the surface
+        Screenshot("after the first exit jump"),
+        Mark("treading"),
+        Wait(240),                                     // 4 s more of holding jump at the surface
+        Check(Peak(min: 40, max: 58, from: Start)),    // no second launch: the feet never leave the water
+        Check(OnGround(false)),                        // still up at the surface, treading water
+        Screenshot("treading water"),
+        Release(Jump),
+        Wait(12),                                      // the dunk: sink fully under, but not to the bottom
+        Check(OnGround(false)),
+        Mark("dunked"),
+        Check(Peak(min: 15, max: 36, from: Start)),    // the head is under (feet below 58 - 22 = 36), well off the bottom
+        Hold(Jump),
+        Wait(75),
+        Check(Peak(min: 83, max: 85, from: Start)),    // the second exit jump: as high as the first
+        Screenshot("after the second exit jump"),
+        Release(Jump),
+        Wait(240),
+        Check(OnGround(true)),                         // sank back to the bottom
+        Check(CountAround(what: Material("water"), dx: 4, dy: -31, rx: 46, ry: 31, min: 4928, max: 4928, from: Start)), // nothing made or lost (88 x 56)
+    ],
+)

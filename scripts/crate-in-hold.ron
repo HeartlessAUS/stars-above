@@ -1,0 +1,47 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- crate-in-hold            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "A rough landing: the crate moves in the hold but stays inside",
+    description: "M5-2 (G-0019): a loose crate in the hold of a moving ship. A hop, hard tilts both ways and a rough, tilted landing slide the crate about inside the hold, but it never passes through the hull (continuous collision on, and the safety net never has to put it back) and it ends inside the hold. It's a body inside a moving body: Spike 1's question in miniature.",
+    scenario: "ship-pad",
+    steps: [
+        Wait(30),
+        Check(CrateCcd(true)),
+        Check(PieceInside(inner: Crate, outer: Ship)),
+        Hold(Right), Wait(60), Release(Right),
+        Hold(Interact), Wait(1), Release(Interact), Wait(1),
+        Check(RidingShip(true)),
+        Mark("throw it about"),
+        Hold(Thrust), Wait(40), Release(Thrust),            // a hop
+        Hold(TiltRight), Wait(8), Release(TiltRight),       // hard right…
+        Wait(8),
+        Check(ShipTilt(min: 4, max: 30)),
+        Check(PieceInside(inner: Crate, outer: Ship)),
+        Screenshot("tilted right"),
+        Hold(TiltLeft), Wait(16), Release(TiltLeft),        // …hard left…
+        Wait(6),
+        Check(PieceInside(inner: Crate, outer: Ship)),
+        Hold(Thrust),                                       // …and a burn, tipping further left
+        Hold(TiltRight), Wait(6), Release(TiltRight),
+        Wait(30),
+        Check(ShipTilt(min: -20, max: -2)),
+        Check(PieceInside(inner: Crate, outer: Ship)),
+        Screenshot("tilted left"),
+        Release(Thrust),                                    // it drops and lands on one corner: a rough landing
+        Wait(30),
+        Check(PieceInside(inner: Crate, outer: Ship)),
+        Screenshot("rough landing"),
+        Wait(450),
+        Check(CrateMoved(min: 3)),                          // the crate slid about inside the ship…
+        Check(PieceInside(inner: Crate, outer: Ship)),      // …but ends inside the hold
+        Check(CratesPutBack(min: 0, max: 0)),               // on its own: the safety net never fired
+        Check(ShipSpin(max: 1)),
+        Check(Pieces(min: 2, max: 2)),                      // the ship and the crate: still bodies
+        Check(Chipped(min: 0, max: 0)),
+        Check(Settled(min: 0, max: 0)),
+        Check(PixelsConserved),
+        Check(ClientPiecesMatch),
+        Screenshot("crate in the hold"),
+    ],
+)

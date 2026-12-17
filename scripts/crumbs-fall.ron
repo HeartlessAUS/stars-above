@@ -1,0 +1,25 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Aim(x, y) is measured from the player's centre, y DOWN; AimStart(x, y) and `from: Start` from
+// the scenario's start corner (where its structures are measured from). Run it:
+//   cargo run -p sa_harness -- crumbs-fall            (no window, prints PASS/FAIL)
+//   agent window: see scripts/README.md
+#![enable(implicit_some)]
+(
+    title: "Crumbs: stray pixels left by mining fall",
+    description: "I-0059: mine a dirt block that has a 2 x 2 pixel nub stuck to its side. Once the block is gone the nub touches nothing, so it falls as loose crumbs and lies on the floor (for 60 s by default).",
+    scenario: "crumbs-ledge",
+    steps: [
+        Debug(BreakOff(false)),         // M4 slice 2: the ledge floats (scenario made before M4): with break-off it falls as a piece when mined next to; this script is about crumbs
+        Wait(60),
+        Check(CountAround(what: Loose, dx: 28, dy: -20, rx: 40, ry: 20, min: 0, max: 0, from: Start)),
+        AimStart(28, -28),              // the ledge block (3, -4)
+        Hold(Dig),
+        Wait(90),
+        Release(Dig),
+        Wait(90),
+        Check(CountAround(what: Solid, dx: 33, dy: -28, rx: 1, ry: 1, min: 0, max: 0, from: Start)),     // nub gone from the air
+        Check(CountAround(what: Loose, dx: 28, dy: -4, rx: 24, ry: 4, min: 4, max: 99, from: Start)),    // crumbs on the floor
+        Check(ClientMatchesServer),
+        Screenshot("crumbs on the floor"),
+    ],
+)

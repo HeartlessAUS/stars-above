@@ -1,0 +1,43 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Aim(x, y) is measured from the player's centre, y DOWN; AimStart(x, y) and `from: Start` from
+// the scenario's start corner (where its structures are measured from). Run it:
+//   cargo run -p sa_harness -- piece-on-sand            (no window, prints PASS/FAIL)
+//   agent window: see scripts/README.md
+#![enable(implicit_some)]
+(
+    title: "A shelf falls onto a sand bed and rests on it",
+    description: "M4 slice 2 (G-0015): the player mines the top block of a short wall; the shelf hanging off it breaks off and falls 24 px onto a sand bed. It comes to rest ON the sand (A-0015: sand holds what rests on it; for physics a block with 32+ sand or rock pixels is solid). The sand isn't dug into or lost, every pixel is conserved, and the player is never inside the piece.",
+    scenario: "shelf-over-sand",
+    steps: [
+        // The slice 2 world (M4 slices 3–4 have their own scripts): pieces stay pieces once they land; no chips.
+        Debug(Particles(Settle(false))),
+        Debug(Particles(ChipMaxPx(0))),
+        Debug(CrumbFadeS(0.0)),         // crumbs never fade, so every pixel can be counted
+        Wait(120),
+        Check(OnGround(true)),
+        // The sand bed: blocks x 4..11 (px 32..95), rows 0..2 (px 0..23): 8 x 3 x 64 = 1536 sand pixels.
+        Check(CountAround(what: Material("sand"), dx: 64, dy: 12, rx: 40, ry: 12, min: 1536, max: 1536, from: Start)),
+        SupportView(true),
+        Screenshot("before digging"),
+        Mark("digging"),
+        AimStart(28, -28),              // the middle of the wall's top block (3, -4)
+        Hold(Dig),
+        Wait(60),
+        Release(Dig),
+        Check(BrokenOff(min: 1, max: 1)),
+        Check(PiecePixels(min: 384, max: 448)), // the shelf's 6 blocks (and any of the dug block that hung only on it)
+        Mark("falling"),
+        Wait(180),
+        Check(PixelsConserved),
+        Check(NeverInPiece),
+        Check(PiecesAwake(min: 0, max: 0)),
+        // It rests on the sand: its footprint reaches the row just above the sand's top...
+        Check(PiecesIn(dx: 64, dy: -1, rx: 40, ry: 0, min: 1, max: 1, from: Start)),
+        // ...and not into the sand bed.
+        Check(PiecesIn(dx: 64, dy: 12, rx: 40, ry: 11, min: 0, max: 0, from: Start)),
+        Check(CountAround(what: Material("sand"), dx: 64, dy: 12, rx: 40, ry: 12, min: 1536, max: 1536, from: Start)),
+        Check(ClientPiecesMatch),
+        Check(ClientMatchesServer),
+        Screenshot("resting on the sand"),
+    ],
+)

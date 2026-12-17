@@ -1,0 +1,12 @@
+[package]
+name = "sa_scenarios"
+description = "Stars Above: dev scenarios: start anywhere, with anything, in any conditions. Engine-free."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+ron.workspace = true
