@@ -261,3 +261,6 @@ FloatingCmd 3 Tip
 FloatingCmd 4 FillRoom
 DensityModel 0 PerMaterial
 DensityModel 1 Average
+FlightModel 0 RealOrbit
+FlightModel 1 Hover
+FlightModel 2 LevelHold

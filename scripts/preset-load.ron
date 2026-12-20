@@ -13,13 +13,15 @@
         Debug(Space(PlaceShip(1400.0, 0.0, 0.0))),
         Wait(1),
         WaitUntil(ShipHeight(min: -100, max: 150), 900),
-        Check(ShipSpeed(min: 500, max: 850)),       // thick air: slower than the defaults' 895 px/s
+        Check(ShipSpeed(min: 400, max: 850)),       // thick air: slower than Spike 1's 895 px/s (measured 492.2 since
+                                                    // the flight track's taller default atmosphere, G-0027 C: thick-air
+                                                    // keeps today's defaults, so its air is thicker higher up too)
         Wait(120),
         Preset("spike1-defaults"),
         Wait(1),
         Debug(Space(PlaceShip(1400.0, 0.0, 0.0))),
         Wait(1),
         WaitUntil(ShipHeight(min: -100, max: 150), 900),
-        Check(ShipSpeed(min: 850, max: 940)),       // the defaults again (air-terminal: 895 px/s)
+        Check(ShipSpeed(min: 850, max: 940)),       // Spike 1's defaults again (air-terminal: 895 px/s)
     ],
 )

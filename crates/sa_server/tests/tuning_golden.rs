@@ -118,7 +118,7 @@ impl Probes {
 /// Every legacy setting command with its probe values (actions such as `SimStep` and `SetOrbit` aren't settings).
 /// The ranges are copied from today's `apply` clamps; the sweep covers them even if one were copied wrong.
 pub fn probes() -> Vec<DebugCmd> {
-    let d = Tuning::default();
+    let d = golden_base(); // the defaults the golden was recorded on (flight track G-0027 C: Spike 1's atmosphere)
     let mut p = Probes::default();
     // ---- Top-level DebugCmd settings (tuning.rs `apply`) ----
     p.float(DebugCmd::Gravity, (PLANET_G_MIN, PLANET_G_MAX), d.planet_g);
@@ -534,11 +534,15 @@ fn hash(t: &Tuning) -> u64 {
         f.room_water_weight,
         f.slosh_lag_s,
     ));
+    let floating_tail = tail.len();
     tail.extend(sa_net::codec::to_bytes(&t.sky));
     assert!(
         all.ends_with(&tail),
         "M3's floating settings and the sky are the last fields"
     );
+    // Flight track run 1 (G-0027) appended five fields at the end of `space`, which comes just before `floating` in
+    // postcard's bytes (`planet` isn't serialised): cut them out of the middle the same way (`without_flight_fields`).
+    let head = without_flight_fields(t, &all[..all.len() - tail.len()], floating_tail);
     let d = Tuning::default().floating;
     assert_eq!(
         (
@@ -567,7 +571,43 @@ fn hash(t: &Tuning) -> u64 {
         Tuning::default().sky,
         "a legacy command changed a sky setting"
     );
-    fnv64(&all[..all.len() - tail.len()])
+    fnv64(&head)
+}
+
+/// `head` (every byte of a tuning before the floating tail) without the flight track's five appended `space` fields
+/// (G-0027: flight model and landing helpers), checked to be their defaults: no legacy command may touch them.
+/// `floating_tail` = how many bytes of `floating` are M3's appended fields (already cut off `head`).
+fn without_flight_fields(t: &Tuning, head: &[u8], floating_tail: usize) -> Vec<u8> {
+    let s = &t.space;
+    let flight = sa_net::codec::to_bytes(&(
+        s.flight_model,
+        s.landing_assist,
+        s.landing_assist_height_px,
+        s.landing_assist_lift,
+        s.landing_assist_level,
+    ));
+    let floating_old = sa_net::codec::to_bytes(&t.floating).len() - floating_tail;
+    let end_of_space = head.len() - floating_old;
+    let start = end_of_space - flight.len();
+    assert_eq!(
+        &head[start..end_of_space],
+        &flight[..],
+        "the flight fields are the end of `space`"
+    );
+    let d = Tuning::default().space;
+    assert_eq!(
+        (s.flight_model, s.landing_assist, s.landing_assist_height_px),
+        (d.flight_model, d.landing_assist, d.landing_assist_height_px),
+        "a legacy command changed a flight setting"
+    );
+    assert_eq!(
+        (s.landing_assist_lift, s.landing_assist_level),
+        (d.landing_assist_lift, d.landing_assist_level),
+        "a legacy command changed a landing helper"
+    );
+    let mut out = head[..start].to_vec();
+    out.extend_from_slice(&head[end_of_space..]);
+    out
 }
 
 /// Today's result for every probe: `<command> <hash>` lines.
@@ -576,11 +616,20 @@ fn lines_now() -> Vec<String> {
         .into_iter()
         .map(|c| {
             let text = format!("{c:?}");
-            let mut t = Tuning::default();
+            let mut t = golden_base();
             t.apply(c);
             format!("{text} {:016x}", hash(&t))
         })
         .collect()
+}
+
+/// The tuning the golden was recorded on: today's defaults with Spike 1's atmosphere (hold height 1,000, edge of space
+/// 1,600, scale height 400). The flight track (plan G-0027 part C) made the default atmosphere taller; the golden is
+/// never regenerated, so the probes keep the base they were recorded on.
+fn golden_base() -> Tuning {
+    let mut t = Tuning::default();
+    t.space = t.space.with_spike1_atmosphere();
+    t
 }
 
 /// The golden file's probe lines (comments and blank lines skipped).
@@ -647,19 +696,23 @@ fn every_legacy_command_gives_the_golden_result() {
     let golden = golden_lines();
     let probes = probes();
     assert_eq!(probes.len(), golden.len(), "the probe list changed");
+    let base_hash = format!("{:016x}", hash(&golden_base()));
     let default_hash = format!("{:016x}", hash(&Tuning::default()));
     let mut wrong = Vec::new();
     for (cmd, g) in probes.into_iter().zip(&golden) {
-        let mut legacy = Tuning::default();
-        legacy.apply(cmd.clone());
         let (text, golden_hash) = g.rsplit_once(' ').expect("`<command> <hash>`");
+        // A NaN gives the setting's default: checked on today's defaults (the flight track moved three of them).
+        let base = if text.contains("NaN") {
+            Tuning::default()
+        } else {
+            golden_base()
+        };
+        let mut legacy = base;
+        legacy.apply(cmd.clone());
         assert_eq!(text, format!("{cmd:?}"), "the golden's probe order");
         let now = format!("{:016x}", hash(&legacy));
         let expect = if text.contains("NaN") {
-            assert_ne!(
-                golden_hash, default_hash,
-                "{text}: today NaN passed through"
-            );
+            assert_ne!(golden_hash, base_hash, "{text}: today NaN passed through");
             default_hash.as_str()
         } else {
             golden_hash
@@ -668,7 +721,7 @@ fn every_legacy_command_gives_the_golden_result() {
             wrong.push(format!("{text}: now {now}, expected {expect}"));
         }
         let (key, value) = from_legacy(&cmd).expect("a setting command");
-        let mut set = Tuning::default();
+        let mut set = base;
         set.apply(DebugCmd::Set {
             key: key.into(),
             value,

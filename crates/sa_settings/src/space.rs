@@ -13,6 +13,8 @@
 //!  space.substeps_from         pieces that can hit something | fastest anywhere   ──► DebugCmd::Space(SubstepsFrom)
 //!  camera.zoom_follows_height  on | off                                           ──► the camera (this window)
 //!  camera.space_zoom_min       1/4 | 1/2 | 1                                      ──► the camera (this window)
+//!  camera.zoom_smoothing, camera.zoom_out_on_foot / _in_ship / _in_space (flight track, G-0027 B: the zoom's glide
+//!  time and how far the wheel may zoom out in each place)                         ──► the camera (this window)
 //!  graphics.planet_view, graphics.edge_of_space_line, graphics.trajectory_line, graphics.trajectory_seconds,
 //!  hud.flight_numbers          (run 3, slice D)                                   ──► what this window draws
 //! ```
@@ -24,6 +26,10 @@ use crate::{SettingDef, Value};
 
 /// The furthest-out zoom steps "zoom follows height" may reach (screen pixels per world pixel, as words).
 pub const SPACE_ZOOM_MINS: &[&str] = &["1/4", "1/2", "1"];
+
+/// Flight track (G-0027 B.5): the furthest-out steps the WHEEL may reach on foot, in a ship and in space (screen
+/// pixels per world pixel, as words; `sa_client` `camera::zoom_limit_index` reads them).
+pub const ZOOM_LIMITS: &[&str] = &["1/4", "1/2", "1", "2", "3"];
 
 /// The Spike 1 M1 space settings.
 pub fn space_defs() -> Vec<SettingDef> {
@@ -163,7 +169,7 @@ fn camera_defs() -> Vec<SettingDef> {
             key: "camera.zoom_follows_height",
             category: "Camera",
             label: "Zoom out as you climb",
-            help: "Riding a ship, the camera zooms out step by step as you fly higher, so the ground below stays in view (about three-quarters of the way down the screen), and back in as you come down. Never closer than the zoom you chose with the wheel.",
+            help: "Riding a ship, the camera zooms out step by step as you fly higher, so the ground below stays in view (about three-quarters of the way down the screen), and back in as you come down. The wheel still zooms in or out on top of that, all the way back in if you like.",
             default: Value::Bool(true),
             range: None,
             choices: &[],
@@ -177,6 +183,49 @@ fn camera_defs() -> Vec<SettingDef> {
             default: Value::Choice("1/4".into()),
             range: None,
             choices: SPACE_ZOOM_MINS,
+            risk: None,
+        },
+        // ---- Flight track run 1 (plan G-0027 part B, Hearty's I-0139): a smooth, connected zoom ----
+        SettingDef {
+            key: "camera.zoom_smoothing",
+            category: "Camera",
+            label: "Zoom glide time (seconds)",
+            help: "How long a zoom step takes to glide in or out (the wheel, + / -, and zooming out as you climb), in seconds. 0 = jump straight to the step (the old cut). 0.15 is quick but smooth.",
+            default: Value::Float(0.15),
+            range: Some((0.0, 1.0)),
+            choices: &[],
+            risk: Some(
+                "Above about 0.5 s the zoom lags well behind the wheel and can feel sluggish.",
+            ),
+        },
+        SettingDef {
+            key: "camera.zoom_out_on_foot",
+            category: "Camera",
+            label: "Furthest wheel zoom-out on foot",
+            help: "How far the wheel may zoom out while you walk about: 1/4 (the widest, as before), 1/2, 1, 2 or 3 (one world pixel = that many screen pixels). Hearty plans a small on-foot zoom-out after the spikes.",
+            default: Value::Choice("1/4".into()),
+            range: None,
+            choices: ZOOM_LIMITS,
+            risk: None,
+        },
+        SettingDef {
+            key: "camera.zoom_out_in_ship",
+            category: "Camera",
+            label: "Furthest wheel zoom-out in a ship",
+            help: "How far the wheel may zoom out while you ride a ship inside the air: 1/4 (the widest, as before), 1/2, 1, 2 or 3. Zooming out as you climb can still go further, up to 'Furthest zoom-out while flying'.",
+            default: Value::Choice("1/4".into()),
+            range: None,
+            choices: ZOOM_LIMITS,
+            risk: None,
+        },
+        SettingDef {
+            key: "camera.zoom_out_in_space",
+            category: "Camera",
+            label: "Furthest wheel zoom-out in space",
+            help: "How far the wheel may zoom out while you ride a ship above the edge of space: 1/4 (the widest, as before), 1/2, 1, 2 or 3.",
+            default: Value::Choice("1/4".into()),
+            range: None,
+            choices: ZOOM_LIMITS,
             risk: None,
         },
     ]

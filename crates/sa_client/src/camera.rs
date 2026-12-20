@@ -1,28 +1,33 @@
 //! The free camera's maths. No input reading here (that's engine-specific); only what happens to the numbers.
 //!
-//! **Crisp pixels:** zoom only takes whole-number steps (1 world pixel = 1, 2, 3, 4, 6 or 8 screen pixels; or
-//! when zoomed out, 1 screen pixel = 2 or 4 world pixels), and the drawn position is rounded to the screen's
-//! pixel grid ([`ViewCamera::snapped`]). Without both, pixels would wobble ("shimmer") as you move.
+//! **Zoom glides between whole steps** (flight track, plan G-0027 part B, Hearty's I-0139: "the steps cut to instantly
+//! instead of smoothly zooming"). The zoom you aim for is still one of the whole steps (1 world pixel = 1, 2, 3, 4, 6 or
+//! 8 screen pixels; or zoomed out, 1 screen pixel = 2 or 4 world pixels), so a camera that has arrived draws crisp
+//! pixels; the zoom it DRAWS eases toward that step over `camera.zoom_smoothing` seconds (0 = the old instant cut).
+//! Drawing, the pointer maths and the lean toward the mouse all use the drawn zoom ([`ViewCamera::zoom`]), so nothing
+//! jumps while it glides. The drawn position is rounded to the screen's pixel grid ([`ViewCamera::snapped`]).
+//! The wheel, the height rule and the easing are in `camera/zoom.rs`.
 //!
 //! **Wrap:** `x` is never wrapped, so it can count laps round the planet; drawing uses [`ViewCamera::wrapped_x`].
 //! All screen distances here are in real ("physical") screen pixels.
 //!
 //! **Flying high (Spike 1 M1 run 2, C7, V-0012 #5).** Following you, the camera goes as high as the lost-above line
 //! ([`ViewCamera::clamp_y_between`]; Spike 0 stopped 256 px above the world). With "zoom out as you climb" on, the
-//! zoom you DRAW at ([`ViewCamera::zoom_index`]) follows your height: the closest step at which the ground below is
-//! still on screen, three-quarters of the way down, but never closer than the step you chose with the wheel
-//! ([`ViewCamera::chosen_index`]) and never further out than the floor (`camera.space_zoom_min`, default ¼: Hearty's
-//! choice, so only part of the planet is ever in view).
+//! height rule picks how far the camera zooms OUT by itself: the closest step at which the ground below is still on
+//! screen, three-quarters of the way down, never further out than the floor (`camera.space_zoom_min`, default ¼:
+//! Hearty's choice, so only part of the planet is ever in view). Since the flight track the wheel adds an offset ON TOP
+//! of that step, so the two never overwrite each other and you can always zoom all the way back in
+//! (`camera/zoom.rs` has the probe that found the fight, and the rule).
 //!
 //! ```text
 //!   how far the ground below is (the client's own world: first solid pixel straight down)
-//!        ──► height_zoom_index(chosen, floor, that distance, screen height) ──► zoom_index
+//!        ──► height_zoom_index(chosen, floor, that distance, screen height) ──► the height rule's step
 //!   e.g. chosen 3×, a 720 px screen: under 60 px your 3× · 60–90 px 2× · 90–180 px 1× · 180–360 px ½× · higher ¼×
+//!   the step aimed at = the height rule's step + the wheel's offset (held inside the limits) ──eased──► drawn zoom
 //! ```
-//!
-//! WHY whole steps, not the plan's continuous glide: crisp pixels need whole steps (above), and the plan's own
-//! fallback for in-between zooms (shimmer) is "whole zoom steps while the view is flat" — and the view stays flat
-//! until slice D's bent planet (run 3).
+
+mod zoom;
+pub use zoom::{WheelSteps, eased_zoom, wheel_per_notch, zoom_limit_index};
 
 /// The zoom steps: screen pixels per world pixel.
 pub const ZOOMS: [f64; 8] = [0.25, 0.5, 1.0, 2.0, 3.0, 4.0, 6.0, 8.0];
@@ -32,15 +37,22 @@ pub const ZOOMS: [f64; 8] = [0.25, 0.5, 1.0, 2.0, 3.0, 4.0, 6.0, 8.0];
 pub struct ViewCamera {
     pub x: f64,
     pub y: f64,
-    /// The zoom step drawn at now.
+    /// The zoom step the camera is heading for (the drawn zoom, [`ViewCamera::zoom`], eases toward it).
     pub zoom_index: usize,
-    /// Spike 1 M1 run 2 (C7): the step you chose with the wheel. "Zoom out as you climb" may draw further out than
-    /// this, never closer; with it off (or the free camera) the two are the same.
+    /// Your own step: what the wheel picks while the height rule isn't running (on foot, the free camera).
     pub chosen_index: usize,
+    /// Flight track (B.3): while the height rule runs (riding), the wheel's steps ON TOP of the rule's step (+ = in).
+    pub offset: i32,
+    /// The height rule's step (how far it zooms out by itself); your own step while it isn't running.
+    pub auto_index: usize,
+    /// Is the height rule running (riding with zoom out as you climb on)?
+    pub following_height: bool,
+    /// The zoom drawn this frame (screen pixels per world pixel), easing toward `ZOOMS[zoom_index]`.
+    pub drawn: f64,
 }
 
 impl ViewCamera {
-    /// A camera at (x, y) with the zoom step nearest `zoom`.
+    /// A camera at (x, y) with the zoom step nearest `zoom`, already arrived there.
     pub fn new(x: f64, y: f64, zoom: f64) -> ViewCamera {
         let zoom_index = nearest_zoom_index(zoom);
         ViewCamera {
@@ -48,11 +60,21 @@ impl ViewCamera {
             y,
             zoom_index,
             chosen_index: zoom_index,
+            offset: 0,
+            auto_index: zoom_index,
+            following_height: false,
+            drawn: ZOOMS[zoom_index],
         }
     }
 
-    /// Screen pixels per world pixel.
+    /// Screen pixels per world pixel, as DRAWN now (between two steps while it glides). Drawing and the pointer
+    /// maths use this, so nothing jumps.
     pub fn zoom(&self) -> f64 {
+        self.drawn
+    }
+
+    /// The step the zoom is heading for (screen pixels per world pixel).
+    pub fn target_zoom(&self) -> f64 {
         ZOOMS[self.zoom_index]
     }
 
@@ -72,23 +94,13 @@ impl ViewCamera {
         self.y += dy / self.zoom();
     }
 
-    /// Zoom `steps` steps in (positive) or out (negative) from the step you chose, never past `min_index`, keeping the
-    /// world spot under the pointer still. `pointer` is the pointer's offset from the screen centre, in screen pixels.
-    /// The new step is both the chosen and the drawn one ("zoom out as you climb" may move the drawn one out again).
+    /// Zoom `steps` steps in (positive) or out (negative) and ARRIVE at once (no glide), never past `min_index`,
+    /// keeping the world spot under the pointer still. `pointer` is the pointer's offset from the screen centre, in
+    /// screen pixels. The physics lab's camera uses this; the planet view uses [`ViewCamera::wheel`] and
+    /// [`ViewCamera::ease`] (`camera/zoom.rs`), which glide.
     pub fn zoom_steps(&mut self, steps: i32, min_index: usize, pointer: Option<(f64, f64)>) {
-        let new_index = (self.chosen_index as i32 + steps)
-            .clamp(min_index as i32, ZOOMS.len() as i32 - 1) as usize;
-        if new_index == self.zoom_index && new_index == self.chosen_index {
-            return;
-        }
-        let (old, new) = (self.zoom(), ZOOMS[new_index]);
-        if let Some((px, py)) = pointer {
-            // The spot under the pointer is at camera + pointer/zoom; keep it the same before and after.
-            self.x += px / old - px / new;
-            self.y += py / old - py / new;
-        }
-        self.zoom_index = new_index;
-        self.chosen_index = new_index;
+        self.wheel(steps, min_index);
+        self.ease(0.0, 0.0, pointer);
     }
 
     /// Keep the camera within `margin` world pixels above and below the world.
@@ -100,12 +112,6 @@ impl ViewCamera {
     /// any more) and `bottom` (world y).
     pub fn clamp_y_between(&mut self, top: f64, bottom: f64) {
         self.y = self.y.clamp(top.min(bottom), bottom);
-    }
-
-    /// Spike 1 M1 run 2 (C7): "zoom out as you climb". `height_px` = how far the ground is below the camera's centre;
-    /// `floor` = the furthest-out step allowed (the setting, and the strip's width limit). See [`height_zoom_index`].
-    pub fn follow_height(&mut self, height_px: f64, screen_h: f64, floor: usize) {
-        self.zoom_index = height_zoom_index(self.chosen_index, floor, height_px, screen_h);
     }
 
     /// A world position rounded to the screen-pixel grid. `screen_px` is the screen's size along that axis: an
@@ -346,15 +352,16 @@ mod tests {
             height_zoom_index(0, space_zoom_floor("1"), 1e6, screen_h),
             0
         );
-        // The camera keeps the wheel's choice while drawing further out.
+        // Flight track (B.3): the camera aims at the rule's step and the wheel moves from THERE (the old rule moved
+        // your hidden step 3× → 4× while the screen stayed at ¼×: the fight `camera/zoom.rs` describes).
         let mut c = ViewCamera::new(0.0, 0.0, 3.0);
-        c.follow_height(5000.0, screen_h, floor);
-        assert_eq!((c.zoom(), ZOOMS[c.chosen_index]), (0.25, 3.0));
-        c.zoom_steps(1, 0, None);
+        c.follow_height(5000.0, screen_h, floor, 0);
+        assert_eq!((c.target_zoom(), ZOOMS[c.chosen_index]), (0.25, 3.0));
+        c.wheel(1, 0);
         assert_eq!(
-            (c.zoom(), ZOOMS[c.chosen_index]),
-            (4.0, 4.0),
-            "the wheel moves from your step"
+            (c.target_zoom(), ZOOMS[c.chosen_index]),
+            (0.5, 3.0),
+            "the wheel moves from the step on screen"
         );
     }
 

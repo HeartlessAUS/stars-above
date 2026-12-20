@@ -10,6 +10,7 @@
     description: "Spike 1 M1 E1 (G-0022, P10): fly launch-to-orbit's keys into orbit, save, coast on 3 s, load the saved moment: everything is exactly as saved (the ship's and crate's poses and speeds), you're still in the seat, and the ship goes on round the same orbit (its lowest point stays above the edge of space) for a whole lap.",
     scenario: "launch-pad",
     steps: [
+        Preset("spike1-defaults"),      // flight track (G-0027 C): this orbit was measured in Spike 1's atmosphere
         Wait(30),
         Hold(Right), Wait(60), Release(Right),
         Hold(Interact), Wait(1), Release(Interact), Wait(1),

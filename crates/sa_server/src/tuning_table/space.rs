@@ -3,8 +3,8 @@
 
 use super::{TuningRow, choice_row};
 use sa_net::{
-    DragOn, ExitRule, GravityFade, LostToSpace, ReentryHeat, SidewaysPush, SkyBlocksHold,
-    SkySandGravity, SubstepsFrom, ThrustReference,
+    DragOn, ExitRule, FlightModel, GravityFade, LostToSpace, ReentryHeat, SidewaysPush,
+    SkyBlocksHold, SkySandGravity, SubstepsFrom, ThrustReference,
 };
 
 /// The rows, in the tab's order.
@@ -13,7 +13,33 @@ pub(super) fn rows() -> Vec<TuningRow> {
     rows.extend(air());
     rows.extend(ships());
     rows.extend(sky()); // Spike 1 bridge run 3 (L5)
+    rows.extend(flight()); // flight track run 1 (G-0027 A and D)
     rows
+}
+
+/// Flight track run 1 (plan G-0027): how ships fly above the edge of space (part A) and the landing helpers (part D).
+/// Set-only rows (no legacy command); placed by hand on the Space tab (`space_tab.rs` `flight_rows`).
+fn flight() -> Vec<TuningRow> {
+    vec![
+        choice_row!("space.flight_model", FlightModel, space.flight_model)
+            .label("ships in space fly (!) m1b")
+            .help("How a ship flies above the edge of space. m1a real orbit (default): speed holds you up, more speed climbs you, brake and you fall. m1b hover: no weight, thrust only, stop anywhere and look down. m1c level hold: enough sideways speed holds your height but never climbs you. Below the edge of space all three are the same; loose pieces always orbit for real.")
+            .risk("m1b: orbits stop mattering for your ship; drifting things will leave you behind"),
+        TuningRow::switch("space.landing_assist", |t| &mut t.space.landing_assist)
+            .label("landing helpers (test)")
+            .help("Landing helpers, a spike test (off by default: hard landings stay). On, a ship you ride inside the air and close to the ground below it falls a little slower and is nudged upright. No fuel yet."),
+        TuningRow::float("space.landing_assist_height_px", 0.0, 1000.0, |t| {
+            &mut t.space.landing_assist_height_px
+        })
+        .label("helpers start below (px)")
+        .help("How close to the ground below (px, from the ship's lowest point) the landing helpers start working."),
+        TuningRow::float("space.landing_assist_lift", 0.0, 1.0, |t| &mut t.space.landing_assist_lift)
+            .label("helpers cancel weight (share)")
+            .help("The share of the ship's weight the landing helpers cancel while it falls (0.3 = weak). They only slow a fall; they never lift the ship."),
+        TuningRow::float("space.landing_assist_level", 0.0, 20.0, |t| &mut t.space.landing_assist_level)
+            .label("helpers level the ship (spring)")
+            .help("How hard the landing helpers turn the ship upright (2 = weak; the tilt keys turn at 6, so your steering always wins)."),
+    ]
 }
 
 /// Gravity: the hold height, how it fades, orbit maths and the sideways push.

@@ -31,6 +31,7 @@
     start_block_x: 512,
     start_block_y: -150,                                      // 150 blocks above y = 0: structures are measured from here
     zoom: 3,
+    preset: "spike1-defaults",                               // flight track (G-0027 C): Spike 1's atmosphere, which this world was built round
     structures: [
         (material: "stone", x: -12, y: 2, w: 24, h: 2),       // the platform: its top 2 blocks under the start
         (material: "stone", x: -20, y: 77, w: 1, h: 200),     // the pillar: from about 1,200 px up down into the ground

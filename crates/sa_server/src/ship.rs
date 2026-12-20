@@ -34,9 +34,10 @@
 //!
 //! Files: this one (boarding, leaving, flying), `ship/layout.rs` (letters → picture, seat, thruster),
 //! `ship/crates.rs` (the loose crates and their safety net), `ship/tuning.rs` (the F5 Ship tab's numbers),
-//! `ship/snapshot.rs` (the save's `ships` section).
+//! `ship/snapshot.rs` (the save's `ships` section), `ship/landing_assist.rs` (flight track: weak landing helpers).
 
 mod crates;
+mod landing_assist; // flight track (G-0027 D): weak landing helpers, a test setting (off by default)
 mod layout;
 mod snapshot;
 mod tuning;
@@ -432,10 +433,15 @@ impl Server {
             // Spike 1 M1 (A4): thrust × the ship's weight on this planet (or at 1 g), less above the edge of space.
             let weight = self.tuning.thrust_weight_px(p.pose.y);
             let (drive, thrusting) = drive_for(s, p, input, &t, weight, width);
-            drives.push((s.id, rider, drive, thrusting));
+            // Flight track (G-0027 D): the landing helpers (off by default: nothing, at no cost).
+            let assist = self.landing_assist(p, rider.is_some());
+            drives.push((s.id, rider, drive, thrusting, assist));
         }
-        for (id, rider, drive, thrusting) in drives {
+        for (id, rider, drive, thrusting, assist) in drives {
             self.crumble.drive(id, drive);
+            if assist != landing_assist::Assist::default() {
+                self.crumble.assist(id, assist.lift, assist.turn);
+            }
             self.crumble.set_spin_damping(id, t.spin_damping);
             if let Some(r) = rider.and_then(|r| self.ships.riders.get_mut(&r)) {
                 r.thrusting = thrusting;

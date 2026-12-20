@@ -1,0 +1,53 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:
+//   cargo run -p sa_harness -- landing-assist-on            (no window, prints PASS/FAIL)
+//
+// Flight track run 1 (plan G-0027 part D, Hearty's I-0138: landing helpers "both, weak, as a spike setting for
+// testing" · "automatic near ground"). The same drop twice: the tiny ship (crate aboard, you riding) put 400 px up,
+// tipped right with D for 0.2 s, then let fall onto the pad with no keys. The checks are read on the last tick BEFORE
+// it touches (50 ticks after the tip), so they compare the two approaches exactly.
+// MEASURED with today's defaults (the taller atmosphere, G-0027 C; ranges set round these): helpers ON (defaults: from
+// 150 px, 0.3 of the weight, level 2) 508.4 px/s and 21.0° tilted; helpers OFF 549.5 px/s and 21.8°. (First measured
+// in Spike 1's thinner air: 538.4 / 20.7° on, 583.1 / 21.8° off, the same as a run that never turned them on, so "off"
+// is today's hard landing.) WEAK on purpose (Hearty's word): the defaults only work in
+// the last 150 px (about a quarter of a second at this speed); F5 Space has the sliders to try more.
+// FAIL-FIRST (checked once with the helpers left off for the first drop, a throwaway zz-probe copy, then deleted): the
+// "on" checks read 549.5 px/s and 21.8° and fail (in Spike 1's air: 583.1 and 21.8°).
+#![enable(implicit_some)]
+(
+    title: "Landing helpers: the same tipped drop lands slower and less tilted with them on",
+    description: "Launch pad, riding the tiny ship (keys): put it 400 px up, tip it right for 0.2 s and let it fall onto the pad. With the landing helpers on (F5 Space; off by default) it is falling slower and is less tilted just before it touches than the same drop with them off; both land, come upright on the pad with the crate inside, and nothing is made or lost.",
+    scenario: "launch-pad",
+    steps: [
+        Wait(30),
+        Hold(Right), Wait(60), Release(Right),
+        Hold(Interact), Wait(1), Release(Interact), Wait(1),
+        Check(RidingShip(true)),
+        ShipControls(Keys),
+        // ---- with the helpers ----
+        Debug(Set(key: "space.landing_assist", value: Bool(true))),
+        Debug(Space(PlaceShip(400.0, 0.0, 0.0))),
+        Hold(TiltRight), Wait(12), Release(TiltRight),
+        Wait(50),                                            // the last tick before it touches
+        Check(ShipFallSpeed(min: 500, max: 517)),            // measured 508.4 (538.4 in Spike 1's thinner air)
+        Check(ShipTilt(min: 20.5, max: 21.4)),               // measured 21.0 (20.7 in Spike 1's air)
+        Screenshot("helpers on - just before touchdown"),
+        Wait(180),
+        Check(ShipTilt(min: -10, max: 10)),                  // upright on the pad
+        Check(PieceInside(inner: Crate, outer: Ship)),
+        Check(RidingShip(true)),
+        // ---- the same drop without them (today's hard landing) ----
+        Debug(Set(key: "space.landing_assist", value: Bool(false))),
+        Debug(Space(PlaceShip(400.0, 0.0, 0.0))),
+        Hold(TiltRight), Wait(12), Release(TiltRight),
+        Wait(50),
+        Check(ShipFallSpeed(min: 540, max: 560)),            // measured 549.5: faster than with the helpers (583.1 in Spike 1's air)
+        Check(ShipTilt(min: 21.5, max: 22.2)),               // measured 21.8: more tilted
+        Screenshot("helpers off - just before touchdown"),
+        Wait(180),
+        Check(ShipTilt(min: -10, max: 10)),
+        Check(PieceInside(inner: Crate, outer: Ship)),
+        Check(CratesPutBack(min: 0, max: 0)),
+        Check(MaterialTotal),
+    ],
+)

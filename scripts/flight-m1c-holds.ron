@@ -1,0 +1,42 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:
+//   cargo run -p sa_harness -- flight-m1c-holds            (no window, prints PASS/FAIL)
+//
+// Flight track run 1 (plan G-0027 part A, Hearty's I-0121 "m1c ... speed to keep orbit still required (downwards
+// gravity), but removes upwards motion ... enough sidewards velocity just keeps you at the same y"). The script pins
+// its own space numbers (hold height 1,000 px, edge of space 1,600 px: Spike 1 M1's), so part C's taller atmosphere
+// can't move what it tests. Circular speed at 3,000 px with them: R x sqrt(g / r) = 1,303.8 x sqrt(257.9 / 4,303.8)
+// = 319.2 px/s over the ground (`Ring::circular_vx`); 1.5x = 478.8, 0.7x = 223.4.
+// FAIL-FIRST (checked once with flight model m1a in a throwaway zz-probe copy, then deleted): at 1.5x circular speed
+// the ship climbed to 3,602.8 px in 2 s and 10,162.5 px in 10 s, at 874 px/s (the ring push is 2.25x its weight): 3 of
+// 5 checks failed. Measured with m1c: 3,000.0 px at every check, 478.8 px/s; at 0.7x it fell to 1,247.9 px in 5 s.
+#![enable(implicit_some)]
+(
+    title: "m1c level hold: sideways speed holds your height but never climbs you",
+    description: "Flight model m1c (F5 Space, 'ships in space fly'): the tiny ship 3,000 px up (above the edge of space) at circular speed holds its height; at 1.5x circular speed it does NOT climb (it stays within a few px); slower than circular (0.7x) it falls.",
+    scenario: "orbit-lab",
+    steps: [
+        Wait(30),                                            // the ship settles on the pad
+        Debug(Space(HoldHeight(1000.0))),                    // pinned: Spike 1 M1's numbers (see the header)
+        Debug(Space(AtmosphereTop(1600.0))),
+        Debug(Set(key: "space.flight_model", value: Choice("LevelHold"))),
+        Debug(Space(SetOrbit(3000.0, 3000.0))),              // circular at 3,000 px, moving right
+        Wait(1),
+        Mark("circular"),
+        Wait(600),
+        Check(ShipHeight(min: 2995, max: 3005)),
+        Debug(Space(PlaceShip(3000.0, 478.8, 0.0))),         // 1.5x circular speed, level
+        Wait(1),
+        Mark("fast"),
+        Wait(120),                                           // 2 s
+        Check(ShipHeight(min: 2995, max: 3005)),             // m1a: by now it would be climbing fast
+        Wait(480),                                           // 10 s in all
+        Check(ShipHeight(min: 2995, max: 3005)),             // m1a: hundreds of px higher
+        Check(ShipSpeed(min: 470, max: 490)),                // and keeps its speed (no climb, no slowing)
+        Debug(Space(PlaceShip(3000.0, 223.4, 0.0))),         // 0.7x circular speed
+        Wait(1),
+        Mark("slow"),
+        Wait(300),                                           // 5 s
+        Check(ShipHeight(min: -9999, max: 2900)),            // it falls
+    ],
+)

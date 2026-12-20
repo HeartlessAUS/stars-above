@@ -3672,6 +3672,7 @@ dependencies = [
  "sa_scenarios",
  "sa_server",
  "sa_world",
+ "serde",
 ]
 
 [[package]]

@@ -1,0 +1,43 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:
+//   cargo run -p sa_harness -- flight-m1b-parks            (no window, prints PASS/FAIL)
+//
+// Flight track run 1 (plan G-0027 part A, Hearty's I-0121 "m1b ... you could stop in place and just look down at the
+// world"). The script pins its own space numbers (hold height 1,000 px, edge of space 1,600 px: Spike 1 M1's), so a
+// change to the defaults (part C's taller atmosphere) can't move what it tests.
+// FAIL-FIRST (checked once with flight model m1a in a throwaway zz-probe copy, then deleted): the ship fell 2,981 px
+// back onto the pad in the 30 s "parked" wait, and the nudge then moved it 1.3 px (it was sitting on the pad): 4 of 9
+// checks failed. Measured with m1b: 0.0 px in 30 s, then -1,153.7 px in the 10 s coast, still rising at 115.3 px/s.
+// Also measured (probe of the cargo rule, `space/flight_model.rs`): with the crate left on m1a, the crate's weight
+// sank the "parked" ship 3,013 px to the pad.
+#![enable(implicit_some)]
+(
+    title: "m1b hover: a ship let go in space stays put; thrust moves it and it keeps drifting",
+    description: "Flight model m1b (F5 Space, 'ships in space fly'): get into the tiny ship on the launch pad (crate in the hold), put it 3,000 px up, still, above the edge of space, and let go: 30 s later it has moved less than 3 px and the crate is still in the hold, hardly moved. Then 0.1 s of thrust straight up: with no weight it keeps that speed and drifts up for 10 s.",
+    scenario: "launch-pad",
+    steps: [
+        Wait(30),                                            // the ship and its crate settle on the pad
+        Debug(Space(HoldHeight(1000.0))),                    // pinned: Spike 1 M1's numbers (see the header)
+        Debug(Space(AtmosphereTop(1600.0))),
+        Debug(Set(key: "space.flight_model", value: Choice("Hover"))),
+        Hold(Right), Wait(60), Release(Right),
+        Hold(Interact), Wait(1), Release(Interact), Wait(1),
+        Check(RidingShip(true)),
+        Debug(Space(PlaceShip(3000.0, 0.0, 0.0))),           // above the edge of space, still, upright
+        Wait(30),                                            // the crate drops onto the hold's floor and rests
+        Mark("parked"),
+        Wait(1800),                                          // 30 s with no keys
+        Check(ShipHeight(min: 2950, max: 3050)),
+        Check(ShipMovedX(min: -3, max: 3)),
+        Check(ShipMovedY(min: -3, max: 3)),
+        Check(PieceInside(inner: Crate, outer: Ship)),       // the crate floats with its ship (space/flight_model.rs)
+        Check(CratesPutBack(min: 0, max: 0)),
+        Screenshot("parked in space, looking down"),          // agent window: the planet below a still ship
+        Hold(Thrust), Wait(6), Release(Thrust),              // a 0.1 s nudge straight up
+        Mark("coasting"),
+        Wait(600),                                           // 10 s with no keys
+        Check(ShipMovedY(min: -1400, max: -1000)),           // measured: see the run report
+        Check(ShipFallSpeed(min: -130, max: -100)),          // still rising at the nudge's speed: no weight
+        Check(PieceInside(inner: Crate, outer: Ship)),
+    ],
+)

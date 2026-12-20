@@ -1,0 +1,15 @@
+// A Stars Above F5 preset (Spike 1 M1, I-0049): load it from the F5 Space tab. Every field is optional; what isn't
+// here takes its default.
+// SPIKE 1 DEFAULTS: the numbers Spike 1 M1 run 2 shipped with. Since the flight track (plan G-0027 part C, Hearty's
+// I-0137 "we need more space between the planet and space") the defaults have a taller atmosphere (hold height 2,500,
+// edge of space 4,000, scale height 1,000), so this preset now names Spike 1's three (1,000 / 1,600 / 400): load it to
+// fly the old, shorter climb. The sky-lab, orbit-lab and orbit-sandfall scenarios start with it, because their worlds
+// were built round these heights (the sky lab's platform sits above Spike 1's edge of space). `defaults.ron` is a
+// clean start with today's defaults.
+(
+    space: (
+        hold_height_px: 1000.0,
+        atmosphere_top_px: 1600.0,
+        scale_height_px: 400.0,
+    ),
+)

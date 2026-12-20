@@ -64,6 +64,29 @@ impl Physics {
         }
     }
 
+    /// Flight track (G-0027 D, `ship/landing_assist.rs`): the landing helpers' push on piece `id` for the next step,
+    /// ON TOP of its drive (call after [`Physics::drive_piece`], which clears last tick's): `lift` px/s² straight up at
+    /// its centre of mass (so it never turns it) and `turn` rad/s² clockwise. Noted with the drive's push, so the
+    /// landing check doesn't read it as a hit.
+    pub fn assist_piece(&mut self, id: u32, lift: f64, turn: f64) {
+        let Some(rb) = self
+            .pieces
+            .get(&id)
+            .and_then(|h| self.world.bodies.get_mut(*h))
+        else {
+            return;
+        };
+        if lift != 0.0 {
+            let up = rapier2d::prelude::Vector::new(0.0, (lift / PX_PER_M) as f32 * rb.mass());
+            rb.add_force(up, true);
+            self.ring.add_push(id, (0.0, -lift)); // px/s², y down
+        }
+        if turn != 0.0 {
+            let inertia = rb.mass_properties().local_mprops.principal_inertia();
+            rb.add_torque(-(turn as f32) * inertia, true); // clockwise on screen = Rapier's negative
+        }
+    }
+
     /// How quickly piece `id`'s spin dies down on its own (Rapier's angular damping, per second). 0 = never.
     pub fn set_spin_damping(&mut self, id: u32, per_s: f64) {
         if let Some(rb) = self

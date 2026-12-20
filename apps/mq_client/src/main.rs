@@ -33,6 +33,7 @@
 
 mod agent;
 mod debug_panel;
+mod dev_settings; // report key (G-0026): the Developer settings for the recorder, the gameplay log, the detectors
 mod flight_hud; // Spike 1 M1 run 3 (D3-D4): the path line, heat gauge and glow, flight numbers
 mod groundwork; // Spike 1 M0: F3 zone/picture lines, the "nothing made or lost" warning
 mod input;
@@ -54,7 +55,7 @@ use lab_view::LabView;
 use macroquad::miniquad::conf::Platform;
 use macroquad::prelude::*;
 use sa_client::build_info::{BuildStamp, age_text};
-use sa_client::camera::{ViewCamera, follow_target, min_zoom_index};
+use sa_client::camera::{ViewCamera, WheelSteps, follow_target, wheel_per_notch};
 use sa_client::session::{Session, scenario_dir};
 use sa_client::support_view::SupportView;
 use sa_client::view::SPACE_RGB;
@@ -97,6 +98,8 @@ struct Game {
     session: Session,
     view: WorldView,
     cam: ViewCamera,
+    /// Flight track (G-0027 B.4): the mouse wheel's leftover part-notches (a touchpad's small deltas add up).
+    wheel: WheelSteps,
     seen_generation: u32,
     /// Free camera (look around) instead of following the player.
     free_camera: bool,
@@ -153,7 +156,7 @@ async fn main() {
     // M7: `--host` / `--join` (net_window.rs). A guest joins instead of starting a world of its own.
     let launch = net_window::Launch::from_args(&settings);
     let (mut session, agent) = if agent::agent_mode() {
-        match agent::AgentRun::start(&project_root, &launch) {
+        match agent::AgentRun::start(&project_root, &launch, &settings) {
             Ok((run, session)) => (session, Some(run)),
             Err(e) => {
                 eprintln!("agent mode: {e}");
@@ -194,6 +197,7 @@ async fn main() {
         session,
         view: WorldView::default(),
         cam: ViewCamera::new(0.0, 0.0, 3.0),
+        wheel: WheelSteps::default(),
         seen_generation: u32::MAX,
         free_camera: false,
         material: 0,
@@ -411,15 +415,32 @@ fn play_frame(g: &mut Game) {
     let height = g.session.world.size().height_px() as f64;
 
     // Camera: zoom always; then either free movement or following the player.
+    // Flight track (G-0027 B): wheel deltas add up into whole notches (a quick flick is several steps); the zoom
+    // glides to its step (`camera.zoom_smoothing`); riding, the wheel rides on top of "zoom out as you climb".
     let (sw, sh) = (screen_width(), screen_height());
-    let wheel = mouse_wheel().1;
-    let mut steps = wheel.signum() as i32 * (wheel != 0.0) as i32;
+    let mut steps = g
+        .wheel
+        .add(mouse_wheel().1 as f64, wheel_per_notch(cfg!(windows)));
     steps += is_key_pressed(KeyCode::Equal) as i32 + is_key_pressed(KeyCode::KpAdd) as i32;
     steps -= is_key_pressed(KeyCode::Minus) as i32 + is_key_pressed(KeyCode::KpSubtract) as i32;
+    if let Some(a) = g.agent.as_mut() {
+        steps = a.take_zoom(); // agent mode: the script's `Zoom(n)` notches, never the real wheel
+    }
     let mouse_off = ((mouse.x - sw / 2.0) as f64, (mouse.y - sh / 2.0) as f64);
+    let (px, py) = g.session.player_draw_pos();
+    let centre = (px + PLAYER_W as f64 / 2.0, py + PLAYER_H as f64 / 2.0);
+    let limit = space_settings::zoom_limit(&g.session, s, centre, sw, width);
+    let smoothing = s.float("camera.zoom_smoothing");
+    // WHY a fixed step in agent mode: one tick per frame there, so the glide (and `DrawnZoom`) repeats exactly.
+    let zoom_dt = if g.agent.is_some() {
+        sa_server::TICK_DT
+    } else {
+        dt
+    };
     if g.free_camera {
-        g.cam
-            .zoom_steps(steps, min_zoom_index(sw as f64, width), Some(mouse_off));
+        g.cam.no_height(limit);
+        g.cam.wheel(steps, limit);
+        g.cam.ease(zoom_dt, smoothing, Some(mouse_off)); // the spot under the pointer stays still as it glides
         let axis = |neg: [KeyCode; 2], pos: [KeyCode; 2]| {
             (pos.iter().any(|k| is_key_down(*k)) as i32
                 - neg.iter().any(|k| is_key_down(*k)) as i32) as f64
@@ -440,10 +461,14 @@ fn play_frame(g: &mut Game) {
             g.cam.pan_screen(-moved.x as f64, -moved.y as f64);
         }
     } else {
-        g.cam
-            .zoom_steps(steps, min_zoom_index(sw as f64, width), None);
-        let (px, py) = g.session.player_draw_pos();
-        let centre = (px + PLAYER_W as f64 / 2.0, py + PLAYER_H as f64 / 2.0);
+        // Spike 1 M1 run 2 (C7) + flight track (B.3): riding, the height rule zooms out as you climb and the wheel's
+        // offset rides on top (`camera.rs`, `camera/zoom.rs`, `space_settings.rs`).
+        space_settings::follow_height(&mut g.cam, &g.session, s, centre, (sw, sh), width, limit);
+        g.cam.wheel(steps, limit);
+        g.cam.ease(zoom_dt, smoothing, None);
+        // The lean toward the pointer uses the DRAWN zoom, so it glides with the zoom. Checked for the new zooms: the
+        // lean is at most `camera.look_ahead` of the pointer's distance from the centre ON SCREEN at every zoom
+        // (`follow_target`), so it never swings further out at ¼× than at 1×.
         let target = follow_target(
             centre,
             mouse_off,
@@ -451,8 +476,9 @@ fn play_frame(g: &mut Game) {
             s.float("camera.look_ahead"),
         );
         g.cam.glide_to(target, width, dt, 12.0);
-        // Spike 1 M1 run 2 (C7): riding a ship, zoom out as you climb (`camera.rs`, `space_settings.rs`).
-        space_settings::follow_height(&mut g.cam, &g.session, s, centre, (sw, sh), width);
+    }
+    if let Some(a) = g.agent.as_mut() {
+        a.set_drawn_zoom(g.cam.zoom()); // flight track (G-0027 B): for the script's `DrawnZoom` checks
     }
     g.last_mouse = Some(mouse);
     // Spike 1 M1 run 2 (C7): no top limit but the lost-above line (Spike 0: 256 px above the world).
@@ -656,13 +682,14 @@ fn draw_overlay(g: &mut Game, width: f64) {
             g.session.scenario_name, g.session.scenario.title, g.session.scenario.seed
         ),
         format!(
-            "Player: block x {} of {}, y {} | {} | laps: {} | zoom {}",
+            "Player: block x {} of {}, y {} | {} | laps: {} | zoom {:.2} (to {})",
             (me.x / BLOCK_PX as f64).floor(),
             size.width_blocks(),
             (me.y / BLOCK_PX as f64).floor(),
             footing_text(&me),
             g.cam.laps(width),
-            g.cam.zoom()
+            g.cam.zoom(), // flight track (G-0027 B): the drawn zoom glides; "to" = the step it's heading for
+            g.cam.target_zoom()
         ),
         format!(
             "Run: {}/{} | jump: {} or {} | dig: {} | place: {}",

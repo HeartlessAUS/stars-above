@@ -81,8 +81,11 @@ mod tests {
     /// sky-lab platform's row (about 1,800 px up) falls at a bit over half the planet's g.
     #[test]
     fn rows_below_the_hold_height_get_the_planets_g_exactly() {
+        // Flight track (G-0027 C): Spike 1's atmosphere, which the sky lab's heights were built round.
+        let spike1 = crate::space::SpaceTuning::default().with_spike1_atmosphere();
         let t = Tuning {
             planet_g: 0.38,
+            space: spike1,
             ..Tuning::default()
         };
         let ground_row = (t.planet.ground_y_px as i64).div_euclid(64);
@@ -93,7 +96,10 @@ mod tests {
         let high = (hold_y as i64 - 2000).div_euclid(64);
         assert!(row_gravity(&t, high) < 0.38 * 0.8, "row {high} fades");
         assert!(ground_row >= 0);
-        let t1 = Tuning::default();
+        let t1 = Tuning {
+            space: spike1,
+            ..Tuning::default()
+        };
         let platform = ((t1.planet.ground_y_px - 1800.0) as i64).div_euclid(64);
         let g = row_gravity(&t1, platform);
         assert!((0.4..0.7).contains(&g), "the sky-lab platform's row: {g}");

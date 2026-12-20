@@ -182,6 +182,10 @@ pub struct Session {
     save_blocks: BTreeMap<String, String>,
     /// Spike 1 M2 run 2 (D3): this window's surface springs, run from the server's wave kicks (`waves.rs`).
     pub waves: crate::waves::ClientWaves,
+    /// Report key (G-0026 step 1, `session/recording.rs`): what the world was last loaded from (kept on every load,
+    /// so the recorder can be switched on right after it), and the recorder itself (None = off, the default).
+    start_point: Option<crate::recorder::Start>,
+    recorder: Option<crate::recorder::Recorder>,
 }
 
 /// A falling piece on the client: its pixels (exactly as they were in the world) and where it is.
@@ -223,6 +227,10 @@ mod space;
 mod sky;
 // Spike 1 M3 (B4): drawing a player aboard a ship on our own copy of its deck (`session/aboard_view.rs`).
 mod aboard_view;
+// Report key (G-0026 step 1): the recorder's hooks and playing a recording back (`session/recording.rs`).
+mod recording;
+// Report key (G-0026 step 3): what the gameplay log reads from the server (`session/flight.rs`).
+mod flight;
 pub use saves::{
     LoadReport, SaveOptions, SaveReport, StartPlan, last_save, start_plan, world_name,
 };
@@ -319,6 +327,8 @@ impl Session {
             particles: Vec::new(),
             save_blocks: BTreeMap::new(),
             waves: Default::default(),
+            start_point: None,
+            recorder: None,
         }
     }
 
@@ -392,6 +402,7 @@ impl Session {
             return vec!["you joined someone else's game: the host chooses the scenario".into()];
         }
         let (world, problems) = self.build_planet(&scenario);
+        let prior = self.prior_tuning(); // report key: the old server's numbers (install_server keeps their net part)
         // The client starts with an identical copy (in-process this is a plain copy; a guest builds the same planet
         // from the host's Welcome: `net_view.rs`).
         self.world = world.clone();
@@ -432,6 +443,7 @@ impl Session {
         self.particles.clear();
         self.waves.clear(); // Spike 1 M2 D3: a new world has still water
         self.generation += 1;
+        self.loaded_scenario(prior); // report key: the recorder's start point (`session/recording.rs`)
         problems
     }
 
@@ -683,13 +695,16 @@ impl Session {
             return;
         };
         self.link.send_to_server(ClientMsg::Input(ME, input));
-        for m in self.link.drain_for_server() {
+        let msgs = self.link.drain_for_server();
+        recording::on_tick(&mut self.recorder, &msgs); // report key: off (None) unless switched on
+        for m in msgs {
             server.handle(m);
         }
         for m in server.tick() {
             self.link.send_to_client(m);
         }
         self.host_send();
+        recording::after_tick(&mut self.recorder, self.server.as_ref(), self.host.as_ref());
     }
 
     /// Hosting: renet's clock, then everything the guests did: joins (a player and a `Welcome`), leaves, input,
@@ -969,6 +984,7 @@ impl Session {
     /// Land every flying particle at once (what a save does first, M6; the harness's `LandParticles` step). The
     /// chunks they land in reach our copy with the next tick's messages. A guest has no server: nothing to land.
     pub fn land_all_particles(&mut self) -> usize {
+        self.rec_event(crate::recorder::RecEvent::LandParticles); // report key
         self.server.as_mut().map_or(0, Server::land_all_particles)
     }
 
@@ -1107,6 +1123,7 @@ impl Session {
                 self.materials_version += 1;
                 // M7 step C: guests use the host's table, so every guest is sent it (and later guests' Welcome).
                 let text = self.materials.to_ron();
+                self.rec_materials(&text, motion_changed); // report key: a reload is replayed at the same place
                 if let Some(s) = self.server.as_mut() {
                     s.materials_changed(text);
                 }

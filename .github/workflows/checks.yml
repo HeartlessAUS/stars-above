@@ -1,0 +1,75 @@
+# =====================================================================================================
+#  Stars Above: automatic checks on every push and pull request (free GitHub Actions minutes for public repos)
+#
+#  What runs, and why:
+#    windows (must pass)  : the game is developed and played on Windows, so this is the real gate.
+#                           fmt -> clippy -> unit tests -> every scripted test in scripts/ (the agent test harness).
+#    linux (information)  : the same checks on Linux. Allowed to fail for now: a few exact-bits physics results can
+#                           differ between operating systems, and this job shows exactly where before anyone plays
+#                           together across systems. It turns into a real gate once it's green on its own.
+#
+#  bench/physbench is the old physics comparison (it pulls in the Bevy engine for one side of the benchmark). It is
+#  excluded from the workspace runs so the checks stay fast; its engine-free part is still built and tested, because
+#  the game uses it (without the Bevy feature).
+#
+#  Undo: delete this file and push.
+# =====================================================================================================
+name: checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch: # a "Run workflow" button on the Actions tab
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0 # incremental builds only help on a developer's PC; off makes the cache smaller
+
+jobs:
+  checks:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    # Linux is information only for now (see the header).
+    continue-on-error: ${{ matrix.os == 'ubuntu-latest' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      # The game window (macroquad) needs the X11, OpenGL and sound headers to compile on Linux.
+      - name: Linux libraries for the game window
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxi-dev libgl1-mesa-dev libasound2-dev
+
+      # Pins the Rust version used by the checks (the same one the game is developed with; Cargo.toml's
+      # rust-version says the minimum). Upgrading is a deliberate one-line change here.
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.1"
+          components: rustfmt, clippy
+
+      # Keeps compiled dependencies between runs (Rapier, macroquad, ...), so later runs take minutes, not ages.
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Formatting (cargo fmt)
+        run: cargo fmt --all --check
+
+      - name: Lints (cargo clippy, warnings fail)
+        run: cargo clippy --workspace --exclude physbench --all-targets -- -D warnings
+
+      - name: Unit tests
+        run: cargo test --workspace --exclude physbench --no-fail-fast
+
+      - name: Physics lab tests (engine-free part, no Bevy)
+        run: cargo test -p physbench --no-default-features
+
+      # Every script in scripts/ is a small play-through with checks (see scripts/README.md). Exit code 1 if any fails.
+      - name: Scripted tests (agent test harness)
+        run: cargo run -p sa_harness -- --all

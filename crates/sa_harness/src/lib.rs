@@ -60,6 +60,10 @@ mod floating_checks;
 pub use floating_checks::FloatBody; // run 3: which body `Submerged` and `Bob` look at
 // Spike 1 bridge: the sky checks (`SkyChunks`; run 3 adds `OrbitingPieces`, `SupportBand`).
 mod sky_checks;
+// Report key (G-0026 step 2): `Record`, `Replay` and `start_save` (`replay_steps.rs`).
+mod replay_steps;
+// Flight track run 1 (G-0027 B): the agent window's drawn zoom (`DrawnZoom`).
+mod camera_checks;
 
 // ------------------------------------------------------------------------------------------------------------
 // The script file
@@ -86,6 +90,10 @@ pub struct Script {
     /// [`ExpectFail`]); None (the default) for every other script.
     #[serde(default)]
     pub expect_fail: Option<ExpectFail>,
+    /// Report key (G-0026 step 2): start from this save file (`.sav`, from the project folder) instead of a fresh
+    /// `scenario` (the save's own scenario is used). None (the default): a fresh scenario, as always.
+    #[serde(default)]
+    pub start_save: Option<String>,
 }
 
 /// A script that is EXPECTED to fail for now (Spike 1 M3: `walk-on-moving-ship` fails on today's game until slice B
@@ -199,6 +207,18 @@ pub enum Step {
     /// How the driven client steers a ship (the `ships.controls` setting): `ShipControls(Keys)` (default) or
     /// `ShipControls(Mouse)` (the ship turns its up towards the aim).
     ShipControls(sa_net::ShipControls),
+    // ---- Report key (G-0026 step 2; `replay_steps.rs`) ----
+    /// Switch the game's recorder on (`Record(true)`, before the first tick: a recording starts right after a load)
+    /// or off.
+    Record(bool),
+    /// Replay a recording in a session of its own that then replaces the script's: `Replay("self")` (this script's
+    /// own recording so far) or `Replay("<path>")` (a `.rec` file or a folder holding `recording.rec`). Runs one tick
+    /// per step of the script; passes only if every tick's check hash and the end fingerprint are equal.
+    Replay(String),
+    // ---- Flight track run 1 (G-0027 B): the zoom ----
+    /// Agent window only: turn the mouse wheel this many notches (+ = in, − = out), as a player would. Headless runs
+    /// have no camera and only note it. Check the result with `DrawnZoom` (`camera_checks.rs`).
+    Zoom(i32),
 }
 
 /// Things a script can check.
@@ -576,6 +596,16 @@ pub enum Check {
     /// The water in room `room` (1 = the first, numbered by their top-left pixel) of the scenario's first ship NOW,
     /// pixels.
     RoomWater { room: u16, min: u32, max: u32 },
+    // ---- Report key (G-0026 step 3): the detectors (`sa_client`'s `detectors.rs`), counted since the last `Mark` ----
+    /// The player's box wasn't inside solid world pixels on ANY tick since the last `Mark` (on the planet, not riding).
+    NeverInsideSolid,
+    /// At most this many suspicious events since the last `Mark` (inside solid or a piece, fell through a deck, a
+    /// position jump, a handover jump, not a number).
+    Suspicious { max: usize },
+    // ---- Flight track run 1 (G-0027 B): the zoom (`camera_checks.rs`) ----
+    /// Agent window only: the zoom the window DRAWS now (screen px per world px, between two steps while it glides),
+    /// as of the last frame. Headless runs have no camera: the check is noted as skipped and passes.
+    DrawnZoom { min: f64, max: f64 },
 }
 
 /// Which pixels a count looks for.
@@ -646,11 +676,16 @@ pub fn list(dir: &Path) -> Vec<String> {
 /// settled" and cost checks. A script can switch it back on with `Debug(BreakOffAtLoad(true))` as its first step.
 pub fn start_session(script: &Script, scenario_dir: &Path) -> Result<Session, String> {
     let (mut session, problem) = Session::start(scenario_dir.to_path_buf(), &script.scenario);
-    session.debug(DebugCmd::BreakOffAtLoad(false));
-    match problem {
-        Some(p) => Err(p),
-        None => Ok(session),
+    if let Some(p) = problem {
+        return Err(p);
     }
+    // Report key (G-0026 step 2): a script may start from a save instead. WHY before the debug below: loading puts a
+    // fresh link in place, so a command sent before it would be lost.
+    if let Some(path) = &script.start_save {
+        replay_steps::load_start_save(&mut session, path)?;
+    }
+    session.debug(DebugCmd::BreakOffAtLoad(false));
+    Ok(session)
 }
 
 // ------------------------------------------------------------------------------------------------------------
@@ -737,12 +772,16 @@ pub struct Snapshot {
 
 /// What the agent window should show, as set by the script's `SupportView` / `Colliders` steps. Headless runs ignore
 /// it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ViewState {
     /// The F6 support view is on.
     pub support_view: bool,
     /// The F5 Crumble tab's collider debug drawing is on (M4 slice 2).
     pub colliders: bool,
+    /// Flight track (G-0027 B): wheel notches the script turned (`Zoom(n)`) that the window hasn't used yet.
+    pub zoom_notches: i32,
+    /// Flight track (G-0027 B): the zoom the window drew last frame (None headless), for `DrawnZoom`.
+    pub drawn_zoom: Option<f64>,
 }
 
 /// Plays a script against a session, one tick at a time. Keeps the log, the check results and tick timings.
@@ -829,6 +868,17 @@ pub struct Runner {
     /// line's water part).
     water: water_checks::WaterWatch,
     water_run: water_checks::WaterWatch,
+    /// Report key (G-0026 step 2): a `Replay` step in progress (`replay_steps.rs`).
+    replaying: Option<replay_steps::ReplayRun>,
+    /// Report key (G-0026 step 3): the detectors and the gameplay log, run on every tick of every script
+    /// (`sa_client`'s `detectors.rs` and `flight_log.rs`, the same code the game uses); the suspicious events and the
+    /// ticks inside solid ground at the latest `Mark` (`Suspicious` and `NeverInsideSolid` count from there); and the
+    /// recorder's settings for `Record(true)`.
+    detectors: sa_client::detectors::Detectors,
+    flight: sa_client::flight_log::FlightLog,
+    suspicious_at_mark: usize,
+    inside_solid_since_mark: u64,
+    recorder_settings: sa_client::recorder::RecorderSettings,
 }
 
 impl Runner {
@@ -886,11 +936,43 @@ impl Runner {
             watch_done: false,
             water: water_checks::WaterWatch::default(),
             water_run: water_checks::WaterWatch::default(),
+            replaying: None,
+            detectors: Default::default(),
+            flight: Default::default(),
+            suspicious_at_mark: 0,
+            inside_solid_since_mark: 0,
+            recorder_settings: Default::default(),
         }
     }
 
     pub fn script(&self) -> &Script {
         &self.script
+    }
+
+    /// Report key (step 3): the detectors' thresholds and the gameplay log's length (the agent window passes the
+    /// Developer settings; headless runs use the defaults).
+    pub fn set_watch_settings(
+        &mut self,
+        detectors: sa_client::detectors::DetectorSettings,
+        flight: sa_client::flight_log::FlightLogSettings,
+    ) {
+        self.detectors.settings = detectors;
+        self.flight.settings = flight;
+    }
+
+    /// Report key: how long a `Record(true)` recording may get (`dev.recorder_max_minutes` in the agent window).
+    pub fn set_recorder_settings(&mut self, settings: sa_client::recorder::RecorderSettings) {
+        self.recorder_settings = settings;
+    }
+
+    /// Report key (step 3): the gameplay log so far (`--record` writes it beside the recording).
+    pub fn flight_log(&self) -> &sa_client::flight_log::FlightLog {
+        &self.flight
+    }
+
+    /// Is a `Replay` step playing now (report key)? The agent window takes a picture every few seconds of it.
+    pub fn replaying(&self) -> bool {
+        self.replaying.is_some()
     }
 
     /// Move the script forward: do instant steps until one needs a tick (run it), a picture, or the end.
@@ -909,8 +991,18 @@ impl Runner {
                 self.fail(e);
             }
             self.mark = Some(mark_now(s, "start"));
+            if let Some(path) = &self.script.start_save {
+                let line = format!("started from save '{path}' at tick {}", s.tick_count());
+                self.log.push(line); // report key (G-0026 step 2)
+            }
         }
         loop {
+            if self.replaying.is_some() {
+                if let Some(a) = self.replay_tick(s) {
+                    return a;
+                }
+                continue;
+            }
             if self.ticks_left > 0 {
                 self.tick(s);
                 if self.agree_from.is_some() {
@@ -950,6 +1042,32 @@ impl Runner {
     /// Run the whole script without a window (screenshots are only noted).
     pub fn run_to_end(&mut self, s: &mut Session) {
         while self.advance(s) != Advance::Done {}
+    }
+
+    /// One tick of a `Replay` step in progress (report key): `Some(Ticked)` after a tick; None once it has ended (its
+    /// verdict recorded as a check) or failed, so the script carries on with its next step.
+    fn replay_tick(&mut self, s: &mut Session) -> Option<Advance> {
+        let run = self.replaying.as_mut()?;
+        match run.replay.step(s) {
+            Ok(true) => {
+                self.ticks += 1;
+                self.watch.observe(s, self.ticks); // nothing made or lost, as on every scripted tick
+                self.watch_player(s, None); // the detectors look at replayed ticks too
+                Some(Advance::Ticked)
+            }
+            Ok(false) => {
+                let (ok, line) = run.verdict(s);
+                self.replaying = None;
+                self.check_result(ok, line);
+                None
+            }
+            Err(e) => {
+                let what = run.what.clone();
+                self.replaying = None;
+                self.fail(format!("Replay('{what}'): {e}"));
+                None
+            }
+        }
     }
 
     /// Running in an agent window (Spike 1 M0): the slow full pixel count of the "nothing made or lost" watch runs
@@ -1003,6 +1121,8 @@ impl Runner {
                 self.piece_waits.iter_mut().for_each(Vec::clear);
                 self.particles_seen.iter_mut().for_each(|n| *n = 0);
                 self.water = water_checks::WaterWatch::default(); // Spike 1 M2
+                self.suspicious_at_mark = self.detectors.events.len(); // report key (step 3)
+                self.inside_solid_since_mark = 0;
             }
             Step::Check(c) => self.check(&c, s),
             Step::WatchStill { ticks, tolerance } => {
@@ -1072,6 +1192,29 @@ impl Runner {
                     .push(format!("tick {}: landed {n} particles", s.tick_count()));
             }
             Step::ShipControls(how) => self.ctl[c].ship_controls = how, // M5
+            // Report key (G-0026 step 2, `replay_steps.rs`).
+            Step::Record(on) => {
+                let settings = on.then_some(self.recorder_settings);
+                if let Err(e) = s.set_recorder(settings) {
+                    self.fail(format!("Record({on}): {e}"));
+                }
+            }
+            Step::Replay(what) => match replay_steps::start(&what, s, self.saves.outbox()) {
+                Ok(run) => {
+                    self.log.push(format!(
+                        "replaying '{what}': {} ticks from tick {}",
+                        run.replay.recording().ticks,
+                        s.tick_count()
+                    ));
+                    let window_mode = self.watch.window_mode;
+                    self.watch = conservation_checks::Watch::default(); // a new session: its own ledger from here
+                    self.watch.window_mode = window_mode;
+                    self.detectors.forget(); // a new session: the tick before the replay isn't its tick before
+                    self.replaying = Some(run);
+                }
+                Err(e) => self.fail(format!("Replay('{what}'): {e}")),
+            },
+            Step::Zoom(n) => self.view.zoom_notches += n, // flight track (G-0027 B): the window turns the wheel
         }
         None
     }
@@ -1118,6 +1261,8 @@ impl Runner {
         self.piece_bytes += crumble.last_bytes as u64;
         self.count_net(s);
         self.watch.observe(s, self.ticks + 1); // Spike 1 M0: nothing made or lost, every tick
+        let tick_us = self.tick_times.last().map(|d| d.as_micros() as u64);
+        self.watch_player(s, tick_us); // report key: the detectors and the gameplay log, every tick
         self.water.observe(s); // Spike 1 M2: the water checks' numbers
         self.water_run.observe(s);
         let waves = self.guests.wave_views(s); // run 2: every window's waves
@@ -1157,6 +1302,22 @@ impl Runner {
             let y = s.me().y;
             *lo = lo.min(y);
             *hi = hi.max(y);
+        }
+    }
+
+    /// Report key (G-0026 step 3): after every tick (scripted or replayed), the detectors and the gameplay log look at
+    /// player 0. A suspicious event goes into the script's log (and the PASS line's end); it fails a script only
+    /// through the `Suspicious` and `NeverInsideSolid` checks.
+    fn watch_player(&mut self, s: &Session, tick_us: Option<u64>) {
+        let facts = sa_client::flight_log::facts(s);
+        if facts.inside_solid && facts.riding.is_none() && facts.aboard.is_none() {
+            self.inside_solid_since_mark += 1;
+        }
+        self.flight.observe(s, &facts, tick_us);
+        for e in self.detectors.observe(&facts) {
+            self.log
+                .push(format!("tick {}: SUSPICIOUS {}", e.tick, e.text));
+            self.flight.note(e.tick, format!("suspicious: {}", e.text));
         }
     }
 
@@ -1783,6 +1944,31 @@ impl Runner {
             c @ (Check::SkyChunks { .. }
             | Check::OrbitingPieces { .. }
             | Check::SupportBand { .. }) => sky_checks::check(c, s),
+            // Report key (G-0026 step 3): the detectors, since the mark.
+            Check::NeverInsideSolid => {
+                let n = self.inside_solid_since_mark;
+                (
+                    n == 0,
+                    format!(
+                        "NeverInsideSolid: the box was inside solid ground on {n} ticks {since}"
+                    ),
+                )
+            }
+            Check::Suspicious { max } => {
+                let events = &self.detectors.events[self.suspicious_at_mark..];
+                let first = events.first().map_or(String::new(), |e| {
+                    format!(" (first at tick {}: {})", e.tick, e.text)
+                });
+                (
+                    events.len() <= *max,
+                    format!(
+                        "Suspicious max {max}: {} suspicious events {since}{first}",
+                        events.len()
+                    ),
+                )
+            }
+            // Flight track (G-0027 B): the window's drawn zoom (`camera_checks.rs`).
+            c @ Check::DrawnZoom { .. } => camera_checks::check(c, &self.view),
             // Spike 1 M1 run 3 (E2, P2): the average bytes a second to one client since the mark.
             Check::BytesAverage { client, max } => {
                 let avg = net::average_per_second(self.bytes_since_mark(*client));
@@ -1943,6 +2129,9 @@ impl Runner {
             saves: self.saves.lines.clone(),
             log: self.log.clone(),
             expect_fail: self.script.expect_fail.clone(), // Spike 1 M3
+            suspicious: (self.detectors.events.iter())
+                .map(|e| format!("tick {}: {}", e.tick, e.text))
+                .collect(), // report key (step 3)
         }
     }
 }
@@ -2174,6 +2363,9 @@ pub struct Report {
     pub log: Vec<String>,
     /// Spike 1 M3: the script's `expect_fail` (a fail-first script written before its feature), if it has one.
     pub expect_fail: Option<ExpectFail>,
+    /// Report key (G-0026 step 3): every suspicious event the detectors named in the run (tick and sentence). Shown at
+    /// the end of the PASS line only when there are any, so an ordinary run's line is exactly as before.
+    pub suspicious: Vec<String>,
 }
 
 impl Report {
@@ -2230,6 +2422,14 @@ impl Report {
             String::new()
         } else {
             format!(" | {}", self.saves.join(" | "))
+        };
+        // Report key (step 3): suspicious events, only when there are any (an ordinary line is exactly as before).
+        let saves = match self.suspicious.first() {
+            None => saves,
+            Some(first) => format!(
+                "{saves} | suspicious {} (first {first})",
+                self.suspicious.len()
+            ),
         };
         format!(
             "{} {name}: {} checks passed, {} failed, {} ticks, tick avg {:.0} µs / max {} µs, sim avg {:.0} µs / max {} µs, up to {} active chunks, {} chunk steps, support avg {:.0} µs / max {} µs, {} support visits, {} full sweeps, {} pieces broke off (max {} at once), pieces avg {:.0} µs / max {} µs, physics max {} µs, {} piece bytes, {} settled (slowest {} ticks after breaking off; settle tick max {} µs, settling max {} µs), particles peak {}, {} particle bytes (max {} a tick), bytes {}, outbox avg {:.0} µs / max {} µs{}{}{}, fingerprint {}{saves}{}",
@@ -2305,6 +2505,26 @@ pub fn run_headless_with(
     let mut runner = Runner::new(script);
     runner.run_to_end(&mut session);
     Ok((runner.report(&session), session))
+}
+
+/// Report key (G-0026 step 2): replay the recording at `path` (a `.rec` file, or a folder holding `recording.rec`)
+/// headless, as a one-step script `Replay("<path>")`, so the report and its checks are the same as any script's.
+/// The command line's `--replay <path>`.
+pub fn run_replay(scenarios: &Path, path: &str) -> Result<(Report, Session), String> {
+    let script = replay_script(path)?;
+    let mut session = start_session(&script, scenarios)?;
+    let mut runner = Runner::new(script);
+    runner.run_to_end(&mut session);
+    Ok((runner.report(&session), session))
+}
+
+/// The one-step script that replays the recording at `path` (and, in the agent window, takes a picture at the end):
+/// used by [`run_replay`] and `mq_client --agent --replay <path>`.
+pub fn replay_script(path: &str) -> Result<Script, String> {
+    let quoted = ron::to_string(&path).map_err(|e| e.to_string())?;
+    parse(&format!(
+        "(title: \"replay of a recording\", scenario: \"default\", steps: [Replay({quoted}), Screenshot(\"end of the replay\")])"
+    ))
 }
 
 #[cfg(test)]
@@ -2402,6 +2622,37 @@ mod tests {
         let mut r = Runner::new(script);
         r.run_to_end(&mut s);
         assert_eq!(r.failures.len(), 2, "{:?}", r.log);
+    }
+
+    /// Report key (step 3): the detectors run on every scripted tick, and `Suspicious` counts their events since the
+    /// last `Mark`. `sky-try-it` has one (measured: tick 780, the shelf the player stands on breaks off and tips, and
+    /// the server pushes the player out of it three ticks running), so `Suspicious(max: 0)` fails there and passes
+    /// once a `Mark` comes after it; `NeverInsideSolid` passes (the box never overlapped the world).
+    #[test]
+    fn the_suspicious_check_counts_detector_events_since_the_mark() {
+        let (scripts, scenarios) = dirs();
+        let mut script = load(&scripts, "sky-try-it").unwrap();
+        script.steps.push(Step::Check(Check::Suspicious { max: 0 }));
+        script.steps.push(Step::Check(Check::NeverInsideSolid));
+        script.steps.push(Step::Mark("after".into()));
+        script.steps.push(Step::Wait(10));
+        script.steps.push(Step::Check(Check::Suspicious { max: 0 }));
+        let mut s = start_session(&script, &scenarios).unwrap();
+        let mut r = Runner::new(script);
+        r.run_to_end(&mut s);
+        let report = r.report(&s);
+        assert_eq!(report.failures.len(), 1, "{:?}", report.failures);
+        assert!(
+            report.failures[0].starts_with("Suspicious max 0: 1 suspicious"),
+            "{:?}",
+            report.failures
+        );
+        assert_eq!(report.suspicious.len(), 1);
+        assert!(
+            report
+                .summary("sky-try-it")
+                .contains("| suspicious 1 (first tick")
+        );
     }
 
     /// A screenshot step pauses the script before the next tick, so the picture shows the right moment.

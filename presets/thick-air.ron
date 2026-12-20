@@ -1,0 +1,9 @@
+// A Stars Above F5 preset (Spike 1 M1, I-0049): load it from the F5 Space tab. Every field is optional; what isn't
+// here takes its default.
+// THICK AIR: air drag 2x (the tiny ship falls at about 425 px/s in air of density 1 instead of 600), everything else
+// the defaults. Used by the preset-load script and the scenario field `preset: "thick-air"`.
+(
+    space: (
+        air_drag: 2.0,
+    ),
+)

@@ -1,0 +1,63 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:
+//   cargo run -p sa_harness -- replay-roundtrip            (no window, prints PASS/FAIL)
+//   agent window: cargo run --profile play --target-dir target/agent -p mq_client -- --agent --script replay-roundtrip
+//
+// Report key (plan G-0026 step 2): the recorder's own round trip on real play. `Record(true)` switches the game's
+// recorder on before the first tick; then this is `ship-lift-off`'s whole flight (walk to the ship, E, two seconds of
+// thrust with two taps of A, a coast, a braking burn, land, E out), with `Save`/`LandParticles` between ticks so the
+// recorded events are replayed too. `Replay("self")` then plays the recording again in a fresh session made at the
+// same start: the step passes only if the check hash (players, piece poses, every material's total) matches the
+// recording after EVERY tick and the end fingerprint (world + pieces) is the same. The checks after it look at the
+// replayed world: the same landing, the player out beside the ship.
+#![enable(implicit_some)]
+(
+    title: "Record ship-lift-off and replay it: the same run, tick for tick",
+    description: "Report key step 2 (G-0026): with the recorder on, fly ship-lift-off's flight (with a save and a particle landing between ticks), then replay the recording in a fresh session: every tick's check hash and the end fingerprint equal the recording's, and the replayed world ends the same (ship landed upright, crate in the hold, the player out beside it).",
+    scenario: "ship-pad",
+    steps: [
+        Record(true),                   // before the first tick: a recording starts right after a load
+        Wait(30),
+        Hold(Right),
+        Wait(60),                       // walk up to the hull
+        Release(Right),
+        Check(CanBoard(true)),
+        Hold(Interact), Wait(1), Release(Interact), Wait(1),
+        Check(RidingShip(true)),
+        Hold(Thrust),
+        Wait(40),
+        Hold(TiltLeft), Wait(2), Release(TiltLeft),
+        Wait(38),
+        Hold(TiltLeft), Wait(2), Release(TiltLeft),
+        Wait(38),
+        Release(Thrust),
+        Save("mid-flight"),             // a save between ticks: recorded as an event, replayed at the same place
+        Wait(57),
+        Hold(Thrust),
+        Wait(40),
+        Hold(TiltLeft), Wait(2), Release(TiltLeft),
+        Wait(38),
+        Hold(TiltLeft), Wait(2), Release(TiltLeft),
+        Wait(18),
+        Release(Thrust),
+        LandParticles,                  // another event between ticks
+        Wait(480),                      // lands roughly, comes to rest
+        Hold(Interact), Wait(1), Release(Interact), Wait(1),
+        Wait(30),
+        Check(RidingShip(false)),
+        Screenshot("recorded run: out beside the ship"),
+        Replay("self"),                 // the whole recording again, in a fresh session; then that session is ours
+        Screenshot("replayed run: out beside the ship"),
+        Check(RidingShip(false)),
+        Check(InsideSolid(false)),
+        Check(InPiece(false)),
+        Check(OnGround(true)),
+        Check(ShipTilt(min: -10, max: 10)),
+        Check(PieceInside(inner: Crate, outer: Ship)),
+        Check(Pieces(min: 2, max: 2)),
+        Check(ClientPiecesMatch),
+        Check(MaterialTotal),
+        Check(NeverInsideSolid),        // report key step 3: the detectors watched both runs (since the start)
+        Check(Suspicious(max: 0)),
+    ],
+)

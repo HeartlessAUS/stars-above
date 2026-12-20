@@ -77,6 +77,8 @@ pub(super) fn section(
     ui.separator();
     ship_rows(ui, t, cmds);
     ui.separator();
+    flight_rows(ui, t, cmds);
+    ui.separator();
     derived_rows(ui, t);
     stats_rows(ui, stats);
     action
@@ -177,6 +179,16 @@ fn ship_rows(ui: &mut Ui, t: &Tuning, cmds: &mut Vec<DebugCmd>) {
     row_box(ui, t, "space.lost_above_px", cmds);
     row(ui, t, "space.lost_to_space", cmds);
     row(ui, t, "space.substeps_from", cmds);
+}
+
+/// Flight track run 1 (G-0027): how ships fly above the edge of space (m1a / m1b / m1c, part A) and the landing
+/// helpers (part D, a test setting, off by default).
+fn flight_rows(ui: &mut Ui, t: &Tuning, cmds: &mut Vec<DebugCmd>) {
+    row(ui, t, "space.flight_model", cmds);
+    row(ui, t, "space.landing_assist", cmds);
+    row(ui, t, "space.landing_assist_height_px", cmds);
+    row(ui, t, "space.landing_assist_lift", cmds);
+    row(ui, t, "space.landing_assist_level", cmds);
 }
 
 /// What the settings mean: the ring's radius, the pieces' top speed, and a circular lap's time at the hold height and

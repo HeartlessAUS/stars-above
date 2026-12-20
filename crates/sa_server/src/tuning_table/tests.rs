@@ -25,8 +25,9 @@ fn ron_text_of(v: &TuneValue) -> String {
 
 /// The rows added after the bridge with no legacy command (set only by `Set`, saves and presets), exactly: Spike 1
 /// M3 slice B's walking-aboard settings and M3 run 3's slice C (density and buoyancy) and D (room water) (the
-/// floating tab's rows), then the bridge run 3's sky settings (L5): in the table's row order.
-const SET_ONLY: [&str; 15] = [
+/// floating tab's rows), then the bridge run 3's sky settings (L5), then the flight track's flight model and landing
+/// helpers (G-0027 A, D): in the table's row order.
+const SET_ONLY: [&str; 20] = [
     "floating.aboard.frame",
     "floating.aboard.feel",
     "floating.aboard.feel_smoothing_s",
@@ -42,6 +43,11 @@ const SET_ONLY: [&str; 15] = [
     "floating.slosh_lag_s",
     "sky.blocks_hold",
     "sky.sand_gravity",
+    "space.flight_model",
+    "space.landing_assist",
+    "space.landing_assist_height_px",
+    "space.landing_assist_lift",
+    "space.landing_assist_level",
 ];
 
 /// T1: about 143 rows, every key unique and found at its path in `Tuning::default()`'s RON with the same value.

@@ -48,6 +48,9 @@ struct Outcome {
 /// The tiny ship with its crate, standing on the ground, settled for half a second (no rider).
 fn settled_ship() -> (Server, u32, u32) {
     let mut s = Server::new(flat_world());
+    // Flight track (G-0027 C): these landings were measured in Spike 1's thinner air (its scale height 400 px); the
+    // taller default atmosphere's thicker air near the ground changes the drop a little, so they pin Spike 1's.
+    s.tuning.space = s.tuning.space.with_spike1_atmosphere();
     let plan = ShipPlan {
         top_left: (200, 160),
         with_crate: true,

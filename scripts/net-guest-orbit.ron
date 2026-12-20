@@ -12,6 +12,7 @@
     scenario: "launch-pad",
     clients: 2,
     steps: [
+        Preset("spike1-defaults"),      // flight track (G-0027 C): this flight was measured in Spike 1's atmosphere
         Debug(GuestSpawn(ScenarioStart)),
         Wait(1),                        // the spawn setting applies on the first tick; then the guest joins
         Join(1),

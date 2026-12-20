@@ -65,6 +65,7 @@ fn in_frame_of(s: &Server, outer: u32, inner: u32) -> (f64, f64) {
 #[test]
 fn a_ship_and_its_crate_coast_one_orbit_together() {
     let mut s = Server::new(World::new_filled(WorldSize::SPIKE0, 0, Material::Air));
+    s.tuning.space = s.tuning.space.with_spike1_atmosphere(); // flight track (G-0027 C): the P5 orbit's numbers
     let plan = ShipPlan {
         top_left: (4000, 100),
         with_crate: true,

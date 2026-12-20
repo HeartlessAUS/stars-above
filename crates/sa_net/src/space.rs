@@ -285,6 +285,39 @@ impl SubstepsFrom {
         [SubstepsFrom::CanHitSomething, SubstepsFrom::FastestAnywhere];
 }
 
+/// How a SHIP flies above the edge of space (`space.flight_model`; flight track, plan G-0027 part A, Hearty's idea
+/// I-0121). Below the edge of space every model is the same (normal gravity and air), and loose pieces (debris,
+/// crates, sky sand, wreckage) always follow real orbits whatever this says. A crate in a ship's hold follows its
+/// ship's model (`sa_server` `space/flight_model.rs` says why). Set through `DebugCmd::Set` (no legacy command).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FlightModel {
+    /// m1a, real orbits (default, Spike 1 M1): weight pulls you down and going sideways fast pushes you up (the ring
+    /// push), so speed holds you up and climbs you; brake and you fall.
+    #[default]
+    RealOrbit,
+    /// m1b, hover ⚠: no weight and no ring push on the ship. Thrust only: stop anywhere and look down at the world.
+    /// Orbits stop mattering for your ship; drifting things will leave you behind.
+    Hover,
+    /// m1c, level hold: weight stays, but the ring push is never more than the weight, so enough sideways speed holds
+    /// your height exactly and never climbs you; slower, you fall.
+    LevelHold,
+}
+
+impl crate::tune::Choices for FlightModel {
+    const CHOICES: &'static [Self] = &[
+        FlightModel::RealOrbit,
+        FlightModel::Hover,
+        FlightModel::LevelHold,
+    ];
+    fn label(self) -> &'static str {
+        match self {
+            FlightModel::RealOrbit => "m1a real orbit",
+            FlightModel::Hover => "m1b hover (!)",
+            FlightModel::LevelHold => "m1c level hold",
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -15,6 +15,7 @@
     description: "Spike 1 M1 C10 (G-0022): walk to the ship, get in, and fly it into a real orbit with the crate aboard: 4 s straight up through the air, coast 1 s while turning level, then burn level until the path's lowest point clears the edge of space (1,600 px; the pilot lets go at 1,650). Experiment 1 said 5-7 s to orbit at 1.3 g; here the engine is off 6.1 s after lift-off. It then coasts more than a lap with no thrust: the orbit keeps its lowest point (no air up there), and the crate stays in the hold the whole way.",
     scenario: "launch-pad",
     steps: [
+        Preset("spike1-defaults"),      // flight track (G-0027 C): this launch was flown and measured in Spike 1's atmosphere
         Wait(30),                       // the ship and its crate settle on the pad
         Check(PieceInside(inner: Crate, outer: Ship)),
         Hold(Right), Wait(60), Release(Right),

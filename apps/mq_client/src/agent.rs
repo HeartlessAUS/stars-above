@@ -20,6 +20,9 @@
 //! - Speed check (Spike 0, P-1): every run ends with a `SPEED` line (fps, frame and tick times, the server's split;
 //!   `speed_log.rs`), and `--speed-out <file.csv>` also writes one row per frame. Set `display.vsync` false in the
 //!   `--settings` file to see the true frame cost.
+//! - Report key (G-0026 step 2): `--agent --replay <folder or .rec file>` plays a recording (`sa_client`'s
+//!   `replay.rs`) one tick per frame instead of a script, with a picture every 5 seconds of play and one at the end
+//!   (`target/agent/shots/replay-<name>/`); the report says whether every tick matched the recording.
 
 use macroquad::prelude::*;
 use sa_client::session::Session;
@@ -68,10 +71,18 @@ impl AgentRun {
     pub fn start(
         fallback_root: &Path,
         launch: &crate::net_window::Launch,
+        settings: &sa_settings::Settings,
     ) -> Result<(AgentRun, Session), String> {
-        let name = script_from_args().ok_or("agent mode needs --script <name>")?;
-        let dir = folder("scripts", fallback_root);
-        let script = sa_harness::load(&dir, &name)?;
+        let (name, script) = match replay_from_args() {
+            // Report key (G-0026 step 2): `--replay <folder or .rec>` plays a recording as a one-step script.
+            Some(path) => (replay_name(&path), sa_harness::replay_script(&path)?),
+            None => {
+                let name = script_from_args()
+                    .ok_or("agent mode needs --script <name> or --replay <folder>")?;
+                let script = sa_harness::load(&folder("scripts", fallback_root), &name)?;
+                (name, script)
+            }
+        };
         let scenarios = folder("scenarios", fallback_root);
         let session = match launch {
             crate::net_window::Launch::Join(addr) => {
@@ -80,6 +91,14 @@ impl AgentRun {
             _ => sa_harness::start_session(&script, &scenarios)?,
         };
         let mut runner = Runner::new(script);
+        // Report key (G-0026): the Developer settings (this window's own settings file) for the detectors, the log
+        // and `Record(true)`.
+        let (detectors, log) = (
+            crate::dev_settings::detectors(settings),
+            crate::dev_settings::flight_log(settings),
+        );
+        runner.set_watch_settings(detectors, log);
+        runner.set_recorder_settings(crate::dev_settings::recorder(settings));
         runner.set_window_mode(true); // Spike 1 M0: the slow full pixel count only at the end (speed log)
         let run = AgentRun {
             name,
@@ -98,7 +117,12 @@ impl AgentRun {
         self.speed.tick_starts();
         let started = std::time::Instant::now();
         match self.runner.advance(session) {
-            Advance::Ticked => {}
+            Advance::Ticked => {
+                // Report key: a replay has no Screenshot steps of its own, so it gets a picture every few seconds.
+                if self.runner.replaying() && self.runner.ticks.is_multiple_of(REPLAY_SHOT_EVERY) {
+                    self.pending_shot = Some(format!("replay tick {}", session.tick_count()));
+                }
+            }
             Advance::Screenshot(label) => self.pending_shot = Some(label),
             Advance::Done => self.finished = true,
         }
@@ -114,6 +138,16 @@ impl AgentRun {
     /// What the script wants on screen: the F6 support view (`SupportView` steps).
     pub fn view(&self) -> &ViewState {
         &self.runner.view
+    }
+
+    /// Flight track (G-0027 B): the wheel notches the script turned since the last frame (`Zoom(n)` steps), used once.
+    pub fn take_zoom(&mut self) -> i32 {
+        std::mem::take(&mut self.runner.view.zoom_notches)
+    }
+
+    /// Flight track (G-0027 B): tell the script what zoom this frame drew (its `DrawnZoom` checks read it).
+    pub fn set_drawn_zoom(&mut self, zoom: f64) {
+        self.runner.view.drawn_zoom = Some(zoom);
     }
 
     /// A screenshot will be taken after this frame is drawn (so anything that only updates now and then, like the F6
@@ -172,12 +206,34 @@ impl AgentRun {
 
 /// `--script name` or `--script=name`.
 fn script_from_args() -> Option<String> {
+    value_from_args("--script")
+}
+
+/// Report key: `--replay <folder or .rec file>` (a recording to play in the window), if given.
+fn replay_from_args() -> Option<String> {
+    value_from_args("--replay")
+}
+
+/// How often (ticks) a replay in the window takes a picture: every 5 seconds of play.
+const REPLAY_SHOT_EVERY: u64 = 300;
+
+/// The shots folder's name for a replay: `replay-<the folder's or file's name>`.
+fn replay_name(path: &str) -> String {
+    let stem = Path::new(path)
+        .file_stem()
+        .map_or("recording".into(), |s| s.to_string_lossy().into_owned());
+    format!("replay-{stem}")
+}
+
+/// `--flag value` or `--flag=value` from the command line.
+fn value_from_args(flag: &str) -> Option<String> {
+    let prefix = format!("{flag}=");
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
-        if a == "--script" {
+        if a == flag {
             return args.next();
         }
-        if let Some(v) = a.strip_prefix("--script=") {
+        if let Some(v) = a.strip_prefix(&prefix) {
             return Some(v.to_string());
         }
     }

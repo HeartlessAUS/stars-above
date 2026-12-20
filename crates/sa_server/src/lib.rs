@@ -73,6 +73,10 @@ mod physics;
 mod piece;
 mod place;
 mod player;
+// Report key (G-0026 step 3): read-only views of a player for the gameplay log (`report_view.rs`).
+mod report_view;
+pub use floating::AboardStats;
+pub use report_view::PlayerView; // report key: the gameplay log reads walking aboard's numbers through the session
 mod sand;
 mod save;
 #[cfg(test)]

@@ -31,6 +31,7 @@ mod actions;
 pub mod air;
 pub mod driftmail;
 mod flight;
+pub mod flight_model; // flight track (G-0027 A): m1a / m1b / m1c for ships above the edge of space
 pub mod heat;
 pub mod ring;
 #[cfg(test)]

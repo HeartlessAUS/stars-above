@@ -67,6 +67,7 @@ impl Session {
         });
         if server.driftmail() != want.as_ref() {
             server.set_driftmail(want);
+            self.rec_event(crate::recorder::RecEvent::Driftmail(dir.is_some())); // report key
         }
     }
 

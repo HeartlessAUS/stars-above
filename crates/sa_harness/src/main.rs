@@ -20,23 +20,42 @@
 //! first step, e.g. `--first 'Debug(Space(SubstepsFrom(FastestAnywhere)))'` or `--first 'Debug(Space(AirDrag(0.0)))'`.
 //! WHY: to prove which setting a changed fingerprint comes from, run everything with that setting switched back and
 //! compare with the old fingerprints.
+//!
+//! Report key (G-0026 step 2): `--record` switches the game's recorder on for every script (its first step becomes
+//! `Record(true)`) and writes each recording to `target/agent/recordings/<script>/recording.rec`; add
+//! `--verify-replay` to replay each one at once and end with a `REPLAYS:` line (how many matched tick for tick).
+//! `--replay <folder or .rec file>` replays one recording instead of running scripts (exit code 1 if any tick
+//! differed: the line names the first).
 
-use sa_harness::{Step, list, run_headless_with};
+use sa_harness::{Report, Step, list, run_headless_with, run_replay};
 use sa_net::{DebugCmd, FloatingCmd, FloatingModel, WaterCmd, WaterModel};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+
+/// Where `--record` writes each script's recording (report key): `<this>/<script>/recording.rec`.
+const RECORDINGS: &str = "target/agent/recordings";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let scripts = Path::new("scripts");
     let scenarios = Path::new("scenarios");
-    let first = match first_steps(&args) {
+    // Report key (G-0026 step 2): `--replay <folder or .rec file>` replays a recording instead of running scripts.
+    if let Some(path) = value_after(&args, "--replay") {
+        return replay_main(scenarios, &path);
+    }
+    let mut first = match first_steps(&args) {
         Ok(steps) => steps,
         Err(e) => {
             eprintln!("{e}");
             return ExitCode::from(2);
         }
     };
+    // `--record`: the recorder on from the first tick of every script (before any other step, so before any tick).
+    let record = args.iter().any(|a| a == "--record");
+    let verify = args.iter().any(|a| a == "--verify-replay");
+    if record {
+        first.insert(0, Step::Record(true));
+    }
     let names = if args.iter().any(|a| a == "--all") {
         list(scripts)
     } else {
@@ -44,27 +63,20 @@ fn main() -> ExitCode {
     };
     if names.is_empty() {
         eprintln!(
-            "Usage: cargo run -p sa_harness -- <script name> | --all  [--water-model spike0|spike1] [--floating-model spike0|spike1] [--first '<step>']   (run in the project folder)"
+            "Usage: cargo run -p sa_harness -- <script name> | --all  [--water-model spike0|spike1] [--floating-model spike0|spike1] [--first '<step>'] [--record [--verify-replay]]  |  --replay <folder or .rec>   (run in the project folder)"
         );
         return ExitCode::from(2);
     }
     let mut failed = 0;
+    let mut replays = ReplayTally::default();
     for name in &names {
         match run_headless_with(scripts, scenarios, name, &first) {
-            Ok((report, _)) => {
-                println!("{}", report.summary(name));
-                // A fail-first script that failed as expected (XFAIL, Spike 1 M3) still shows what it measured.
-                if !report.passed || !report.ok() {
-                    for line in &report.log {
-                        println!("    {line}");
-                    }
-                }
-                if !report.ok() {
+            Ok((report, session)) => {
+                if !print_report(name, &report) {
                     failed += 1;
                 }
-                match report.save(Path::new("target/agent/reports"), name) {
-                    Ok(p) => println!("    report: {}", p.display()),
-                    Err(e) => eprintln!("    couldn't save the report: {e}"),
+                if record {
+                    keep_recording(name, &session, verify.then_some(scenarios), &mut replays);
                 }
             }
             Err(e) => {
@@ -73,11 +85,139 @@ fn main() -> ExitCode {
             }
         }
     }
+    if verify {
+        println!("{}", replays.line());
+    }
     if failed > 0 {
         ExitCode::FAILURE
     } else {
         ExitCode::SUCCESS
     }
+}
+
+/// Print one script's PASS/FAIL line (and its log if it didn't pass) and save its report. Returns whether it came
+/// out as it should (PASS, or XFAIL for a fail-first script).
+fn print_report(name: &str, report: &Report) -> bool {
+    println!("{}", report.summary(name));
+    // A fail-first script that failed as expected (XFAIL, Spike 1 M3) still shows what it measured.
+    if !report.passed || !report.ok() {
+        for line in &report.log {
+            println!("    {line}");
+        }
+    }
+    match report.save(Path::new("target/agent/reports"), name) {
+        Ok(p) => println!("    report: {}", p.display()),
+        Err(e) => eprintln!("    couldn't save the report: {e}"),
+    }
+    report.ok()
+}
+
+/// `--replay <path>`: replay a recording headless and print its line (exit code 1 if it didn't replay exactly or a
+/// check failed).
+fn replay_main(scenarios: &Path, path: &str) -> ExitCode {
+    match run_replay(scenarios, path) {
+        Ok((report, _)) => {
+            let name = format!("replay {path}");
+            println!("{}", report.summary(&name));
+            for line in &report.log {
+                println!("    {line}");
+            }
+            if report.ok() {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
+        }
+        Err(e) => {
+            println!("ERROR replay {path}: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// How the `--verify-replay` replays came out.
+#[derive(Default)]
+struct ReplayTally {
+    exact: Vec<String>,
+    differ: Vec<String>,
+    skipped: Vec<String>,
+}
+
+impl ReplayTally {
+    /// The closing line: how many replayed exactly, which differed, which couldn't replay (guests).
+    fn line(&self) -> String {
+        format!(
+            "REPLAYS: {} exact, {} differ {:?}, {} not replayable {:?}",
+            self.exact.len(),
+            self.differ.len(),
+            self.differ,
+            self.skipped.len(),
+            self.skipped
+        )
+    }
+}
+
+/// `--record`: write the script's recording to `target/agent/recordings/<name>/recording.rec`. With
+/// `--verify-replay` (`scenarios` given), replay it at once and print how it came out.
+fn keep_recording(
+    name: &str,
+    session: &sa_client::session::Session,
+    scenarios: Option<&Path>,
+    tally: &mut ReplayTally,
+) {
+    let Some(rec) = session.recording() else {
+        println!("    recording: none (the recorder was off at the end)");
+        return;
+    };
+    let dir = PathBuf::from(RECORDINGS).join(name);
+    let file = dir.join(sa_client::replay::RECORDING_FILE);
+    let bytes = rec.to_bytes();
+    let written = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&file, &bytes));
+    match written {
+        Ok(()) => println!(
+            "    recording: {} ({} ticks, {} bytes)",
+            file.display(),
+            rec.ticks,
+            bytes.len()
+        ),
+        Err(e) => {
+            println!("    recording: couldn't write {}: {e}", file.display());
+            return;
+        }
+    }
+    let Some(scenarios) = scenarios else {
+        return;
+    };
+    if rec.guests {
+        tally.skipped.push(name.to_string());
+        return;
+    }
+    match run_replay(scenarios, &dir.to_string_lossy()) {
+        Ok((report, _)) => {
+            let line = report.log.iter().rev().find(|l| l.contains("Replay("));
+            println!("    replay: {}", line.map_or("(no result)", String::as_str));
+            match report.ok() {
+                true => tally.exact.push(name.to_string()),
+                false => tally.differ.push(name.to_string()),
+            }
+        }
+        Err(e) => {
+            println!("    replay: ERROR {e}");
+            tally.differ.push(name.to_string());
+        }
+    }
+}
+
+/// The value after `flag` (`--flag value` or `--flag=value`), if the flag is there.
+fn value_after(args: &[String], flag: &str) -> Option<String> {
+    let prefix = format!("{flag}=");
+    args.iter().enumerate().find_map(|(i, a)| {
+        if a == flag {
+            args.get(i + 1).cloned()
+        } else {
+            a.strip_prefix(&prefix).map(str::to_string)
+        }
+    })
 }
 
 /// The script names on the command line: every argument that isn't a `--flag` or a flag's value.

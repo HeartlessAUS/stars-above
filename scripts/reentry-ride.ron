@@ -9,6 +9,7 @@
     description: "Spike 1 M1 run 3 (G-0022 D4, D5): get into the ship on the launch pad and let the F5 Space tab put it on the reference dip, SetOrbit(900, 2600): 900 px up at 957 px/s, already in the air. Riding, you see the heat gauge climb and the ship glow on its leading side, and the path line (fainter inside the air) bends as drag slows you. It heats to the reference peak (60-80%), comes down, and nothing is made or lost; the crate stays aboard.",
     scenario: "launch-pad",
     steps: [
+        Preset("spike1-defaults"),      // flight track (G-0027 C): this dip was measured in Spike 1's atmosphere
         Wait(30),
         Hold(Right), Wait(60), Release(Right),
         Hold(Interact), Wait(1), Release(Interact), Wait(1),

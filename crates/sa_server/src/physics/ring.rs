@@ -48,8 +48,10 @@
 //! each further substep and one after the substeps.
 
 use super::{PX_PER_M, Physics};
+use crate::space::flight_model::{self, Flight, FlightRule};
 use crate::space::{Air, Ring};
 use rapier2d::prelude::*;
+use sa_net::FlightModel;
 use std::collections::BTreeMap;
 
 /// The ring rule for this step (set by `crumble.rs` from the tuning every tick; None = orbit maths off).
@@ -72,6 +74,8 @@ struct Stepping {
     l: f64,
     /// The upward force the pass gave it last (weight + ring push; Rapier's units and sign: N, y up).
     fy: f32,
+    /// Flight track (G-0027 A): what the flight model does to it this step (ships above the edge of space only).
+    flight: Flight,
 }
 
 /// What the ring pass needs during one step. Nothing is kept from one tick to the next.
@@ -99,6 +103,12 @@ pub(crate) struct RingPass {
     /// contact and isn't gravity (px/s, y down): the ring push, the ratio, air drag, a ship's push. The landing check
     /// (`crumble/settle.rs`) takes it away before reading a hit, so none of these chips rock.
     expected: BTreeMap<u32, (f64, f64)>,
+    /// Flight track (G-0027 A): the flight model for the next steps (None before the first `set_flight`: m1a).
+    flight: Option<FlightRule>,
+    /// This step's ships (and the crates in their holds) the flight model changes; every other piece is Normal.
+    flights: BTreeMap<u32, Flight>,
+    /// The model of the last step, to wake every ship once when it changes (`space/flight_model.rs` says why).
+    last_model: FlightModel,
 }
 
 impl RingPass {
@@ -106,6 +116,13 @@ impl RingPass {
     /// part "scaled" and the landing check knows it isn't a hit.
     pub(crate) fn note_push(&mut self, id: u32, push: (f64, f64)) {
         self.pushes.insert(id, push);
+    }
+
+    /// Flight track (G-0027 D): add to the push noted for piece `id` this tick (the landing helpers' lift, on top of
+    /// its drive's push).
+    pub(crate) fn add_push(&mut self, id: u32, push: (f64, f64)) {
+        let p = self.pushes.entry(id).or_default();
+        *p = (p.0 + push.0, p.1 + push.1);
     }
 
     /// The start of a step of `dt` s: forget last tick's expected changes.
@@ -128,16 +145,20 @@ impl RingPass {
             return;
         }
         let dt = self.tick_dt;
+        let flight = self.flight_of(id); // flight track (G-0027 A): Normal for everything but ships in space
         let mut s = Stepping {
             id,
             r_before: 0.0,
             l: 0.0,
             fy: weight_y,
+            flight,
         };
         let pushed = self.pushes.get(&id).copied().unwrap_or((0.0, 0.0));
         let mut side_share = 1.0; // how much of a sideways push counts (R ÷ r when "scaled")
         let mut expect = (0.0, 0.0);
-        if let Some(rule) = self.rule {
+        // m1b (hover): no ring push and no orbit maths at all for this ship, as with orbit maths off.
+        let rule = self.rule.filter(|_| flight != Flight::NoWeight);
+        if let Some(rule) = rule {
             let ring = rule.ring;
             let h_now = ring.height(-(body.translation().y as f64) * PX_PER_M);
             let vx = body.linvel().x as f64 * PX_PER_M;
@@ -153,11 +174,20 @@ impl RingPass {
                     false,
                 );
             }
-            let push_up = ring.ring_push(h, s.l);
-            let up = Vector::new(0.0, (push_up / PX_PER_M) as f32) * body.mass();
+            let mut push_up = ring.ring_push(h, s.l);
+            let mut up = Vector::new(0.0, (push_up / PX_PER_M) as f32) * body.mass();
+            if flight == Flight::CapPush {
+                // m1c (level hold): the push never beats the weight (`space/flight_model.rs`).
+                up.y = flight_model::apply(flight, -weight_y as f64, up.y as f64).1 as f32;
+                push_up = up.y as f64 / body.mass() as f64 * PX_PER_M;
+            }
             body.add_force(up, false);
             s.fy = weight_y + up.y;
             expect.1 -= push_up * dt; // up is y−
+        }
+        if flight == Flight::NoWeight {
+            // m1b: the landing check adds a tick of gravity to every piece's free fall; this one had none.
+            expect.1 -= self.missing_gravity(body) * dt;
         }
         expect.0 += pushed.0 * side_share * dt;
         expect.1 += pushed.1 * dt;
@@ -229,14 +259,21 @@ impl RingPass {
         weight_at: &dyn Fn(&RigidBody) -> f32,
     ) {
         for s in self.stepping.iter_mut() {
+            if s.flight == Flight::NoWeight {
+                continue; // m1b: no weight and no ring push, at any height (fy stays 0)
+            }
             let Some(body) = bodies.body(s.id).filter(|b| b.is_dynamic()) else {
                 continue;
             };
-            let mut fy = weight_at(body);
+            let weight = weight_at(body);
+            let mut fy = weight;
             if let Some(rule) = self.rule {
                 let h = rule.ring.height(pull_y_px(body, self.ahead_s));
-                let push =
+                let mut push =
                     Vector::new(0.0, (rule.ring.ring_push(h, s.l) / PX_PER_M) as f32) * body.mass();
+                if s.flight == Flight::CapPush {
+                    push.y = flight_model::apply(s.flight, -weight as f64, push.y as f64).1 as f32;
+                }
                 fy += push.y;
             }
             if fy.to_bits() != s.fy.to_bits() {
@@ -255,6 +292,9 @@ impl RingPass {
             return;
         };
         for s in stepping {
+            if s.flight == Flight::NoWeight {
+                continue; // m1b: straight flight, no "climbing slows you sideways"
+            }
             let Some(body) = bodies.body(s.id).filter(|b| b.is_dynamic()) else {
                 continue; // gone, or frozen by a safety net
             };
@@ -283,6 +323,57 @@ impl RingPass {
     pub(crate) fn add_expected(&mut self, id: u32, dv: (f64, f64)) {
         let e = self.expected.entry(id).or_default();
         *e = (e.0 + dv.0, e.1 + dv.1);
+    }
+
+    /// Flight track (G-0027 A): what the flight model does to piece `id` this step (Normal unless it's a ship, or a
+    /// crate in a ship's hold, above the edge of space with m1b or m1c).
+    pub(crate) fn flight_of(&self, id: u32) -> Flight {
+        self.flights.get(&id).copied().unwrap_or_default()
+    }
+
+    /// The weight the force pass gives piece `id` (N, y up): `weight` itself, or nothing for an m1b ship above the
+    /// edge of space. Everything else gets `weight` back untouched (the same bits).
+    pub(crate) fn flight_weight(&self, id: u32, weight: Vector) -> Vector {
+        match self.flight_of(id) {
+            Flight::NoWeight => Vector::ZERO,
+            _ => weight,
+        }
+    }
+
+    /// The gravity (px/s²) an m1b ship would have felt at its pull height this step: the landing check expects it,
+    /// so it's taken off the ship's expected change (`before_step`).
+    fn missing_gravity(&self, body: &RigidBody) -> f64 {
+        (self.flight).map_or(0.0, |f| f.ring.gravity_at_y(pull_y_px(body, self.ahead_s)))
+    }
+
+    /// Flight track (G-0027 A), before the force pass: which ships (with the crates in their holds) the flight model
+    /// changes this step, from each ship's height now (`space/flight_model.rs`: crates follow their ship). When the
+    /// model changed since the last step, every ship and crate is woken once, so one that fell asleep weightless in
+    /// space starts to fall again (gravity never wakes a body by itself).
+    fn plan_flight(&mut self, bodies: &mut PieceBodies<'_>) {
+        self.flights.clear();
+        let Some(rule) = self.flight else {
+            return;
+        };
+        let woken = rule.model != self.last_model;
+        self.last_model = rule.model;
+        for (&ship, crates) in &self.drag_groups.crates_of {
+            let Some(hull) = bodies.body(ship).filter(|b| b.is_dynamic()) else {
+                continue;
+            };
+            if woken {
+                hull.wake_up(true);
+            }
+            let flight = rule.for_ship_at(-(hull.translation().y as f64) * PX_PER_M);
+            for &id in std::iter::once(&ship).chain(crates) {
+                if woken && let Some(c) = bodies.body(id) {
+                    c.wake_up(true);
+                }
+                if flight != Flight::Normal {
+                    self.flights.insert(id, flight);
+                }
+            }
+        }
     }
 
     /// Each ship → the crates in its hold (the same groups the air slows together; `physics/cargo.rs` carries the
@@ -406,6 +497,23 @@ impl Physics {
             bodies: &mut self.world.bodies,
         };
         self.ring.plan_group_drag(&bodies, &self.world.colliders);
+    }
+
+    /// Flight track (G-0027 A): how ships fly above the edge of space in the next steps (`space/flight_model.rs`).
+    /// `crumble.rs` sets it from the tuning before every step, after [`Physics::set_air`] (which says which pieces
+    /// are ships).
+    pub fn set_flight(&mut self, rule: FlightRule) {
+        self.ring.flight = Some(rule);
+    }
+
+    /// Flight track (G-0027 A), the start of the force pass: which ships the flight model changes this step
+    /// (`RingPass::plan_flight`).
+    pub(super) fn ring_plan_flight(&mut self) {
+        let mut bodies = PieceBodies {
+            pieces: &self.pieces,
+            bodies: &mut self.world.bodies,
+        };
+        self.ring.plan_flight(&mut bodies);
     }
 
     /// Spike 1 M1 (C3): piece `id`'s change of speed in the last step from everything but contacts and gravity (px/s,

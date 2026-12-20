@@ -19,7 +19,10 @@
 //! - `groundwork.rs` (Spike 1 M0): placing a block into water, far chunks' rate, the picture budget, the
 //!   "nothing made or lost" F3 check.
 //! - `water.rs` (Spike 1 M2): the water rules (Spike 1 or Spike 0), levelling speed, rescans, falling speed-up.
+//! - `dev.rs` (report key, G-0026): category Developer: the recorder's length, the gameplay log's length, the
+//!   detectors' thresholds.
 
+mod dev; // report key (G-0026): the recorder, the gameplay log, the detectors
 mod groundwork; // Spike 1 M0 (G-0020)
 mod net;
 mod recover; // outside review SV-06: reading a damaged settings file line by line
@@ -572,6 +575,7 @@ pub fn spike0_defs() -> Vec<SettingDef> {
     .chain(groundwork::groundwork_defs()) // Spike 1 M0
     .chain(water::water_defs()) // Spike 1 M2
     .chain(space::space_defs()) // Spike 1 M1 run 2
+    .chain(dev::dev_defs()) // report key (G-0026)
     .collect()
 }
 

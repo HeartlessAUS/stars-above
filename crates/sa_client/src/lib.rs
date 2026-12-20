@@ -25,6 +25,13 @@ pub mod orbit_view;
 pub mod picture_queue;
 // Spike 1 M1 run 2 (C9, I-0049): F5 presets, a whole set of feel numbers in one file.
 pub mod presets;
+// Report key (G-0026 step 1): records what reached the server since the world loaded, so it can be played again;
+// `replay.rs` plays a recording back tick for tick.
+pub mod recorder;
+pub mod replay;
+// Report key (G-0026 step 3): the rolling gameplay log and the detectors that notice when something looks wrong.
+pub mod detectors;
+pub mod flight_log;
 pub mod session;
 pub mod support_view;
 pub mod view;

@@ -439,9 +439,10 @@ impl Default for Tuning {
 mod tests {
     use super::*;
 
-    /// Spike 1 M1 (A3): gravity is the planet's full pull at and below the hold height (1,000 px above the average
-    /// ground), bit for bit as before; continuous at the hold height; a quarter where R + h doubles; and the same
-    /// everywhere with "never fades". (Failed on M0's constant gravity: the quarter was the full pull.)
+    /// Spike 1 M1 (A3): gravity is the planet's full pull at and below the hold height (2,500 px above the average
+    /// ground since the flight track's taller atmosphere, G-0027 C; Spike 1's 1,000), bit for bit as before;
+    /// continuous at the hold height; a quarter where R + h doubles; and the same everywhere with "never fades".
+    /// (Failed on M0's constant gravity: the quarter was the full pull.)
     #[test]
     fn gravity_holds_then_fades_above_the_hold_height() {
         use sa_net::{GravityFade, SpaceCmd};
@@ -449,13 +450,14 @@ mod tests {
         t.apply(DebugCmd::Gravity(0.38));
         let g0 = t.gravity * t.planet_g;
         let ring = t.ring();
-        let y_hold = ring.y_at(1000.0);
+        let hold = t.space.hold_height_px;
+        let y_hold = ring.y_at(hold);
         for y in [2000.0, 614.4, 0.0, -385.0, y_hold] {
             assert_eq!(t.gravity_px_at(y).to_bits(), g0.to_bits(), "y {y}");
         }
         let just_above = t.gravity_px_at(y_hold - 1e-6);
         assert!((just_above - g0).abs() < 1e-6, "continuous: {just_above}");
-        let twice = ring.y_at(2.0 * (ring.r + 1000.0) - ring.r);
+        let twice = ring.y_at(2.0 * (ring.r + hold) - ring.r);
         let quarter = t.gravity_px_at(twice);
         assert!(
             (quarter - g0 / 4.0).abs() < 1e-9,
@@ -468,7 +470,11 @@ mod tests {
         t.apply(DebugCmd::Space(SpaceCmd::GravityFade(
             GravityFade::StraightLine,
         )));
-        assert_eq!(t.gravity_px_at(ring.y_at(7000.0)), 0.0, "0 at hold + 6,000");
+        assert_eq!(
+            t.gravity_px_at(ring.y_at(hold + 6000.0)),
+            0.0,
+            "0 at hold + 6,000"
+        );
     }
     #[test]
     fn debug_commands_change_the_sand_and_water_numbers_within_limits() {

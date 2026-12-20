@@ -60,7 +60,10 @@ use serde::{Deserialize, Serialize};
 /// choice types are in `sky.rs`), which changes the `ServerMsg::Tuning` bytes (2 bytes longer).
 /// 14: Spike 1 M3 run 3 (G-0024 slices C–D): the floating settings (`DensityModel` and the buoyancy and room water
 /// numbers in `Tuning.floating`, the `ServerMsg::Tuning` bytes) and `FloatingCmd::Tip` / `FillRoom` (appended).
-pub const PROTOCOL_VERSION: u32 = 14;
+/// 15: flight track run 1 (G-0027, branch `s1-flight`): the flight model and landing helper settings appended to
+/// `Tuning.space` (`space.flight_model`, `space.landing_assist…`; `FlightModel` in `space.rs`), which change the
+/// `ServerMsg::Tuning` bytes.
+pub const PROTOCOL_VERSION: u32 = 15;
 
 mod particles;
 pub use particles::{ParticleCmd, ParticleDot, SplashAmount};
@@ -79,10 +82,11 @@ pub use ship::{ShipCmd, ShipControls};
 
 // Spike 1 M1 (G-0022): the F5 Space tab's settings and actions (orbits, fading gravity, the lost-above line).
 mod space;
+pub use space::FlightModel;
 pub use space::{
     DragOn, ExitRule, GravityFade, LostToSpace, ReentryHeat, SidewaysPush, SpaceCmd, SubstepsFrom,
     ThrustReference,
-};
+}; // flight track (G-0027 A): how a ship flies above the edge of space
 
 // Spike 1 M3 (G-0024): floating, flooding and walking aboard; slice A: the test bench (a scripted ship path).
 mod floating;

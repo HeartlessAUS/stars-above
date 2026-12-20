@@ -17,3 +17,5 @@ sa_save.workspace = true
 ron.workspace = true
 # M7: the network link (the only crate that knows renet).
 sa_link.workspace = true
+# Report key (G-0026): the recorder's own types are written with serde (as postcard, through sa_net's codec).
+serde.workspace = true

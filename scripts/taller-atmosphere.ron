@@ -1,0 +1,57 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:
+//   cargo run -p sa_harness -- taller-atmosphere            (no window, prints PASS/FAIL)
+//
+// Flight track run 1 (plan G-0027 part C, Hearty's I-0137: "too quick, we need more space between the planet and
+// space"). The ONE launch script that flies with today's defaults: hold height 2,500, edge of space 4,000, scale
+// height 1,000 (Spike 1's 1,000 / 1,600 / 400 × 2.5). launch-to-orbit and the other Spike 1 flights now pin Spike 1's
+// atmosphere (`Preset("spike1-defaults")`), so they keep testing what they measured.
+// The pilot: straight up at full thrust until 3,600 px, let go and turn level, coast to the top of the climb, then burn
+// level until the path's lowest point clears the edge of space (4,050). Measured: 1,161.6 px after 4 s (Spike 1:
+// 1,443), the top of the climb 4,585.2 px at 11.2 s, the engine off 11.1 s after lift-off (Spike 1: 6.1 s), the orbit's
+// lowest point 4,067.5 px and still 4,068.6 a lap later. Probed first (thrust to 1,500 / 2,000 / 2,500 px then level:
+// never reaches orbit; to 3,300 px: escapes), so this profile is the narrow road, not the only one.
+// Finding for Hearty: the straight-up burn now touches the pieces' 960 px/s top speed (27 ticks; Spike 1's launch never
+// did), so launch-to-orbit's "TopSpeedTicks 0" isn't checked here.
+// FAIL-FIRST (checked once with Preset("spike1-defaults") as the first step, a throwaway zz-probe copy, then deleted):
+// in Spike 1's atmosphere the 4 s height and the top of the climb are far higher, and those checks fail.
+#![enable(implicit_some)]
+(
+    title: "Taller atmosphere: the climb takes longer, and you can still fly to orbit",
+    description: "Launch pad with today's defaults (the taller atmosphere, edge of space 4,000 px): get in, burn straight up to 3,600 px (lower after 4 s than Spike 1's climb), coast level to the top of the climb above the edge of space, burn level until the path's lowest point clears 4,050 px, then coast a lap: the orbit keeps its lowest point and the crate stays in the hold.",
+    scenario: "launch-pad",
+    steps: [
+        Wait(30),                                            // the ship and its crate settle on the pad
+        Hold(Right), Wait(60), Release(Right),
+        Hold(Interact), Wait(1), Release(Interact), Wait(1),
+        Check(RidingShip(true)),
+        ShipControls(Mouse),
+        Aim(0, -500),                                        // point straight up
+        Mark("lift off"),
+        Hold(Thrust), Wait(240),                             // 4 s straight up
+        Check(ShipHeight(min: 1100, max: 1250)),             // measured 1,161.6 (Spike 1's air: 1,443)
+        WaitUntil(ShipHeight(min: 3600, max: 99999), 1800),
+        Release(Thrust),
+        Aim(500, 0),                                         // turn level (to the right) while coasting up
+        WaitUntil(ShipFallSpeed(min: -30, max: 99999), 900), // the top of the climb
+        Check(ShipHeight(min: 4500, max: 4700)),             // measured 4,585.2: above the edge of space
+        Hold(Thrust),
+        WaitUntil(OrbitLowest(min: 4050, max: 6000), 900),
+        Release(Thrust),
+        Check(OrbitLowest(min: 4000, max: 4200)),            // measured 4,067.5
+        Check(PieceInside(inner: Crate, outer: Ship)),
+        Check(CratesPutBack(min: 0, max: 0)),
+        Screenshot("in orbit above the taller atmosphere"),
+        Mark("in orbit"),
+        Wait(3000),                                          // 50 s of coasting, no thrust
+        Check(Laps(min: 1, max: 2)),                         // measured 1 (an escape would make none)
+        Check(OrbitLowest(min: 4000, max: 4200)),            // measured 4,068.6: no air up here
+        Check(ShipHeight(min: 4000, max: 12000)),            // never back in the air (measured 7,660.3 at this tick)
+        Check(PieceInside(inner: Crate, outer: Ship)),
+        Check(CratesPutBack(min: 0, max: 0)),
+        Check(Pieces(min: 2, max: 2)),
+        Check(PixelsConserved),
+        Check(MaterialTotal),
+        Check(RidingShip(true)),
+    ],
+)

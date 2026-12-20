@@ -427,6 +427,7 @@ impl Crumble {
         let every_piece = t.space.drag_on == sa_net::DragOn::EveryPiece;
         let groups = crate::physics::DragGroups::new(self.ships.clone());
         physics.set_air(t.air(), every_piece, groups);
+        physics.set_flight(t.flight_rule()); // flight track (G-0027 A): m1a / m1b / m1c for ships in space
         physics.step_in(crate::TICK_DT, &|y| t.gravity_px_at(y)); // the one gravity function (Spike 1 M0)
 
         // New poses and footprints. WHY compare footprints, not poses: a piece settling can still creep by a

@@ -1,0 +1,51 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Made for the agent window (the zoom lives in the window):
+//   cargo run --profile play --target-dir target/agent -p mq_client -- --agent --script zoom-ride
+// Headless (`--all`) it still plays and passes: `Zoom` steps are noted and `DrawnZoom` checks are skipped.
+//
+// Flight track run 1 (plan G-0027 part B, Hearty's I-0139: "scroll wheel zooming entirely breaks ... still needs to
+// allow zooming all the way back in"). Before the fix, riding high with "zoom out as you climb" on, every wheel notch
+// in left the screen at 1/4x (the height rule took it straight back; `sa_client` `camera/zoom.rs` has the probe), so
+// the "zoomed back in" checks here would read 0.25. The space numbers are pinned (Spike 1 M1's), so part C's taller
+// atmosphere doesn't put the 3,000 px orbit inside the air.
+#![enable(implicit_some)]
+(
+    title: "The zoom glides, follows you up, and the wheel zooms all the way back in from space",
+    description: "Launch pad: on foot at 3x; get in and climb 2 s (the camera zooms out by itself as the ground falls away); put the ship on a circular orbit 3,000 px up (the camera settles at 1/4x, the floor); one wheel notch in glides (3 ticks later it is between 1/4x and 1/2x, not cut) and lands on 1/2x; ten more notches zoom all the way in to 8x while still in space; two notches out move at once (no dead notches). Screenshots: on foot, mid-climb, in space, zoomed back in while in space.",
+    scenario: "launch-pad",
+    steps: [
+        Wait(30),
+        Debug(Space(HoldHeight(1000.0))),                    // pinned (see the header)
+        Debug(Space(AtmosphereTop(1600.0))),
+        Debug(Space(ScaleHeight(400.0))),
+        Check(DrawnZoom(min: 2.99, max: 3.01)),              // the scenario's zoom
+        Screenshot("on foot"),
+        Hold(Right), Wait(60), Release(Right),
+        Hold(Interact), Wait(1), Release(Interact), Wait(1),
+        Check(RidingShip(true)),
+        ShipControls(Mouse),
+        Aim(0, -500),                                        // point straight up
+        Hold(Thrust), Wait(120),                             // 2 s straight up
+        Screenshot("mid-climb"),
+        Check(DrawnZoom(min: 0.25, max: 2.01)),              // zoomed out by itself as the ground fell away
+        Release(Thrust),
+        Debug(Space(SetOrbit(3000.0, 3000.0))),              // in space, circular
+        Wait(120),
+        Check(ShipHeight(min: 2990, max: 3010)),
+        Check(DrawnZoom(min: 0.25, max: 0.25)),              // the height rule's floor (camera.space_zoom_min 1/4)
+        Screenshot("in space"),
+        Zoom(1),
+        Wait(3),
+        Check(DrawnZoom(min: 0.26, max: 0.49)),              // gliding, not cut
+        Wait(90),
+        Check(DrawnZoom(min: 0.5, max: 0.5)),                // one notch = one step, even while the rule holds 1/4x
+        Zoom(10),                                            // all the way back in (8x is the closest)
+        Wait(120),
+        Check(DrawnZoom(min: 8.0, max: 8.0)),
+        Check(ShipHeight(min: 2990, max: 3010)),             // still in space
+        Screenshot("zoomed back in while in space"),
+        Zoom(-2),                                            // no dead notches: the extra ones in were never stored
+        Wait(120),
+        Check(DrawnZoom(min: 4.0, max: 4.0)),
+    ],
+)

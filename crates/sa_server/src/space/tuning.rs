@@ -15,12 +15,13 @@
 //! the edge of space at 1,600 px, the lost-above line at 20,000 px. The air and heat numbers are used from slice C
 //! on; until then they're stored and shown but change nothing.
 
+use super::flight_model::FlightRule;
 use super::ring::{Fade, PlanetShape, Ring};
 use crate::physics::RingRule;
 use crate::tuning::Tuning;
 use sa_net::{
-    DragOn, ExitRule, GravityFade, LostToSpace, ReentryHeat, SidewaysPush, SubstepsFrom,
-    ThrustReference,
+    DragOn, ExitRule, FlightModel, GravityFade, LostToSpace, ReentryHeat, SidewaysPush,
+    SubstepsFrom, ThrustReference,
 };
 
 /// The F5 Space tab. Saved with the world as part of [`Tuning`], so `#[serde(default)]` like it: a save from before
@@ -29,7 +30,8 @@ use sa_net::{
 #[serde(default)]
 pub struct SpaceTuning {
     /// Where gravity starts to fade (px above the average ground). Below it, the planet's full gravity; above it,
-    /// less and less, so orbits are possible. 0 to 4,000; default 1,000.
+    /// less and less, so orbits are possible. 0 to 4,000; default 2,500 (flight track, G-0027 C: Hearty's I-0137
+    /// "we need more space between the planet and space"; Spike 1's was 1,000).
     pub hold_height_px: f64,
     /// How gravity fades above the hold height: distance² (default, a real planet), a straight line, or ⚠ never
     /// (no orbits, you can't escape).
@@ -44,9 +46,10 @@ pub struct SpaceTuning {
     /// (default, energy-consistent) or ⚠ raw (launches ~10% quicker, but orbits can gain or lose energy).
     pub sideways_push: SidewaysPush,
     /// The edge of space (px above the average ground): no air, drag or heat above it, and you can't get out of a
-    /// ship above it. 0 to 8,000; default 1,600.
+    /// ship above it. 0 to 8,000; default 4,000 (flight track G-0027 C, × 2.5; was 1,600).
     pub atmosphere_top_px: f64,
-    /// (Slice C.) How fast the air thins with height: its density is e^(−h ÷ this). 50 to 2,000 px; default 400.
+    /// (Slice C.) How fast the air thins with height: its density is e^(−h ÷ this). 50 to 2,000 px; default 1,000
+    /// (flight track G-0027 C, × 2.5; was 400).
     pub scale_height_px: f64,
     /// (Slice C.) Air drag, × the default: 1 = the M5 ship falls at 600 px/s at the ground; 0 = no air (Spike 0).
     /// 0 to 3.
@@ -87,18 +90,37 @@ pub struct SpaceTuning {
     /// outside review PH-04, `physics/reach.rs`) or the fastest piece anywhere (Spike 0: one ship in orbit made a
     /// collapse elsewhere cost 2–3× its physics time).
     pub substeps_from: SubstepsFrom,
+    // ---- Flight track run 1 (plan G-0027): appended, so saves and presets from before load with the defaults ----
+    /// How a SHIP flies above the edge of space (part A, Hearty's I-0121): m1a real orbit (default, today), m1b hover
+    /// ⚠ (no weight, no ring push: stop anywhere) or m1c level hold (the ring push never more than the weight: speed
+    /// holds your height, never climbs you). Only ships and the crates in their holds; below the edge of space all
+    /// three are the same. `space/flight_model.rs`.
+    pub flight_model: FlightModel,
+    /// Landing helpers (part D, Hearty's I-0138: "both, weak, as a spike setting for testing"): off (default: hard
+    /// landings stay, as Hearty wants for a home-made thruster on a platform) or on. On, a RIDDEN ship inside the air
+    /// and close to the ground below it falls slower and is nudged upright. No fuel yet. `ship/landing_assist.rs`.
+    pub landing_assist: bool,
+    /// Landing helpers: how close to the ground below (px, from the ship's lowest point) they start. 0 to 1,000;
+    /// default 150.
+    pub landing_assist_height_px: f64,
+    /// Landing helpers: the share of the ship's weight they can cancel while it falls (0 to 1; default 0.3, weak).
+    /// Never more than the fall itself, so they slow a fall and never lift the ship.
+    pub landing_assist_lift: f64,
+    /// Landing helpers: how hard they turn the ship upright (a spring, rad/s² for each radian off upright; 0 to 20;
+    /// default 2, weak: the tilt keys turn at 6). Your own steering is always stronger.
+    pub landing_assist_level: f64,
 }
 
 impl Default for SpaceTuning {
     fn default() -> Self {
         SpaceTuning {
-            hold_height_px: 1000.0,
+            hold_height_px: 2500.0, // flight track (G-0027 C, I-0137): × 2.5, was 1,000
             gravity_fade: GravityFade::DistanceSquared,
             straight_fade_px: 6000.0,
             orbit_maths: true,
             sideways_push: SidewaysPush::Scaled,
-            atmosphere_top_px: 1600.0,
-            scale_height_px: 400.0,
+            atmosphere_top_px: 4000.0, // flight track (G-0027 C): was 1,600
+            scale_height_px: 1000.0,   // flight track (G-0027 C): was 400
             air_drag: 1.0,
             drag_on: DragOn::ShipsOnly,
             reentry_heat: ReentryHeat::GlowAndGauge,
@@ -111,6 +133,26 @@ impl Default for SpaceTuning {
             exit_rule: ExitRule::BelowEdgeOfSpace,
             lost_to_space: LostToSpace::Driftmail,
             substeps_from: SubstepsFrom::CanHitSomething,
+            flight_model: FlightModel::RealOrbit,
+            landing_assist: false,
+            landing_assist_height_px: 150.0,
+            landing_assist_lift: 0.3,
+            landing_assist_level: 2.0,
+        }
+    }
+}
+
+impl SpaceTuning {
+    /// These settings with Spike 1's atmosphere (hold height 1,000, edge of space 1,600, scale height 400): the
+    /// defaults before the flight track's taller one (plan G-0027 part C). Tests that measured orbits, heat or air
+    /// with those heights pin them, so they keep testing what they tested (the same three numbers as
+    /// `presets/spike1-defaults.ron`, which the scripts and sky / orbit scenarios use).
+    pub fn with_spike1_atmosphere(self) -> SpaceTuning {
+        SpaceTuning {
+            hold_height_px: 1000.0,
+            atmosphere_top_px: 1600.0,
+            scale_height_px: 400.0,
+            ..self
         }
     }
 }
@@ -173,6 +215,15 @@ impl Tuning {
         })
     }
 
+    /// Flight track (G-0027 A): how ships fly above the edge of space this step (`space/flight_model.rs`).
+    pub(crate) fn flight_rule(&self) -> FlightRule {
+        FlightRule {
+            model: self.space.flight_model,
+            ring: self.ring(),
+            edge_px: self.space.atmosphere_top_px,
+        }
+    }
+
     /// Set the planet's shape from its world size (the server does this for every new or loaded world, a guest after
     /// decoding the host's `Tuning`: it isn't saved or sent, because it always comes from the world).
     pub fn set_planet(&mut self, size: sa_world::WorldSize) {
@@ -193,8 +244,9 @@ mod tests {
         let mut t = Tuning::default();
         assert_eq!(t.space, SpaceTuning::default());
         let s = t.space;
-        assert_eq!((s.hold_height_px, s.straight_fade_px), (1000.0, 6000.0));
-        assert_eq!((s.atmosphere_top_px, s.scale_height_px), (1600.0, 400.0));
+        // Flight track (G-0027 C, Hearty's I-0137): the taller atmosphere, × 2.5 (Spike 1 had 1,000 / 1,600 / 400).
+        assert_eq!((s.hold_height_px, s.straight_fade_px), (2500.0, 6000.0));
+        assert_eq!((s.atmosphere_top_px, s.scale_height_px), (4000.0, 1000.0));
         assert_eq!(
             (s.air_drag, s.heat_rate, s.heat_from_speed, s.cool_rate),
             (1.0, 1.0, 650.0, 0.3)

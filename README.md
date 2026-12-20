@@ -6,12 +6,14 @@ A procedural pixel-art 2D space sandbox: Starbound's look, with seamless flight 
 surface and back, deep physics for every block and item, planet-scale destruction, and a living universe of
 trade and law — with arcade-feel controls on top.
 
-**Status: Spike 0 "Wrap & Crumble" is done (December 2026).** It's a technical prototype, not a game yet: one
-small planet that wraps around (walk far enough and you're back where you started), falling sand and water,
-structures that crumble into physics pieces and settle back into pixels, a tiny ship with a crate in its hold, saves,
-and a second player over the network on one PC. Next: **Spike 1** (deeper mechanics: flying to space, full water,
-wind, more physics), then **Spike 2** (procedural everything). Single-player first, built so co-op and hosted
-servers can be switched on later.
+**Status: Spike 1 is in progress (December 2026).** It's a technical prototype, not a game yet. Spike 0 ("Wrap &
+Crumble") built one small planet that wraps around (walk far enough and you're back where you started), falling sand
+and water, structures that crumble into physics pieces and settle back into pixels, a tiny ship with a crate in its
+hold, saves, and a second player over the network on one PC. Spike 1 so far adds flying up through a thinning
+atmosphere into orbit (three flight models to compare), the sky as real buildable world, water that levels and waves,
+wood that floats and boats that right themselves, walking aboard a moving ship, and a recorder that replays a play
+session tick for tick. Still to come in Spike 1: flooding, wind and sails. Then **Spike 2** (procedural everything).
+Single-player first, built so co-op and hosted servers can be switched on later.
 
 ## Try it
 Windows, with Rust installed ([rustup.rs](https://rustup.rs)).
@@ -26,10 +28,15 @@ quit (Esc) and comes back next time; `run.cmd --new` starts fresh. F5 → Networ
 second player.
 
 ## Tests
-- `cargo test --workspace`: unit and property tests (about 400).
-- `cargo run -p sa_harness -- --all`: **79 scripted play-throughs** in `scripts/` (walk, dig, collapse, swim, fly,
-  save and load, two players). Each one plays the real game without a window and checks what happened, e.g.
+[![checks](https://github.com/HeartlessAUS/stars-above/actions/workflows/checks.yml/badge.svg)](https://github.com/HeartlessAUS/stars-above/actions/workflows/checks.yml)
+Every push runs all of the below on Windows (and on Linux for information) through GitHub Actions
+(`.github/workflows/checks.yml`).
+- `cargo test --workspace`: unit and property tests (about 750).
+- `cargo run -p sa_harness -- --all`: **158 scripted play-throughs** in `scripts/` (walk, dig, collapse, swim, fly to
+  orbit, float, save and load, two players). Each one plays the real game without a window and checks what happened, e.g.
   "nothing made or lost", "the crate stayed in the hold", "the guest saw the same world".
+- `--record --verify-replay` records every script and replays it tick for tick; `--replay <folder>` replays one
+  recording.
 - `--agent --script <name>` plays a script in a real window and saves screenshots; `bench/speed/` measures frame
   times (60 fps held everywhere on the development PC, worst frame 12.4 ms).
 

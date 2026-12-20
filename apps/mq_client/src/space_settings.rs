@@ -1,8 +1,10 @@
 //! # Spike 1 M1 space in the game window (plan G-0022, run 2)
 //!
 //! Two small jobs, kept out of `main.rs`:
-//! - **The camera while flying (C7).** Riding a ship with "zoom out as you climb" on, the drawn zoom follows how far
-//!   the ground below is (`sa_client` `camera.rs`), never further out than `camera.space_zoom_min` (default ¼).
+//! - **The camera while flying (C7).** Riding a ship with "zoom out as you climb" on, the camera zooms out by itself
+//!   as the ground below gets further away (`sa_client` `camera.rs`), never further out than `camera.space_zoom_min`
+//!   (default ¼); since the flight track (G-0027 B) the wheel zooms in and out on top of that, within the furthest
+//!   zoom-out allowed on foot, in a ship and in space ([`zoom_limit`]).
 //! - **The F3 flight line (C8).** Height, speed over the ground, gravity here, air density, heat, the path's lowest
 //!   and highest points, angular momentum, ticks at top speed and pieces lost above / posted as driftmail.
 //!
@@ -18,12 +20,15 @@
 //! "the space milestone in the window".
 
 use macroquad::prelude::*;
-use sa_client::camera::{ViewCamera, ground_below, min_zoom_index, space_zoom_floor};
+use sa_client::camera::{
+    ViewCamera, ground_below, min_zoom_index, space_zoom_floor, zoom_limit_index,
+};
 use sa_client::session::Session;
 use sa_settings::Settings;
 
-/// C7: riding a ship with "zoom out as you climb" on, draw at the step that keeps the ground below in view (never
-/// past the floor setting or the strip's width limit); otherwise draw at the step you chose.
+/// C7 + flight track (G-0027 B.3): riding a ship with "zoom out as you climb" on, the height rule picks how far the
+/// camera zooms out by itself (never past the floor setting or the strip's width limit) and the wheel's offset rides
+/// on top; otherwise the wheel picks your own step. `limit` = how far out the wheel may go here ([`zoom_limit`]).
 pub fn follow_height(
     cam: &mut ViewCamera,
     session: &Session,
@@ -31,16 +36,37 @@ pub fn follow_height(
     centre: (f64, f64),
     (sw, sh): (f32, f32),
     width: f64,
+    limit: usize,
 ) {
     let riding = session.me().riding.is_some();
     if !(riding && s.bool("camera.zoom_follows_height")) {
-        cam.zoom_index = cam.chosen_index;
+        cam.no_height(limit);
         return;
     }
     let floor =
         space_zoom_floor(s.choice("camera.space_zoom_min")).max(min_zoom_index(sw as f64, width));
     let below = ground_below(&session.world, centre.0, centre.1);
-    cam.follow_height(below, sh as f64, floor);
+    cam.follow_height(below, sh as f64, floor, limit);
+}
+
+/// Flight track (G-0027 B.5): how far out the WHEEL may zoom where you are now: on foot (`camera.zoom_out_on_foot`),
+/// riding inside the air (`camera.zoom_out_in_ship`) or riding above the edge of space (`camera.zoom_out_in_space`);
+/// never wider than the strip allows (`min_zoom_index`). `centre` = the player's middle (world px).
+pub fn zoom_limit(
+    session: &Session,
+    s: &Settings,
+    centre: (f64, f64),
+    sw: f32,
+    width: f64,
+) -> usize {
+    let key = if session.me().riding.is_none() {
+        "camera.zoom_out_on_foot"
+    } else if session.ring().height(centre.1) > session.tuning().space.atmosphere_top_px {
+        "camera.zoom_out_in_space"
+    } else {
+        "camera.zoom_out_in_ship"
+    };
+    zoom_limit_index(s.choice(key)).max(min_zoom_index(sw as f64, width))
 }
 
 /// C8: the F3 overlay's flight line (None when you're not riding a ship).

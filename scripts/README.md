@@ -506,3 +506,55 @@ Wreckage (Q-0030): `wreck-settles-on-station` (L3: the rock lands and settles in
 try-it's steps with screenshots) · `sky-soak` (L6: 2 minutes of all of it; gated on counts, never times). New checks:
 `OrbitingPieces(min, max)`, `SupportBand(min_rows, max_rows)`; new script action `Debug(Space(OrbitWreck(low,
 high)))`; new scenario field `rocks` (loose pieces made at the start).
+
+**Report key, run 1** (plan G-0026 steps 0–3: the recorder, replay, the gameplay log and the detectors). The game can
+record everything that reaches its server from the moment a world loads (`sa_client`'s `recorder.rs`) and play it
+again tick for tick (`replay.rs`), comparing a check hash (players, piece poses, every material's total) after EVERY
+tick, so a replay names the first tick that differs. Two loads of the same save play on identically (step 0's
+`crates/sa_harness/tests/replay_probe.rs`), and the dev and play builds give the same results.
+- Steps: `Record(true)` switches the recorder on (first step: a recording starts right after a load; `Record(false)`
+  off) · `Replay("self")` replays this script's own recording so far in a fresh session, which then replaces the
+  script's session (later checks look at the replayed world); `Replay("<path>")` replays a `.rec` file or a folder
+  holding `recording.rec` (from the project folder). The step passes only if every tick's hash and the end
+  fingerprint equal the recording's.
+- Script field: `start_save: "<path>.sav"` starts from a save file instead of a fresh scenario (copied into the
+  harness's own folder first, so the original is never moved).
+- Checks: `NeverInsideSolid` (the box wasn't inside solid world pixels on any tick since the last `Mark`; on the
+  planet, not riding) · `Suspicious(max: 0)` (at most this many suspicious events since the last `Mark`).
+- **The detectors run on every tick of every script** (`sa_client`'s `detectors.rs`): inside solid or a piece for 3
+  ticks, crushed, fell through a deck (N-0031), a position jump beyond the speed (12 px), a handover jump over 2 px, a
+  position that isn't a number. An event goes into the log and onto the end of the PASS line (`| suspicious N (first
+  …)`); it fails a script only through `Suspicious`. With none, the PASS line is exactly as before.
+- Command line: `--record` (every script with the recorder on; recordings in `target/agent/recordings/<script>/`) ·
+  `--record --verify-replay` (and replay each at once: a `REPLAYS:` line at the end) · `--replay <folder or .rec>`
+  (replay one; exit code 1 if any tick differs). Agent window: `mq_client --agent --replay <folder>` plays it with a
+  picture every 5 s of play (`target/agent/shots/replay-<name>/`). Two-client recordings can't replay yet (their guests'
+  part isn't recorded; plan G-0026 open question 5).
+- Scripts: `replay-roundtrip` (record `ship-lift-off`'s flight with a save and a particle landing between ticks, then
+  `Replay("self")`: all 881 ticks equal, end fingerprint the same as `ship-lift-off`'s) · `start-from-save` (starts
+  from the committed v1 drop-lab fixture, the slab falling; it lands, nothing made or lost).
+**Flight track run 1 scripts** (plan G-0027; each pins its own space numbers, so a change to the defaults can't move
+what it tests): `flight-m1b-parks` (launch-pad, `space.flight_model` = `Hover`: the ship put still 3,000 px up stays
+within 3 px for 30 s with its crate in the hold, then a 0.1 s nudge keeps it drifting up at 115 px/s; FAILS with m1a,
+the ship falls 2,981 px to the pad) · `flight-m1c-holds` (orbit-lab, `LevelHold`: at circular speed it holds 3,000 px;
+at 1.5× circular it stays at 3,000.0 px for 10 s instead of climbing to 10,162 px as with m1a; at 0.7× it falls) ·
+`landing-assist-on` (launch-pad: the same tipped drop from 400 px with `space.landing_assist` on and off; just before
+touchdown 538.4 px/s and 20.7° with it on, 583.1 px/s and 21.8° off, today's numbers; FAILS with it off) ·
+`zoom-ride` (agent window: on foot 3×, climb, orbit at 3,000 px where the camera settles at ¼×, one notch in glides
+from ¼× to ½×, ten more zoom all the way in to 8× in space, two out land on 4× at once; four screenshots). The flight
+model and landing helpers are set with `Debug(Set(key: "space.flight_model", value: Choice("Hover")))` (also
+`RealOrbit`, `LevelHold`) and `Debug(Set(key: "space.landing_assist", value: Bool(true)))` (plus
+`space.landing_assist_height_px`, `_lift`, `_level`). New step: `Zoom(n)` (agent window only: turn the wheel n
+notches, + = in). New check: `DrawnZoom(min, max)` (agent window only: the zoom the window drew last frame;
+headless it is noted as skipped and passes; `camera_checks.rs`).
+
+**Taller atmosphere (flight track run 1, G-0027 part C).** Today's defaults are Spike 1's atmosphere × 2.5: hold height
+2,500, edge of space 4,000, scale height 1,000 (was 1,000 / 1,600 / 400). Scripts measured in Spike 1's atmosphere
+keep it: the `sky-lab`, `orbit-lab` and `orbit-sandfall` scenarios start with `preset: "spike1-defaults"` (their
+worlds were built round those heights), and the launch-pad flights `launch-to-orbit`, `net-orbit`, `net-guest-orbit`,
+`reentry-ride` and `save-mid-orbit` start with `Preset("spike1-defaults")`. `presets/spike1-defaults.ron` now names
+the three Spike 1 numbers; `presets/defaults.ron` is a clean start with today's defaults. `taller-atmosphere`
+(launch-pad, today's defaults) is the launch that flies the new air: 1,161.6 px after 4 s straight up (Spike 1:
+1,443), the top of the climb 4,585 px, the engine off 11.1 s after lift-off (Spike 1: 6.1 s), an orbit whose lowest
+point stays at 4,068 px for a lap; FAILS with Spike 1's atmosphere. `preset-load` and `landing-assist-on` were
+re-measured in the new air (their comments say so).

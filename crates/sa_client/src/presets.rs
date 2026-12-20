@@ -138,7 +138,8 @@ mod tests {
         let thin = thin.unwrap().0;
         assert_eq!(thin.space.air_drag, 2.0);
         assert_eq!(
-            thin.space.hold_height_px, 1000.0,
+            thin.space.hold_height_px,
+            sa_server::space::SpaceTuning::default().hold_height_px, // 2,500 since the flight track (G-0027 C)
             "the rest of space: defaults"
         );
         assert_eq!(
@@ -187,14 +188,17 @@ mod tests {
         assert_eq!(warnings.len(), 1, "{warnings:?}");
     }
 
-    /// The two shipped presets read: spike1-defaults is the defaults, thick-air is 2× air drag.
+    /// The shipped presets read: defaults is the defaults, spike1-defaults is the defaults with Spike 1's atmosphere
+    /// (the flight track, G-0027 C, made the default one taller), thick-air is 2× air drag.
     #[test]
     fn the_shipped_presets_read() {
         let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../presets");
-        assert_eq!(
-            load(&dir, "spike1-defaults").unwrap(),
-            (Tuning::default(), vec![])
-        );
+        assert_eq!(load(&dir, "defaults").unwrap(), (Tuning::default(), vec![]));
+        let mut spike1 = Tuning::default();
+        spike1.space.hold_height_px = 1000.0;
+        spike1.space.atmosphere_top_px = 1600.0;
+        spike1.space.scale_height_px = 400.0;
+        assert_eq!(load(&dir, "spike1-defaults").unwrap(), (spike1, vec![]));
         assert_eq!(load(&dir, "thick-air").unwrap().0.space.air_drag, 2.0);
     }
 }

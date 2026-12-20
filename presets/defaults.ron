@@ -1,0 +1,6 @@
+// A Stars Above F5 preset (Spike 1 M1, I-0049): load it from the F5 Space tab. Every field is optional; what isn't
+// here takes its default.
+// DEFAULTS: names nothing, so it is exactly today's defaults (since the flight track, plan G-0027: the taller
+// atmosphere). Use it to go back to a clean start after trying numbers in the slider session. `spike1-defaults.ron`
+// has Spike 1's shorter atmosphere.
+()

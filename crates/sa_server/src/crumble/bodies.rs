@@ -95,6 +95,14 @@ impl Crumble {
         }
     }
 
+    /// Flight track (G-0027 D): the landing helpers' lift (px/s² up) and turn (rad/s² clockwise) on ship `id`, on top
+    /// of its drive (`physics/forces.rs` `assist_piece`).
+    pub(crate) fn assist(&mut self, id: u32, lift: f64, turn: f64) {
+        if let Some(p) = self.physics.as_mut() {
+            p.assist_piece(id, lift, turn);
+        }
+    }
+
     /// How quickly piece `id`'s spin dies down on its own (per second).
     pub(crate) fn set_spin_damping(&mut self, id: u32, per_s: f64) {
         if let Some(p) = self.physics.as_mut() {

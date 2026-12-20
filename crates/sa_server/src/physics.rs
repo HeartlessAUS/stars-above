@@ -782,6 +782,7 @@ impl Physics {
         self.ring.ahead_s = ring::look_ahead_s(dt / n as f64, solver_steps); // Spike 1 M1 (B1), physics/ring.rs
         self.ring.begin_step(dt); // Spike 1 M1 (C3): this tick's expected (non-contact) changes start from nothing
         self.ring_plan_drag(); // run 3: each ship's air drag shared with its crates (physics/ring.rs)
+        self.ring_plan_flight(); // flight track (G-0027 A): ships above the edge of space, m1b/m1c (physics/ring.rs)
         self.apply_forces(gravity_at);
         self.add_player_weights(gravity_at); // Spike 1 M3 (B2): players' weight on what they stand on (players.rs)
         self.add_float_forces(gravity_at, dt); // Spike 1 M3 (C3): buoyancy and water drag (physics/float.rs)
@@ -827,6 +828,7 @@ impl Physics {
                 rb.reset_torques(false);
             }
             let weight = ring::weight_of(rb, gravity_at, self.ring.ahead_s); // M0's product, measured a little ahead
+            let weight = self.ring.flight_weight(*id, weight); // flight track: an m1b ship in space weighs nothing
             rb.add_force(weight, false); // no wake: gravity never woke a sleeping piece either
             // Spike 1 M1 (B1, C2): the ring push and air drag; noted for later substeps and the landing check.
             (self.ring).before_step(*id, rb, weight.y, &self.world.colliders);

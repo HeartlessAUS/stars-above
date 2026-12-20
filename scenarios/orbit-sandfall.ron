@@ -19,6 +19,7 @@
     start_block_x: 512,
     start_block_y: 120,
     zoom: 3,
+    preset: "spike1-defaults", // flight track (G-0027 C): Spike 1's atmosphere, which its script measured
     structures: [
         (material: "air", x: -100, y: -120, w: 200, h: 120),  // clear from the top edge down to the floor
         (material: "stone", x: -100, y: 0, w: 200, h: 4),     // a flat stone floor

@@ -23,6 +23,7 @@ you want the reasoning, the measurements or the history behind a rule.
 | X | delivery | a build handed over for play-testing, and the feedback on it |
 | T | troubleshooting | a problem on the development PC and how it was solved |
 | L | session log | what one working session changed |
+| N | inbox drop | a raw note or bug report from Hearty, later turned into ideas or plans |
 
 Comments sometimes point *inside* a note:
 - **Review findings** are numbered by severity (`H1` high, `M3` medium, `L2` low) or plainly (`finding 5`).
@@ -52,6 +53,19 @@ After M4's first slices, the scale review, the last M4 slices, M5, M6 and M7 wer
 
 **Spike 1 ("Up, Over and Under")** follows: flying to orbit, water that levels and waves, wind, and more physics
 ([P-0013](#p-0013)). Its first milestone, M0 Groundwork ([G-0020](#g-0020)), made the ground it builds on solid.
+The defaults it started with are in [A-0018](#a-0018). M1 and M2 were built side by side, then a short bridge, then
+M3. Two more tracks were built together afterwards, from Hearty's play-tests.
+
+```mermaid
+flowchart TD
+  S0["M0 groundwork: nothing made or lost, one gravity function (G-0020)"] --> S1["M1: up and away, real orbits (G-0022)"]
+  S0 --> S2["M2: water that levels and waves (G-0023)"]
+  S1 --> B["Bridge: the sky as real world, one settings table (G-0025)"]
+  S2 --> B
+  B --> S3["M3: floating, flooding, walking aboard (G-0024)"]
+  S3 --> F["Flight track: flight models, smooth zoom, landing helpers (G-0027)"]
+  S3 --> K["Report key and gameplay log (G-0026)"]
+```
 
 ## Index
 | Note | Kind | In one line |
@@ -64,6 +78,12 @@ After M4's first slices, the scale review, the last M4 slices, M5, M6 and M7 wer
 | [G-0018](#g-0018) | plan | M6: saves hold only changed chunks, are versioned, and give back the same world |
 | [G-0019](#g-0019) | plan | M5: a small block-built ship you fly, and a crate that tumbles in its hold |
 | [G-0020](#g-0020) | plan | Spike 1 M0: nothing made or lost, one gravity function, the sky, picture budget, simulation zone |
+| [G-0022](#g-0022) | plan | Spike 1 M1: gravity that fades, real orbits, air and re-entry glow, the view from orbit |
+| [G-0023](#g-0023) | plan | Spike 1 M2: a sea, water bodies that level, faster falling water, spring waves, a current map |
+| [G-0024](#g-0024) | plan | Spike 1 M3: walking aboard a moving ship, buoyancy, rooms that flood |
+| [G-0025](#g-0025) | plan | Spike 1 bridge: the sky as real world, one settings table, frozen enum order |
+| [G-0026](#g-0026) | plan | the report key: a recorder, replays, a flight log and detectors for odd moments |
+| [G-0027](#g-0027) | plan | Spike 1 flight track: three flight models, smooth zoom, landing helpers, taller air |
 | [V-0006](#v-0006) | review | the F5 panel clicked in a real window: four fixes |
 | [V-0007](#v-0007) | review | water-lite review: ten findings, mostly cost, all fixed |
 | [V-0010](#v-0010) | review | M4 scale review: twenty findings about falling pieces, all fixed |
@@ -81,13 +101,22 @@ After M4's first slices, the scale review, the last M4 slices, M5, M6 and M7 wer
 | [Q-0016](#q-0016) | question | crumbs and the support rule: three details |
 | [Q-0018](#q-0018) | question | finishing Spike 0: scope, how saving works, how the ship is flown |
 | [Q-0019](#q-0019) | question | crumb packing must not make pixels; generated sand over caves |
+| [Q-0022](#q-0022) | question | the sky: keep patching "above the top edge", or make it real world |
+| [Q-0023](#q-0023) | question | a save that won't load is kept for ever, not replaced |
+| [Q-0025](#q-0025) | question | how much the air slows a ship near the ground |
+| [Q-0029](#q-0029) | question | what holds blocks up in the sky |
+| [Q-0030](#q-0030) | question | wreckage left in orbit keeps orbiting |
 | [A-0015](#a-0015) | assumption | M4 defaults; sand and gravel hold up what rests on them |
 | [A-0017](#a-0017) | assumption | settling: grid snapping, rubble that never fades, splash defaults |
+| [A-0018](#a-0018) | assumption | Spike 1: the plan's twelve open choices take their defaults |
 | [I-0012](#i-0012) | idea | sandbox freedom: ships and bases from blocks, damage later |
 | [I-0017](#i-0017) | idea | co-op and hosted servers (beyond one PC) |
 | [I-0031](#i-0031) | idea | smuggling: dense blocks hide cargo from scanners |
 | [I-0044](#i-0044) | idea | dev scenarios: start anywhere, with anything |
 | [I-0046](#i-0046) | idea | block mining: dig the block under the cursor over time |
+| [I-0049](#i-0049) | idea | tuning presets: save the F5 numbers to a file and load them again |
+| [I-0050](#i-0050) | idea | the planet recipe: generation numbers per planet in a data file |
+| [I-0052](#i-0052) | idea | the "report this" key: a play-test report straight from the game |
 | [I-0053](#i-0053) | idea | the F6 support view |
 | [I-0054](#i-0054) | idea | live reload of `materials.ron` |
 | [I-0055](#i-0055) | idea | the build stamp and the "newer code is ready" hint |
@@ -97,10 +126,15 @@ After M4's first slices, the scale review, the last M4 slices, M5, M6 and M7 wer
 | [I-0067](#i-0067) | idea | generated sand hanging over caves |
 | [I-0074](#i-0074) | idea | a budget for chunk picture rebuilds per frame |
 | [I-0075](#i-0075) | idea | the simulation zone: full speed near players, slower far away |
+| [I-0078](#i-0078) | idea | re-entry heat: hulls glow, and later shed pixels |
+| [I-0093](#i-0093) | idea | a stylised planet picture for the view from orbit |
+| [R-0007](#r-0007) | research | how pixel games do water, and three costed options |
 | [R-0008](#r-0008) | research | how other games handle support, break-off bodies and pixel particles |
+| [R-0010](#r-0010) | research | Spike 1 prior art: orbits, water, wind and deeper physics |
 | [X-0017](#x-0017) | delivery | water-lite play-test, and the exit-jump feedback |
 | [T-0006](#t-0006) | troubleshooting | why the game reads `.git` itself instead of running git |
 | [T-0008](#t-0008) | troubleshooting | why `run.cmd` calls cargo by its full path |
+| [N-0031](#n-0031) | inbox drop | a ship on water can drop the player through its floor |
 | [L-0014](#l-0014) | session log | the first play-test fixes: ground jitter, step-up, gravity panel |
 
 ---
@@ -324,6 +358,171 @@ Before Spike 1 flies anything to orbit or makes water level through pipes, M0 ma
 `crates/sa_server/src/edit.rs`, `crates/sa_server/src/physics.rs` and `physics/forces.rs`, `crates/sa_sim/src/mask.rs`
 (`with_sky`), `crates/sa_server/src/particles.rs`, `crates/sa_server/src/zone.rs`, `crates/sa_client/src/picture_queue.rs`,
 `crates/sa_harness` (the `MaterialTotal` and `WaterTotal` checks).
+
+### G-0022
+**Spike 1 M1 plan: up and away.**
+Fly the M5 ship from the pad into a real orbit and back, in the same world with no loading screen, and make it
+readable. Heights are measured from the average ground: gravity holds to 1,000 px, then fades; the **edge of space** is
+1,600 px (no air, drag or heat above it, and you can't get out of the ship); a piece past 20,000 px is exported and
+removed. Every new system has an off switch, and with all of them off Spike 0's behaviour comes back.
+- **Gravity** still comes from the one function M0 made ([G-0020](#g-0020)). Full strength to the hold height, then a
+  fade with distance² (a straight-line fade and "never fades" are settings). Thrust is 1.3 times the ship's weight
+  *on this planet's ground*, not a fixed 1 g.
+- **Orbits come from the world being a ring.** The wrapping strip is a circle's circumference (radius about 1,304 px),
+  so a piece moving sideways fast is held up by an extra upward "ring push". A lap takes about 14 s at 1,600 px up
+  and 35 s at 4,000 px. A plain sideways force made orbits sink (162 px lost in two minutes in the experiment), so the
+  sideways speed is kept consistent as height changes. Built result: **0.010% drift over ten laps** in the real
+  physics engine (the limit was 1%).
+- **Air and heat.** Air thins with height. Drag is tuned so the tiny ship falls no faster than 600 px/s near the
+  ground ([Q-0025](#q-0025)). Re-entry heat is a number per ship on the server: a glow and a gauge, no damage
+  ([I-0078](#i-0078)).
+- **The view from orbit** is client-only (0 bytes): the camera follows you up and zooms out, the sky fades to space, a
+  dashed line marks the edge of space, a path line shows where you will go, and a **placeholder planet** sits below
+  until the stylised picture exists ([I-0093](#i-0093)).
+- **Also:** an F5 Space tab and presets ([I-0049](#i-0049)); saving mid-orbit with no new save section (an orbit is
+  just a place and a speed); a guest agrees at every waypoint (8.6 KB/s peak); "driftmail", where a piece crossing
+  the 20,000 px line is written to a local file and counted as exported, so nothing is silently lost.
+- **Found while building:** one ship in orbit made every piece take three physics sub-steps a tick (fixed: sub-steps
+  now come only from pieces that can reach something), and a crate in the hold wasn't slowed by air with its ship,
+  which twisted the ship (13.4° tilt before, 0.023° after).
+
+Built in four runs and merged. The planet below you is still the placeholder.
+
+*Shaped:* `crates/sa_server/src/space/` (`ring.rs`, `air.rs`, `heat.rs`, `flight.rs`, `tuning.rs`) and
+`physics/ring.rs`, `crates/sa_net/src/space.rs`, `crates/sa_client/src/orbit_view.rs` and `presets.rs`,
+`apps/mq_client/src/flight_hud.rs` and the F5 Space tab, `crates/sa_settings/src/space.rs`, the `orbit-holds`,
+`launch-to-orbit`, `reentry-glow`, `save-mid-orbit` and `net-orbit` scripts.
+
+### G-0023
+**Spike 1 M2 plan: water that levels and waves.**
+Water that behaves like one body, while a pixel stays **one byte** (no rewrite). All of it sits behind a water-model
+switch (Spike 1, Spike 0, or side by side), so Spike 0's water is one click away and every older script gives the same
+result with it.
+- **A sea to test in.** Spike 0's planets had no water. The first planet-recipe number, `sea_level`
+  ([I-0050](#i-0050)), turns sky-connected air below a line into water; sealed caves stay dry. Scenarios `sea` and
+  `sea-wrap`. No save change: the scenario text is saved, so the sea regenerates on load and on every guest.
+- **Bodies that level.** Connected water inside one chunk is a region; regions join across chunk edges (and the wrap
+  seam) into a body. A body is level when its highest surface is within 2 px of its lowest open spot. Otherwise each
+  tick a few pixels move from the top surface to that spot, faster for bigger gaps. A settled body costs nothing; only
+  changed chunks are rescanned (at most 24 a tick). The region engine is generic: ship rooms ([G-0024](#g-0024)) are
+  its second use.
+- **Falling water speeds up.** A fall counter lives in a side table, not in the pixel's byte, so a 400 px drop lands
+  57% sooner and the Moon's water is slower.
+- **Spring waves.** One spring per surface column ([R-0010](#r-0010)), in fixed-point integers so the server and every
+  window agree exactly. A kick becomes a tiny event (about 200 B/s in total) and every window draws the crest itself.
+  Calm settles in 2.35 s, lively in 5.5 s; Hearty's feel test picks the default.
+- **A current map** ([R-0007](#r-0007), Option B2): a small velocity per 8 × 8 block gives wakes behind swimmers and
+  surges at walls, then damps away. Measured: it acts as drag, never as a push.
+- **Cut for now:** the side-by-side view, the surge-at-wall script, and saving springs and currents (loads start with
+  still water).
+
+Built in two runs. Spike 0's water gave its exact old results with the switch on Spike 0.
+
+*Shaped:* `crates/sa_sim/src/water/` (`bodies.rs`, `level.rs`, `falling.rs`, `springs.rs`, `currents.rs`) and
+`regions.rs`, `crates/sa_world/src/sea.rs`, `crates/sa_server/src/water_tick.rs`, `water_waves.rs` and
+`water_tuning.rs`, `crates/sa_net/src/water.rs`, `crates/sa_client/src/waves.rs`, `apps/mq_client/src/water_view.rs`,
+the F5 Water tab, scenarios `sea`, `u-bend`, `tanks` and `waterfall`.
+
+### G-0024
+**Spike 1 M3 plan: floating, flooding, walking aboard.**
+Boats that behave like boats, and a player who can stand on one. Every new rule sits behind `floating.model` (Spike 1
+or Spike 0).
+- **Walking aboard.** While you're on a ship you are simulated **in the ship's own frame**, against its unturned cells:
+  the "add the floor's speed" trick jitters once a ship rolls. How much of the ship's push you feel is a setting (50%
+  by default). A player also weighs 3.44 kg on the ship instead of pinning it to the ground. Result: on a ship sliding
+  at 300 px/s and rolling ±20°, feet slip 0 px/s (before: 300).
+- **Floating.** Every material's density counts. Water pushes up on a piece, read from the water *beside* it (the
+  piece's own footprint pushes water away), at the centre of its underwater pixels, plus water drag. Planks float 70%
+  under, stone sinks, a boat tipped 30° rights itself in 5 s, and a floating piece doesn't settle into blocks. A body
+  now has a kind (debris, ship, crate or lost) instead of a single "keep as a body" flag.
+- **Flooding.** A ship's **rooms** (the region engine's second rule) hold water as an amount per room, laid out flat
+  under a lagged roll so a ship lists. Water comes in and goes out through holes and doors by the pressure outside; a
+  sealed boat never takes water. Only whole pixels move, so nothing is made or lost. Hearty took the recommended
+  answers: walls alone close a room, "sinking off" still floods and lists but never goes more than 90% under, and
+  the tiny space ship stays heavy and sinks.
+- **A boat template and a harbour** to try it in.
+
+Slices A–C and the first part of D (rooms, room water that weighs and slops) are built and merged. The plan sets
+flooding through holes, sinking, the harbour, the Floating tab, saves and the network for the rest.
+
+*Shaped:* `crates/sa_server/src/floating/` (`buoyancy.rs`, `waterline.rs`, `rooms.rs`, `room_water.rs`),
+`player/aboard.rs`, `physics/float.rs` and `mass.rs`, `crumble/kind.rs`, `crates/sa_sim/src/rooms.rs`,
+`crates/sa_net/src/floating.rs`, `crates/sa_save/src/aboard.rs`, the `float-boat` and `float-lab` scenarios, the
+`walk-on-moving-ship` and `ship-lifts-a-guest` scripts.
+
+### G-0025
+**Spike 1 bridge plan: the sky as real world, one settings table, enum order.**
+Three pieces of groundwork between M1 and M2 and the rest of M3, so later work is cheaper and safer.
+1. **Enum order frozen.** One test lists every enum that travels on the network or is named in a save. Inserting or
+   reordering a variant fails and names it, so parallel work can only append (33 enums frozen).
+2. **One settings table.** Every world setting (143 rows) is one row: key, F5 tab, label, help text, range, ⚠ text.
+   F5, saves, presets, scripts and received settings all go through the row, so they enforce the same range, and
+   adding a setting takes two edits. **No value changed** (1,828 old setting commands gave identical results). Loads
+   became lenient: one unreadable number resets only itself.
+3. **The sky is world** ([Q-0022](#q-0022)). Above the old top edge there are now ordinary chunks, stored only when
+   something is in them, up to a ceiling of 102,400 px. The plan chose a **sparse sky beside the planet strip** over
+   a taller grid: a dense sky would add about 65 MB of support data alone and slow the planet's hot path. Anything
+   that loops over chunks sorts by coordinates, never by slot, so a save and load plays the same. M0's and M1's
+   "above the top edge" patches were **deleted**. Above the edge of space blocks hold themselves
+   ([Q-0029](#q-0029)), wreckage keeps orbiting ([Q-0030](#q-0030)), and sand falls at the gravity where it is.
+   Saves gain an optional `!sky` section, written only when the sky holds something.
+
+Built in three runs. An untouched sky changes nothing: every older script's fingerprint is identical and memory went
+down. A stored sky chunk costs about 4 KB per world copy.
+
+*Shaped:* `crates/sa_net/tests/enum_order.rs`, `crates/sa_server/src/tuning_table/`, `crates/sa_world/src/sky.rs`,
+`crates/sa_save/src/sky.rs`, `crates/sa_net/src/sky.rs`, `crates/sa_server/src/sky.rs` and `sky/wreck.rs`,
+`crates/sa_server/src/physics/sky.rs`, `crates/sa_sim/src/sky.rs` and `support/band.rs`, `apps/mq_client/src/sky_view.rs`,
+the `sky-lab` scenario and the `sky-*` scripts.
+
+### G-0026
+**Report key and gameplay log plan.**
+When something odd happens in real play, a developer should get everything needed to see it again. A report is made
+two ways: Hearty presses **F9** and types a sentence, or the game notices something suspicious by itself.
+- **A recorder** keeps every input, plus every event that reaches the server another way (a materials reload, a save,
+  a preset), since the world loaded, with a check hash each tick. Replay always starts from the session's own start
+  save or scenario, because a loaded world doesn't carry on bit-for-bit like an uninterrupted one (the physics
+  engine's contact memory isn't saved). Change one input and the replay names the first tick that differs.
+- **A flight log** is a rolling record: the player's state every tick (last 60 s), nearby pieces ten times a second,
+  and events such as getting in or out of a ship, landings, impacts and saves.
+- **Detectors** flag a player inside rock, inside a piece, fallen through a deck, jumped in position, or with an
+  impossible hand-over. They live in engine-free code, so test scripts use the same code. Each suspicious event can
+  save a report on its own (with a cooldown and a cap).
+- **Developer settings.** The key is `auto`: on only when the developer's notes folder sits beside the build, so the
+  public build writes nothing.
+- The first bug it was meant to catch is [N-0031](#n-0031).
+
+Run 1 is built and merged: the recorder, replay, log and detectors. 135 recorded scripts replay exactly and none
+differ, at about 0.5 KB per second of play. Across all scripts the detectors found one real event (a player pushed out
+of a breaking shelf). The F9 key, the report writer and automatic reports come in run 2.
+
+*Shaped:* `crates/sa_client/src/recorder.rs`, `replay.rs`, `flight_log.rs` and `detectors.rs`,
+`crates/sa_client/src/session/recording.rs`, `crates/sa_harness/src/replay_steps.rs`, `crates/sa_settings/src/dev.rs`,
+`apps/mq_client/src/dev_settings.rs`, the `replay-roundtrip` script.
+
+### G-0027
+**Flight track plan: flight models, smooth zoom, landing helpers, taller atmosphere.**
+Four fixes from Hearty's first fly-to-orbit play-test, built as one chain because they touch the same code.
+- **Flight models** (`space.flight_model`). **m1a real orbit** is the default. **m1b hover** ⚠ gives ships no weight
+  or ring push above the edge of space: stop anywhere and look down. **m1c level hold** caps the ring push at the
+  ship's weight, so sideways speed keeps you level but never lifts you. Only ships change; debris and wreckage always
+  follow m1a. A crate in a ship's hold follows its ship's model (otherwise it sank a parked m1b ship 3,013 px).
+- **Smooth, connected zoom.** One eased zoom value (`camera.zoom_smoothing`, 0.15 s). The height rule sets how far the
+  camera zooms out by itself, and the wheel adds an offset on top, so the two never fight and you can always zoom
+  back in. Wheel steps add up. The furthest zoom-out on foot, in a ship and in space are settings.
+- **Landing helpers**, a test setting, off by default: only a ridden ship, inside the air, within 150 px of the ground.
+  They slow a fall (at most 0.3 × the ship's weight) and nudge the ship upright. No fuel in the spike.
+- **A taller atmosphere.** Hearty found the climb "too quick", so the defaults grew ×2.5: hold height 2,500 px, top of
+  the air 4,000 px, scale height 1,000 px. Scripts that depended on the old numbers pin them in a preset instead of
+  loosening any limit.
+
+Built and merged: 748 tests and 158 scripts pass. Left for later: heat feels weaker in taller air, ¼× zoom can't see
+the planet from orbit, and m1b and m1c have no path line.
+
+*Shaped:* `crates/sa_server/src/space/flight_model.rs` and `tuning.rs`, `physics/ring.rs` and `forces.rs`,
+`crates/sa_server/src/ship/landing_assist.rs`, `crates/sa_client/src/camera/zoom.rs`, `presets/spike1-defaults.ron`,
+the F5 Space tab, the `flight-m1b-parks`, `flight-m1c-holds`, `zoom-ride`, `landing-assist-on` and `taller-atmosphere`
+scripts.
 
 ---
 
@@ -581,6 +780,76 @@ most 20 times a second per chunk.
 *Shaped:* `crates/sa_server/src/held.rs`, `crates/sa_world/src/generate.rs` and `material.rs` (the `HELD` flag
 combination), `crates/sa_sim/src/crumbs.rs`, the settle and crush code, `crates/sa_server/src/tuning.rs`.
 
+### Q-0022
+**The sky: keep patching "above the top edge", or make it real world?**
+The stored world's top edge is only about 614 px above the ground, but Spike 1 flies far above it. Spike 1's M0 had
+patched every system that took "above the top edge" to mean "outside the world" (particles, pieces, a sky band for
+collisions), and M1 was adding more. An outside review counted the patches as open-ended and suggested the other way:
+make the sky ordinary world, with empty chunks costing almost nothing. Hearty's walkthrough has building and wreckage
+in orbit, which only works properly that way.
+1. **Make the sky real world** (about 1–2 runs, after M1 and M2, before M3 puts loose things up high).
+2. Keep patching and revisit in Spike 2.
+
+Hearty picked **1**. It was built as part of the bridge ([G-0025](#g-0025)).
+
+*Shaped:* `crates/sa_world/src/sky.rs`, `crates/sa_save/src/sky.rs`, `crates/sa_net/src/sky.rs`.
+
+### Q-0023
+**When a saved world can't be loaded, what should happen?**
+An outside review proved with tests that a world could be lost without the player doing anything wrong: if a save
+failed to load, the game started a fresh world with the same name, and four quits later the real save had rotated out
+of the backups. Separately, a failed rename while saving could leave no save file at all. The bug fix was built
+anyway; the question was how it should behave.
+1. **Keep it for ever under a clear name** (`<name>.unloadable-<date>.sav`), never rotate it away, and if saving fails
+   on quit, ask for one more Esc before closing.
+2. Keep it, but quit without the extra Esc.
+3. Leave it as it was (not recommended).
+
+Hearty picked **1**.
+
+*Shaped:* `crates/sa_save/src/unloadable.rs`, `crates/sa_client/src/session/saves.rs`,
+`apps/mq_client/src/world_saves.rs`, `crates/sa_client/tests/save_protection.rs`.
+
+### Q-0025
+**Air drag: how much should the air slow the ship near the ground?**
+M1's air made the tiny ship fall no faster than 600 px/s near the ground, and three Spike 0 ship scripts then failed
+(`ship-lift-off` tilted 27° against a 20° limit, `crate-in-hold` leaned 0.4° where it needs 2–20°, `ship-seam` moved
+short). A quarter of the air passed them all, but the ship then fell at about 1,200 px/s.
+1. **Keep full air, fix the topple, then re-measure the three scripts' distances** (tilt limits stay). You judge the
+   feel in the slider session, where air drag is one slider.
+2. A quarter of the air.
+3. No air drag near the ground.
+
+Hearty picked **1**. The topple turned out to be a bug: crates in the hold weren't slowed with their ship (13.4° tilt
+before, 0.023° after). The scripts' key timings had been made for a world with no air, so they were re-timed with
+every tilt, lean and distance range unchanged.
+
+*Shaped:* `crates/sa_server/src/physics/ring.rs`, `crates/sa_server/src/space/ship_drag_tests.rs`, the `ship-lift-off`,
+`crate-in-hold` and `ship-seam` scripts.
+
+### Q-0029
+**Blocks in the sky: what holds them up?**
+Once the sky is real world ([Q-0022](#q-0022)), you can build up there.
+1. **Above the edge of space blocks stay where you leave them** (in orbit, like asteroids). Below it, in the air over
+   the planet, the normal crumble rule applies: an unsupported shelf falls.
+2. Anywhere in the sky, blocks hold themselves.
+
+Hearty picked **1**. It is the setting `sky.blocks_hold`, so either choice stays available.
+
+*Shaped:* `crates/sa_sim/src/support/band.rs` (the support band below the edge of space),
+`crates/sa_server/src/sky.rs` and `sky_tuning.rs`, the `sky-shelf-falls` and `sky-station-holds` scripts.
+
+### Q-0030
+**Wreckage left in orbit: orbit for ever, or park?**
+When something breaks off in orbit, or you leave a crate up there, what happens to it?
+1. **It keeps orbiting for ever** as a real piece. Each one costs a little physics time and counts toward the
+   200-piece limit (the F3 overlay shows how many). Proper "on rails" orbits for far-off things belong to Spike 2.
+2. After a minute in a clean orbit it parks: frozen, and it wakes when touched.
+
+Hearty picked **1**.
+
+*Shaped:* `crates/sa_server/src/sky/wreck.rs`, `crates/sa_harness/src/sky_checks.rs`, the `wreck-keeps-orbiting` script.
+
 ---
 
 ## Assumptions
@@ -611,6 +880,30 @@ scripts.
 5. The default splash is medium: half of the pushed-aside water flies.
 
 *Shaped:* `crates/sa_server/src/crumble/settle.rs`, `particle_tuning.rs`, `splash.rs`, `crates/sa_net/src/particles.rs`.
+
+### A-0018
+**Spike 1: the plan's defaults now in force.**
+Hearty accepted the Spike 1 plan ([P-0013](#p-0013)) and the M0 fixes ([P-0016](#p-0016)) with no comment. A plain
+accept on a plan whose open choices have defaults means **the defaults stand**; one comment can change any of them.
+1. **One world with a taller sky**; orbits come from going sideways fast (not a separate orbit world).
+2. **Real orbit maths on our planet size**: 10–35 s a lap, tuned by feel in M1's slider session.
+3. **Re-entry heat is a glow and a gauge, no damage** ([I-0078](#i-0078)); hull damage is a ⚠ option.
+4. **Keep pixel water** and add levelling bodies, spring waves, currents and ship rooms (no rewrite to amounts per
+   cell).
+5. **Water order:** levelling and waves first, then floating and flooding.
+6. **Wind is computed from the seed:** 0 network bytes, with shelter behind hills and walls.
+7. **Wind moves** particles, players in the air, ships and waves; sand only near players, capped at 16 a tick.
+8. **Sails work on water first** (boats with keels).
+9. **Feeling the ship move when aboard: half (50%).**
+10. **Ships can sink, with an F5 switch** ⚠.
+11. **Pixel-aligned visuals** run as a side track.
+12. **The cuts** (pumps, bursting walls, heat damage, other planets) are accepted.
+
+Agent decisions on top: far chunks step every 4th tick by default (not asleep, so sand and water never hang in mid-air
+far away); placing a block into water pushes the water aside; Spike 1's feature ids start with `S1-`.
+
+*Shaped:* `crates/sa_server/src/space/tuning.rs`, `crates/sa_server/src/floating/tuning.rs`,
+`crates/sa_net/src/floating.rs`.
 
 ---
 
@@ -660,6 +953,43 @@ blocks), sharing the speed. The old circle mode is kept for comparison. Its ques
 became the `mining_speed` field in `data/materials.ron`.
 
 *Cited in:* `crates/sa_world/src/materials.rs`; the mining itself is in `crates/sa_server/src/edit.rs`.
+
+### I-0049
+**Save the F5 tuning as presets.**
+The F5 debug panel changes gravity, step-up, run, jump and mining live, but everything reset on restart, and only
+editing `tuning.rs` could make a feel stick. A **preset** is a small readable file, `presets/<name>.ron`, holding every
+tuning number. F5 gets **Save preset…** and **Load preset**, and a scenario can name a preset. It also makes play-test
+feedback exact ("preset floaty feels best" instead of numbers in chat). Presets are read leniently, so one made by an
+older build with a missing field falls back to the default instead of failing. Slotted into Spike 1's M1, where the
+slider session (hold height, gravity fade, thrust) is where it pays off first: `spike1-defaults.ron` and
+`thick-air.ron` are the first presets.
+
+*Shaped:* `crates/sa_client/src/presets.rs`, `crates/sa_scenarios/src/lib.rs`, `presets/`, the `preset-load` script.
+
+### I-0050
+**Planet recipe: generation numbers per planet in a data file.**
+Terrain softness, hill height, cave amount, sand amount and gravity were fixed numbers in the generator. A
+`PlanetRecipe` would put them in a data file the scenario or seed picks, so planets can differ: sharp rocky worlds,
+smooth sandy ones. The default recipe must give today's planet exactly, and once saves exist the recipe has to be
+stored in the save, not just the seed, or an un-generated area would change its look. The full recipe belongs to Spike
+2 ("procedural everything"), but its first number arrived early: Spike 1's M2 needed a **sea level**
+([G-0023](#g-0023)). Prior art: Minecraft's data-driven world generation (closed source, format documented) and
+Starbound's readable biome files (OpenStarbound has no licence, so none of its code is used).
+
+*Cited in:* `crates/sa_world/src/sea.rs`, `crates/sa_scenarios/src/lib.rs`, `scenarios/sea.ron`.
+
+### I-0052
+**A "report this" key: a play-test report straight from the game.**
+One key (F9) while playing would save a screenshot, the seed, scenario, position, current F5 tuning, the build, and the
+last stretch of inputs, with a box for the player's own words. The server is a fixed 60 Hz tick fed only by inputs, so
+replaying them can reproduce the moment in a test. Risks named up front: a replay only matches while the code hasn't
+changed, and a report key that writes into the developer's own folders has to be a developer option, off in the public
+build. Later Hearty pushed it further, towards a rolling gameplay log (position, what the player is doing, velocity,
+ship and physics state) and automatic reports when something looks wrong, so bugs in ship physics, crumbs and block
+physics could be checked in depth. Prior art: in-game bug reporters in closed-source games (the idea only) and Celeste's
+input-replay tools (MIT) for the replay part. The plan is [G-0026](#g-0026), and run 1 of it is built.
+
+*Cited in:* `crates/sa_client/src/flight_log.rs`, `crates/sa_settings/src/dev.rs`.
 
 ### I-0053
 **The support view (F6): see what holds up what.**
@@ -761,9 +1091,69 @@ freezes half-way, and the zone depends only on the tick and where players are, s
 
 *Cited in:* `crates/sa_settings/src/lib.rs`.
 
+### I-0078
+**Re-entry heat: hulls glow and shed pixels.**
+Speed through air makes heat on the **leading face** of a body. Each material gets a heat limit; pixels glow as they
+warm, and past the limit they **ablate**: they leave the hull as hot particles (the particle system already carries
+any pixel byte). A heat shield is simply a material with a high limit. It gives orbit a cost and a skill: come in
+shallow and slow, or burn. Spike 1 builds the first step: a heat number per ship on the server (rising with √air
+density × speed³ above a threshold speed, and cooling by itself), drawn as a glow and a heat gauge, with **no
+damage**. Hull damage and shedding pixels stay behind a ⚠ setting, to be decided after a play-test. Scorch marks
+(the leading hull darkens, cosmetic only) were suggested as a safe middle step. Prior art to look at: Kerbal Space
+Program, Spaceflight Simulator and Juno: New Origins.
+
+*Shaped:* `crates/sa_server/src/space/heat.rs`, the `reentry-glow` script.
+
+### I-0093
+**A stylised planet picture for the view from orbit.**
+Hearty's brief: from orbit you see a stylised level-of-detail picture of the planet below you, "think starbound orbit
+with the planet below", zoomed in so only part of the planet is in view and curving away at the bottom of the screen.
+The same kind of picture would serve system travel. It is **made from the planet itself** (its materials and terrain,
+and what's been dug or built), not a fixed sprite, and that generator is later work. So Spike 1's M1 draws a
+**placeholder**: a plain green disc with a rim and turning marks, below the edge of space, in its own file so the real
+picture can replace it. Open questions: a smooth painted look or chunky pixels at a coarser scale, and whether a huge
+crater should show from orbit.
+
+*Cited in:* `apps/mq_client/src/planet_view.rs`, `crates/sa_client/src/orbit_view.rs`.
+
 ---
 
 ## Research
+
+### R-0007
+**Prior art for water: how pixel games do it, and three costed options.**
+Written when Hearty worried that water was "a risk if done poorly": at the time the player didn't move water at all, and
+a pool simply went flat. What other games do:
+- **Noita** (closed source) keeps one material per pixel with no velocity in the grid. Its trick is that pixels pushed
+  out by a jumping player or a falling body become short-lived **particles** with velocity, which rejoin the grid on
+  landing. That is where the splashes come from.
+- **Terraria** (closed) stores an amount per tile and loses or duplicates water; its server can fall into a
+  force-settle-and-resend "panic mode" when too much water moves. A warning for the network design.
+- **The Powder Toy** (GPL-3.0) has per-particle velocity and a coarse air map, and levels U-bends by an optional
+  flood-fill "teleport". **Sandspiel** (MIT) gives water a cheap "direction" that spreads between neighbours.
+  **jgallant's liquid simulator** (MIT) and **Oxygen Not Included** (closed) store amounts and get pressure from slight
+  compression, at the price of speed limits and water that never quite sleeps.
+- Others: Dwarf Fortress pressure, Tom Forsyth's cellular-automata article (damping is essential), virtual pipes,
+  Floating Sandbox's flooding. Rust references: `bevy_falling_sand` (MIT/Apache-2.0) and `FallingSandEngine`
+  (BSD-3-Clause).
+
+Nobody ships full per-pixel velocity in a huge, persistent, multiplayer pixel world. The lively games keep the grid
+simple and add motion on the side. Three options followed:
+- **A:** tune the pixel rules (gravity-linked falling, the player pushing water, a bounded U-bend flood fill, wet sand).
+- **B (recommended):** A, plus **splash particles** and a **current map**, one small velocity per 8 × 8 block (128 B
+  per wet chunk), damped every tick.
+- **C:** rewrite water as amounts and flux per cell (real pressure, pumps, flooding), 1–2 months and a lot of
+  tuning risk.
+
+Spike 0's water-lite ([G-0014](#g-0014)) took the first steps of A and B; Spike 1's M2 built the current map
+([G-0023](#g-0023)). Moving water must stay exact (no Terraria-style duplication), still water must cost nothing, and
+sends should be deltas, never a full resend.
+
+*Licences:* code may be borrowed, with credit, from Sandspiel, jgallant, `bevy_falling_sand` and `FallingSandEngine`.
+The Powder Toy is GPL-3.0, which is compatible with Stars Above's GPL-3.0-or-later in principle; check the exact terms
+before copying anything. Noita, Terraria and Oxygen Not Included are behaviour only.
+
+*Cited in:* `crates/sa_sim/src/water/currents.rs` and `falling.rs`.
 
 ### R-0008
 **Prior art for M4: support, break-off bodies and pixel particles.**
@@ -783,6 +1173,36 @@ How shipped games and open-source projects solve M4's three hard parts, and what
 Closed-source games were studied for ideas only; no code was copied.
 
 *Cited in:* `crates/sa_sim/src/support.rs`.
+
+### R-0010
+**Prior art for Spike 1: space flight, full water, wind and deeper physics.**
+The research behind [P-0013](#p-0013); it extends [R-0007](#r-0007) and [R-0008](#r-0008). Its short answers:
+- **Space:** make the sky taller, not a new place. Gravity holds to a height, then fades; orbits come from the wrapping
+  strip being a ring (its width is the circumference, radius about 1,304 px). Games compared: Terraria (space is the
+  top of one world), Starbound (a separate ship world and a teleport), Kerbal Space Program (patched conics, a finite
+  atmosphere, far craft "on rails") and Space Engineers (gravity constant in a band, then fading). A throwaway probe
+  gave laps of 10–35 s and showed that adding the sideways push as a plain force drifts (the lowest point sank 160 px in
+  two minutes), while keeping each body's sideways speed consistent with its height held a ten-minute orbit closed.
+  Rust orbit crates were checked and **none is used**: `keplerian_sim` (GPL-3.0-or-later) and `falak`
+  (GPL-3.0-only) are compatible but too much, `keplerian` is AGPL-3.0-only (avoid), and `ricemath-orbit` and `satkit`
+  (MIT/Apache-2.0) are too young or too heavy.
+- **Water:** keep pixels, add four things beside them: **bodies that level** (Factorio's lesson of treating a
+  connected body as one thing with a level), **spring waves** on surfaces (Michael Hoffman's article), R-0007's
+  **current map**, and **rooms and holes inside ships** (Barotrauma's model, ideas only, as its source is under a
+  source-available licence). Rejected for now: an amount-per-cell rewrite (virtual pipes, as in Timberborn) and
+  particle fluids such as Dimforge's Salva (Apache-2.0), because our seas hold far more pixels than particles can
+  handle. Floating Sandbox (CC BY-NC-ND 4.0) is ideas only.
+- **Wind:** computed from the seed and the clock, with shelter behind hills, so it costs no network bytes. A fluid grid
+  (Jos Stam's stable fluids; the patent has expired) is the later upgrade. Wind-blown sand is capped, because
+  sandstorm-class churn is already near the byte budget.
+- **Deeper physics:** buoyancy (Archimedes from the water beside a body), ship rooms, walking in a ship's own frame
+  (Godot's moving-platform choices) and Rapier joints for wheels are cheap. Explosions are a stretch goal. Heat and
+  fire are not cheap, so heat stays a number on the ship.
+
+Each system came with a "test first" step, and the sections it shaped are [G-0022](#g-0022), [G-0023](#g-0023) and
+[G-0024](#g-0024). Closed-source games were studied for ideas only.
+
+*Cited in:* `crates/sa_server/src/space.rs` and `space/ring.rs` (with its tests), `crates/sa_sim/src/water/springs.rs`.
 
 ---
 
@@ -825,6 +1245,21 @@ changed. `run.cmd` therefore calls cargo from the user's own Rust folder, and sa
 If you installed Rust normally, `cargo run --profile play -p mq_client` does the same thing.
 
 *Cited in:* `run.cmd`.
+
+---
+
+## Inbox drops
+
+### N-0031
+**Ship physics bug in water: the player can fall under the floor.**
+A raw bug report from Hearty, written during real play: when a physics ship is floating on water and the player is on
+it, either sitting on the seat (right after getting off) or standing on the ship directly, the player can glitch and
+fall under the floor. It was triaged into a bug idea, to be looked at after the report key ([I-0052](#i-0052)) so the
+report tooling could catch it. That is why the report-key plan ([G-0026](#g-0026)) has a detector for "fell through a
+deck": the player was aboard a ship recently, and their feet are now inside its outline or below its keel. The plan's
+first probe script puts a player in a floating boat, gets in and out while it bobs, and stands on the deck.
+
+*Cited in:* `crates/sa_client/src/detectors.rs` and `recorder.rs`, `scripts/README.md`.
 
 ---
 

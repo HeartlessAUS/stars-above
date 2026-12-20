@@ -17,6 +17,7 @@
     seed: 1,
     start_block_x: 512,
     zoom: 3,
+    preset: "spike1-defaults", // flight track (G-0027 C): Spike 1's atmosphere, which the orbit tests here measured
     structures: [
         (material: "air", x: -100, y: -80, w: 200, h: 80),   // clear the sky above the pad
         (material: "stone", x: -100, y: 0, w: 200, h: 4),    // a flat stone floor

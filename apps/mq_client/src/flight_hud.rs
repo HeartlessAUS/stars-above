@@ -49,6 +49,15 @@ pub fn draw_path(screen: &Screen, session: &Session, s: &Settings) {
     if vx.hypot(vy) < RESTING_SPEED {
         return; // sitting still (on the pad): no path to show
     }
+    // Flight track (G-0027 A): the path line is real-orbit (m1a) maths. With m1b or m1c in space it would draw an orbit
+    // the ship doesn't fly, so it's hidden there (a straight / level path line is a later polish, if Hearty wants one).
+    let t = session.tuning();
+    let ring_now = session.ring();
+    if t.space.flight_model != sa_net::FlightModel::RealOrbit
+        && ring_now.height(y) > t.space.atmosphere_top_px
+    {
+        return;
+    }
     let world = &session.world;
     let (width, height) = (world.size().width_px(), world.size().height_px());
     // The client's own copy of the world: solid pixels stop the line (above or below the strip nothing is solid).

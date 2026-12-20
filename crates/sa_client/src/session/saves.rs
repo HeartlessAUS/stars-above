@@ -207,6 +207,8 @@ impl Session {
     /// once (`Server::send_news_now`) instead of with the next tick: so our copy equals the saved world at the moment
     /// of saving, as the harness's `SameAsSaved` (and a load straight after) expects.
     pub fn save_file(&mut self, opts: &SaveOptions) -> Option<SaveFile> {
+        self.server.as_ref()?; // a guest has no server: nothing to save
+        self.rec_event(crate::recorder::RecEvent::Saved); // report key: a save lands particles; replayed here
         let server = self.server.as_mut()?;
         let mut file = server.snapshot(opts.whole_world);
         for m in server.send_news_now() {
@@ -250,16 +252,40 @@ impl Session {
         };
         let (file, skipped) = (loaded.file, loaded.skipped);
         warnings.extend(loaded.warnings);
-        let ready = match self.prepare_load(&file) {
+        let mut ready = match self.prepare_load(&file) {
             Ok(r) => r,
             Err(why) => return Err(self.keep_aside(dir, name, &why, false)),
         };
-        warnings.extend(ready.warnings);
+        warnings.append(&mut ready.warnings);
         // Everything is ready: only now does the session change (a failure above left it untouched).
         self.save_blocks.remove(name);
         if !skipped.is_empty() {
             warnings.push(self.block_partly_read(name, &skipped));
         }
+        let prior = self.prior_tuning(); // report key: the old server's numbers (install_server keeps their net part)
+        self.use_loaded(name, &file, ready);
+        let size = bytes.len() as u64;
+        self.loaded_save(name, bytes, prior); // report key: the recorder's start point (`session/recording.rs`)
+        let choices = file
+            .players
+            .iter()
+            .find(|p| p.id == ME)
+            .map(sa_server::saved_choices);
+        Ok(LoadReport {
+            name: name.to_string(),
+            bytes: size,
+            chunks: file.chunks.len() + file.sky.chunks.len(), // the sky's too (Spike 1 bridge K3)
+            pieces: file.pieces.pieces.len(),
+            ms: started.elapsed().as_secs_f64() * 1000.0,
+            warnings,
+            choices,
+        })
+    }
+
+    /// Put a save that [`Session::prepare_load`] got ready into the session: its world, its scenario, its server, our
+    /// player and pieces. Shared by [`Session::load_save`] and a replay that starts from a save (report key,
+    /// `session/recording.rs`), so both load in exactly the same way.
+    fn use_loaded(&mut self, name: &str, file: &SaveFile, ready: ReadyLoad) {
         self.generate_time = ready.generate_time;
         self.surface = ready.surface;
         self.origin = ready.origin;
@@ -274,20 +300,21 @@ impl Session {
         // After the scenario and materials are the save's: the Recipe a guest rebuilds from is the save's scenario.
         self.install_server(ready.server);
         self.after_load();
-        let choices = file
-            .players
-            .iter()
-            .find(|p| p.id == ME)
-            .map(sa_server::saved_choices);
-        Ok(LoadReport {
-            name: name.to_string(),
-            bytes: bytes.len() as u64,
-            chunks: file.chunks.len() + file.sky.chunks.len(), // the sky's too (Spike 1 bridge K3)
-            pieces: file.pieces.pieces.len(),
-            ms: started.elapsed().as_secs_f64() * 1000.0,
-            warnings,
-            choices,
-        })
+    }
+
+    /// Report key: load a save from its bytes (a recording's start), exactly as [`Session::load_save`] does once it
+    /// has read the file, but with nothing on disk to move aside or pause. Returns the load's warnings.
+    pub(super) fn load_save_bytes(
+        &mut self,
+        name: &str,
+        bytes: &[u8],
+    ) -> Result<Vec<String>, String> {
+        let loaded = SaveFile::load_bytes(bytes).map_err(|e| e.to_string())?;
+        let mut ready = self.prepare_load(&loaded.file)?;
+        let mut warnings = loaded.warnings;
+        warnings.append(&mut ready.warnings);
+        self.use_loaded(name, &loaded.file, ready);
+        Ok(warnings)
     }
 
     /// Everything a load needs, worked out WITHOUT touching the session: the save's own scenario, the untouched
