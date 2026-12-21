@@ -7,6 +7,8 @@
 #![enable(implicit_some)]
 (
     title: "Many islands (M7 network test)",
+    category: "World edges and stress",
+    tags: ["spike-0", "M7"],
     description: "300 floating stone islands, each 2 x 2 blocks, in a grid of 30 x 10 to the right of the start, in a big cleared room with a thick stone floor. Nothing holds them up: with F5 'break off at load' on they all break off at once and fall (at most 'max pieces' at a time, the rest wait their turn). The worst case for piece messages: V-0010 measured 381 KB/s of them before M7. Built from one stone block with air rows and columns cut through it.",
     seed: 1,
     start_block_x: 600,

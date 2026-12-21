@@ -9,9 +9,15 @@
 //!   pictures rebuilt a frame and the most left waiting, the picture budget D1);
 //! - with `--speed-out <file>`, a CSV with one row per frame (for percentiles and graphs).
 //!
+//! **Fix run 4 (G-0034, E-0014): frame pacing.** With `--realtime` the agent window runs ticks on the game's own clock
+//! (60 a second, however fast the screen is: mostly 0 or 1 a frame on a 144 Hz screen), as Hearty's game does, so
+//! the speed log can show the pacing Hearty feels. Each row therefore counts the frame's ticks (`ticks`), the game
+//! clock's step (`game_ms`, after `display.smooth_frames`) and the time between frame starts (`wall_ms`); the `SPEED`
+//! line ends with the frame-time spread and the ticks-a-frame shares (`sa_client` `frame_pacing.rs`).
+//!
 //! ```text
-//!   advance() ──► started ──► runner.advance (one tick) ──► tick µs + the server's own split
-//!   after_draw() ──► work ms (tick + drawing commands, before the GPU/present wait)
+//!   advance() ──► frame_starts ──► runner.advance (0, 1 or more ticks) ──► tick_done each: µs + the server's split
+//!   after_draw() ──► work ms (ticks + drawing commands, before the GPU/present wait)
 //!   get_frame_time() ──► frame ms (everything, the present included: with V-sync off this is the true cost)
 //! ```
 //!
@@ -19,6 +25,7 @@
 //! the screen's pace, not the cost; "work ms" still shows the cost. With V-sync off, frame ms IS the cost.
 //! The first [`WARM_UP`] frames are left out of the averages (window and texture set-up), but not out of the CSV.
 
+use sa_client::frame_pacing::{FrameRow, FrameSummary};
 use sa_client::session::Session;
 use std::fmt::Write as _;
 use std::path::PathBuf;
@@ -32,11 +39,11 @@ const WARM_UP: usize = 10;
 struct Row {
     /// The whole frame (macroquad's frame time), ms.
     frame_ms: f64,
-    /// Our own work this frame: the tick and building the drawing, ms (not the GPU or the wait for the screen).
+    /// Our own work this frame: the ticks and building the drawing, ms (not the GPU or the wait for the screen).
     work_ms: f64,
-    /// The script's tick (the server's tick and the harness's bookkeeping; a guest: applying what arrived), µs.
+    /// The script's ticks (the server's tick and the harness's bookkeeping; a guest: applying what arrived), µs.
     tick_us: u64,
-    /// The server's split of that tick, µs (all 0 in a guest's window: it has no server).
+    /// The server's split of those ticks, µs (all 0 in a guest's window: it has no server).
     sim_us: u64,
     support_us: u64,
     pieces_us: u64,
@@ -49,6 +56,10 @@ struct Row {
     /// Chunk pictures rebuilt this frame, and still waiting after it (Spike 1 M0, D1: the picture budget).
     pictures: usize,
     pictures_waiting: usize,
+    /// Fix run 4: server ticks this frame, the game clock's step (ms) and the time since the last frame started (ms).
+    ticks: u32,
+    game_ms: f64,
+    wall_ms: f64,
 }
 
 /// Every frame's numbers so far (see the file header).
@@ -56,6 +67,8 @@ struct Row {
 pub struct SpeedLog {
     rows: Vec<Row>,
     started: Option<Instant>,
+    /// When the last frame started (for `wall_ms`).
+    last_start: Option<Instant>,
     /// Where to write the per-frame CSV (`--speed-out <file>`), if anywhere.
     out: Option<PathBuf>,
 }
@@ -74,30 +87,40 @@ impl SpeedLog {
         }
     }
 
-    /// Call as the frame's tick starts.
-    pub fn tick_starts(&mut self) {
-        self.started = Some(Instant::now());
-    }
-
-    /// Call right after the frame's tick, with the frame time macroquad measured and how long the tick took.
-    pub fn tick_done(&mut self, frame_s: f32, tick: Duration, s: &Session) {
-        let crumble = s.crumble_stats();
-        let particles = s.particle_stats();
+    /// Call as the frame's ticks start, with the frame time macroquad measured and the game clock's step (s).
+    pub fn frame_starts(&mut self, frame_s: f32, game_s: f64) {
+        let now = Instant::now();
+        let wall_ms = self
+            .last_start
+            .map_or(0.0, |t| (now - t).as_secs_f64() * 1000.0);
+        self.last_start = Some(now);
+        self.started = Some(now);
         self.rows.push(Row {
             frame_ms: frame_s as f64 * 1000.0,
-            work_ms: 0.0,
-            tick_us: tick.as_micros() as u64,
-            sim_us: s.sim_stats().step_us,
-            support_us: s.support_stats().last_us,
-            pieces_us: crumble.step_us + crumble.break_us,
-            physics_us: crumble.physics.step_us,
-            particles_us: particles.step_us,
-            net_us: s.net_us(),
-            pieces: crumble.pieces,
-            particles: particles.flying,
-            pictures: 0,
-            pictures_waiting: 0,
+            game_ms: game_s * 1000.0,
+            wall_ms,
+            ..Row::default()
         });
+    }
+
+    /// Call right after each of the frame's ticks, with how long it took; `ticked` = a world tick really ran (a
+    /// script's picture or end step doesn't tick).
+    pub fn tick_done(&mut self, tick: Duration, s: &Session, ticked: bool) {
+        let crumble = s.crumble_stats();
+        let particles = s.particle_stats();
+        let Some(r) = self.rows.last_mut() else {
+            return;
+        };
+        r.ticks += ticked as u32;
+        r.tick_us += tick.as_micros() as u64;
+        r.sim_us += s.sim_stats().step_us;
+        r.support_us += s.support_stats().last_us;
+        r.pieces_us += crumble.step_us + crumble.break_us;
+        r.physics_us += crumble.physics.step_us;
+        r.particles_us += particles.step_us;
+        r.net_us += s.net_us();
+        r.pieces = crumble.pieces;
+        r.particles = particles.flying;
     }
 
     /// Call when the frame's drawing commands are all built (before macroquad hands them to the GPU), with this
@@ -114,12 +137,12 @@ impl SpeedLog {
     pub fn finish(&self, name: &str) -> String {
         if let Some(path) = &self.out {
             let mut csv = String::from(
-                "frame,frame_ms,work_ms,tick_us,sim_us,support_us,pieces_us,physics_us,particles_us,net_us,pieces,particles,pictures,pictures_waiting\n",
+                "frame,frame_ms,work_ms,tick_us,sim_us,support_us,pieces_us,physics_us,particles_us,net_us,pieces,particles,pictures,pictures_waiting,ticks,game_ms,wall_ms\n",
             );
             for (i, r) in self.rows.iter().enumerate() {
                 let _ = writeln!(
                     csv,
-                    "{i},{:.3},{:.3},{},{},{},{},{},{},{},{},{},{},{}",
+                    "{i},{:.3},{:.3},{},{},{},{},{},{},{},{},{},{},{},{},{:.3},{:.3}",
                     r.frame_ms,
                     r.work_ms,
                     r.tick_us,
@@ -132,7 +155,10 @@ impl SpeedLog {
                     r.pieces,
                     r.particles,
                     r.pictures,
-                    r.pictures_waiting
+                    r.pictures_waiting,
+                    r.ticks,
+                    r.game_ms,
+                    r.wall_ms
                 );
             }
             if let Some(dir) = path.parent() {
@@ -155,7 +181,7 @@ fn avg_max(rows: &[Row], f: impl Fn(&Row) -> f64) -> (f64, f64) {
 }
 
 /// The `SPEED` line. "1% low" = the frame rate of the slowest 1% of frames (the mean of their frame times), the usual
-/// way games report stutter.
+/// way games report stutter. Fix run 4: ends with the pacing part (`sa_client` `frame_pacing.rs`).
 fn summary(name: &str, rows: &[Row]) -> String {
     if rows.is_empty() {
         return format!("SPEED {name}: too few frames");
@@ -183,9 +209,39 @@ fn summary(name: &str, rows: &[Row]) -> String {
     let (pic_a, pic_m) = avg_max(rows, |r| r.pictures as f64);
     let most_waiting = rows.iter().map(|r| r.pictures_waiting).max().unwrap_or(0);
     format!(
-        "SPEED {name}: {} frames | fps avg {fps:.0}, 1% low {low:.0} | frame ms avg {frame_a:.2} / p99 {p99:.2} / max {frame_m:.2} | frames over 16.7 ms: {over} | work ms avg {work_a:.2} / max {work_m:.2} | tick µs avg {tick_a:.0} / max {tick_m:.0} | sim {sim_a:.0} / {sim_m:.0} | support {sup_a:.0} / {sup_m:.0} | pieces {pc_a:.0} / {pc_m:.0} | physics {ph_a:.0} / {ph_m:.0} | particles {pt_a:.0} / {pt_m:.0} | outbox {net_a:.0} / {net_m:.0} | most pieces {most_pieces}, most particles {most_particles} | pictures rebuilt avg {pic_a:.1} / max {pic_m:.0}, most waiting {most_waiting}",
-        rows.len()
+        "SPEED {name}: {} frames | fps avg {fps:.0}, 1% low {low:.0} | frame ms avg {frame_a:.2} / p99 {p99:.2} / max {frame_m:.2} | frames over 16.7 ms: {over} | work ms avg {work_a:.2} / max {work_m:.2} | tick µs avg {tick_a:.0} / max {tick_m:.0} | sim {sim_a:.0} / {sim_m:.0} | support {sup_a:.0} / {sup_m:.0} | pieces {pc_a:.0} / {pc_m:.0} | physics {ph_a:.0} / {ph_m:.0} | particles {pt_a:.0} / {pt_m:.0} | outbox {net_a:.0} / {net_m:.0} | most pieces {most_pieces}, most particles {most_particles} | pictures rebuilt avg {pic_a:.1} / max {pic_m:.0}, most waiting {most_waiting} | pacing: {}",
+        rows.len(),
+        pacing(rows)
     )
+}
+
+/// The pacing part of the `SPEED` line (fix run 4): `frame_pacing`'s summary of the frames, plus the spread of the
+/// time between frame starts (what the screen's pace looked like from here).
+fn pacing(rows: &[Row]) -> String {
+    let frames: Vec<FrameRow> = rows
+        .iter()
+        .map(|r| FrameRow {
+            frame_ms: r.frame_ms,
+            game_ms: r.game_ms,
+            ticks: r.ticks,
+        })
+        .collect();
+    let wall: Vec<FrameRow> = rows
+        .iter()
+        .map(|r| FrameRow {
+            frame_ms: r.wall_ms,
+            ..FrameRow::default()
+        })
+        .collect();
+    match (FrameSummary::of(&frames), FrameSummary::of(&wall)) {
+        (Some(f), Some(w)) => format!(
+            "{} | frame starts p1 {:.1} / p99 {:.1} ms",
+            f.line(),
+            w.p1_ms,
+            w.p99_ms
+        ),
+        _ => "no frames".into(),
+    }
 }
 
 #[cfg(test)]
@@ -198,6 +254,7 @@ mod tests {
         let mut rows = vec![
             Row {
                 frame_ms: 2.0,
+                ticks: 1,
                 ..Row::default()
             };
             99
@@ -205,11 +262,19 @@ mod tests {
         rows.push(Row {
             frame_ms: 20.0,
             tick_us: 900,
+            ticks: 2,
             ..Row::default()
         });
         let line = summary("x", &rows);
         assert!(line.contains("fps avg 459, 1% low 50"), "{line}");
         assert!(line.contains("frames over 16.7 ms: 1"), "{line}");
         assert!(line.contains("tick µs avg 9 / max 900"), "{line}");
+        // Fix run 4: the pacing part.
+        assert!(
+            line.contains("ticks a frame 0: 0%, 1: 99%, 2: 1%, 3+: 0%"),
+            "{line}"
+        );
+        // p99 of 100 frames is still a 2 ms frame (one slow frame is the slowest 1%); `worst` catches it.
+        assert!(line.contains("worst 20.0, spread 0.0"), "{line}");
     }
 }

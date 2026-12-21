@@ -4,6 +4,8 @@
 #![enable(implicit_some)]
 (
     title: "Default planet",
+    category: "Start",
+    tags: ["spike-0", "M1"],
     description: "A fresh planet (seed 1), starting on the surface in the middle of the strip.",
     seed: 1,
     start_block_x: 512,

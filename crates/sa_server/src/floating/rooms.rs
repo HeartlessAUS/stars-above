@@ -42,16 +42,52 @@ impl Server {
     /// Find ship `id`'s rooms from its picture and doorways and keep them (see the file header).
     pub(crate) fn register_rooms(&mut self, id: u32, bitmap: &Bitmap, doors: &[(i64, i64)]) {
         let rooms = ShipRooms::build(bitmap.w, bitmap.h, &ship_kinds(bitmap, doors));
-        let mut cells = Bitmap::new(bitmap.w, bitmap.h);
-        for y in 0..bitmap.h {
-            for x in 0..bitmap.w {
+        self.floating.rooms.insert(id, rooms);
+        self.refresh_room_mask(id);
+        self.room_map_changed(id); // run 4 (D6): guests are told the room map (`room_news.rs`)
+    }
+
+    /// Put ship `id`'s room pixels (as its rooms say now) into the pieces' mask: when it's made, and (run 4) after a
+    /// hole joins a room.
+    pub(crate) fn refresh_room_mask(&mut self, id: u32) {
+        let Some(rooms) = self.floating.rooms.get(&id) else {
+            return;
+        };
+        let (w, h) = rooms.size();
+        let mut cells = Bitmap::new(w, h);
+        for y in 0..h {
+            for x in 0..w {
                 if rooms.room_at(x, y) > 0 {
                     cells.set(x, y, 1);
                 }
             }
         }
         self.crumble.set_room_cells(id, cells);
-        self.floating.rooms.insert(id, rooms);
+    }
+
+    /// Run 4 (wrap-up finding 5): ships that have left the world (driftmail, or a body cut down to nothing) take
+    /// their rooms and room water with them. The water goes in the ledger as exported with the ship, so the world's
+    /// water total still adds up (`WaterTotal`). Returns the water pixels that went. Called every tick before
+    /// flooding (cheap: a look-up per ship with rooms).
+    pub(crate) fn forget_gone_ships_rooms(&mut self) -> u64 {
+        let gone: Vec<u32> = (self.floating.rooms.keys())
+            .chain(self.floating.water.keys())
+            .copied()
+            .filter(|id| !self.crumble.pieces().contains_key(id))
+            .collect();
+        let mut water = 0u64;
+        for id in gone {
+            self.floating.rooms.remove(&id);
+            if let Some(w) = self.floating.water.remove(&id) {
+                let n: u64 = w.counts.iter().map(|&c| c as u64).sum();
+                self.conservation
+                    .exported
+                    .add(sa_world::Material::Water as u8, -(n as i64));
+                water += n;
+            }
+            self.room_ship_gone(id); // D6: guests forget its rooms (`room_news.rs`)
+        }
+        water
     }
 
     /// Ship `id`'s rooms (None: not a ship).
@@ -99,5 +135,46 @@ mod tests {
             s.crumble.mask().contains(64 + 40, 160 + 20),
             "the hold is in the mask"
         );
+    }
+
+    /// Run 4 (wrap-up finding 5): a ship that leaves the world (here taken out as driftmail does) takes its rooms
+    /// and room water with it: on the next tick no room water is left, the 100 pixels are on the ledger's exported
+    /// line, and the water balance is still 0. Fail-first: before run 4 the 100 pixels stayed in a room record with no
+    /// ship, still counted as the world's water.
+    #[test]
+    fn a_ship_that_leaves_takes_its_room_water() {
+        let mut w = World::new_filled(
+            WorldSize {
+                chunks_x: 4,
+                chunks_y: 4,
+            },
+            0,
+            Material::Air,
+        );
+        for y in 200..256 {
+            for x in 0..256 {
+                w.set(x, y, Material::Stone);
+            }
+        }
+        let mut s = Server::new(w);
+        let plan = ShipPlan {
+            top_left: (64, 160),
+            with_crate: false,
+            layout: Vec::new(),
+        };
+        let (id, _) = s.add_ship(&plan).unwrap();
+        s.tick();
+        s.fill_room(0, 2, 100);
+        s.tick();
+        assert_eq!(s.room_water(id), vec![0, 100]);
+        assert_eq!(s.water_balance(), 0);
+        s.crumble.take_piece(id);
+        s.ships_forget_piece(id);
+        s.tick();
+        assert!(s.room_water(id).is_empty() && s.ship_rooms(id).is_none());
+        assert_eq!(s.room_water_total(), 0);
+        assert_eq!(s.conservation.exported.0[Material::Water as usize], -100);
+        assert_eq!(s.water_balance(), 0, "nothing made or lost");
+        assert_eq!(s.flood_stats().left_with_ship, 100);
     }
 }

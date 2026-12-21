@@ -10,6 +10,8 @@
 #![enable(implicit_some)]
 (
     title: "Water pours into a basin",
+    category: "Water",
+    tags: ["spike-0", "M3"],
     description: "A stone basin 14 blocks wide, with a 4 x 6 block lump of water dropped into its left end. It should spread and level out.",
     seed: 1,
     start_block_x: 512,

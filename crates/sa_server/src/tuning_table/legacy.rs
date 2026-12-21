@@ -110,7 +110,8 @@ pub fn from_legacy(cmd: &DebugCmd) -> Option<(&'static str, TuneValue)> {
             FloatingCmd::TestPath(_)
             | FloatingCmd::PutOnDeck { .. }
             | FloatingCmd::Tip { .. }
-            | FloatingCmd::FillRoom { .. },
+            | FloatingCmd::FillRoom { .. }
+            | FloatingCmd::OpenHole { .. },
         ) => {
             return None;
         }

@@ -1,0 +1,41 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. `clients: 2` = this session hosts and client 1 joins it over renet's in-memory link (M7).
+// Run it:  cargo run -p sa_harness -- net-flood-guest     (no window, prints PASS/FAIL)
+//
+// Spike 1 M3 run 4 (D6, plan G-0024): room water on every window. A guest joins the float-boat (it gets the boat's
+// room map on joining: `ServerMsg::ShipRooms`), then the host opens a hole in the bow hold and the sea pours in. Room
+// water news (`ServerMsg::RoomWater`, at most every 4 ticks: counts and the host's whole-number "down") lets the
+// guest lay the water out with the server's own integer fill: once it's still, the guest draws exactly the host's
+// pixels. Before run 4 a guest's holds were always empty (and see-through).
+// MEASURED (headless): the guest gets 345,966 B in 37.8 s (avg 9,153 B/s, peak 17,718 B/s: the sea pouring in is
+// chunk news, room water news is a few dozen bytes every 4 ticks); P2's sinking-ship budget is 30 KB/s. Mid-flood the
+// guest drew 614 room water pixels to the host's 617 (news up to 4 ticks old); still, exactly the host's 1,980.
+// (Joining while the boat is still dropping into the basin doesn't agree within 300 ticks, with or without
+// flooding: logged for the run 4 report, so this guest joins after the boat settles.)
+#![enable(implicit_some)]
+(
+    title: "A guest sees the same water in a flooding hold as the host",
+    description: "Spike 1 M3 run 4 (D6): a guest joins the float-boat; the host opens a hole in the bow hold below the waterline. While it floods the guest's window draws the hold's water from the host's room news; after 20 s, with the water still, the guest draws exactly the host's room water pixels; both windows agree with the server and nothing is made or lost.",
+    scenario: "float-boat",
+    clients: 2,
+    steps: [
+        Debug(GuestSpawn(ScenarioStart)),
+        Wait(600),                                            // the boat drops into the basin and settles first
+        Join(1),
+        WaitUntilAgree(300),
+        Check(ClientsAgree),
+        Wait(60),
+        Mark("hole"),
+        Debug(Floating(OpenHole(ship: 0, bx: 0, by: 7))),
+        Wait(600),                                            // 10 s: flooding
+        Check(SeesRoomWater(client: 1, min: 200, max: 1408, exact: false)), // flooding: news up to 4 ticks old
+        Wait(900),                                            // 25 s: the hold full, the water still
+        Check(SeesRoomWater(client: 0, min: 1100, max: 2600, exact: true)),
+        Check(SeesRoomWater(client: 1, min: 1100, max: 2600, exact: true)),
+        Check(BytesAverage(client: 1, max: 30000)),           // P2's budget for a sinking ship: ≤ 30 KB/s
+        WaitUntilAgree(120),
+        Check(ClientsAgree),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

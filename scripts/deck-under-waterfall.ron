@@ -1,0 +1,42 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+//   cargo run -p sa_harness -- deck-under-waterfall
+//
+// Fix run 3 (plan G-0033; issue E-0008, found by the nightly review): the E-0007 rule (falling water is not a body you
+// can swim up; it carries you down) only worked on the planet. Aboard a ship the player's terrain read the world's
+// water without the simulation's fall counters, without the pieces (so water resting on the deck wasn't "held up")
+// and with no falling-water push at all.
+//
+// The float-boat's test boat settles in the basin; the test bench drops the player onto the deck at its left end
+// (u -48). The pour tool (water, 240 px/s) pours onto their head from 19 px above it for a second, then they hold
+// jump for 1 s while it keeps pouring.
+// MEASURED (headless; before = the aboard water rules as they were, checked once with a throwaway switch):
+//   before: Peak 88.5 px (they swam up the pour, three times a jump's height); after: Peak 27.0 px (one normal
+//   jump, about 28 px: the falling water now holds them down instead of up). Landed and standing afterwards.
+// NOT YET (left for Spike 1 M3 run 4, flooding): held for 3 s the player still climbs 50 px (before: 91). Aboard,
+// the body doesn't push water aside (only the planet's terrain may change the world), so the poured water fills the
+// box's spot and they swim up through it. The same pour on the planet's quay pins a jump to 2.8 px.
+#![enable(implicit_some)]
+(
+    title: "Under a waterfall on a ship's deck you can't swim up it",
+    description: "E-0008: on the float-boat's deck, water poured onto your head while you hold jump for 1 s: one ordinary jump, no climbing up the falling water (before the fix: 88 px up).",
+    scenario: "float-boat",
+    steps: [
+        Wait(600),                                            // the boat drops into the basin and settles
+        Debug(Floating(PutOnDeck(ship: 0, u: -48.0))),        // over the deck's left end; drops onto it
+        Wait(30),
+        Select("water"),
+        PlaceTool(Pour),
+        Aim(0, -30),                                          // 19 px above the head
+        Hold(Place),
+        Wait(60),                                             // a second of water pouring onto you
+        Mark("under the pour"),
+        Hold(Jump), Wait(60), Release(Jump),                  // 1 s holding jump in it
+        Screenshot("on the deck under the pour, after holding jump"),
+        Check(Peak(min: 0, max: 32)),                         // one jump at most (measured 27.0; before 88.5)
+        Release(Place),
+        Wait(120),
+        Check(OnGround(true)),
+        Check(Suspicious(max: 0)),
+        Check(WaterTotal),
+    ],
+)

@@ -27,6 +27,8 @@
 #![enable(implicit_some)]
 (
     title: "Support lab (M4)",
+    category: "Breaking and pieces",
+    tags: ["spike-0", "M4"],
     description: "One of everything the support rule (B1) must get right, across the wrap seam: pillars on 32- and 31-pixel bases, ledges held by 2 and by 1 touching pixels, an arch, a slab on a sand bed, a lump hanging under sand, and a pillar to dig out. Press F6 to see what holds each block up.",
     seed: 1,
     start_block_x: 1020,

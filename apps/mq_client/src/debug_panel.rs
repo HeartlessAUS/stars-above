@@ -1,4 +1,4 @@
-//! The **debug panel** (F5): change how the game feels while you play. Twelve tabs:
+//! The **debug panel** (F5): change how the game feels while you play. Fifteen tabs:
 //! - **Movement**: gravity, step-up, run and jump speed.
 //! - **Mining**: the block-mining experiment (mode, order, speed, multi-block edge).
 //! - **Sand & water** (M3): pause / single step / speed of the simulation, fall and flow numbers, swimming, and the
@@ -32,6 +32,9 @@
 //!   bodies level and the leveller's limits, falling water's speed-up, and what the water did last tick.
 //! - **Space** (Spike 1 M1 run 2, G-0022, `debug_panel/space_tab.rs`): gravity's hold height and fade, orbit maths,
 //!   the air, re-entry heat, thrust, getting out, driftmail, the substeps; "put my ship in orbit" buttons; presets.
+//! - **Look** (visual bench, G-0028, `debug_panel/look_tab.rs`): where moving things sit, how turning things look,
+//!   how the camera moves, stepped angles, and the four look presets. YOUR window's settings, never sent to the
+//!   server (drawing only).
 //!
 //! Every tuning change is sent to the server as a `DebugCmd` message (the same way a host will tune a multiplayer
 //! game), so what you feel is exactly what the server does. The tool choice is yours alone (each player picks their
@@ -60,6 +63,7 @@ use sa_net::{DebugCmd, PlaceTool, RemoveTool};
 use sa_server::SupportStats;
 
 mod groundwork_tab; // Spike 1 M0
+mod look_tab; // visual bench (G-0028)
 mod particles_tab;
 pub(crate) mod rows; // Spike 1 bridge (G-0025 T4): every setting's widget, drawn from the settings table
 mod ship_tab; // M5
@@ -106,8 +110,9 @@ const LABEL_W: f32 = 255.0;
 /// 88 px each, so "Sand & water" (84 px) still fits and so does "Groundwork" (70 px). Spike 1 M2's Water tab (12)
 /// makes thirteen: THREE rows of five (105 px each again, room for 15), so M1's Space tab can join the third row
 /// without squeezing any label; the panel grew by one row (22 px) so the tabs' contents keep their room. Spike 1 M1
-/// run 2's Space tab (13) joins the third row as planned: fourteen tabs, the third row four wide.
-const TABS: [&str; 14] = [
+/// run 2's Space tab (13) joins the third row as planned: fourteen tabs, the third row four wide. The visual bench's
+/// Look tab (14, G-0028) fills the third row's last place: fifteen tabs, three full rows of five.
+const TABS: [&str; 15] = [
     "Movement",
     "Mining",
     "Sand & water",
@@ -122,6 +127,7 @@ const TABS: [&str; 14] = [
     "Groundwork",
     "Water",
     "Space",
+    "Look",
 ];
 
 /// How many tabs go in each row (three rows since Spike 1 M2).
@@ -140,13 +146,15 @@ pub fn mouse_over(open: bool) -> bool {
 
 /// Draw the panel, send any tuning changes to the server, and apply tool choices to `tools`. `tab` is the open tab
 /// (kept by the caller). Returns a World tab button press (M6) for the caller to carry out (`world_saves.rs`); a
-/// Network tab button press (M7) is carried out here (`net_window.rs`).
+/// Network tab button press (M7) is carried out here (`net_window.rs`). The Look tab (visual bench) changes
+/// `settings` (this window's own; the caller saves them).
 pub fn show(
     session: &mut Session,
     tools: &mut Tools,
     tab: &mut u32,
     world: &WorldInfo,
     net: &mut NetWindow,
+    settings: &mut sa_settings::Settings,
 ) -> Option<WorldAction> {
     let t = *session.tuning();
     let net_info = net.info(session);
@@ -206,11 +214,12 @@ pub fn show(
                 10 => ship_tab::section(ui, &t, session.ship_stats(), &mut cmds), // M5
                 11 => groundwork_tab::section(ui, &t, session.sim_stats(), &mut cmds), // Spike 1 M0
                 12 => water_tab::section(ui, &t, session.water_stats(), &mut cmds), // Spike 1 M2
-                _ => {
-                    // Spike 1 M1 run 2 (13)
+                13 => {
+                    // Spike 1 M1 run 2
                     let (stats, names) = space.clone().unwrap_or_default();
                     preset_action = space_tab::section(ui, &t, stats, &names, &mut cmds);
                 }
+                _ => look_tab::section(ui, settings), // visual bench (14): window settings, nothing sent
             }
             // Spike 1 bridge (T4): this tab's settings with no hand-made place, then the last change's help.
             let name = TABS[(*tab as usize).min(TABS.len() - 1)];

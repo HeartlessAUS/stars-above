@@ -14,6 +14,8 @@
 #![enable(implicit_some)]
 (
     title: "Launch pad (fly the tiny ship to orbit)",
+    category: "Sky and orbit",
+    tags: ["spike-1", "M1"],
     description: "Ship pad's floor and sky with the tiny ship 6 blocks to your right, crate aboard. Get in with E, hold W and lean right (D, or the mouse) to climb and turn; let go of W when the path's lowest point clears the edge of space, and you're in orbit. F5 Space tab: 'Put my ship in orbit' skips the climb.",
     seed: 1,
     start_block_x: 512,

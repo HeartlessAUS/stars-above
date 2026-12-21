@@ -10,6 +10,8 @@
 #![enable(implicit_some)]
 (
     title: "Tower across the wrap seam (M4 slice 2)",
+    category: "World edges and stress",
+    tags: ["spike-0", "M4"],
     description: "The planet's last block column (1023) and its first (0) meet here. A 2 x 8 block stone tower stands across that seam on a one-block neck (block 3, -1). Dig the neck: the tower falls as ONE piece across the seam. The physics engine's own world doesn't wrap, so its seam window moves out of the way first (F5 Crumble > show colliders draws it in magenta).",
     seed: 1,
     start_block_x: 1020,

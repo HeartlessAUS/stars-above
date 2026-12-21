@@ -15,7 +15,8 @@
 //!  each tick (Server::tick):
 //!   1. ships_interact      E pressed (not held) ─► walking, a free seat within board_reach? ─► RIDING:
 //!                          your box leaves the world (taken out of the player list, so sand, water, pieces and
-//!                          physics no longer meet it) ─► riding, E again ─► room beside the ship? ─► walking again
+//!                          physics no longer meet it) ─► riding, E again ─► room by the seat, aboard (a cabin with a
+//!                          doorway, `ship/exit_aboard.rs`), or room beside the ship? ─► walking again
 //!   2. (players move and dig; riders don't)
 //!   3. ships_drive         rider's keys ─► thrust: push along the ship's own "up", at the thruster
 //!                                          tilt:   turn left / right            (keys)
@@ -37,6 +38,7 @@
 //! `ship/snapshot.rs` (the save's `ships` section), `ship/landing_assist.rs` (flight track: weak landing helpers).
 
 mod crates;
+mod exit_aboard; // fix run 1 (E-0001): getting out of a seat onto the ship's own deck
 mod landing_assist; // flight track (G-0027 D): weak landing helpers, a test setting (off by default)
 mod layout;
 mod snapshot;
@@ -48,6 +50,7 @@ pub use tuning::ShipTuning;
 
 use crate::physics::Drive;
 use crate::piece::Pose;
+use crate::place::{Place, transfer};
 use crate::player::{PLAYER_H, PLAYER_W, Player, box_blocked, box_in_piece};
 use crate::{BodyKind, Piece, Server, obstacle_of};
 use sa_net::{PlayerId, PlayerInput, PlayerState, ShipControls};
@@ -342,11 +345,16 @@ impl Server {
         let Some(ship) = (self.ships).seat_near(centre, self.crumble.pieces(), reach, width) else {
             return;
         };
-        let player = self.players.remove(i);
+        let mut player = self.players.remove(i);
         // The box leaves the world: sand or water resting against it may move now.
         let spread = self.tuning.sim.water_spread.max(1);
         self.sim
             .wake_round(&[obstacle_of(&player, self.crumble.places())], spread);
+        // Fix run 1 (E-0001): a rider is always on the planet (world pixels): the seat writes world pixels into
+        // their box every tick (`ships_place_riders`). A player who walked into the cabin was still "aboard" (the
+        // ship's own frame), so E out read those world pixels as ship-frame numbers and threw them ~3,700 px.
+        transfer(&mut player, Place::Planet, self.crumble.places());
+        player.extra_accel = (0.0, 0.0); // the deck's pull stays with the deck
         self.ships.riders.insert(
             id,
             Rider {
@@ -360,29 +368,41 @@ impl Server {
         self.ships_place_riders(); // in the seat at once
     }
 
-    /// Rider `id` gets out beside the ship, if there's room there (never inside rock or a piece, the hull included);
-    /// otherwise they stay in.
+    /// Rider `id` gets out: standing up by the seat, aboard the ship, when its room opens to the outside (fix run 1,
+    /// `ship/exit_aboard.rs`); otherwise beside the ship, if there's room there (never inside rock or a piece, the hull
+    /// included); otherwise they stay in.
     fn leave_ship(&mut self, id: PlayerId) {
         let Some(r) = self.ships.riders.get(&id) else {
             return;
         };
-        let spot = (self.ships.ships.get(&r.ship))
-            .zip(self.crumble.pieces().get(&r.ship))
-            .and_then(|(s, p)| self.exit_spot(s, p));
-        let Some((x, y)) = spot else {
+        let ship = r.ship;
+        let found = (self.ships.ships.get(&ship)).zip(self.crumble.pieces().get(&ship));
+        let aboard = found.and_then(|(s, p)| self.exit_aboard(s, p));
+        let beside = match aboard {
+            Some(_) => None,
+            None => found.and_then(|(s, p)| self.exit_spot(s, p)),
+        };
+        if aboard.is_none() && beside.is_none() {
             self.ships.stats.exits_refused += 1;
-            if let Some(p) = self.crumble.pieces().get(&r.ship)
+            if let Some(p) = self.crumble.pieces().get(&ship)
                 && !self.tuning.can_leave_at(p.pose.y)
             {
                 self.space.stats.exit_refused += 1; // Spike 1 M1 (C6): above the edge of space
             }
             return;
-        };
+        }
         let Some(mut r) = self.ships.riders.remove(&id) else {
             return;
         };
-        r.player.x = x.rem_euclid(self.world.size().width_px() as f64);
-        r.player.y = y;
+        match (aboard, beside) {
+            (Some(spot), _) => exit_aboard::stand_up_aboard(&mut r.player, ship, spot),
+            (None, Some((x, y))) => {
+                r.player.place = Place::Planet; // world pixels, as a rider's always are
+                r.player.x = x.rem_euclid(self.world.size().width_px() as f64);
+                r.player.y = y;
+            }
+            (None, None) => {} // ruled out above
+        }
         r.player.on_ground = false;
         self.players.push(r.player);
         self.ships.stats.left += 1;

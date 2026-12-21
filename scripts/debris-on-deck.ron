@@ -1,0 +1,24 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- debris-on-deck     (no window, prints PASS/FAIL)
+//
+// Spike 1 M3 run 4 (wrap-up finding 2): a loose stone resting on a ship stays a piece. Before run 4 every resting
+// debris piece settled into world blocks, even on a ship's roof: but a ship is a body, not ground, so the settled
+// blocks hung in the air, failed the hold check and fell as rubble (into the sea, on a boat). This is how E-0010's
+// loose stone came to slide about on the deck. Now (setting `floating.settle_on_ships`, off) only the stone on the
+// floor settles; the one on the roof stays a piece. Slice E will drop things on decks all the time.
+// MEASURED (headless): before run 4 (and with the setting on) Settled 2 and 256 px of rubble (the roof stone's
+// blocks); now Settled 1, no rubble, 3 pieces (the ship, its crate, the roof stone).
+#![enable(implicit_some)]
+(
+    title: "A stone resting on a ship's roof stays a piece; one on the floor settles",
+    description: "Spike 1 M3 run 4 (wrap-up finding 2): deck-debris drops one loose stone block onto the tiny ship's roof and one onto the stone floor. After 8 s only the floor one has settled into blocks (Settled 1, no rubble); the roof one is still a piece, at rest on the roof; nothing is made or lost.",
+    scenario: "deck-debris",
+    steps: [
+        Mark("dropped"),
+        Wait(480),
+        Check(Settled(min: 1, max: 1)),                       // the floor one only (before run 4: 2)
+        Check(Rubble(min: 0, max: 0)),
+        Check(Pieces(min: 3, max: 3)),                        // the ship, its crate and the roof stone
+        Check(MaterialTotal),
+    ],
+)

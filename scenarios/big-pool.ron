@@ -19,6 +19,8 @@
 #![enable(implicit_some)]
 (
     title: "Big pool (a swimmer in deep water)",
+    category: "Water",
+    tags: ["spike-0", "water-lite"],
     description: "A tank of water 3 chunks wide and 128 px deep, with the player on the bottom in the middle. Swim about: the water should only wake right round you, and fall asleep again when you stop. Water-lite review V-0007.",
     seed: 1,
     start_block_x: 512,

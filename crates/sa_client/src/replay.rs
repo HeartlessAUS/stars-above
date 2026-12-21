@@ -19,8 +19,10 @@ use crate::recorder::{Cursor, EndCheck, Recording, ReplayItem};
 use crate::session::Session;
 use std::path::{Path, PathBuf};
 
-/// A recording file's name inside a report or recording folder.
+/// A recording file's name inside a recording folder (`--record`'s `target/agent/recordings/<script>/`).
 pub const RECORDING_FILE: &str = "recording.rec";
+/// A recording file's name inside a bug report's folder (the issues contract, `report.rs`).
+pub const REPORT_RECORDING_FILE: &str = "inputs.rec";
 
 /// A replay in progress (see the file header).
 pub struct Replay {
@@ -125,10 +127,11 @@ impl Replay {
         Ok((replay, session))
     }
 
-    /// Read a recording from `path`: a `.rec` file, or a folder holding [`RECORDING_FILE`].
+    /// Read a recording from `path`: a `.rec` file, or a folder holding one ([`find_recording`]): a report folder
+    /// (also after it was renamed to `E-0042-files/`: the file is found by its name, never by the folder's).
     pub fn read(path: &Path) -> Result<Recording, String> {
         let file = if path.is_dir() {
-            path.join(RECORDING_FILE)
+            find_recording(path)?
         } else {
             path.to_path_buf()
         };
@@ -198,5 +201,32 @@ impl Replay {
             recorded_end: self.rec.end,
             warnings: self.warnings.clone(),
         }
+    }
+}
+
+/// The recording inside a folder: a report's [`REPORT_RECORDING_FILE`], else [`RECORDING_FILE`], else the only
+/// `.rec` file there. An error says what's missing (a report made with the recorder off has none).
+pub fn find_recording(dir: &Path) -> Result<PathBuf, String> {
+    for name in [REPORT_RECORDING_FILE, RECORDING_FILE] {
+        if dir.join(name).is_file() {
+            return Ok(dir.join(name));
+        }
+    }
+    let recs: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map_err(|e| format!("can't read {}: {e}", dir.display()))?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "rec"))
+        .collect();
+    match recs.as_slice() {
+        [one] => Ok(one.clone()),
+        [] => Err(format!(
+            "no recording in {}: a report holds {REPORT_RECORDING_FILE} only when the game's recorder was on (dev.recorder)",
+            dir.display()
+        )),
+        _ => Err(format!(
+            "{} holds several .rec files; name one",
+            dir.display()
+        )),
     }
 }

@@ -17,6 +17,8 @@
 #![enable(implicit_some)]
 (
     title: "Ship pad (a tiny ship with a crate in its hold)",
+    category: "Ships and floating",
+    tags: ["spike-0", "M5"],
     description: "A flat stone floor with the sky cleared, and a tiny ship 6 blocks to your right with a loose crate in its hold. Walk to it and press E to get in; W fires the thruster, A and D tilt it (or set Ship controls to mouse); E again gets you out beside it.",
     seed: 1,
     start_block_x: 512,

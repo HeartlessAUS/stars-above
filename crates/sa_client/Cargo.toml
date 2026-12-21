@@ -12,6 +12,8 @@ sa_world.workspace = true
 sa_scenarios.workspace = true
 sa_net.workspace = true
 sa_server.workspace = true
+# Spike 1 M3 run 4 (D6): a guest lays room water out with the server's own integer fill (`sa_sim::rooms`).
+sa_sim.workspace = true
 # M6 saves (G-0018): the save format, and the scenario written into a save as RON text.
 sa_save.workspace = true
 ron.workspace = true

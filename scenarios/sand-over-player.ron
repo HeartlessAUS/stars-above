@@ -10,6 +10,8 @@
 #![enable(implicit_some)]
 (
     title: "Sand falls on you",
+    category: "Sand and crumbs",
+    tags: ["spike-0", "M3"],
     description: "A 2 x 2 block lump of sand drops onto the player's head. It should rest on you, and you walk out of it.",
     seed: 1,
     start_block_x: 512,

@@ -11,8 +11,41 @@ pub(super) fn rows() -> Vec<TuningRow> {
     rows.extend(falling());
     rows.extend(waves());
     rows.extend(currents());
+    rows.extend(player_and_water()); // fix run 2 (G-0032): E-0007, I-0135
     rows.extend(super::floating::rows()); // Spike 1 M3: the floating rows (`tuning_table/floating.rs`)
     rows
+}
+
+/// The player and water (fix run 2, G-0032): falling water carries you down (E-0007) and water flows past a player
+/// walking through it (I-0135). Set-only rows (no legacy command), like the floating rows.
+fn player_and_water() -> Vec<TuningRow> {
+    vec![
+        TuningRow::float("water.fall_push", 0.0, 60.0, |t| &mut t.water.fall_push)
+            .label("falling water pushes you down (!)")
+            .help("How hard water falling on you (a waterfall, a stream down your sides) carries you down, per second at full cover: your falling speed is pulled toward the top falling speed, scaled by the planet's gravity. Falling water never counts as being in water, so you can't swim up it either way. 0 = no push.")
+            .risk("high values pin you under a waterfall: you can't jump or swim out from under it"),
+        TuningRow::switch("water.flows_past", |t| &mut t.water.flows_past)
+            .label("water flows past you")
+            .help("On: walking or running through water, the water in front of you goes to the space you just left behind you, at the same height, so the surface stays level. Off: the water-lite rule, which pushes it up over your head and piles it in front of you."),
+        // Fix run 3 (I-0144): fix run 2's built-in numbers (`water_fall.rs`, `water.rs`), appended after its rows.
+        TuningRow::int("water.body_px", 1, 64, |t| &mut t.water.body_px)
+            .label("water counts as a body from (px wide) (!)")
+            .help("How far sideways water beside you must reach (or reach a wall) to count as a body of water you can swim in; narrower water running down past you is a falling stream and carries you down instead.")
+            .risk("small values let you swim up waterfalls and thin streams again"),
+        TuningRow::int("water.held_look_px", 4, 256, |t| &mut t.water.held_look_px)
+            .label("water held up: look down (px)")
+            .help("How far below your feet the game looks for what holds the water beside you up (ground, a piece, a pool). Water deeper than this counts as a sea: held up."),
+        TuningRow::int("water.head_look_px", 1, 64, |t| &mut t.water.head_look_px)
+            .label("falling drops on your head from (px)")
+            .help("How far above your head falling drops count as landing on you (they carry you down with the falling water push)."),
+        TuningRow::int("water.flows_past_px", 0, 64, |t| &mut t.water.flows_past_px)
+            .label("water closes in behind you (px)")
+            .help("With 'water flows past you' on: how much nearer the space behind a body walking through water counts, so the water goes there instead of up over your head. 10 = the player's width; 0 = no pull behind."),
+        TuningRow::switch("water.fall_push_swim_top", |t| &mut t.water.fall_push_swim_top)
+            .label("falling water: swimmers' top speed (!)")
+            .help("On: falling water carries a swimmer down no faster than water lets anyone sink (top falling speed x water drag). Off (as fix run 2 built it): toward the top falling speed in air, so under a stream a swimmer sinks up to about 25% faster.")
+            .risk("on: changes how every swimmer under falling water moves (18 recorded test scripts replay differently)"),
+    ]
 }
 
 /// The model and the leveller.

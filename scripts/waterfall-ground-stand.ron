@@ -1,0 +1,33 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+//   cargo run -p sa_harness -- waterfall-ground-stand
+//
+// Fix run 3 (plan G-0033; idea I-0146): standing on the ground under a waterfall. The falling water carries you down,
+// so it must never push you INTO the ground or lift you off it; and once it stops you jump as high as ever. The
+// stream is the pour tool held 40 px above the arena's floor (`AimStart`), 600 px/s, as in `waterfall-no-climb`.
+#![enable(implicit_some)]
+(
+    title: "Standing under a waterfall: still on the ground, and jumping works after",
+    description: "I-0146: on the arena, 3 s standing under a poured stream: on the ground, not moved up or down; the pour stops, the water runs off, and a jump reaches its usual height.",
+    scenario: "arena",
+    steps: [
+        Wait(30),
+        Mark("standing"),
+        Select("water"),
+        PlaceTool(Pour),
+        Debug(PourRate(600.0)),
+        AimStart(5, -40),
+        Hold(Place),
+        Wait(180),                                            // 3 s under the stream
+        Check(OnGround(true)),
+        Check(MovedY(min: -2, max: 2)),                       // not lifted, not pushed into the floor (measured -0.8)
+        Release(Place),
+        Wait(240),                                            // the water runs off the floor
+        Mark("jump"),
+        Hold(Jump), Wait(40), Release(Jump),
+        Check(Peak(min: 24, max: 30)),                        // an ordinary jump (measured 26.2, as with no water)
+        Wait(60),
+        Check(OnGround(true)),
+        Check(WaterTotal),
+        Check(Suspicious(max: 0)),
+    ],
+)

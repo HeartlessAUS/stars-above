@@ -14,6 +14,8 @@
 #![enable(implicit_some)]
 (
     title: "Jump off a pillar into deep sand",
+    category: "Sand and crumbs",
+    tags: ["spike-0", "M3b"],
     description: "40 px of loose sand over stone. You start on a stone pillar 120 px above it: walk off to land in the sand (it cushions you), stand to sink your feet in, walk to leave footprints.",
     seed: 1,
     start_block_x: 512,

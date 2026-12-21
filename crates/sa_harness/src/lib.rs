@@ -64,6 +64,12 @@ mod sky_checks;
 mod replay_steps;
 // Flight track run 1 (G-0027 B): the agent window's drawn zoom (`DrawnZoom`).
 mod camera_checks;
+// Report key run 2 (G-0026 step 4): `FileReport`, `ReportBox` and `ReportWritten` (`report_steps.rs`).
+pub mod report_steps;
+// Report key run 2 (G-0026 step 6): `--replay <report> --to-script <name>` (`to_script.rs`).
+pub mod to_script;
+// Fix run 5: `--to-script` adds its own script to publish.json's exclude list (recordings stay private).
+pub mod publish_guard;
 
 // ------------------------------------------------------------------------------------------------------------
 // The script file
@@ -212,13 +218,33 @@ pub enum Step {
     /// or off.
     Record(bool),
     /// Replay a recording in a session of its own that then replaces the script's: `Replay("self")` (this script's
-    /// own recording so far) or `Replay("<path>")` (a `.rec` file or a folder holding `recording.rec`). Runs one tick
+    /// own recording so far) or `Replay("<path>")` (a `.rec` file, or a folder holding one: a report's `inputs.rec` or
+    /// `--record`'s `recording.rec`). Runs one tick
     /// per step of the script; passes only if every tick's check hash and the end fingerprint are equal.
     Replay(String),
+    /// Fix run 1 (G-0031): like `Replay`, but only the recording's INPUTS must play to the end; a tick that differs
+    /// is reported, not failed. For a bug report's script once the bug is fixed (the fix is meant to change what
+    /// happens): swap its `Replay` for `ReplayInputs` and its own checks say whether the bug is gone.
+    ReplayInputs(String),
     // ---- Flight track run 1 (G-0027 B): the zoom ----
     /// Agent window only: turn the mouse wheel this many notches (+ = in, − = out), as a player would. Headless runs
     /// have no camera and only note it. Check the result with `DrawnZoom` (`camera_checks.rs`).
     Zoom(i32),
+    // ---- Report key run 2 (G-0026 step 4; `report_steps.rs`) ----
+    /// Write a bug report as F9 + Enter would, with these words, into `target/agent/reports/incoming/` (never
+    /// `notes/`). Check it with `Check(ReportWritten)`.
+    FileReport(String),
+    /// Agent window only: show the "What happened?" box with these words typed (for a `Screenshot`); a later
+    /// `FileReport` closes it. Headless runs only note it.
+    ReportBox(String),
+    // ---- Scenario menu (G-0029) ----
+    /// Agent window only: drive the scenario menu as a player would, one command per step: `Menu("open")`,
+    /// `Menu("close")`, `Menu("type sand")`, `Menu("clear")` (empty the search), `Menu("up")` / `"down"` / `"left"` /
+    /// `"right"`, `Menu("group Water")` (click a group by its name), `Menu("favourite")` (the star on the selected
+    /// row), `Menu("enter")` (load the selected scenario: saves are off in agent mode, then the new world replaces the
+    /// script's, as the number keys would). The window carries a command out at the start of its next frame, so put a
+    /// `Wait(2)` before a `Screenshot`. Headless runs have no menu and ignore it.
+    Menu(String),
 }
 
 /// Things a script can check.
@@ -606,6 +632,30 @@ pub enum Check {
     /// Agent window only: the zoom the window DRAWS now (screen px per world px, between two steps while it glides),
     /// as of the last frame. Headless runs have no camera: the check is noted as skipped and passes.
     DrawnZoom { min: f64, max: f64 },
+    // ---- Report key run 2 (G-0026 step 4; `report_steps.rs`) ----
+    /// The last `FileReport`'s folder follows the issues contract (13 frontmatter keys, every linked file there), and
+    /// its `inputs.rec`, if any, replays tick for tick to the same end fingerprint.
+    ReportWritten,
+    // ---- Fix run 3 (E-0010): pieces against the player's box (`sa_client`'s `flight_log::facts`) ----
+    /// The deepest (px) any piece's pixels reached into player 0's box on any tick since the last `Mark` (1 = only
+    /// its outer ring: resting contact; aboard, the ship itself isn't counted). `min: 1` proves the contact happened.
+    PieceDepthPeak { min: u8, max: u8 },
+    // ---- Spike 1 M3 run 4: flooding (`floating_checks.rs`) ----
+    /// The most water in room `room` of the scenario's first ship on any tick since the last `Mark` (room 0 = all its
+    /// rooms added up), pixels. `RoomWaterPeak(room: 3, min: 0, max: 0)` = the stern hold stayed dry every tick.
+    RoomWaterPeak { room: u16, min: u32, max: u32 },
+    /// The furthest the first ship's room water's lagged roll was from the ship's own roll on any tick since the last
+    /// `Mark`, degrees, the short way round (run 4, wrap-up finding 1: past upside down it swung the long way).
+    RoomWaterLagPeak { max_deg: f64 },
+    /// Run 4 (D6): client `client` (0 = the host's window) draws between `min` and `max` pixels of room water in the
+    /// first ship now, and with `exact`, exactly the pixels the host's server lays out (a guest's news is at most 4
+    /// ticks old, so ask for `exact` only once the water is still).
+    SeesRoomWater {
+        client: u32,
+        min: u32,
+        max: u32,
+        exact: bool,
+    },
 }
 
 /// Which pixels a count looks for.
@@ -782,6 +832,12 @@ pub struct ViewState {
     pub zoom_notches: i32,
     /// Flight track (G-0027 B): the zoom the window drew last frame (None headless), for `DrawnZoom`.
     pub drawn_zoom: Option<f64>,
+    /// Report key run 2: the "What happened?" box's words to show (`ReportBox`), and the folder name of the last
+    /// `FileReport` (the window shows "Report saved: <folder>").
+    pub report_box: Option<String>,
+    pub report_saved: Option<String>,
+    /// Scenario menu (G-0029): `Menu(...)` commands the window hasn't carried out yet ("open", "type sand"…).
+    pub menu: Vec<String>,
 }
 
 /// Plays a script against a session, one tick at a time. Keeps the log, the check results and tick timings.
@@ -878,7 +934,11 @@ pub struct Runner {
     flight: sa_client::flight_log::FlightLog,
     suspicious_at_mark: usize,
     inside_solid_since_mark: u64,
+    /// Fix run 3 (E-0010): the deepest a piece reached into player 0's box since the latest `Mark` (`PieceDepthPeak`).
+    piece_depth_since_mark: u8,
     recorder_settings: sa_client::recorder::RecorderSettings,
+    /// Report key run 2: the last `FileReport`'s folder (`ReportWritten` checks it).
+    last_report: Option<PathBuf>,
 }
 
 impl Runner {
@@ -941,7 +1001,9 @@ impl Runner {
             flight: Default::default(),
             suspicious_at_mark: 0,
             inside_solid_since_mark: 0,
+            piece_depth_since_mark: 0,
             recorder_settings: Default::default(),
+            last_report: None,
         }
     }
 
@@ -1044,6 +1106,27 @@ impl Runner {
         while self.advance(s) != Advance::Done {}
     }
 
+    /// Start a `Replay` (`exact`) or `ReplayInputs` step (report key; fix run 1): the replay's session replaces the
+    /// script's, with its own "nothing made or lost" ledger and fresh detectors.
+    fn start_replay(&mut self, s: &mut Session, what: &str, exact: bool) {
+        let step = if exact { "Replay" } else { "ReplayInputs" };
+        match replay_steps::start(what, exact, s, self.saves.outbox()) {
+            Ok(run) => {
+                self.log.push(format!(
+                    "replaying '{what}' ({step}): {} ticks from tick {}",
+                    run.replay.recording().ticks,
+                    s.tick_count()
+                ));
+                let window_mode = self.watch.window_mode;
+                self.watch = conservation_checks::Watch::default(); // a new session: its own ledger from here
+                self.watch.window_mode = window_mode;
+                self.detectors.forget(); // a new session: the tick before the replay isn't its tick before
+                self.replaying = Some(run);
+            }
+            Err(e) => self.fail(format!("{step}('{what}'): {e}")),
+        }
+    }
+
     /// One tick of a `Replay` step in progress (report key): `Some(Ticked)` after a tick; None once it has ended (its
     /// verdict recorded as a check) or failed, so the script carries on with its next step.
     fn replay_tick(&mut self, s: &mut Session) -> Option<Advance> {
@@ -1075,6 +1158,20 @@ impl Runner {
     /// ticks.
     pub fn set_window_mode(&mut self, on: bool) {
         self.watch.window_mode = on;
+    }
+
+    /// Scenario menu (G-0029): the agent window loaded another scenario under the script (a `Menu("enter")` step).
+    /// Like a `Replay`, that's a new world: the "nothing made or lost" ledger and the detectors start again from it,
+    /// so the old world's totals aren't compared with the new one's.
+    pub fn world_replaced(&mut self) {
+        let window_mode = self.watch.window_mode;
+        self.watch = conservation_checks::Watch::default();
+        self.watch.window_mode = window_mode;
+        self.detectors.forget();
+        self.log.push(format!(
+            "tick {}: the window loaded another scenario (scenario menu)",
+            self.ticks
+        ));
     }
 
     /// The end of the script (Spike 1 M0): one last full scan of the running counts, then a `Conservation` failure
@@ -1123,6 +1220,7 @@ impl Runner {
                 self.water = water_checks::WaterWatch::default(); // Spike 1 M2
                 self.suspicious_at_mark = self.detectors.events.len(); // report key (step 3)
                 self.inside_solid_since_mark = 0;
+                self.piece_depth_since_mark = 0;
             }
             Step::Check(c) => self.check(&c, s),
             Step::WatchStill { ticks, tolerance } => {
@@ -1199,22 +1297,34 @@ impl Runner {
                     self.fail(format!("Record({on}): {e}"));
                 }
             }
-            Step::Replay(what) => match replay_steps::start(&what, s, self.saves.outbox()) {
-                Ok(run) => {
-                    self.log.push(format!(
-                        "replaying '{what}': {} ticks from tick {}",
-                        run.replay.recording().ticks,
-                        s.tick_count()
-                    ));
-                    let window_mode = self.watch.window_mode;
-                    self.watch = conservation_checks::Watch::default(); // a new session: its own ledger from here
-                    self.watch.window_mode = window_mode;
-                    self.detectors.forget(); // a new session: the tick before the replay isn't its tick before
-                    self.replaying = Some(run);
-                }
-                Err(e) => self.fail(format!("Replay('{what}'): {e}")),
-            },
+            Step::Replay(what) => self.start_replay(s, &what, true),
+            Step::ReplayInputs(what) => self.start_replay(s, &what, false),
             Step::Zoom(n) => self.view.zoom_notches += n, // flight track (G-0027 B): the window turns the wheel
+            // Report key run 2 (`report_steps.rs`).
+            Step::ReportBox(words) => {
+                self.log
+                    .push(format!("tick {}: ReportBox({words:?})", s.tick_count()));
+                self.view.report_box = Some(words);
+            }
+            Step::FileReport(words) => {
+                self.view.report_box = None;
+                let name = self.script.title.clone();
+                let events = self.detectors.events.clone();
+                match report_steps::file_report(&words, &name, s, &self.flight, &events) {
+                    Ok(folder) => {
+                        let shown = folder.file_name().map(|n| n.to_string_lossy().into_owned());
+                        self.log.push(format!(
+                            "tick {}: report written: {}",
+                            s.tick_count(),
+                            folder.display()
+                        ));
+                        self.view.report_saved = shown;
+                        self.last_report = Some(folder);
+                    }
+                    Err(e) => self.fail(format!("FileReport: {e}")),
+                }
+            }
+            Step::Menu(cmd) => self.view.menu.push(cmd), // scenario menu (G-0029): the window acts on it
         }
         None
     }
@@ -1308,12 +1418,17 @@ impl Runner {
     /// Report key (G-0026 step 3): after every tick (scripted or replayed), the detectors and the gameplay log look at
     /// player 0. A suspicious event goes into the script's log (and the PASS line's end); it fails a script only
     /// through the `Suspicious` and `NeverInsideSolid` checks.
-    fn watch_player(&mut self, s: &Session, tick_us: Option<u64>) {
+    fn watch_player(&mut self, s: &mut Session, tick_us: Option<u64>) {
         let facts = sa_client::flight_log::facts(s);
         if facts.inside_solid && facts.riding.is_none() && facts.aboard.is_none() {
             self.inside_solid_since_mark += 1;
         }
+        self.piece_depth_since_mark = self.piece_depth_since_mark.max(facts.piece_depth_px);
         self.flight.observe(s, &facts, tick_us);
+        // Report key run 2: F5 changes, presets, saves and loads, in words (`session/log_notes.rs`).
+        for (tick, what) in s.take_log_notes() {
+            self.flight.note(tick, what);
+        }
         for e in self.detectors.observe(&facts) {
             self.log
                 .push(format!("tick {}: SUSPICIOUS {}", e.tick, e.text));
@@ -1830,6 +1945,34 @@ impl Runner {
                 let what = format!("SeesRiding({riding}): client {client} shows player {player}");
                 (ok, format!("{what} riding {seen:?}"))
             }
+            Check::SeesRoomWater {
+                client,
+                min,
+                max,
+                exact,
+            } => {
+                // Spike 1 M3 run 4 (D6): the room water client `client` draws in the first ship, and whether it's the
+                // host's own pixels exactly.
+                let ship = s.server_ships().first().map(|sh| sh.id);
+                let host = ship.and_then(|id| s.room_water_pixels(id));
+                let who = if *client == 0 {
+                    Some(s)
+                } else {
+                    self.guests.get(*client)
+                };
+                let seen = ship.zip(who).and_then(|(id, g)| g.room_water_pixels(id));
+                let n = seen
+                    .as_ref()
+                    .map_or(0, |(_, _, w)| w.iter().filter(|&&b| b).count() as u32);
+                let same = seen == host;
+                (
+                    (*min..=*max).contains(&n) && (same || !*exact),
+                    format!(
+                        "SeesRoomWater(client {client}) {min}..{max}: draws {n} room water pixels, {} the host's",
+                        if same { "exactly" } else { "not yet" }
+                    ),
+                )
+            }
             Check::SeesParticles { client, min, max } => {
                 let n = self
                     .particles_seen
@@ -1939,7 +2082,9 @@ impl Runner {
             | Check::FeetMoved { .. }
             | Check::Submerged { .. }
             | Check::Bob { .. }
-            | Check::RoomWater { .. }) => floating_checks::check(c, s, &mark, &since),
+            | Check::RoomWater { .. }
+            | Check::RoomWaterPeak { .. }
+            | Check::RoomWaterLagPeak { .. }) => floating_checks::check(c, s, &mark, &since),
             // Spike 1 bridge: the sky as stored world (`sky_checks.rs`).
             c @ (Check::SkyChunks { .. }
             | Check::OrbitingPieces { .. }
@@ -1951,6 +2096,15 @@ impl Runner {
                     n == 0,
                     format!(
                         "NeverInsideSolid: the box was inside solid ground on {n} ticks {since}"
+                    ),
+                )
+            }
+            Check::PieceDepthPeak { min, max } => {
+                let n = self.piece_depth_since_mark;
+                (
+                    (*min..=*max).contains(&n),
+                    format!(
+                        "PieceDepthPeak {min}..{max}: a piece reached {n} px into the box at most {since}"
                     ),
                 )
             }
@@ -1969,6 +2123,10 @@ impl Runner {
             }
             // Flight track (G-0027 B): the window's drawn zoom (`camera_checks.rs`).
             c @ Check::DrawnZoom { .. } => camera_checks::check(c, &self.view),
+            // Report key run 2: the last FileReport's folder (`report_steps.rs`).
+            Check::ReportWritten => {
+                report_steps::check_written(self.last_report.as_deref(), &s.scenario_dir)
+            }
             // Spike 1 M1 run 3 (E2, P2): the average bytes a second to one client since the mark.
             Check::BytesAverage { client, max } => {
                 let avg = net::average_per_second(self.bytes_since_mark(*client));
@@ -2625,9 +2783,11 @@ mod tests {
     }
 
     /// Report key (step 3): the detectors run on every scripted tick, and `Suspicious` counts their events since the
-    /// last `Mark`. `sky-try-it` has one (measured: tick 780, the shelf the player stands on breaks off and tips, and
-    /// the server pushes the player out of it three ticks running), so `Suspicious(max: 0)` fails there and passes
-    /// once a `Mark` comes after it; `NeverInsideSolid` passes (the box never overlapped the world).
+    /// last `Mark`. `sky-try-it` has one moment (measured: tick 780, the shelf the player stands on breaks off and
+    /// tips, and the server pushes the player out of it by 1 px three ticks running). Fix run 1 (E-0004): with the
+    /// default `dev.push_out_px` (2) those nudges don't count (a false alarm, now 0 events); with it at 0 they do, so
+    /// `Suspicious(max: 0)` fails there and passes once a `Mark` comes after it; `NeverInsideSolid` passes (the box
+    /// never overlapped the world).
     #[test]
     fn the_suspicious_check_counts_detector_events_since_the_mark() {
         let (scripts, scenarios) = dirs();
@@ -2639,6 +2799,11 @@ mod tests {
         script.steps.push(Step::Check(Check::Suspicious { max: 0 }));
         let mut s = start_session(&script, &scenarios).unwrap();
         let mut r = Runner::new(script);
+        let every_nudge = sa_client::detectors::DetectorSettings {
+            push_out_px: 0.0,
+            ..Default::default()
+        };
+        r.set_watch_settings(every_nudge, Default::default());
         r.run_to_end(&mut s);
         let report = r.report(&s);
         assert_eq!(report.failures.len(), 1, "{:?}", report.failures);

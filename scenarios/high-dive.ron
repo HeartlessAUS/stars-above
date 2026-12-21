@@ -10,6 +10,8 @@
 #![enable(implicit_some)]
 (
     title: "High dive: a tower over a pool (M4 slice 4)",
+    category: "Water",
+    tags: ["spike-0", "M4"],
     description: "You start on top of a stone tower 14 blocks tall. To its right is a pool 10 blocks wide and 5 deep, with a block of air above the water. Walk right off the tower: you fall 9 blocks and hit the water fast enough to splash (F5 Particles 'splash speed', 300 px/s). Inside the pool, hold jump to swim up and out (the exit jump) and fall back in.",
     seed: 1,
     start_block_x: 512,

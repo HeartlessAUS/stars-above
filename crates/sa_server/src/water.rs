@@ -14,12 +14,19 @@
 //!   rest of the push, so deep water (nowhere to go) stays cheap.
 //! - **Every move is a swap** (water with air), so not one pixel of water is made or lost. Each swapped position is
 //!   noted in `touched`, so the server can wake the simulation there and send the changed chunks.
-//! - **How deep you are** ([`submerged`], and row by row [`wet_rows`] for the player's surface rules: exit jump,
+//! - **Water flows past a body walking through it** (fix run 2, I-0135, `water.flows_past`, default on): moving
+//!   sideways, the space the body just left behind it counts as right beside each water pixel, so the water it walks
+//!   into closes in behind it at the same height. Before, with the surface a few px under the head, "up" was nearer
+//!   and a runner carried a hat of water that ran off in front of them (held back, Hearty's words).
+//! - **Falling water isn't a body** (fix run 2, E-0007, `water_fall.rs`): the depth rules below count only water
+//!   beside the box that is held up and wide (or walled in); a stream pouring past you doesn't let you swim.
+//! - **How deep you are** ([`submerged`], and row by row [`wet_rows_near`] for the player's surface rules: exit jump,
 //!   treading water, X-0017): with water pushed out of the box, the water's depth is read from the
 //!   columns just beside the box instead of inside it. Only a body of water counts there, not a thin stream or a
 //!   drop on your head (review V-0007).
 
 use crate::player::{PLAYER_H, PLAYER_W};
+use crate::water_fall::{self, Nearby};
 use sa_sim::PixelMask;
 use sa_world::{Behaviour, MaterialTable, World};
 
@@ -43,12 +50,26 @@ fn is_liquid(table: &MaterialTable, cell: u8) -> bool {
 /// WHY thin water doesn't count: a 1 px stream beside you (a waterfall, air beyond it) counted as fully under, so
 /// you could swim up a waterfall; and one drop on your head in a dry shaft did the same (review V-0007, finding 5).
 /// A 1 px slot of water between you and a wall is a flooded channel, so that still counts.
+/// (Fix run 3: only the tests use this pixels-only form now; the game always passes what it knows, `submerged_near`.)
+#[cfg(test)]
 pub(crate) fn submerged(
     world: &World,
     table: &MaterialTable,
     x0: i64,
     y0: i64,
     around: bool,
+) -> f64 {
+    submerged_near(world, table, x0, y0, around, &Nearby::default())
+}
+
+/// [`submerged`], knowing the fall counters and pieces round the box (fix run 2, E-0007: `water_fall.rs`).
+pub(crate) fn submerged_near(
+    world: &World,
+    table: &MaterialTable,
+    x0: i64,
+    y0: i64,
+    around: bool,
+    near: &Nearby,
 ) -> f64 {
     if !around {
         // Push-water off (the M3 behaviour): the share of the box's own pixels that are water.
@@ -58,19 +79,25 @@ pub(crate) fn submerged(
             .count();
         return n as f64 / (PLAYER_W * PLAYER_H) as f64;
     }
-    let rows = wet_rows(world, table, x0, y0, around);
+    let rows = wet_rows_near(world, table, x0, y0, around, near);
     rows.iter().filter(|&&w| w).count() as f64 / PLAYER_H as f64
 }
 
 /// Which rows of the box with its top-left pixel at (x0, y0) are in water (index 0 = the top row, the last one =
 /// the feet). The same rules as [`submerged`] (with push-water off: a row with any water in it); the player's
-/// surface rules (exit jump, treading water) need to know about single rows, the feet especially.
-pub(crate) fn wet_rows(
+/// surface rules (exit jump, treading water) need to know about single rows, the feet especially. Knowing the fall
+/// counters and pieces round the box (fix run 3 removed the pixels-only `wet_rows`: nothing used it once the aboard
+/// rule passed what it knows too). Fix run 2 (E-0007, `water_fall.rs`): water
+/// beside the box counts only where it is HELD UP (it rests on ground, a piece or held-up water, and the simulation
+/// doesn't say it's falling). WHY: a stream pouring past you (off your head and down your sides) counted as a body
+/// of water, so holding jump swam you up a waterfall.
+pub(crate) fn wet_rows_near(
     world: &World,
     table: &MaterialTable,
     x0: i64,
     y0: i64,
     around: bool,
+    near: &Nearby,
 ) -> [bool; PLAYER_H as usize] {
     let wet = |x: i64, y: i64| is_liquid(table, world.get_cell(x, y));
     let mut out = [false; PLAYER_H as usize];
@@ -84,16 +111,20 @@ pub(crate) fn wet_rows(
     let feet = y0 + PLAYER_H - 1;
     // Rows (index 0 = the top row of the box) with a body of water beside the box, on the side whose nearest
     // column is `near` and the one past it `far`. Walks up from the feet so "reaches down to the feet row without a
-    // gap" is one running flag.
-    let side = |near: i64, far: i64| {
+    // gap" is one running flag. Only a BODY of water counts (fix run 2, E-0007: `water_fall::body_rows`: held up, and
+    // wide or walled in; a stream pouring past you isn't).
+    let side = |near_x: i64, far_x: i64| {
+        let out = (far_x - near_x).signum(); // away from the box
+        let body = water_fall::body_rows(world, table, near, near_x, out, y0);
         let mut rows = [false; PLAYER_H as usize];
         let mut down_to_feet = true;
         for y in (y0..=feet).rev() {
-            let here = wet(near, y);
+            let i = (y - y0) as usize;
+            let here = wet(near_x, y) && body[i];
             down_to_feet &= here;
-            let thick = here && wet(far, y);
-            let walled_in = down_to_feet && world.get(far, y).is_solid();
-            rows[(y - y0) as usize] = thick || walled_in;
+            let thick = here && wet(far_x, y);
+            let walled_in = down_to_feet && world.get(far_x, y).is_solid();
+            rows[i] = thick || walled_in;
         }
         rows
     };
@@ -124,6 +155,13 @@ pub(crate) struct Body<'a> {
     /// Where the pieces are (None = no pieces). Their pixels count as walls too: a piece's pixels aren't in the
     /// world, so without this, pushed water landed INSIDE a resting piece (review V-0010, L5).
     pub pieces: Option<&'a PixelMask>,
+    /// Fix run 2 (I-0135, `water.flows_past`): moving sideways, water flows past the body: the side BEHIND it (the
+    /// space it just left) counts as if it were right beside each pixel, so water goes there at the same height
+    /// before it goes up over the head. False = the water-lite rule (nearest room, up first).
+    pub flows_past: bool,
+    /// Fix run 3 (I-0144, `water.flows_past_px`): how many px nearer the space behind the moving body counts (fix run
+    /// 2 built in the player's width, 10).
+    pub flows_past_px: i64,
 }
 
 /// Push every water pixel out of the `body`'s box, each to the nearest free spot outside it within `body.reach`
@@ -233,7 +271,12 @@ impl<'a> RoomFinder<'a> {
             } else {
                 self.body.reach
             };
-            let first = (sx - x).abs() + (sy - y).abs(); // distance from the water pixel to the first spot
+            // Fix run 2 (I-0135): flowing past a body moving sideways, the space behind it is as near as the pixel's
+            // own spot (the box's width taken off the distance), so water closes in behind instead of going up.
+            let behind = self.body.flows_past && dx != 0 && dx == -moved.0.signum();
+            let discount = if behind { self.body.flows_past_px } else { 0 };
+            // Distance from the water pixel to the first spot this way (less the discount behind a moving body).
+            let first = (sx - x).abs() + (sy - y).abs() - discount;
             let mut no_room = true;
             for k in 0..most.max(0) {
                 if best.is_some_and(|(_, d)| first + k >= d) {
@@ -328,8 +371,52 @@ mod tests {
             reach: 64,
             others: &[],
             pieces: None,
+            flows_past: true,
+            flows_past_px: PLAYER_W,
         };
         displace(w, table, &body, touched)
+    }
+
+    /// I-0135 (fix run 2): a box walking right into a pool 18 px deep (its head 4 px above the surface, as in the
+    /// shallow-pool scenario). The column it has just entered holds water; the column it just left is dry. With
+    /// `flows_past` the water goes behind it at the same height (the surface stays level); with the water-lite rule
+    /// its top rows went up over the head (5 px up beats 10 px across), a hat that ran off in front of a running player.
+    #[test]
+    fn water_flows_past_a_box_walking_through_it() {
+        let table = MaterialTable::builtin();
+        for flows_past in [true, false] {
+            let mut w = pool(82); // 18 px deep: rows 82..100
+            let (x0, y0) = (50, 78); // box rows 78..100, columns 50..60; it just moved 1 px right
+            dry_box(&mut w, x0 - 1, y0); // the space it was in (columns 49..59) was dry
+            for y in 82..100 {
+                w.set_cell(x0 + PLAYER_W - 1, y, WATER); // the column it walked into still holds the pool's water
+            }
+            let before = water_count(&w);
+            let body = Body {
+                corner: (x0, y0),
+                moved: (1, 0),
+                reach: 64,
+                others: &[],
+                pieces: None,
+                flows_past,
+                flows_past_px: PLAYER_W,
+            };
+            assert_eq!(displace(&mut w, &table, &body, &mut Vec::new()), 18);
+            assert_eq!(water_count(&w), before, "nothing made or lost");
+            let behind = (82..100)
+                .filter(|&y| w.get_cell(x0 - 1, y) == WATER)
+                .count();
+            let over_head = (60..y0).filter(|&y| w.get_cell(x0 + 9, y) == WATER).count();
+            if flows_past {
+                assert_eq!(
+                    (behind, over_head),
+                    (18, 0),
+                    "behind it, at the same height"
+                );
+            } else {
+                assert!(over_head > 0, "the old rule put the top rows over the head");
+            }
+        }
     }
 
     /// V-0010 L5: a piece resting just over the pool (its pixels aren't in the world, so they look like air). Water
@@ -352,6 +439,8 @@ mod tests {
             reach: 64,
             others: &[],
             pieces: Some(&piece),
+            flows_past: true,
+            flows_past_px: PLAYER_W,
         };
         displace(&mut w, &table, &body, &mut Vec::new());
         let inside = (70..80)
@@ -481,9 +570,14 @@ mod tests {
             w.set_cell(x0 - 1, y, WATER); // touching your side, from high above down to the floor
         }
         assert_eq!(submerged(&w, &table, x0, y0, true), 0.0);
-        // Two pixels thick it's a body of water, not a stream: then it counts.
+        // Two pixels thick it's still a stream if air is beyond it (fix run 2, E-0007: a waterfall's stream down
+        // your side); held in by a wall beyond it, it's a flooded channel, a body of water: then it counts.
         for y in 40..100 {
             w.set_cell(x0 - 2, y, WATER);
+        }
+        assert_eq!(submerged(&w, &table, x0, y0, true), 0.0);
+        for y in 40..100 {
+            w.set(x0 - 3, y, Material::Stone);
         }
         assert_eq!(submerged(&w, &table, x0, y0, true), 1.0);
     }
@@ -599,6 +693,8 @@ mod tests {
             reach: 64,
             others: &[b],
             pieces: None,
+            flows_past: true,
+            flows_past_px: PLAYER_W,
         };
         displace(&mut w, &table, &body, &mut Vec::new());
         assert_eq!(water_in_box(&w, b.0, b.1), 0, "B stays dry");

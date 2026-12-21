@@ -1,0 +1,42 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+//   cargo run -p sa_harness -- ship-in-space-player-weight
+//
+// Fix run 3 (plan G-0033; issue E-0013, Hearty's F9 report: "player effects ship gravity in space too much, the ship
+// should hardly rotate at all for weight difference, only in space"; 21 Dec: "about 5% of today's tilt").
+// The float-boat's test boat is put 6,000 px up (above the edge of space, 4,000), still and upright, with the flight
+// model pinned to Hover (no weight, no orbit: only the player's weight can turn it). The test bench drops the player
+// onto the deck at its left end (u -48, where E-0013's player stood), and they stand there 5 s.
+//
+// MEASURED (throwaway probe, same steps; the tilt 5 s after landing / 12 s after landing):
+//   floating.aboard.player_weight_space 1.0 (before the fix):  -36.6° / -74.8° (still turning at 6.4°/s)
+//   0.05 (the default now):                                      -1.5° /  -3.2° (0.3°/s): about 4% of before
+//   0:                                                           +0.2° /  +0.2° (it never turns)
+// FAIL-FIRST: `--first 'Debug(Set(key: "floating.aboard.player_weight_space", value: Float(1.0)))'` fails ShipTilt.
+// (The boat drifts up about 15 px/s after PlaceShip whatever the weight: that's PlaceShip's own start, not this test.)
+#![enable(implicit_some)]
+(
+    title: "In space, standing at one end of a ship hardly turns it",
+    description: "E-0013: the test boat parked 6,000 px up (Hover); you stand at its left end for 5 s; it turns at most 2 degrees (before the fix: 37).",
+    scenario: "float-boat",
+    steps: [
+        // M3 run 4 (D4): flooding off. The boat's drop into the basin splashes 5 px of water into its cabin through the
+        // doorways since run 4; carried up to space, that water's weight (design gap 8(3): room water still "falls"
+        // in near-weightlessness, a run 5 decision) tipped the boat to -2.1°. This script measures the PLAYER's
+        // weight alone, so it keeps the boat dry; the limit stays ±2°.
+        Debug(Set(key: "floating.leak_speed", value: Float(0.0))),
+        Wait(600),                                                       // the boat drops into the basin and settles
+        Debug(Set(key: "space.flight_model", value: Choice("Hover"))),   // pinned: nothing else turns or moves it
+        Debug(Space(PlaceShip(6000.0, 0.0, 0.0))),                       // the first ship, above the edge of space
+        Wait(60),
+        Check(ShipTilt(min: -1, max: 1)),                                // upright before anyone stands on it
+        Debug(Floating(PutOnDeck(ship: 0, u: -48.0))),                   // over the deck's left end; drops onto it
+        Wait(30),
+        Mark("standing at the left end"),
+        Wait(300),                                                       // 5 s standing still
+        Check(OnGround(true)),
+        Check(ShipTilt(min: -2, max: 2)),                                // hardly turned (measured -1.5)
+        Screenshot("in space, 5 s at the left end"),
+        Check(ShipSpin(max: 1)),                                         // and turning slowly (measured 0.3°/s)
+        Check(Suspicious(max: 0)),
+    ],
+)

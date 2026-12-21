@@ -10,6 +10,8 @@
 #![enable(implicit_some)]
 (
     title: "A heap of loose crumbs",
+    category: "Sand and crumbs",
+    tags: ["spike-0", "M3"],
     description: "Three blocks' worth of loose dirt crumbs fall onto the floor. Enough of them land in one block cell to pack into a solid block.",
     seed: 1,
     start_block_x: 512,

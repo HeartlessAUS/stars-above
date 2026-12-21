@@ -237,8 +237,45 @@ mod tests {
                 pieces_awake: 1,
                 players: 2,
             }),
+            // Spike 1 M3 run 4 (D6): a ship's room map and room water news.
+            ServerMsg::ShipRooms {
+                ship: 7,
+                w: 136,
+                h: 80,
+                runs: vec![(0, 1000), (1, 384), (2, 9496)],
+            },
+            ServerMsg::RoomWater {
+                tick: 600,
+                ships: vec![RoomWaterNews {
+                    ship: 7,
+                    down: (-88, 240),
+                    counts: vec![0, 1344, 37],
+                }],
+            },
         ]
     }
+
+    /// Run 4 (the run 4 spec's "golden wire hash"): the bytes of one of every server message, as a short number,
+    /// pinned together with [`PROTOCOL_VERSION`]. A change to any message's bytes fails this until the number is
+    /// re-measured AND the protocol version moves, so two builds that can't understand each other never both say 16.
+    #[test]
+    fn the_wire_matches_its_protocol_version() {
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for m in every_server_msg() {
+            for b in encode_server(&m) {
+                h ^= b as u64;
+                h = h.wrapping_mul(0x0000_0100_0000_01b3);
+            }
+        }
+        assert_eq!(
+            (PROTOCOL_VERSION, h),
+            (16, WIRE_HASH_16),
+            "the wire changed: move PROTOCOL_VERSION and re-measure (new hash {h:#018x})"
+        );
+    }
+
+    /// The wire hash measured for protocol version 16 (see the test above).
+    const WIRE_HASH_16: u64 = 0x82d4_6c84_36bd_16ba;
 
     #[test]
     fn every_server_message_round_trips_and_encoded_len_is_exact() {

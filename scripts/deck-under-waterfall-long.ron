@@ -1,0 +1,35 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+//   cargo run -p sa_harness -- deck-under-waterfall-long
+//
+// Spike 1 M3 run 4 (issue E-0018, found by fix run 3): `deck-under-waterfall` with jump held much longer. On land the
+// player's body pushes water out of the space it fills (`water::displace`); aboard a ship it didn't, so the poured
+// water filled the box's space and a long held jump slowly swam up through it. Now a player aboard pushes the world's
+// water aside as on land (setting `floating.aboard.push_water`, on): one ordinary jump at most, however long.
+// MEASURED (headless, this branch): with `floating.aboard.push_water` off, holding 3 s peaks at 29.0 px (E-0018 said
+// about 50 on fix run 3's branch; it no longer gets that far in 3 s) and 5 s at 40.1 px, still climbing; with it on,
+// 25.3 px for 3 s and for 5 s. So the script holds 5 s: it fails without the fix.
+#![enable(implicit_some)]
+(
+    title: "Under a waterfall on a ship's deck a long held jump doesn't swim up it",
+    description: "E-0018: on the float-boat's deck, water poured onto your head while you hold jump for 5 s: one ordinary jump at most (without the aboard water push it climbs past 40 px, because aboard your body didn't push the water aside), landed afterwards, nothing made or lost.",
+    scenario: "float-boat",
+    steps: [
+        Wait(600),                                            // the boat drops into the basin and settles
+        Debug(Floating(PutOnDeck(ship: 0, u: -48.0))),        // over the deck's left end; drops onto it
+        Wait(30),
+        Select("water"),
+        PlaceTool(Pour),
+        Aim(0, -30),                                          // 19 px above the head
+        Hold(Place),
+        Wait(60),                                             // a second of water pouring onto you
+        Mark("under the pour"),
+        Hold(Jump), Wait(300), Release(Jump),                 // 5 s holding jump in it
+        Screenshot("on the deck under the pour, after holding jump for 5 s"),
+        Check(Peak(min: 0, max: 32)),                         // one jump at most (measured 25.3; without the push 40.1)
+        Release(Place),
+        Wait(120),
+        Check(OnGround(true)),
+        Check(Suspicious(max: 0)),
+        Check(WaterTotal),
+    ],
+)

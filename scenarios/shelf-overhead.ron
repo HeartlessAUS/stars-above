@@ -10,6 +10,8 @@
 #![enable(implicit_some)]
 (
     title: "Shelf overhead (M4 slice 2)",
+    category: "Breaking and pieces",
+    tags: ["spike-0", "M4"],
     description: "You start under a stone shelf hanging off a wall to your left (wall x -3, shelf row -6, 19 px above your head). Dig the wall's top block (block -3, -6): the shelf drops onto you. It stops on your head, never inside you, and you can walk out from under it.",
     seed: 1,
     start_block_x: 600,

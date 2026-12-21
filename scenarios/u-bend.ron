@@ -14,6 +14,8 @@
 #![enable(implicit_some)]
 (
     title: "U-bend (water that levels)",
+    category: "Water",
+    tags: ["spike-1", "M2"],
     description: "Two arms joined at the bottom. Dig the stone plug in the right arm (down and to the right of you): the water should end at the same height in both arms. Spike 1 M2.",
     seed: 1,
     start_block_x: 512,

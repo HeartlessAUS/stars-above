@@ -10,6 +10,8 @@
 #![enable(implicit_some)]
 (
     title: "A ledge with a nub (crumbs)",
+    category: "Sand and crumbs",
+    tags: ["spike-0", "M3"],
     description: "A dirt block hangs in the air with a 2 x 2 pixel nub on its right side. Mine the block and the nub is left floating, so it falls as crumbs.",
     seed: 1,
     start_block_x: 512,

@@ -4,6 +4,8 @@
 #![enable(implicit_some)]
 (
     title: "The wrap seam",
+    category: "World edges and stress",
+    tags: ["spike-0", "M1"],
     description: "Starts a few blocks left of where the strip joins up. Hold D (or right arrow) and cross it: there should be no visible join.",
     seed: 1,
     start_block_x: 1016,

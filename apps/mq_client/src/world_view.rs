@@ -5,7 +5,9 @@
 //!   I-0074):** at most `graphics.chunk_pictures_per_frame` chunks a frame, nearest the camera first, none starved
 //!   (`sa_client::picture_queue`): a big sand fall no longer spends a whole frame repainting the planet.
 //! - **Wrap:** each tile is drawn at its copy nearest the camera; the player and cursor likewise.
-//! - Positions are floored to whole world pixels before drawing, so sprites sit on the pixel grid.
+//! - Positions are floored to whole world pixels before drawing, so sprites sit on the pixel grid. Since the visual
+//!   bench (G-0028) every moving thing goes through [`Screen::place`] and the look (`sa_client` `look.rs`): the
+//!   default is exactly that rule; F5 → Look and F7 try the other looks.
 //! - With the F3 overlay on, the chunks the sand simulation is working on are outlined ([`draw_active_chunks`]).
 //! - With the F6 support view on (M4 slice 1), [`SupportLayer`] tints every block by what holds it up: one picture
 //!   of the whole planet, one pixel per block, stretched over the world at each copy near the camera (so the wrap
@@ -20,11 +22,16 @@
 //!   picture of its own in [`WorldView::sky`] (`sky_view.rs`), drawn by `main.rs` after the placeholder planet.
 
 use crate::debug_panel::Tools;
+use crate::look_view::{SourceKey, TurnedCache};
 use crate::sky_view::SkyLayer;
 use macroquad::prelude::*;
 use sa_client::camera::ViewCamera;
+use sa_client::look::picture_stamp::PictureStamp;
+use sa_client::look::pixel_turn::Sprite;
+use sa_client::look::underlay;
+use sa_client::look::{Kind, Look, PiecePlace};
 use sa_client::picture_queue::PictureQueue;
-use sa_client::session::Session;
+use sa_client::session::{ClientPiece, Session};
 use sa_client::support_view::{Shade, SupportView};
 use sa_client::view::{
     TILE_PX, chunk_in_tile, chunk_rgba, piece_rgba, shortest, tile_copy_x, tile_counts, tile_rgba,
@@ -57,7 +64,9 @@ pub struct WorldView {
 /// long enough that near chunks stay live during a big fall, short enough that a far chunk never visibly freezes.
 const STARVE_FRAMES: u32 = 30;
 
-/// Camera maths shared by everything drawn in world pixels (y down).
+/// Camera maths shared by everything drawn in world pixels (y down). Since the visual bench (G-0028) it also carries
+/// the window's [`Look`]: [`Screen::place`] is the one "put a moving thing on screen" step, and the camera's own
+/// snapping follows `look.camera`.
 pub struct Screen {
     cam_x: f64,
     cam_y: f64,
@@ -65,19 +74,40 @@ pub struct Screen {
     width: f64,
     sw: f32,
     sh: f32,
+    look: Look,
 }
 
 impl Screen {
+    /// Today's screen (the default look). Used for the pointer's world position; drawing uses [`Screen::with_look`].
     pub fn new(cam: &ViewCamera, world_width: f64) -> Screen {
+        Screen::with_look(cam, world_width, Look::default())
+    }
+
+    /// The screen for drawing with `look`: the camera snapped as `look.camera` says (the default is today's whole
+    /// SCREEN pixels, `ViewCamera::snapped`).
+    pub fn with_look(cam: &ViewCamera, world_width: f64, look: Look) -> Screen {
         let (sw, sh) = (screen_width(), screen_height());
         Screen {
-            cam_x: cam.snapped(cam.wrapped_x(world_width), sw as u32),
-            cam_y: cam.snapped(cam.y, sh as u32),
+            cam_x: look.camera(cam.wrapped_x(world_width), cam.zoom(), sw as u32),
+            cam_y: look.camera(cam.y, cam.zoom(), sh as u32),
             zoom: cam.zoom(),
             width: world_width,
             sw,
             sh,
+            look,
         }
+    }
+
+    /// The look this screen draws with.
+    pub fn look(&self) -> &Look {
+        &self.look
+    }
+
+    /// Visual bench (G-0028): a moving thing of `kind` whose top-left is world pixel (wx, wy), snapped as the look
+    /// says, → screen position (the copy nearest the camera, like [`Screen::at`]).
+    pub fn place(&self, wx: f64, wy: f64, kind: Kind) -> (f32, f32) {
+        let (x, y) = self.look.place(wx, wy, kind);
+        self.at(x, y)
     }
 
     /// World pixel → screen position, using the copy of x nearest the camera.
@@ -228,9 +258,10 @@ pub fn draw_others(screen: &Screen, session: &Session) {
     }
 }
 
-/// A player's figure with its top-left at world pixel (x, y), facing right (≥ 0) or left, in this suit colour.
+/// A player's figure with its top-left at world pixel (x, y), facing right (≥ 0) or left, in this suit colour. Placed
+/// through [`Screen::place`] (visual bench): today on whole pixels (floored), smooth with `look.snap` off.
 fn draw_figure(screen: &Screen, (x, y): (f64, f64), facing: i8, suit: Color) {
-    let (x, y) = (x.floor(), y.floor());
+    let (x, y) = screen.look().place(x, y, Kind::Player);
     let px = |dx: f64, dy: f64, w: f64, h: f64, c: Color| {
         let (sx, sy) = screen.at(x + dx, y + dy);
         draw_rectangle(sx, sy, screen.len(w), screen.len(h), c);
@@ -263,63 +294,225 @@ pub fn draw_active_chunks(screen: &Screen, session: &Session) {
 }
 
 /// Falling pieces' pictures on the graphics card (M4 slice 2): one small see-through texture per piece, made once
-/// when the piece appears ([`sa_client::view::piece_rgba`]) and dropped when it goes.
+/// when the piece appears ([`sa_client::view::piece_rgba`]) and dropped when it goes. Visual bench (G-0028): with
+/// `look.rotation` pixel_locked or rotsprite, a turned piece is drawn from a turned copy instead ([`TurnedCache`]).
+///
+/// Fix run 4 (E-0011, `look.ship_gaps` = filled): a ship's room pixels (its holds and cabin, which the world keeps
+/// dry) are painted in a dark backdrop in its picture, and a piece floating in water gets an underlay: the world
+/// pixels the server counts as the piece, drawn under its picture (`sa_client` `look/underlay.rs`), so no sky or
+/// cave colour shows between the hull and the water.
 #[derive(Default)]
 pub struct PieceLayer {
-    /// By piece id: the picture and the piece's `version` it was made from.
-    textures: std::collections::BTreeMap<u32, (Texture2D, u32)>,
-    /// The materials version the pictures were drawn with (a reload of materials.ron redraws them).
-    built_materials: u32,
+    /// By piece id: the picture, the piece's `version` it was made from, and (run 4, D6) its room water's key
+    /// (`Session::room_water_key`: 0 = none).
+    textures: std::collections::BTreeMap<u32, (Texture2D, u32, u64)>,
+    /// The world, materials version and rooms setting (`look.ship_gaps`) every cached picture here was made for; a
+    /// change drops them all. Fix run 6 (E-0019): the world is in it because piece ids start again in every world.
+    built: Option<PictureStamp>,
+    /// Fix run 4: whether the pictures were made with rooms filled (`look.ship_gaps`), from `built`.
+    built_filled: bool,
+    /// Fix run 4: each floating piece's underlay, the key it was made from, and its top-left world pixel.
+    underlays: std::collections::BTreeMap<u32, (Texture2D, UnderlayKey, (i64, i64))>,
+    /// Visual bench: the pixel styles' turned copies, per piece and angle step (bounded, `look_view.rs`).
+    pub turned: TurnedCache,
 }
 
+/// What an underlay was made from: the piece's pixels (version), colours (materials) and its tick pose (bits).
+type UnderlayKey = (u32, u32, [u64; 3]);
+
+/// A floating piece gets an underlay only while it moved less than this in the last tick (px, its far corner's
+/// travel included). WHY: the underlay sits at the tick's pose (where the world's water is) while the picture is
+/// blended between ticks; a fast piece would show the underlay a few pixels behind it. Floating boats, where the
+/// gaps show, move well under a pixel a tick.
+const UNDERLAY_MAX_MOVE_PX: f64 = 2.0;
+
 impl PieceLayer {
-    /// Make pictures for new pieces, drop the ones whose pieces are gone.
-    pub fn sync(&mut self, session: &Session) {
-        if self.built_materials != session.materials_version {
+    /// Make pictures for new pieces, drop the ones whose pieces are gone. `filled` = `look.ship_gaps` is "filled".
+    /// A new world, a materials reload or a rooms-setting change drops every cached picture first (the turned copies
+    /// too): fix run 6 (E-0019), a new world's piece 1 was drawn with the last world's piece-1 picture, stretched.
+    pub fn sync(&mut self, session: &Session, filled: bool) {
+        let now = PictureStamp::of(session, filled);
+        if PictureStamp::must_redraw(self.built, now) {
             self.textures.clear();
-            self.built_materials = session.materials_version;
+            self.underlays.clear();
+            self.turned.clear();
+            self.built = Some(now);
+            self.built_filled = filled;
         }
-        self.textures
-            .retain(|id, (_, v)| session.pieces.get(id).is_some_and(|p| p.version == *v));
+        self.textures.retain(|id, (_, v, wk)| {
+            (session.pieces.get(id)).is_some_and(|p| p.version == *v)
+                && session.room_water_key(*id) == *wk // run 4 (D6): its room water moved: redraw
+        });
+        self.underlays
+            .retain(|id, _| session.pieces.contains_key(id));
         for p in session.pieces.values() {
             if self.textures.contains_key(&p.id) || p.w <= 0 || p.h <= 0 {
                 continue;
             }
-            let bytes = piece_rgba(&p.cells, p.w, p.h, p.origin, &session.materials);
+            let bytes = piece_bytes(p, session, filled, true);
             let t = Texture2D::from_rgba8(p.w as u16, p.h as u16, &bytes);
             t.set_filter(FilterMode::Nearest); // crisp pixels, even turned
-            self.textures.insert(p.id, (t, p.version));
+            let wk = session.room_water_key(p.id);
+            self.textures.insert(p.id, (t, p.version, wk));
         }
+    }
+
+    /// Fix run 4 (E-0011): draw piece `p`'s underlay if it floats (and moves slowly), making it first if its pixels or
+    /// tick pose changed. Drawn on whole world pixels, like the tile pictures the water is in.
+    fn draw_underlay(&mut self, screen: &Screen, session: &Session, p: &ClientPiece) {
+        if !self.built_filled
+            || session.float_info(p.id).is_none()
+            || moved_px(session, p) > UNDERLAY_MAX_MOVE_PX
+        {
+            return;
+        }
+        let key: UnderlayKey = (
+            p.version,
+            session.materials_version,
+            [
+                p.pose.x.to_bits(),
+                p.pose.y.to_bits(),
+                p.pose.angle.to_bits(),
+            ],
+        );
+        if self.underlays.get(&p.id).is_none_or(|(_, k, _)| *k != key) {
+            let sprite = piece_sprite(p, session, true, false);
+            let u = underlay::build(&sprite, |_, _| false, (p.pose.x, p.pose.y), p.pose.angle);
+            let t = Texture2D::from_rgba8(
+                u.sprite.w.max(1) as u16,
+                u.sprite.h.max(1) as u16,
+                &u.sprite.to_bytes(),
+            );
+            t.set_filter(FilterMode::Nearest);
+            self.underlays.insert(p.id, (t, key, (u.left, u.top)));
+        }
+        let Some((t, _, (left, top))) = self.underlays.get(&p.id) else {
+            return;
+        };
+        let (sx, sy) = screen.at(*left as f64, *top as f64);
+        let params = DrawTextureParams {
+            dest_size: Some(vec2(
+                screen.len(t.width() as f64),
+                screen.len(t.height() as f64),
+            )),
+            ..Default::default()
+        };
+        draw_texture_ex(t, sx.round(), sy.round(), WHITE, params);
     }
 
     /// Draw every piece at its (blended) pose, turned about its centre. WHY snap unturned pieces: a resting piece's
     /// centre can sit a fraction of a pixel off the grid; the server's footprint rounds to whole pixels, so drawing
-    /// it rounded too keeps the picture exactly where sand and players feel it.
-    pub fn draw(&self, screen: &Screen, session: &Session) {
+    /// it rounded too keeps the picture exactly where sand and players feel it. Visual bench (G-0028): where it goes
+    /// and how it turns come from the look ([`Look::place_piece`]); the default is exactly the rule above.
+    pub fn draw(&mut self, screen: &Screen, session: &Session) {
+        self.turned.begin_frame();
         for p in session.pieces.values() {
-            let Some((t, _)) = self.textures.get(&p.id) else {
+            self.draw_underlay(screen, session, p); // fix run 4 (E-0011): before the picture, so it lies under it
+            let Some((t, _, _)) = self.textures.get(&p.id) else {
                 continue;
             };
             let pose = session.piece_draw_pose(p);
-            let (hw, hh) = (p.w as f64 / 2.0, p.h as f64 / 2.0);
-            let (mut left, mut top) = (pose.x - hw, pose.y - hh);
-            if pose.angle.abs() < 0.01 {
-                (left, top) = (left.round(), top.round());
-            }
-            let (sx, sy) = screen.at(left, top);
-            let (w, h) = (screen.len(p.w as f64), screen.len(p.h as f64));
+            let at = screen
+                .look()
+                .place_piece((pose.x, pose.y), (p.w, p.h), pose.angle);
+            let (sx, sy) = screen.at(at.left, at.top);
+            let (w, h) = (screen.len(at.w), screen.len(at.h));
             if sx > screen.sw + w + h || sy > screen.sh + w + h || sx + 2.0 * (w + h) < 0.0 {
                 continue;
             }
+            let Some(step) = at.step else {
+                let params = DrawTextureParams {
+                    dest_size: Some(vec2(w, h)),
+                    rotation: at.angle as f32, // clockwise on screen, like the server's angle
+                    pivot: Some(vec2(sx + w / 2.0, sy + h / 2.0)),
+                    ..Default::default()
+                };
+                draw_texture_ex(t, sx, sy, WHITE, params);
+                continue;
+            };
+            // A pixel style: the turned copy, drawn unturned (its pixels are already turned onto the grid).
+            let key = SourceKey {
+                id: p.id,
+                version: p.version,
+                materials: session.materials_version,
+                rooms_filled: self.built_filled,
+                water: session.room_water_key(p.id), // run 4 (D6): a new copy when the room water moves
+            };
+            let turn = screen.look().turn;
+            let filled = self.built_filled;
+            let turned =
+                self.turned
+                    .get(key, || piece_sprite(p, session, filled, true), turn, step);
             let params = DrawTextureParams {
                 dest_size: Some(vec2(w, h)),
-                rotation: pose.angle as f32, // clockwise on screen, like the server's angle
-                pivot: Some(vec2(sx + w / 2.0, sy + h / 2.0)),
                 ..Default::default()
             };
-            draw_texture_ex(t, sx, sy, WHITE, params);
+            draw_texture_ex(&turned.texture, sx, sy, WHITE, params);
         }
     }
+}
+
+/// Where and how piece `p` is drawn this frame (the same [`PiecePlace`] [`PieceLayer::draw`] uses), so the ship's
+/// seats, flames and rider line up with the drawn picture in every look.
+pub fn piece_place(screen: &Screen, session: &Session, p: &ClientPiece) -> PiecePlace {
+    let pose = session.piece_draw_pose(p);
+    screen
+        .look()
+        .place_piece((pose.x, pose.y), (p.w, p.h), pose.angle)
+}
+
+/// A piece's pixels as a [`Sprite`] (the pixel styles' source picture, and the underlay's), coloured exactly as its
+/// texture (`water`: with its room water, see [`piece_bytes`]).
+fn piece_sprite(p: &ClientPiece, session: &Session, filled: bool, water: bool) -> Sprite {
+    let bytes = piece_bytes(p, session, filled, water);
+    Sprite::from_bytes(p.w.max(0) as usize, p.h.max(0) as usize, &bytes)
+}
+
+/// A piece's picture as RGBA bytes: `view::piece_rgba`, and with `filled` (fix run 4, `look.ship_gaps`) a ship's
+/// room pixels in the dark room backdrop (`look/underlay.rs` `ROOM_RGBA`): the world keeps its rooms dry, so
+/// see-through rooms showed the air behind as sky (or cave dark below the backdrop line, a level line across a
+/// tilted hold). Run 4 (D6): the water in its rooms on top (`underlay::room_water_rgba`), on every window (a guest
+/// reads the host's room map and room water), whatever `look.ship_gaps` says: room water is matter, not a look.
+/// `water` false: without it (the underlay, which lies hidden under the picture's rooms and needn't redraw).
+fn piece_bytes(p: &ClientPiece, session: &Session, filled: bool, water: bool) -> Vec<u8> {
+    let mut bytes = piece_rgba(&p.cells, p.w, p.h, p.origin, &session.materials);
+    let rooms = filled
+        .then(|| session.ship_room_pixels(p.id))
+        .flatten()
+        .filter(|(w, h, _)| (*w, *h) == (p.w, p.h));
+    if let Some((_, _, mask)) = rooms {
+        for (i, _) in mask
+            .iter()
+            .enumerate()
+            .filter(|(i, room)| **room && p.cells[*i] == 0)
+        {
+            bytes[i * 4..i * 4 + 4].copy_from_slice(&underlay::ROOM_RGBA);
+        }
+    }
+    let wet = water
+        .then(|| session.room_water_pixels(p.id))
+        .flatten()
+        .filter(|(w, h, _)| (*w, *h) == (p.w, p.h));
+    if let Some((_, _, wet)) = wet {
+        let colour = underlay::room_water_rgba(session.materials.colour(sa_world::Material::Water));
+        for (i, _) in wet
+            .iter()
+            .enumerate()
+            .filter(|(i, w)| **w && p.cells[*i] == 0)
+        {
+            bytes[i * 4..i * 4 + 4].copy_from_slice(&colour);
+        }
+    }
+    bytes
+}
+
+/// How far piece `p` moved in its last tick (px): its middle's travel plus its far corner's turn.
+fn moved_px(session: &Session, p: &ClientPiece) -> f64 {
+    let width = session.world.size().width_px() as f64;
+    let dx = shortest(p.prev.x, p.pose.x, width);
+    let dy = p.pose.y - p.prev.y;
+    let reach = (p.w.max(p.h) as f64) / 2.0;
+    dx.hypot(dy) + (p.pose.angle - p.prev.angle).abs() * reach
 }
 
 /// Collider debug drawing (M4 slice 2, F5 Crumble tab): every piece's collider rectangles (cyan), the physics terrain

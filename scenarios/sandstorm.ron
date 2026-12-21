@@ -10,6 +10,8 @@
 #![enable(implicit_some)]
 (
     title: "Sandstorm (benchmark)",
+    category: "Sand and crumbs",
+    tags: ["spike-0", "M3", "benchmark"],
     description: "A 48 x 16 block slab of sand (49,152 pixels) drops from the sky onto a wide arena. The sand simulation benchmark: the harness reports its time per tick.",
     seed: 1,
     start_block_x: 512,

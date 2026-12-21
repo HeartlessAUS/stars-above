@@ -1,0 +1,28 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+//   cargo run -p sa_harness -- pool-beside-waterfall-swims
+//
+// Fix run 3 (plan G-0033; idea I-0146): E-0007's rule must not stop real swimming. In the dive pool's deep end (32 px
+// of still water) a stream pours into the pool 30 px to your right (the pour tool held at a fixed spot, `AimStart`,
+// 600 px/s). You swim: holding jump from the bottom still swims you up and out (the exit jump).
+#![enable(implicit_some)]
+(
+    title: "A swimmer beside a waterfall still swims",
+    description: "I-0146: in the dive pool's deep end, with a stream pouring into the pool beside you, holding jump swims you up and out as without it; nothing made or lost.",
+    scenario: "dive-pool",
+    steps: [
+        Hold(Right), Wait(30), Release(Right),                // off the straight side into the deep end
+        Wait(90),                                             // sink to the bottom
+        Select("water"),
+        PlaceTool(Pour),
+        Debug(PourRate(600.0)),
+        AimStart(66, -30),                                    // above the pool, beside the deep end
+        Hold(Place),
+        Wait(60),
+        Mark("at the bottom, the stream beside"),
+        Hold(Jump), Wait(90), Release(Jump),
+        Check(Peak(min: 40, max: 120)),                       // swam up and out (measured 59.1, the same with no push)
+        Release(Place),
+        Check(WaterTotal),
+        Check(Suspicious(max: 0)),
+    ],
+)

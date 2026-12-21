@@ -26,4 +26,13 @@ fn main() {
         None => "unknown".into(),
     };
     println!("cargo:rustc-env=SA_BUILD_COMMIT={commit}");
+    // Fix run 4: an 8 MB main-thread stack on Windows (the MSVC default is 1 MB; Linux gives a main thread 8 MB). WHY:
+    // a `Session` is about 35 KB, and the optimised build can keep several copies in one frame while a replay or a
+    // scenario load swaps the session. An agent-window `--replay` of any report overflowed the 1 MB stack after a
+    // small, unrelated change in the agent loop (fix run 4's field note #12), so the margin was nearly gone.
+    // Fix run 5: the root fix is in `sa_client`'s `session.rs`: the server and the network ends are boxed, so a
+    // `Session` is ~4.5 KB wherever it's moved. This 8 MB stays as a safety margin (cheap: it's only reserved).
+    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        println!("cargo:rustc-link-arg-bins=/STACK:8388608");
+    }
 }

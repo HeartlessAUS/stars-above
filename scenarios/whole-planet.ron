@@ -4,6 +4,8 @@
 #![enable(implicit_some)]
 (
     title: "Whole planet, zoomed out",
+    category: "Start",
+    tags: ["spike-0", "M1"],
     description: "The furthest zoom (seed 42), to judge the hills and caves at a glance and check speed when lots is on screen.",
     seed: 42,
     start_block_x: 0,

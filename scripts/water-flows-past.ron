@@ -1,0 +1,40 @@
+// I-0135 (fix run 2, G-0032): "water currently is held back by the player when running, water needs to technically
+// flow 'past' the player, and not be blocked." (Hearty, play-test of X-0023.)
+//
+// What happened (probe, 20 Dec, shallow-pool): walking through the pool, the water-lite push (`water.rs`
+// `displace`) sent the water of the column the body walked into to the NEAREST free spot, and with the surface 4 px
+// under the head that was up, over the head (5 px) rather than behind (10 px across the box). A hat of 15–20 px of
+// water rode on the runner's head and ran off in front of them, stacking against their front above the surface.
+// The fix (`water.flows_past`, default on): moving sideways, the space just left behind the body counts as right
+// beside each pixel, so the water closes in behind at the same height and the surface stays level.
+//
+// Fail-first proof: with `--first 'Debug(Set(key: "water.flows_past", value: Bool(false)))'` (the old rule exactly)
+// this script fails its two CountAround checks: 21 px of water on the head, 2 px against the front (20 Dec). With
+// the default (flows past) both are 0.
+#![enable(implicit_some)]
+(
+    title: "Water flows past a player walking through it (I-0135)",
+    description: "In the shallow pool (16 px deep, head 4 px above the surface), walk right for 0.75 s: no hat of water rides on your head and none is stacked against your front above the surface; the water closes in behind you. Then stop: the pool settles level, nothing made or lost.",
+    scenario: "shallow-pool",
+    steps: [
+        Wait(120),
+        Check(OnGround(true)),
+        Mark("before walking"),
+        Hold(Right),
+        Wait(45),
+        Screenshot("walking through the pool"),
+        // Water on and just over the head (rows 6 above the box's top down to its top row, across the box ±1).
+        Check(CountAround(what: Material("water"), dx: 0, dy: -14, rx: 6, ry: 3, min: 0, max: 2)),
+        // Water against the front above the surface (the 3 columns in front of the box, its top 5 rows).
+        Check(CountAround(what: Material("water"), dx: 7, dy: -10, rx: 1, ry: 2, min: 0, max: 1)),
+        Check(MovedX(min: 25, max: 60)),
+        Release(Right),
+        Wait(240),
+        Screenshot("stopped"),
+        // The pool (x -56..64 from the start corner, 16 px deep) settles level with the player standing in it.
+        Check(Level(what: Material("water"), dx: 4, dy: -8, rx: 59, ry: 9, max_diff: 2, from: Start)),
+        Check(WaterTotal),
+        Check(PixelsConserved),
+        Check(Suspicious(max: 0)),
+    ],
+)

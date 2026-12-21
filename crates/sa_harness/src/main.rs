@@ -25,7 +25,9 @@
 //! `Record(true)`) and writes each recording to `target/agent/recordings/<script>/recording.rec`; add
 //! `--verify-replay` to replay each one at once and end with a `REPLAYS:` line (how many matched tick for tick).
 //! `--replay <folder or .rec file>` replays one recording instead of running scripts (exit code 1 if any tick
-//! differed: the line names the first).
+//! differed: the line names the first). A bug report's folder works too (run 2: its `inputs.rec`, found by name).
+//! `--replay <report folder> --to-script <name> [--expect-fail "<until>"]` (run 2, step 6) turns the report into
+//! `scripts/<name>.ron` plus `scripts/fixtures/<name>/`, then runs it once (`to_script.rs`).
 
 use sa_harness::{Report, Step, list, run_headless_with, run_replay};
 use sa_net::{DebugCmd, FloatingCmd, FloatingModel, WaterCmd, WaterModel};
@@ -40,7 +42,12 @@ fn main() -> ExitCode {
     let scripts = Path::new("scripts");
     let scenarios = Path::new("scenarios");
     // Report key (G-0026 step 2): `--replay <folder or .rec file>` replays a recording instead of running scripts.
+    // Run 2 (step 6): with `--to-script <name>` it becomes a script in scripts/ instead (`to_script.rs`).
     if let Some(path) = value_after(&args, "--replay") {
+        if let Some(name) = value_after(&args, "--to-script") {
+            let until = value_after(&args, "--expect-fail");
+            return to_script_main(scripts, scenarios, &path, &name, until.as_deref());
+        }
         return replay_main(scenarios, &path);
     }
     let mut first = match first_steps(&args) {
@@ -110,6 +117,48 @@ fn print_report(name: &str, report: &Report) -> bool {
         Err(e) => eprintln!("    couldn't save the report: {e}"),
     }
     report.ok()
+}
+
+/// `--replay <report> --to-script <name> [--expect-fail <until>]`: make the script (`to_script.rs`), then run it once
+/// and print its line, so you see at once whether it fails (the bug is there) or passes.
+fn to_script_main(
+    scripts: &Path,
+    scenarios: &Path,
+    report: &str,
+    name: &str,
+    until: Option<&str>,
+) -> ExitCode {
+    // Fix run 5: the project's own publish.json (the harness runs in the project folder) gets the new script in its
+    // exclude list, so a recording of real play can't go public by someone forgetting.
+    let made = sa_harness::to_script::to_script(
+        Path::new(report),
+        name,
+        scripts,
+        Path::new(""),
+        until,
+        Some(Path::new("publish.json")),
+    );
+    let (file, publish) = match made {
+        Ok(f) => f,
+        Err(e) => {
+            println!("ERROR --to-script {name}: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    println!(
+        "wrote {} (fixtures in scripts/fixtures/{name}/); {publish}",
+        file.display()
+    );
+    match run_headless_with(scripts, scenarios, name, &[]) {
+        Ok((report, _)) => {
+            print_report(name, &report);
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            println!("ERROR {name}: {e}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 /// `--replay <path>`: replay a recording headless and print its line (exit code 1 if it didn't replay exactly or a

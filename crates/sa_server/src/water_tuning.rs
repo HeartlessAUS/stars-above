@@ -69,6 +69,34 @@ pub struct WaterTuning {
     /// F5 only (review GP-04): water deeper than this under the surface is pushed aside, never thrown as a splash
     /// (1–64 px). Spike 0's water has no limit.
     pub splash_depth_px: i64,
+    // ---- Fix run 2 (G-0032): the player and water. Appended last, so the settings golden can cut them off. ----
+    /// E-0007: how hard falling water on a player carries them down (`water.fall_push`, 0–60 per second; 0 = off):
+    /// each tick their falling speed is pulled toward the top falling speed by this × how much falling water is on
+    /// them (0–1) × the planet's g × the tick (`water_fall.rs`). ⚠ high values pin you under a waterfall.
+    pub fall_push: f64,
+    /// I-0135: water flows past a player who walks or runs through it (`water.flows_past`): the water the body
+    /// moves into goes to the space it just left behind it, at the same height, instead of up over its head. Off =
+    /// the water-lite rule (nearest room, up first), which piles water on your head and in front of you.
+    pub flows_past: bool,
+    // ---- Fix run 3 (G-0033, I-0144): fix run 2's built-in numbers as settings. Appended last (the golden cuts
+    //      them off with fix run 2's); defaults = the numbers fix run 2 built in, so nothing changes by default. ----
+    /// `water.body_px` ⚠: how far sideways (px) water beside you must reach, away from you, to count as a body you
+    /// can swim in rather than a stream (`water_fall::BODY_PX`, 6). Small values let you climb waterfalls again.
+    pub body_px: i64,
+    /// `water.held_look_px`: how far (px) below your feet the "held up?" test looks before deciding "deep water: a
+    /// body" (`water_fall::HELD_LOOK_PX`, 64).
+    pub held_look_px: i64,
+    /// `water.head_look_px`: how far (px) above your head falling drops count as landing on you
+    /// (`water_fall::HEAD_LOOK_PX`, 8).
+    pub head_look_px: i64,
+    /// `water.flows_past_px`: how strongly water closes in behind a body walking through it: the space behind
+    /// counts as this many px nearer (fix run 2 built in the player's width, 10; 0 = no pull behind).
+    pub flows_past_px: i64,
+    /// `water.fall_push_swim_top`: falling water carries a SWIMMER down at most to the water's top falling speed
+    /// (`max_fall` × `water_drag`). Off (default, as fix run 2 built it): toward the dry top speed (`max_fall`), so a
+    /// swimmer under a stream sinks up to about 25% faster than water otherwise lets them. Fix run 3 (I-0144 review
+    /// point): a switch, not a silent fix, because turning it on changes 18 recorded scripts' fingerprints.
+    pub fall_push_swim_top: bool,
 }
 
 impl Default for WaterTuning {
@@ -103,6 +131,18 @@ impl Default for WaterTuning {
             current_steer: 16,
             surge_units: 8,
             splash_depth_px: 6,
+            // Fix run 2: agent's guesses, Hearty's feel decides. WHY 15: a full waterfall (head and both sides
+            // covered) pulls 25% of the way to the top falling speed each tick, which turns swimming up (−120 px/s)
+            // into sinking (+35 px/s) in one tick; a thin stream on your head (a share of about 0.2) only shortens a
+            // jump.
+            fall_push: 15.0,
+            flows_past: true,
+            // Fix run 3 (I-0144): fix run 2's built-in numbers (`water_fall.rs`, `water.rs`), unchanged.
+            body_px: crate::water_fall::BODY_PX,
+            held_look_px: crate::water_fall::HELD_LOOK_PX,
+            head_look_px: crate::water_fall::HEAD_LOOK_PX,
+            flows_past_px: crate::player::PLAYER_W,
+            fall_push_swim_top: false,
         }
     }
 }

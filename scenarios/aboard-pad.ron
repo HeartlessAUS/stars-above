@@ -20,6 +20,8 @@
 #![enable(implicit_some)]
 (
     title: "Aboard pad (walking on a moving ship)",
+    category: "Ships and floating",
+    tags: ["spike-1", "M3"],
     description: "A flat stone floor with a long cleared sky to the right, the tiny ship 6 blocks right of the start with a crate in its hold, and stone steps up to a ledge level with its roof just left of it. The M3 walk-aboard scripts drive the ship along a scripted path and put you on its roof; by hand, jump up the steps and walk across onto the roof.",
     seed: 1,
     start_block_x: 512,

@@ -10,6 +10,8 @@
 #![enable(implicit_some)]
 (
     title: "A slab with a stalactite over a shaft (M4 review V-0010, H3)",
+    category: "Breaking and pieces",
+    tags: ["spike-0", "M4"],
     description: "You start over a shaft 3 blocks wide and 4 deep, and drop to its bottom. A 3 x 1 block stone slab floats 15 blocks up, right over the shaft, with a 4 x 6 px stalactite hanging under its middle (weak blocks: it goes with the slab). With 'break off at load' on, the slab falls into the shaft and lands on your head. The stalactite used to have no collider and sank into your head; now it rests on it.",
     seed: 1,
     start_block_x: 300,

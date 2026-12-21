@@ -1,0 +1,33 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+//   cargo run -p sa_harness -- waterfall-moon
+//
+// Fix run 3 (plan G-0033; idea I-0146): the falling-water push follows gravity (`water_fall::carried_down` scales it
+// by the planet's g). On the Moon (0.165 g) the same stream as `waterfall-no-climb` pushes less, but it still never
+// lets you climb it: holding jump under it stays well under a free Moon jump.
+#![enable(implicit_some)]
+(
+    title: "On the Moon a waterfall still can't be climbed",
+    description: "I-0146: `waterfall-no-climb` at Moon gravity: holding jump 3 s under a poured stream rises less than a free Moon jump and never climbs the stream.",
+    scenario: "arena",
+    steps: [
+        Debug(Gravity(0.165)),
+        Wait(30),
+        Mark("free jump"),
+        Hold(Jump), Wait(120), Release(Jump),                 // a free Moon jump first, for comparison
+        Check(Peak(min: 150, max: 190)),                      // measured 168.6
+        Wait(240),
+        Select("water"),
+        PlaceTool(Pour),
+        Debug(PourRate(600.0)),
+        AimStart(5, -40),
+        Hold(Place),
+        Wait(60),
+        Mark("under the waterfall"),
+        Hold(Jump), Wait(180), Release(Jump),
+        Check(Peak(min: 0, max: 40)),                         // measured 14.6 (with no push: 168.6, a free jump)
+        Check(MovedY(min: -5, max: 10)),                      // not lifted (measured +0.1)
+        Release(Place),
+        Check(WaterTotal),
+        Check(Suspicious(max: 0)),
+    ],
+)

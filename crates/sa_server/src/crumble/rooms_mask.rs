@@ -23,6 +23,7 @@
 
 use super::Crumble;
 use crate::piece::{Bitmap, Pose, footprint};
+use sa_world::MaterialTable;
 
 /// One ship's room pixels: a picture the ship's size (non-zero = a room pixel) and where they are in the world now.
 #[derive(Clone, Debug)]
@@ -41,6 +42,19 @@ impl RoomShape {
 }
 
 impl Crumble {
+    /// Run 4 (D4's `OpenHole`): give piece `id` a new picture with pixels cut out (a tool took them; the caller
+    /// writes them in the ledger), reshaping its body and telling the clients, then rebuild the mask.
+    pub(crate) fn cut_piece(
+        &mut self,
+        id: u32,
+        bitmap: Bitmap,
+        table: &MaterialTable,
+        hold_px: u32,
+    ) {
+        self.reshape(id, bitmap, table, hold_px);
+        self.rebuild_mask();
+    }
+
     /// Give ship `id` its room pixels (`cells`: the ship's size, non-zero = in a room; from `sa_sim::rooms`), placed at
     /// once at the ship's pose (and so in the mask from the next rebuild).
     pub(crate) fn set_room_cells(&mut self, id: u32, cells: Bitmap) {

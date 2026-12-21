@@ -1,0 +1,56 @@
+// SHIP EXIT ON WATER (report key run 2, plan G-0026 step 6): the N-0031 probe. Hearty (N-0031): "when a physics ship is
+// on water, and user is on ship, both sitting on seat (right after getting off) or standing on it directly, can cause the
+// player to glitch and fall under the floor".
+//
+// On float-boat the test boat drops 16 px into still water and settles (10 s). The test bench puts player 0 on the
+// boat (PutOnDeck at u -24: the cabin roof's left corner), they step right into the cabin's doorway, E gets them into
+// the seat, E gets them out again, then they stand 5 s. Getting out should leave them beside the seat.
+//
+// FOUND (20 Dec, report key run 2): E out put the player "aboard" at (u 4218.0, v 385.0) in the boat's own frame:
+// those are WORLD pixels (the seat is at about x 4281, y 620), used as ship-frame numbers. The next tick the player was
+// drawn at x 317, y 957 with vy −7,455 px/s, then −13,907 px/s; they were thrown about 4,000 px across the planet and
+// landed at x ≈ 7,960. No detector fired then (the exit is a handover, excused from the position-jump check, and the
+// next ticks were aboard, excused too); only MovedX / MovedY (stay within 64 px of the seat) caught it.
+//
+// Fix run 1 (plan G-0031): E-0004 added the detectors that see it (#6 too fast: 7,478 px/s; #7 exit jump: 3,978 px
+// from the seat, both at tick 660), so `Suspicious` failed too. E-0001 fixed it: a new rider is moved onto the planet
+// first (a rider is always in world pixels), and getting out of a seat whose room opens to the outside (this boat's
+// cabin has doorways) stands you up where you sat, aboard (`sa_server` `ship/exit_aboard.rs`). Measured after the fix:
+// MovedX −0.4, MovedY +2.5 px, no suspicious event. The expect_fail marker is gone: this script must pass.
+#![enable(implicit_some)]
+(
+    title: "ship-exit-on-water",
+    description: "N-0031 probe: on the floating test boat, E into the seat and E out again: you stay beside the seat (within 64 px), never inside solid ground or a piece, no suspicious event.",
+    scenario: "float-boat",
+    steps: [
+        // M3 run 4 (D4): flooding off for this probe. The boat's drop into the basin splashes water onto its deck, and
+        // since run 4 it runs into the cabin through the doorways (5 px); that water sloshing under the seat changed
+        // this script's exit (10 ticks against a piece). This script is about getting out of the seat on a DRY boat;
+        // flooding has its own scripts (`hole-floods`, `drains-out`).
+        Debug(Set(key: "floating.leak_speed", value: Float(0.0))),
+        Wait(600),                                            // dropped in, settled
+        Debug(Floating(PutOnDeck(ship: 0, u: -24.0))),        // the test bench (a teleport: the mark comes after it)
+        Wait(10),
+        Mark("on the boat"),
+        Hold(Right), Wait(8), Release(Right),                 // into the cabin's doorway
+        Wait(10),
+        Check(CanBoard(true)),
+        Hold(Interact), Wait(1), Release(Interact),
+        Wait(30),
+        Check(RidingShip(true)),
+        Mark("in the seat"),
+        Hold(Interact), Wait(1), Release(Interact),           // E out
+        Wait(30),
+        Screenshot("out of the seat"),                        // agent window only: standing by the seat, aboard
+        Wait(270),                                            // stand 5 s in all
+        Screenshot("5 s later"),
+        Check(RidingShip(false)),
+        Check(OnGround(true)),                                // fix run 1: standing on the cabin floor, aboard
+        Check(MovedX(min: -64, max: 64)),
+        Check(MovedY(min: -64, max: 64)),
+        Check(NeverInsideSolid),
+        Check(NeverInPiece),
+        Check(Suspicious(max: 0)),
+        Check(WaterTotal),
+    ],
+)

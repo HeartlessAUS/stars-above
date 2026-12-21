@@ -92,6 +92,10 @@ impl Server {
             }
         }
         let woken = plans.values().filter(|p| p.wake).count() as u64;
+        let gone = self.forget_gone_ships_rooms(); // run 4 (finding 5): a gone ship takes its rooms and water
+        self.floating.flood.stats.left_with_ship += gone;
+        self.room_water_lag(); // D3: the room water's lagged roll, the short way round (`floating/room_water.rs`)
+        self.flood_rooms(); // run 4 (D4): water in and out through openings (`floating/flooding.rs`)
         self.room_water_loads(&mut plans); // D3: room water's weight (`floating/room_water.rs`)
         let afloat: BTreeSet<u32> = (infos.iter())
             .filter(|(_, i)| i.afloat)
@@ -216,7 +220,8 @@ fn under_water(
 }
 
 /// The mass of water one of the bitmap's pixels pushes aside, kg: the body's own mass ÷ its average density ÷ its
-/// pixel count (see the file header's WHY).
+/// pixel count (see the file header's WHY), × water's own density (run 4, finding 6: from the materials table, 1.0 as
+/// shipped, so nothing changes until a mod changes water).
 fn water_kg_per_px(table: &MaterialTable, bitmap: &Bitmap, mass: f64) -> f64 {
     let (sum, n) = (bitmap.cells.iter())
         .filter(|&&c| c != 0)
@@ -226,7 +231,7 @@ fn water_kg_per_px(table: &MaterialTable, bitmap: &Bitmap, mass: f64) -> f64 {
     if n == 0 || sum <= 0.0 {
         return 0.0;
     }
-    mass / (sum / n as f64) / n as f64
+    mass / (sum / n as f64) / n as f64 * super::room_water::water_density(table)
 }
 
 /// C4: does some bottom pixel of the footprint rest on something solid (rock, sand or another piece; not water or

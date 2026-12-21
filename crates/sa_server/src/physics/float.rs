@@ -31,7 +31,7 @@ use rapier2d::prelude::*;
 use std::collections::BTreeMap;
 
 /// What the force pass does for one floating piece this tick (built by the server, `floating/buoyancy.rs`).
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct FloatPlan {
     /// The mass of the water the piece's under-water pixels push aside, kg (their count × the water one of its
     /// pixels displaces).
@@ -47,6 +47,18 @@ pub struct FloatPlan {
     /// D3: the weight of the water in a ship's rooms, kg (0: none), pulling DOWN at `load_at` (world px, y down).
     pub load_kg: f64,
     pub load_at: (f64, f64),
+    /// Run 4 (design gap 8(4), for M4's wind on boats and I-0150's player-made wind): any other pushes on the piece
+    /// this tick, each a force at a point. Empty for now (nothing fills it yet): the hook is built so wind needs no
+    /// change here.
+    pub extra: Vec<PointForce>,
+}
+
+/// Run 4 (design gap 8(4)): one push on a floating piece for a tick: `force_n` newtons (x right, y DOWN, as
+/// everywhere in the server) at world pixel `at`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PointForce {
+    pub at: (f64, f64),
+    pub force_n: (f64, f64),
 }
 
 impl Physics {
@@ -86,6 +98,24 @@ impl Physics {
             if load > 0.0 {
                 rb.add_force_at_point(Vector::new(0.0, -load as f32), load_at, false);
             }
+            // Run 4 (design gap 8(4)): other pushes (wind, later). Rapier's y is UP, the server's DOWN.
+            let mut extra_dv = (0.0, 0.0);
+            for f in &plan.extra {
+                let p = self.to_rapier(f.at.0, f.at.1);
+                let Some(rb) = self.world.bodies.get_mut(h) else {
+                    break;
+                };
+                rb.add_force_at_point(
+                    Vector::new(f.force_n.0 as f32, -f.force_n.1 as f32),
+                    p,
+                    false,
+                );
+                extra_dv.0 += f.force_n.0 / m * PX_PER_M * dt;
+                extra_dv.1 += f.force_n.1 / m * PX_PER_M * dt;
+            }
+            let Some(rb) = self.world.bodies.get_mut(h) else {
+                continue;
+            };
             let k = plan.drag_per_s * plan.share; // per s
             let v = rb.linvel();
             rb.add_force(v * (-(k * m) as f32), false);
@@ -94,8 +124,8 @@ impl Physics {
             rb.add_torque((-k * inertia * spin) as f32, false);
             // The change of speed this makes over the tick (px/s, y DOWN), for the landing check.
             let dv = (
-                -k * v.x as f64 * PX_PER_M * dt,
-                (((load - up) / m) * PX_PER_M + k * v.y as f64 * PX_PER_M) * dt,
+                -k * v.x as f64 * PX_PER_M * dt + extra_dv.0,
+                (((load - up) / m) * PX_PER_M + k * v.y as f64 * PX_PER_M) * dt + extra_dv.1,
             );
             self.ring.add_expected(*id, dv);
         }
@@ -169,5 +199,36 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Run 4 (design gap 8(4)): an extra force in a plan pushes the body (here sideways, in zero gravity), and the
+    /// same body with an empty list doesn't move: the hook M4's wind will fill.
+    #[test]
+    fn an_extra_force_in_the_plan_pushes_the_body() {
+        let run = |extra: Vec<PointForce>| {
+            let mut p = one_body(0.7);
+            for _ in 0..30 {
+                let (pose, _) = p.piece_pose(1).unwrap();
+                let plan = FloatPlan {
+                    extra: extra
+                        .iter()
+                        .map(|f| PointForce {
+                            at: (pose.x, pose.y),
+                            ..*f
+                        })
+                        .collect(),
+                    ..FloatPlan::default()
+                };
+                p.set_float_plans(BTreeMap::from([(1, plan)]));
+                p.step(1.0 / 60.0, 0.0);
+            }
+            p.piece_pose(1).unwrap().0.x
+        };
+        assert_eq!(run(Vec::new()), 100.0);
+        let pushed = run(vec![PointForce {
+            at: (0.0, 0.0),
+            force_n: (50.0, 0.0),
+        }]);
+        assert!(pushed > 100.5, "pushed right: {pushed}");
     }
 }

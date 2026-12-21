@@ -136,4 +136,53 @@ impl Session {
     pub fn room_water(&self, id: u32) -> Vec<u32> {
         self.srv().map_or(Vec::new(), |s| s.room_water(id))
     }
+
+    /// Spike 1 M3 run 4: ship `id`'s room water's lagged roll (radians) and its whole-number "down" on the built-in
+    /// server (None: no room water record, or a guest).
+    pub fn room_water_down(&self, id: u32) -> Option<(f64, (i32, i32))> {
+        self.srv().and_then(|s| s.room_water_down(id))
+    }
+
+    /// Spike 1 M3 run 4 (D4): ship `id`'s rooms this tick on the built-in server: water, pixels in and out, openings
+    /// (the flight log; a guest: none).
+    pub fn room_flows(&self, id: u32) -> Vec<sa_server::RoomFlow> {
+        self.srv().map_or(Vec::new(), |s| s.room_flows(id))
+    }
+
+    /// Spike 1 M3 run 4 (D4): flooding's work numbers on the built-in server (a guest: zeros).
+    pub fn flood_stats(&self) -> sa_server::FloodStats {
+        self.srv().map(Server::flood_stats).unwrap_or_default()
+    }
+
+    /// Spike 1 M3 run 4 (the water detector): the built-in server's water balance (`Server::water_balance`: 0 = no
+    /// water made or lost; a guest: 0).
+    pub fn water_balance(&self) -> i64 {
+        self.srv().map_or(0, Server::water_balance)
+    }
+
+    /// Spike 1 M3 run 4: all the water in every ship's rooms on the built-in server (pixels; a guest: 0).
+    pub fn room_water_total(&self) -> u64 {
+        let ids: Vec<u32> = self.server_ships().iter().map(|sh| sh.id).collect();
+        ids.iter()
+            .flat_map(|&id| self.room_water(id))
+            .map(|c| c as u64)
+            .sum()
+    }
+
+    /// Fix run 4 (E-0011): which pixels of ship `id`'s picture are in a room (its holds and cabin), row by row, for
+    /// the window's underlay (`look/underlay.rs`): the world keeps water out of them. None: not a ship (or, for a
+    /// guest, a ship whose room map hasn't arrived). Run 4 (D6): a guest reads the room map the host sent.
+    pub fn ship_room_pixels(&self, id: u32) -> Option<(i64, i64, Vec<bool>)> {
+        let Some(srv) = self.srv() else {
+            let m = self.guest_room_map(id)?;
+            return Some((m.w, m.h, m.map.iter().map(|&r| r > 0).collect()));
+        };
+        let rooms = srv.ship_rooms(id)?;
+        let (w, h) = rooms.size();
+        let mask = (0..h)
+            .flat_map(|y| (0..w).map(move |x| (x, y)))
+            .map(|(x, y)| rooms.room_at(x, y) > 0)
+            .collect();
+        Some((w, h, mask))
+    }
 }

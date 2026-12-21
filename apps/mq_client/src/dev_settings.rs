@@ -2,21 +2,34 @@
 //!
 //! `sa_settings`'s `dev.rs` describes the settings (category Developer); `sa_client` has the engine-free structs the
 //! recorder, the gameplay log and the detectors read. This file is the bridge: it reads the settings by name and
-//! fills those structs. Run 1 uses it in the agent window (`agent.rs`): the script's detectors and log, and how long
-//! a `Record(true)` recording may get. Step 4 will use the same functions for the game itself.
+//! fills those structs. Run 1 used it in the agent window (`agent.rs`): the script's detectors and log, and how long
+//! a `Record(true)` recording may get. Run 2 uses the same functions for the game itself (`report.rs`).
 
 use sa_client::detectors::DetectorSettings;
 use sa_client::flight_log::FlightLogSettings;
 use sa_client::recorder::RecorderSettings;
 use sa_settings::Settings;
 
-/// `dev.suspicious_ticks` and `dev.teleport_px`; the detectors' other numbers stay at their built-in defaults.
+/// `dev.suspicious_ticks`, `dev.teleport_px` and (fix run 1, E-0004) `dev.speed_limit_px_s`, `dev.exit_jump_px`,
+/// `dev.push_out_px`; fix run 3 (I-0144) the last built-in numbers: `dev.deck_memory_ticks`, `dev.deck_sink_px`,
+/// `dev.handover_jump_px`, `dev.aboard_lost_px`.
 pub fn detectors(s: &Settings) -> DetectorSettings {
     DetectorSettings {
         suspicious_ticks: s.int("dev.suspicious_ticks").max(1) as u32,
         teleport_px: s.float("dev.teleport_px"),
-        ..DetectorSettings::default()
+        speed_limit_px_s: s.float("dev.speed_limit_px_s"),
+        exit_jump_px: s.float("dev.exit_jump_px"),
+        push_out_px: s.float("dev.push_out_px"),
+        deck_memory_ticks: s.int("dev.deck_memory_ticks").max(1) as u64,
+        deck_sink_px: s.float("dev.deck_sink_px"),
+        handover_jump_px: s.float("dev.handover_jump_px"),
+        aboard_lost_px: s.float("dev.aboard_lost_px"),
     }
+}
+
+/// Fix run 3 (I-0144): `dev.report_append_s`, how soon after an auto-report F9 adds to it.
+pub fn report_append_s(s: &Settings) -> f64 {
+    s.float("dev.report_append_s").max(0.0)
 }
 
 /// `dev.flight_log_seconds` and `dev.flight_log_events`.
@@ -46,5 +59,9 @@ mod tests {
         assert_eq!(detectors(&s), DetectorSettings::default());
         assert_eq!(flight_log(&s), FlightLogSettings::default());
         assert_eq!(recorder(&s), RecorderSettings::default());
+        assert_eq!(
+            report_append_s(&s),
+            sa_client::report::policy::APPEND_WINDOW_S
+        );
     }
 }

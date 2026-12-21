@@ -13,7 +13,7 @@
 //! rules simply don't happen there.
 //!
 //! ```text
-//!  Player::step_with(world, …) ─► WorldTerrain { world, pieces } ─► Player::step_on(&mut terrain, …)
+//!  Player::step_with(world, …) ─► WorldTerrain { world, pieces, falling } ─► Player::step_on(&mut terrain, …)
 //!    step_on: unstick, run and jump, gravity, move_x / move_y, step-up, on_ground, swimming
 //!             ── ask ──► terrain.blocked / ground_blocked / in_piece / wet_rows / submerged / wraps
 //!    the sand rules, pushing water aside, splashes
@@ -22,6 +22,7 @@
 
 use crate::player::{PLAYER_H, box_blocked, box_in_piece};
 use crate::tuning::Tuning;
+use crate::water_fall::{self, FallRule, FallingContact, FallingNear, Nearby};
 use crate::{sand, water};
 use sa_sim::PixelMask;
 use sa_world::{MaterialTable, World};
@@ -51,6 +52,11 @@ pub(crate) trait Terrain {
     ) -> [bool; PLAYER_H as usize];
     /// How much of that box is in water, 0..1 (`water::submerged`).
     fn submerged(&self, table: &MaterialTable, x0: i64, y0: i64, around: bool) -> f64;
+    /// The falling water touching the box at (x0, y0) (fix run 2, E-0007: `water_fall::falling_contact`). Default:
+    /// none (a ship's own frame and the test grid have no falling water); only [`WorldTerrain`] answers.
+    fn falling_contact(&self, _table: &MaterialTable, _x0: i64, _y0: i64) -> FallingContact {
+        FallingContact::default()
+    }
     /// The width x wraps round at (the planet's), or None: a ship's own frame doesn't wrap.
     fn wraps(&self) -> Option<i64>;
     /// The planet's pixels to read (the sand rules measure depths in them), or None off the planet.
@@ -71,6 +77,21 @@ pub(crate) struct WorldTerrain<'a> {
     pub(crate) world: &'a mut World,
     /// Where the pieces are this tick (None = no pieces).
     pub(crate) pieces: Option<&'a PixelMask>,
+    /// The simulation's fall counters round the box (fix run 2, E-0007: `water_fall.rs`; None = nothing falling).
+    pub(crate) falling: Option<&'a FallingNear>,
+    /// Fix run 3 (I-0144): the falling-water rule's distances (`water.body_px`, `.held_look_px`, `.head_look_px`).
+    pub(crate) rule: FallRule,
+}
+
+impl WorldTerrain<'_> {
+    /// What the water rules know besides the pixels: the fall counters and the pieces (`water_fall::Nearby`).
+    fn nearby(&self) -> Nearby<'_> {
+        Nearby {
+            falling: self.falling,
+            pieces: self.pieces,
+            rule: self.rule,
+        }
+    }
 }
 
 impl Terrain for WorldTerrain<'_> {
@@ -103,11 +124,15 @@ impl Terrain for WorldTerrain<'_> {
         y0: i64,
         around: bool,
     ) -> [bool; PLAYER_H as usize] {
-        water::wet_rows(self.world, table, x0, y0, around)
+        water::wet_rows_near(self.world, table, x0, y0, around, &self.nearby())
     }
 
     fn submerged(&self, table: &MaterialTable, x0: i64, y0: i64, around: bool) -> f64 {
-        water::submerged(self.world, table, x0, y0, around)
+        water::submerged_near(self.world, table, x0, y0, around, &self.nearby())
+    }
+
+    fn falling_contact(&self, table: &MaterialTable, x0: i64, y0: i64) -> FallingContact {
+        water_fall::falling_contact(self.world, table, &self.nearby(), x0, y0)
     }
 
     fn wraps(&self) -> Option<i64> {
@@ -122,6 +147,8 @@ impl Terrain for WorldTerrain<'_> {
         Some(WorldTerrain {
             world: &mut *self.world,
             pieces: self.pieces,
+            falling: self.falling,
+            rule: self.rule,
         })
     }
 }

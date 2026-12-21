@@ -57,6 +57,7 @@ use crate::sand::{self, Burial};
 use crate::splash::{self, SplashRule};
 use crate::tuning::Tuning;
 use crate::water;
+use crate::water_fall::{FallingContact, FallingNear};
 use sa_net::{PlayerId, PlayerInput, PlayerState};
 use sa_sim::PixelMask;
 use sa_world::{MaterialTable, World, noise::hash01};
@@ -83,6 +84,9 @@ struct WaterContact {
     feet: bool,
     /// More than half the box is in water: swimming (slower; holding jump swims up).
     swimming: bool,
+    /// Falling water touching the box (fix run 2, E-0007, `water_fall.rs`): it never counts in the rows above, and
+    /// it carries you down.
+    falling: FallingContact,
 }
 
 /// A player on the server.
@@ -130,6 +134,13 @@ pub struct Player {
     /// Where falling pieces are this tick (M4 slice 2): solid to the body, so you can stand on one. Set by the server
     /// before each step; None = no pieces.
     pub(crate) pieces: Option<Arc<PixelMask>>,
+    /// The simulation's fall counters round the box this tick (fix run 2, E-0007, `water_fall.rs`): falling water
+    /// never holds you up, and it carries you down. Set by the server before each step; None = nothing falling near.
+    pub(crate) falling_near: Option<FallingNear>,
+    /// How many water pixels the body pushed aside (or splashed out) last tick (fix run 2: the gameplay log shows it).
+    pub(crate) water_pushed: u32,
+    /// The falling water touching the box at the start of last tick (fix run 2: the gameplay log shows it).
+    pub(crate) falling_contact: FallingContact,
     /// Water this player's body threw out this tick as splash particles (M4 slice 4, `splash.rs`): the server takes
     /// them after the step and flies them.
     pub(crate) splashed: Vec<Particle>,
@@ -211,6 +222,9 @@ impl Player {
             exit_armed: true,
             swam_up: false,
             pieces: None,
+            falling_near: None,
+            water_pushed: 0,
+            falling_contact: FallingContact::default(),
             splashed: Vec::new(),
             place: Place::Planet,
             extra_accel: (0.0, 0.0),
@@ -288,7 +302,31 @@ impl Player {
             rows: rows.iter().filter(|&&w| w).count() as i64,
             feet: rows[PLAYER_H as usize - 1],
             swimming: self.in_water(terrain, table, t),
+            falling: terrain.falling_contact(table, x0, y0),
         }
+    }
+
+    /// Fix run 2 (E-0007, `water_fall.rs`): falling water touching the box carries you down. After the speed step
+    /// (gravity, or swimming up, which SETS the speed), so it acts on swimmers and jumpers alike; it pulls your
+    /// falling speed toward the top falling speed by `water.fall_push` × how much falling water is on you × the
+    /// planet's g where you are. Fix run 3 (E-0008): aboard a ship too (its terrain reads the world's falling water at
+    /// the box's spot in the world); "down" there is into the deck. Fix run 3 (I-0144): the speed it pulls toward is
+    /// `top` (`max_fall`, or with `water.fall_push_swim_top` on, `max_fall` × the water's drag when swimming). WHY the
+    /// switch: pulling a swimmer toward the dry top speed asks for a speed the next tick's gravity clamp takes away.
+    fn carried_by_falling_water<T: Terrain>(
+        &mut self,
+        terrain: &T,
+        t: &Tuning,
+        falling: FallingContact,
+        top: f64,
+        dt: f64,
+    ) {
+        if !falling.any() || t.water.fall_push <= 0.0 {
+            return;
+        }
+        let g = terrain.gravity_px(t, self.y) / t.gravity.max(1e-9); // the pull here, as a multiple of 1 g
+        let share = falling.share();
+        self.vy = crate::water_fall::carried_down(self.vy, share, t.water.fall_push, g, top, dt);
     }
 
     /// The water's surface (Hearty's play-test of water-lite, X-0017; water plan G-0014). Returns the vertical speed
@@ -405,11 +443,15 @@ impl Player {
         // A second handle on this tick's piece mask (cheap: it's shared), so the terrain can borrow it while the
         // controller changes the player.
         let pieces = self.pieces.clone();
+        let falling = self.falling_near.take();
         let mut terrain = WorldTerrain {
             world,
             pieces: pieces.as_deref(),
+            falling: falling.as_ref(),
+            rule: crate::water_fall::FallRule::of(t), // fix run 3 (I-0144)
         };
         self.step_on(&mut terrain, table, input, t, dt, others);
+        self.falling_near = falling;
     }
 
     /// One tick of movement on any [`Terrain`] (Spike 1 M3 A2): the planet's (through [`Player::step_with`]) or, from
@@ -426,6 +468,7 @@ impl Player {
     ) {
         self.rise_until_free(|x, y| terrain.ground_blocked(x, y)); // unstick
         let start = self.pixel(); // where the box was, for which way water is pushed (step 6)
+        self.water_pushed = 0; // step 6 counts it again (the gameplay log, fix run 2)
         let water = self.water_contact(terrain, table, t);
         let swimming = water.swimming;
         // In water everything is slower: running, gravity's pull and the top falling speed.
@@ -517,6 +560,15 @@ impl Player {
             // B3: in a ship's frame it's the felt pull into the deck).
             self.vy = (self.vy + terrain.gravity_px(t, self.y) * drag * dt).min(t.max_fall * drag);
         }
+        // 3a. Falling water on you carries you down (fix run 2, E-0007; `water_fall.rs`). Fix run 3 (I-0144): with
+        //     `water.fall_push_swim_top` on, a swimmer only up to the water's top speed (see the function).
+        self.falling_contact = water.falling;
+        let top = if t.water.fall_push_swim_top {
+            t.max_fall * drag
+        } else {
+            t.max_fall
+        };
+        self.carried_by_falling_water(terrain, t, water.falling, top, dt);
 
         // 3b. Buried and holding jump: struggle up in bursts (sand rules on means there's a world to struggle in).
         match (sand, terrain.world_mut()) {
@@ -589,6 +641,7 @@ impl Player {
             .with_depth(t.water.splash_depth()); // Spike 1: only near the surface (GP-04)
         let drops =
             splash::from_player_box(w.world, table, &rule, (x1, y1), speed, &mut self.touched);
+        let thrown = drops.len();
         self.splashed.extend(drops);
         let body = water::Body {
             corner: (x1, y1),
@@ -596,8 +649,11 @@ impl Player {
             reach: t.displace_lift_px,
             others,
             pieces: w.pieces,
+            flows_past: t.water.flows_past, // fix run 2 (I-0135)
+            flows_past_px: t.water.flows_past_px.max(0), // fix run 3 (I-0144)
         };
-        water::displace(w.world, table, &body, &mut self.touched);
+        let pushed = water::displace(w.world, table, &body, &mut self.touched);
+        self.water_pushed = (thrown + pushed) as u32; // for the gameplay log (fix run 2)
     }
 
     /// Move sideways by `dx`, one pixel at most per check. With sand rules on (`sand` = the material table), sand
@@ -917,6 +973,54 @@ mod tests {
     use super::*;
     use crate::tests::flat_world;
     use sa_world::Material;
+
+    /// Fix run 3 (I-0144 review point): with `water.fall_push_swim_top` on, a swimmer sinking under falling water is
+    /// carried down no faster than the water's top speed (`max_fall` × `water_drag`). Off (the default, today's rule)
+    /// falling water pulls them toward the DRY top speed, a speed the next tick's gravity clamp takes away again.
+    #[test]
+    fn falling_water_carries_a_swimmer_down_no_faster_than_the_water_top_speed() {
+        let table = MaterialTable::builtin();
+        let mut w = flat_world(); // dirt from y 200 down
+        let width = w.size().width_px();
+        for y in 60..200 {
+            for x in 40..160 {
+                w.set_cell(x, y, Material::Water as u8); // a deep pool, held up by the floor
+            }
+        }
+        // Falling counters over the box's own columns only (a stream onto the head; the pool beside stays a body).
+        let mut falling = sa_sim::water::Falling::new(w.size());
+        for y in (0..200).rev() {
+            // bottom up: `fell` moves the counter from (x, y - 1) to (x, y), so going down would carry one along
+            for x in 100..100 + PLAYER_W {
+                falling.fell(x, y - 1, width, 1, 1, false);
+            }
+        }
+        let fastest_with = |swim_top: bool| {
+            let mut t = Tuning::default();
+            t.water.fall_push_swim_top = swim_top;
+            let (mut w, mut p) = (w.clone(), Player::new(0, 100.0, 70.0));
+            let (mut fastest, mut felt): (f64, bool) = (0.0, false);
+            for _ in 0..30 {
+                let rule = crate::water_fall::FallRule::default();
+                p.falling_near = FallingNear::round_box(&falling, width, p.pixel(), &rule);
+                p.step_with(&mut w, &table, &PlayerInput::default(), &t, 1.0 / 60.0, &[]);
+                felt |= p.falling_contact.any();
+                fastest = fastest.max(p.vy);
+            }
+            assert!(felt, "the stream touched the swimmer");
+            fastest
+        };
+        let d = Tuning::default();
+        let top = d.max_fall * d.water_drag;
+        let on = fastest_with(true);
+        assert!(
+            on <= top + 1e-9,
+            "{on:.1} px/s, the water's top speed is {top:.1}"
+        );
+        assert!(on > 0.8 * top, "carried down: {on:.1} px/s");
+        // Off (today): past the water's top speed (measured 312.5 px/s, 21 Dec).
+        assert!(fastest_with(false) > top + 10.0);
+    }
 
     fn run(p: &mut Player, w: &mut World, input: PlayerInput, ticks: u32) {
         let t = Tuning::default();

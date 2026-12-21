@@ -1,0 +1,27 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+//   cargo run -p sa_harness -- boat-lists-under-player
+//
+// Fix run 3 (plan G-0033; issue E-0013): the other half of Hearty's rule, "only in space". On water a player at one
+// end of the boat still lists it (the weight shift stays as before). The float-boat's test boat settles in the
+// basin; the test bench drops the player onto the deck at its left end (u -48) and they stand 5 s. The boat lists
+// left by about 1.5° (measured -1.5°; the water holds it there). `floating.aboard.player_weight_space` (the space
+// share) changes nothing on water: with it at 0 and at 0.05 this script ends on the same fingerprint (checked with
+// `--first`). In space the same 5 s at the old full weight turned the boat 36.6° (`ship-in-space-player-weight`).
+#![enable(implicit_some)]
+(
+    title: "On water, a player at one end of a boat lists it",
+    description: "E-0013's other half: standing at the float-boat's left end on water lists it left (the weight shift stays below the edge of space).",
+    scenario: "float-boat",
+    steps: [
+        Wait(600),                                                       // the boat drops into the basin and settles
+        Check(ShipTilt(min: -1, max: 1)),                                // level with nobody on it
+        Debug(Floating(PutOnDeck(ship: 0, u: -48.0))),                   // over the deck's left end; drops onto it
+        Wait(30),
+        Mark("standing at the left end"),
+        Wait(300),                                                       // 5 s standing still
+        Check(OnGround(true)),
+        Check(ShipTilt(min: -3, max: -1)),                               // lists left (measured -1.5°; the water rights it)
+        Check(Suspicious(max: 0)),
+        Check(WaterTotal),
+    ],
+)

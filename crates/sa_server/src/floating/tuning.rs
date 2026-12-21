@@ -23,7 +23,7 @@
 //! **Slice C: density and buoyancy** (the fields below `aboard`): how a piece's mass comes from its materials, whether
 //! water holds things up, how strongly it slows them, and whether a floating piece may settle into blocks.
 
-use sa_net::{AboardFrame, DensityModel, FloatingModel, JumpOff};
+use sa_net::{AboardFrame, DensityModel, FloatingModel, JumpOff, SeatExit};
 
 /// M3's world settings. Saved with the world as part of [`Tuning`], so `#[serde(default)]` like it: a save from
 /// before M3 loads with these defaults.
@@ -50,6 +50,20 @@ pub struct FloatingTuning {
     /// Slice D (D3): how long room water takes to run across a tilting room, seconds (0.3 default, 0–2): the lag of
     /// the water's "down" behind the ship's roll.
     pub slosh_lag_s: f64,
+    /// Run 4 (D4): how fast water comes in or goes out through a ship's openings, × the calibrated rate (1.0
+    /// default, 0–5). 0 = holes never leak.
+    pub leak_speed: f64,
+    /// Run 4 (D4): the calibrated rate itself: water pixels a tick through ONE opening pixel with 1 px of water
+    /// standing over it, at 1 g (the flow grows with the square root of the head, like water from a tank's hole).
+    /// Calibrated so the test boat's bow hold (1,344 px) fills in about 20 s through a one-block hole about 16 px
+    /// under the water. Change `leak_speed` rather than this.
+    pub leak_k: f64,
+    /// Run 4 (D4): ⚠ the most water pixels a room may gain or lose in one tick (32 default, 4–256): higher = faster
+    /// floods through big holes, and more bytes to guests.
+    pub leak_cap: i64,
+    /// Run 4 (wrap-up finding 2): may a debris piece resting on a ship or crate settle into world blocks (off,
+    /// default)? On = before run 4: it settled, its blocks hung over a body that isn't ground and fell as rubble.
+    pub settle_on_ships: bool,
 }
 
 impl Default for FloatingTuning {
@@ -63,9 +77,16 @@ impl Default for FloatingTuning {
             settle_afloat: false,
             room_water_weight: true,
             slosh_lag_s: 0.3,
+            leak_speed: 1.0,
+            leak_k: LEAK_K,
+            leak_cap: 32,
+            settle_on_ships: false,
         }
     }
 }
+
+/// Run 4 (D4): the default for `floating.leak_k` (see the field), measured with `hole-floods`.
+pub const LEAK_K: f64 = 0.03;
 
 impl FloatingTuning {
     /// Is the Spike 1 floating model on (every M3 rule may run)?
@@ -112,6 +133,16 @@ pub struct AboardTuning {
     pub air_reach_px: i64,
     /// How far (px) past a ship's side you step before you're back in the world (the handover's hysteresis).
     pub leave_margin_px: i64,
+    /// Fix run 3 (E-0013): above the edge of space, the share (0–1) of `player_weight` a player aboard presses on
+    /// their ship's deck: 0 = they can't turn a ship in space at all, 1 = as on water. Default 0.05 (Hearty: "about
+    /// 5% of today's tilt"). On water and on the ground the full weight stays.
+    pub player_weight_space: f64,
+    /// Fix run 3 (I-0144): where E out of a seat puts you (`ship/exit_aboard.rs`): aboard if the seat's room opens
+    /// outside (default, fix run 1), always aboard ⚠ (a walled-in cockpit traps you), or always beside the ship.
+    pub exit_mode: SeatExit,
+    /// Run 4 (E-0018): does a player aboard a ship push the world's water out of their body's space, as on the planet
+    /// (on, default)? Off = before run 4: water poured onto a deck fills your box and you can swim up a pour.
+    pub push_water: bool,
 }
 
 impl Default for AboardTuning {
@@ -124,6 +155,9 @@ impl Default for AboardTuning {
             player_weight: 1.0,
             air_reach_px: 48,
             leave_margin_px: 4,
+            player_weight_space: 0.05,
+            exit_mode: SeatExit::Auto,
+            push_water: true,
         }
     }
 }
@@ -162,16 +196,17 @@ mod tests {
         t.floating.aboard.feel = 100.0;
         let text = ron::to_string(&t).unwrap();
         let part = ",floating:(model:Spike0,aboard:(frame:Ship,feel:100.0,feel_smoothing_s:0.25,\
-                    jump_off:Keep,player_weight:1.0,air_reach_px:48,leave_margin_px:4),\
+                    jump_off:Keep,player_weight:1.0,air_reach_px:48,leave_margin_px:4,player_weight_space:0.05,exit_mode:Auto,\
+                    push_water:true),\
                     density_model:PerMaterial,buoyancy:true,water_drag:1.0,settle_afloat:false,\
-                    room_water_weight:true,slosh_lag_s:0.3)";
+                    room_water_weight:true,slosh_lag_s:0.3,leak_speed:1.0,leak_k:0.03,leak_cap:32,settle_on_ships:false)";
         assert!(text.contains(part), "{text}");
         let back: Tuning = ron::from_str(&text).unwrap();
         assert_eq!(back.floating, t.floating);
-        // Slice B's saves: no slice C or D fields; they get their defaults.
+        // Slice B's saves: no slice C or D fields (nor run 4's); they get their defaults.
         let slice_b = text.replace(
             ",density_model:PerMaterial,buoyancy:true,water_drag:1.0,settle_afloat:false,\
-             room_water_weight:true,slosh_lag_s:0.3",
+             room_water_weight:true,slosh_lag_s:0.3,leak_speed:1.0,leak_k:0.03,leak_cap:32,settle_on_ships:false",
             "",
         );
         let back: Tuning = ron::from_str(&slice_b).unwrap();

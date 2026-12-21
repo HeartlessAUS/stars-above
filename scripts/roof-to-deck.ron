@@ -1,0 +1,39 @@
+// ROOF TO DECK (fix run 1, plan G-0031; issue E-0003). Found by a throwaway probe in report key run 2 (N-0031 area):
+// on float-boat, stepping off the boat's cabin roof onto its deck lands at about 219 px/s, then the "walked off a
+// ship" handover throws the player about 65 px UP (y 619.5 → 554.7, ticks 627–630) before they fall back aboard.
+//
+// The test bench puts player 0 on the settled boat's cabin roof (PutOnDeck u −16: the roof spans u −20..+20), they walk
+// left off its edge and drop about 32 px onto the deck over the bow hold, then stand 3 s. They should land on the deck
+// and stay there: never higher than the roof (Peak), about one roof-height lower at the end (MovedY), standing, and no
+// suspicious event. (Walking off the right edge, or from u −10, landed without the glitch: where you land matters.)
+//
+// FOUND (written first, failing): landed at 218 px/s at u −48.5 (tick 628); the next tick the water's current drift
+// moved the player's ship-frame x as world pixels and wrapped it by the planet's width (the E-0002 cause), so they
+// were "outside" the boat and handed off it 55.6 px higher (y 620.9 → 565.1), fell back and walked aboard again at
+// tick 641. Nothing fired then; detector #4 now checks walking-aboard handover ticks (it used to excuse them) and names
+// it: "walking on or off a ship moved the player 55.6 px more than their speed explains". Peak was +24.7 px.
+// FIXED with E-0002 (only players on the planet drift with currents): Peak 0.0, MovedY +34.1 px, no event.
+#![enable(implicit_some)]
+(
+    title: "roof-to-deck",
+    description: "E-0003: on the floating test boat, walk off the cabin roof onto the deck: you drop about 32 px and stay on the deck (no jump up, no handover off the ship, no suspicious event).",
+    scenario: "float-boat",
+    steps: [
+        Wait(600),                                            // dropped in, settled
+        Debug(Floating(PutOnDeck(ship: 0, u: -16.0))),        // the test bench (a teleport: the mark comes after it)
+        Wait(5),
+        Mark("on the roof"),
+        Hold(Left), Wait(16), Release(Left),                  // off the roof's left edge, onto the deck over the bow hold
+        Wait(12),
+        Screenshot("just landed on the deck"),                // agent window only: the old bug threw you 56 px up here
+        Wait(168),                                            // land and stand 3 s in all
+        Screenshot("3 s later"),
+        Check(Peak(min: -64, max: 2)),                        // never more than 2 px above the roof
+        Check(MovedY(min: 24, max: 40)),                      // the roof's top to the deck's top is 32 px
+        Check(OnGround(true)),
+        Check(NeverInsideSolid),
+        Check(NeverInPiece),
+        Check(Suspicious(max: 0)),
+        Check(WaterTotal),
+    ],
+)

@@ -109,6 +109,13 @@ fn probe(name: &str, dir: &Path) -> (usize, usize, usize) {
     let (mut s, problem) = Session::start(scenarios(), name);
     assert!(problem.is_none(), "{name}: {problem:?}");
     s.debug(DebugCmd::BreakOffAtLoad(false)); // like every harness script
+    // M3 run 4 (D4): flooding off. float-boat's drop splashes 5 px of water into its cabin since run 4, and saves
+    // don't hold room water until slice F2 (run 5, wrap-up finding 5; `save-load-room-water` is its XFAIL script), so
+    // a load would give back 5 px less water. This test is about loads playing on identically, not about room water.
+    s.debug(DebugCmd::Set {
+        key: "floating.leak_speed".into(),
+        value: sa_net::TuneValue::Float(0.0),
+    });
     let origin = s.origin_px();
     for t in 1..=SAVE_AT {
         s.step(input_at(t, origin));

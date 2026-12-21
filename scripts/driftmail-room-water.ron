@@ -1,0 +1,28 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- driftmail-room-water
+//
+// Spike 1 M3 run 4 (wrap-up finding 5, part): a ship that leaves the world takes its rooms and room water with it.
+// `lost-above-driftmail` with 100 water pixels poured into the tiny ship's hold first (the FillRoom tool). When the
+// ship crosses the lost-above line it's posted as driftmail and taken out of the world; before run 4 its room water
+// stayed behind, counted in the world's water with no ship to hold it (and its rooms stayed in memory). Now the water
+// leaves with the ship on the conservation ledger's 'exported' line, so the water total still adds up every tick.
+#![enable(implicit_some)]
+(
+    title: "A ship posted as driftmail takes its room water with it",
+    description: "Spike 1 M3 run 4 (wrap-up finding 5): orbit-lab's tiny ship with 100 water pixels in its hold is thrown up past the lost-above line and posted as driftmail. Its room water leaves the world with it (exported), so the world's water total and every material's total still add up on every tick.",
+    scenario: "orbit-lab",
+    steps: [
+        Wait(30),                                   // the ship settles on the pad
+        Debug(Floating(FillRoom(ship: 0, room: 2, px: 100))),
+        Wait(2),
+        Check(RoomWater(room: 2, min: 100, max: 100)),
+        Debug(Space(LostAbove(4000.0))),
+        Mark("thrown up"),
+        Debug(Space(SetOrbit(2000.0, 5000.0))),
+        Wait(1200),
+        Check(Exported(min: 1, max: 1)),            // the ship was posted
+        Check(Pieces(min: 0, max: 0)),
+        Check(WaterTotal),                          // every tick: its room water left with it (exported)
+        Check(MaterialTotal),
+    ],
+)

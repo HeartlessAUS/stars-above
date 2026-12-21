@@ -109,15 +109,21 @@ pub struct DataStatus {
 pub const ME: PlayerId = 0;
 
 /// The loaded world and everything derived from it.
+///
+/// Fix run 5 (WHY the three big parts are boxed): a `Session` used to be ~35 KB held in place, and a scenario load or
+/// a replay swaps whole sessions, so an optimised build could hold several copies on the stack in one frame. That
+/// overflowed Windows' 1 MB main-thread stack during an agent-window replay. With the server (~18 KB) and the two
+/// network ends (~10 KB and ~3.5 KB) on the heap, a `Session` is ~4.5 KB wherever it's moved; the 8 MB stack
+/// `apps/mq_client/build.rs` asks for stays as a safety margin, not the fix. (`session_stays_small` checks the size.)
 pub struct Session {
     /// This client's copy of the world, kept in step by the server's messages.
     pub world: World,
     /// The built-in server (Solo and Host). None for a guest: the game runs on the host's PC.
-    server: Option<Server>,
+    server: Option<Box<Server>>,
     link: LocalLink,
     /// M7: the host's end of the link to its guests (Host), or the guest's end and its join state (Guest).
-    host: Option<NetHost>,
-    guest: Option<GuestLink>,
+    host: Option<Box<NetHost>>,
+    guest: Option<Box<GuestLink>>,
     /// Our own player (0 alone or hosting; given by the host's `Welcome` as a guest).
     me_id: PlayerId,
     /// Every player's latest state, from the server's `Players` messages (ours included).
@@ -186,7 +192,13 @@ pub struct Session {
     /// so the recorder can be switched on right after it), and the recorder itself (None = off, the default).
     start_point: Option<crate::recorder::Start>,
     recorder: Option<crate::recorder::Recorder>,
+    /// Report key run 2 (`session/log_notes.rs`): F5 changes, presets, saves, loads and reloads since someone last
+    /// took them, for the gameplay log (at most `log_notes::KEEP`, oldest dropped).
+    log_notes: Vec<(u64, String)>,
 }
+
+/// Report key run 2: the look after each tick in [`Session::update_watched`] (the session, the tick's time in µs).
+type TickWatch<'a> = Option<&'a mut dyn FnMut(&Session, u64)>;
 
 /// A falling piece on the client: its pixels (exactly as they were in the world) and where it is.
 #[derive(Clone, Debug, PartialEq)]
@@ -231,6 +243,12 @@ mod aboard_view;
 mod recording;
 // Report key (G-0026 step 3): what the gameplay log reads from the server (`session/flight.rs`).
 mod flight;
+// Report key run 2: F5 changes, presets, saves and loads noted for the gameplay log; the game's watched update
+// (`session/log_notes.rs`).
+mod log_notes;
+// Spike 1 M3 run 4 (D6): ships' rooms and room water as this window knows them (`session/room_view.rs`).
+mod room_view;
+pub use room_view::{GuestRooms, ShipRoomMap, water_key};
 pub use saves::{
     LoadReport, SaveOptions, SaveReport, StartPlan, last_save, start_plan, world_name,
 };
@@ -270,7 +288,7 @@ impl Session {
         s.materials_seen = materials_seen;
         s.materials_failed = startup_problem.is_some();
         s.on_builtin = startup_problem.is_some();
-        s.server = Some(Server::new(s.world.clone()));
+        s.server = Some(Box::new(Server::new(s.world.clone())));
         let structure_problems = s.load(name, scenario);
         let problem = match (problem, structure_problems.is_empty()) {
             (p, true) => p,
@@ -329,6 +347,7 @@ impl Session {
             waves: Default::default(),
             start_point: None,
             recorder: None,
+            log_notes: Vec::new(),
         }
     }
 
@@ -345,7 +364,7 @@ impl Session {
         };
         s.world = World::new_filled(size, 0, Material::Air);
         s.surface = surface_of(&s.world); // all sky
-        s.guest = Some(GuestLink::new(join));
+        s.guest = Some(Box::new(GuestLink::new(join)));
         s.scenario_name = "joining…".into();
         s
     }
@@ -369,30 +388,31 @@ impl Session {
     /// Start hosting (M7): guests may join through the returned link from now on. `build` is this program's build
     /// name; a guest must say the same. Does nothing for a guest; already hosting keeps the old link.
     pub fn start_hosting(&mut self, build: &str) {
-        let Some(server) = self.server.as_ref() else {
+        let Some(server) = self.server.as_deref() else {
             return;
         };
         if self.host.is_none() {
             // WHY the top of the F5 range, not today's budget: renet's own allowance is fixed when the link starts,
             // and it must never be the one that throttles, even after F5 raises the budget (our outbox does that).
             let most = (sa_server::NET_BUDGET_MAX_KB * 1000) as u32;
-            self.host = Some(NetHost::new(build, most, server.tuning.net.max_players));
+            let host = NetHost::new(build, most, server.tuning.net.max_players);
+            self.host = Some(Box::new(host));
         }
     }
 
     /// The host's end of the link (None unless hosting): the harness connects in-memory guests through it.
     pub fn net_host_mut(&mut self) -> Option<&mut NetHost> {
-        self.host.as_mut()
+        self.host.as_deref_mut()
     }
 
     /// The guest's end of the link (None unless a guest).
     pub fn net_join_mut(&mut self) -> Option<&mut NetJoin> {
-        self.guest.as_mut().map(|g| &mut g.join)
+        self.guest.as_deref_mut().map(|g| &mut g.join)
     }
 
     /// The built-in server, if this session has one (not a guest).
     fn srv(&self) -> Option<&Server> {
-        self.server.as_ref()
+        self.server.as_deref()
     }
 
     /// Generate the scenario's planet, build its structures, start a server for it, and put our player at the
@@ -470,7 +490,7 @@ impl Session {
         // with comes back where it was; anyone else appears by the host. Saved players with nobody connected for
         // them (a guest who has since left) are taken out, so no empty body stands in the world.
         let start = self.start_position();
-        let connected: Vec<PlayerId> = self.host.as_ref().map_or(Vec::new(), |h| h.players());
+        let connected: Vec<PlayerId> = self.host.as_deref().map_or(Vec::new(), |h| h.players());
         let stale: Vec<PlayerId> = (server.players().iter().map(|p| p.id))
             .filter(|&id| id != ME && !connected.contains(&id))
             .collect();
@@ -485,7 +505,7 @@ impl Session {
         }
         // Spike 1 M2 run 2: build the bodies of water now, inside the load, not as a hitch in the first tick.
         server.prepare_water();
-        self.server = Some(server);
+        self.server = Some(Box::new(server));
     }
 
     /// The scenario's planet with its structures built in, exactly as [`Session::load`] makes it, and sets the
@@ -590,7 +610,7 @@ impl Session {
     /// Send a developer command (debug panel) to the server. It applies on the next tick. A guest's goes to the
     /// host, which ignores it unless F5 "guests can use debug" is on.
     pub fn debug(&mut self, cmd: sa_net::DebugCmd) {
-        match self.guest.as_mut() {
+        match self.guest.as_deref_mut() {
             Some(g) => g.join.send(&ClientMsg::Debug(cmd)),
             None => self.link.send_to_server(ClientMsg::Debug(cmd)),
         }
@@ -609,8 +629,15 @@ impl Session {
             .get(index)
             .cloned()
             .ok_or("no scenario with that number")?;
-        let s = sa_scenarios::load(&self.scenario_dir, &name)?;
-        let problems = self.load(name, s);
+        self.load_named(&name)
+    }
+
+    /// Load the scenario called `name` (`scenarios/<name>.ron`) in place of this world. The ONE way the window's
+    /// number keys and the scenario menu (G-0029) load a scenario, so both behave exactly alike. (The window saves
+    /// the world being left first, `world_saves.rs` `on_leave`.) Returns an error message if it can't.
+    pub fn load_named(&mut self, name: &str) -> Result<(), String> {
+        let s = sa_scenarios::load(&self.scenario_dir, name)?;
+        let problems = self.load(name.to_string(), s);
         if problems.is_empty() {
             Ok(())
         } else {
@@ -632,6 +659,13 @@ impl Session {
     /// Run the ticks due after `dt` seconds, sending `input` each tick, and apply what the server sends back.
     /// Returns how many ticks ran.
     pub fn update(&mut self, dt: f64, input: PlayerInput) -> u32 {
+        self.update_with(dt, input, None)
+    }
+
+    /// [`Session::update`], and with `watch` (report key run 2, [`Session::update_watched`]): after EACH tick, our copy
+    /// takes in the news at once and `watch` looks at the session (with the tick's time in µs). Draining after every
+    /// tick ends in the same state as draining once at the end (the messages are applied in the same order).
+    fn update_with(&mut self, dt: f64, input: PlayerInput, mut watch: TickWatch) -> u32 {
         // Remember presses until a tick uses them; movement and aim simply follow the latest frame.
         self.latched = PlayerInput {
             jump: self.latched.jump || input.jump,
@@ -651,8 +685,14 @@ impl Session {
                 place: input.place,
                 ..input
             };
+            let started = Instant::now();
             self.run_tick(this_tick);
             ticks += 1;
+            if let Some(w) = watch.as_mut() {
+                let us = started.elapsed().as_micros() as u64;
+                self.drain_messages();
+                w(self, us);
+            }
         }
         self.drain_messages();
         ticks
@@ -691,12 +731,13 @@ impl Session {
             return;
         }
         self.host_receive();
-        let Some(server) = self.server.as_mut() else {
+        let Some(server) = self.server.as_deref_mut() else {
             return;
         };
         self.link.send_to_server(ClientMsg::Input(ME, input));
         let msgs = self.link.drain_for_server();
         recording::on_tick(&mut self.recorder, &msgs); // report key: off (None) unless switched on
+        log_notes::from_msgs(&mut self.log_notes, server.tick_count(), &msgs); // report key run 2: F5 changes
         for m in msgs {
             server.handle(m);
         }
@@ -704,7 +745,11 @@ impl Session {
             self.link.send_to_client(m);
         }
         self.host_send();
-        recording::after_tick(&mut self.recorder, self.server.as_ref(), self.host.as_ref());
+        recording::after_tick(
+            &mut self.recorder,
+            self.server.as_deref(),
+            self.host.as_deref(),
+        );
     }
 
     /// Hosting: renet's clock, then everything the guests did: joins (a player and a `Welcome`), leaves, input,
@@ -714,7 +759,8 @@ impl Session {
             return;
         }
         let start = self.start_position();
-        let (Some(host), Some(server)) = (self.host.as_mut(), self.server.as_mut()) else {
+        let (Some(host), Some(server)) = (self.host.as_deref_mut(), self.server.as_deref_mut())
+        else {
             return;
         };
         host.set_max_players(server.tuning.net.max_players);
@@ -748,7 +794,8 @@ impl Session {
     /// Hosting: each guest's messages for this tick, inside its byte budget, onto its link. The outbox asks the link
     /// before each world message (renet disconnects a guest whose reliable channel overflows).
     fn host_send(&mut self) {
-        let (Some(host), Some(server)) = (self.host.as_mut(), self.server.as_mut()) else {
+        let (Some(host), Some(server)) = (self.host.as_deref_mut(), self.server.as_deref_mut())
+        else {
             return;
         };
         for id in host.players() {
@@ -829,7 +876,7 @@ impl Session {
                 self.players.remove(&id);
             }
             ServerMsg::Bye(why) => {
-                if let Some(g) = self.guest.as_mut() {
+                if let Some(g) = self.guest.as_deref_mut() {
                     g.problem = Some(why);
                 }
             }
@@ -846,7 +893,9 @@ impl Session {
             | ServerMsg::Materials(_)
             | ServerMsg::Stats(_)
             | ServerMsg::Seats(_)
-            | ServerMsg::ShipHeat(_)) => self.guest_extra(m),
+            | ServerMsg::ShipHeat(_)
+            | ServerMsg::ShipRooms { .. }
+            | ServerMsg::RoomWater { .. }) => self.guest_extra(m),
             // PlayerJoined: the new player shows up in the next `Players`. Chunk messages were applied above.
             _ => {}
         }
@@ -932,11 +981,11 @@ impl Session {
             return Vec::new();
         };
         // Hosting over UDP (step C): where guests join, and renet's round-trip time per guest.
-        let hosting = (self.host.as_ref())
+        let hosting = (self.host.as_deref())
             .and_then(NetHost::addr)
             .map_or(String::new(), |a| format!("hosting {a} | "));
         let rtt = |id| {
-            (self.host.as_ref())
+            (self.host.as_deref())
                 .and_then(|h| h.link_stats(id))
                 .map_or(String::new(), |l| {
                     format!(" | rtt {:.0} ms", l.rtt_s * 1000.0)
@@ -985,7 +1034,9 @@ impl Session {
     /// chunks they land in reach our copy with the next tick's messages. A guest has no server: nothing to land.
     pub fn land_all_particles(&mut self) -> usize {
         self.rec_event(crate::recorder::RecEvent::LandParticles); // report key
-        self.server.as_mut().map_or(0, Server::land_all_particles)
+        self.server
+            .as_deref_mut()
+            .map_or(0, Server::land_all_particles)
     }
 
     /// Every material's pixel count, world AND pieces AND flying particles, on the server (what break-off and
@@ -1116,7 +1167,7 @@ impl Session {
                 self.materials_failed = false;
                 self.on_builtin = false;
                 let motion_changed = !table.moves_like(&self.materials);
-                if let Some(s) = self.server.as_mut() {
+                if let Some(s) = self.server.as_deref_mut() {
                     s.set_materials(table.clone());
                 }
                 self.materials = table;
@@ -1124,7 +1175,7 @@ impl Session {
                 // M7 step C: guests use the host's table, so every guest is sent it (and later guests' Welcome).
                 let text = self.materials.to_ron();
                 self.rec_materials(&text, motion_changed); // report key: a reload is replayed at the same place
-                if let Some(s) = self.server.as_mut() {
+                if let Some(s) = self.server.as_deref_mut() {
                     s.materials_changed(text);
                 }
                 let mut text = format!("{name} reloaded");
@@ -1134,7 +1185,7 @@ impl Session {
                     // caves (thousands of pixels in the test bench), which a colour change shouldn't do.
                     let (x, y) = (self.now.x as i64, self.now.y as i64);
                     let (rx, ry) = RELOAD_WAKE_PX;
-                    if let Some(s) = self.server.as_mut() {
+                    if let Some(s) = self.server.as_deref_mut() {
                         s.wake_rect(x - rx, y - ry, x + rx, y + ry);
                     }
                     text.push_str(" (how things move changed: the area round you woke up)");
@@ -1323,6 +1374,20 @@ mod tests {
         let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../scenarios");
         Session::start(dir, "default").0
     }
+
+    /// Fix run 5 (stack overflow during an agent-window replay): a `Session` keeps its big parts on the heap, so moving
+    /// or swapping one never puts tens of KB on the stack. It was 35,488 bytes before; ~4.5 KB after.
+    #[test]
+    fn session_stays_small() {
+        let size = std::mem::size_of::<Session>();
+        assert!(
+            size <= SESSION_MAX_BYTES,
+            "Session is {size} bytes: box the field that grew (see the comment on `struct Session`)"
+        );
+    }
+
+    /// The most a `Session` may take in place (bytes): room to grow from ~4.5 KB, far under the 35 KB that overflowed.
+    const SESSION_MAX_BYTES: usize = 8 * 1024;
 
     #[test]
     fn the_player_lands_and_the_copy_follows_digging() {

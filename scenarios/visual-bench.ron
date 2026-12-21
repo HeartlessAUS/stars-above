@@ -1,0 +1,63 @@
+// A dev scenario: how a test session starts. Edit freely; every field is optional.
+// Fields: title, description, seed, start_block_x, start_block_y (blocks from the top; leave out = on the
+// ground), zoom (0.25, 0.5, 1, 2, 3, 4, 6, 8), gravity (in g, 1.0 = Earth), structures (M3), ships (M5),
+// pieces (Spike 1 M3: loose blocks that fall as bodies).
+// STRUCTURES and PIECES: x, y, w, h in BLOCKS (8 px) measured from the start block: x = 0 is start_block_x, y = 0 is
+// the ground's top block row there (negative y = up). `loose: true` = crumbs that fall. Start it with:
+//   run.cmd --scenario visual-bench
+//
+// VISUAL BENCH (plan G-0028, idea I-0140): one flat, lit stone stage with lanes side by side, so the F5 Look tab and
+// the F7 look presets (Starbound, Terraria, Pixel-perfect, Today) can be compared on the same moving things. Drawing
+// only: nothing here is new to the server (existing scenario fields only).
+//
+//    pool + crate          slab + ledge       you  tiny ship       crate + peg   crumbs
+//    ~~~~~~~~~~~~~~  C       ========          @   HHHHHHH          CC           ...
+//    ~~~~~~~~~~~~~~          ##                @   H..H..H          CC           ...
+//   =~~~~~~~~~~~~~~=====     ##  ======  #  ======  HS.H..H  ======   #  ======  ...  =====   stone floor
+//    blocks -30..-17         -12..-5            0  3..9             13..15       19..21
+//
+// - Pool (blocks -30..-17, 2 deep): a planks crate drops in from high up: splash particles and surface waves.
+// - Slab (blocks -12..-5): drops onto a 3-block ledge's corner, tips over and rests tilted (a stop block holds its
+//   end, short of where you stand).
+// - Tiny ship (3..9), right beside you: E gets in, W thrusts, A/D tilt it (a turning picture the rotation styles
+//   change). It has no crate, so its hold is empty.
+// - Crate + peg (13..15): a 2 x 2 crate lands with its edge on a 1-block peg and tumbles off it.
+// - Crumbs (19..21): three blocks of loose dirt crumbs drop and heap up.
+// Pieces settle back into the grid half a second after they come to rest (F5 Particles "settle"): reload the scenario
+// (its number key) to watch them fall again, or switch settling off to keep them as pieces.
+// Script: visual-bench (the agent window's pictures of each look).
+#![enable(implicit_some)]
+(
+    title: "Visual bench: compare looks on moving things (F7 cycles looks)",
+    category: "Start",
+    tags: ["spike-1", "bench", "look"],
+    description: "Lanes on a flat stone stage: on your left a crate drops into a pool (splash, waves) and a slab tips over a ledge; the tiny ship stands beside you (E gets in, W/A/D fly it); further right a crate tumbles off a peg and a heap of crumbs falls. Zoom in close, then press F7 to cycle Starbound, Terraria, Pixel-perfect and Today, or mix your own in F5 > Look.",
+    seed: 1,
+    start_block_x: 512,
+    zoom: 4,
+    structures: [
+        (material: "air", x: -36, y: -40, w: 66, h: 40),     // clear the sky over the stage
+        (material: "stone", x: -36, y: 0, w: 66, h: 6),      // a flat stone floor, 6 blocks thick
+        // The pool, dug into the floor on the left: 14 blocks wide, 3 deep, water 2 blocks deep.
+        (material: "air", x: -30, y: 0, w: 14, h: 3),
+        (material: "water", x: -30, y: 1, w: 14, h: 2),
+        // The slab's ledge (blocks -12..-11, 3 tall) and the stop block past where the slab's end lands.
+        (material: "stone", x: -12, y: -3, w: 2, h: 3),
+        (material: "stone", x: -3, y: -1, w: 1, h: 1),
+        // The peg the crate lands half on.
+        (material: "stone", x: 15, y: -2, w: 1, h: 2),
+        // A heap of loose dirt crumbs in the air: 3 x 2 blocks (384 pixels) that drop at the start.
+        (material: "dirt", x: 19, y: -8, w: 3, h: 2, loose: true),
+    ],
+    pieces: [
+        (material: "crate", x: -20, y: -20, w: 2, h: 2),    // planks: drops into the pool, splashes, floats
+        (material: "stone", x: -12, y: -9, w: 8, h: 1),     // the slab: its left end over the ledge
+        // A crate 16 px square (pixels 108..123) dropping onto the peg (pixels 120..127): only its right 4 px land on
+        // the peg and its middle (116) is 4 px left of the peg's corner, so it tips off to the left. In pixels because
+        // whole blocks balanced it exactly on the corner (it stayed up there).
+        (material: "crate", x: 108, y: -64, w: 16, h: 16, px: true),
+    ],
+    ships: [
+        (x: 3, y: -5, with_crate: false),                   // the tiny ship, standing on the floor beside you
+    ],
+)

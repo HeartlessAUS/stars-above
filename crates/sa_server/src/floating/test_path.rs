@@ -158,6 +158,7 @@ impl Server {
             p.x = (feet.0 - PLAYER_W as f64 / 2.0).rem_euclid(width);
             p.y = feet.1 - PLAYER_H as f64;
             (p.vx, p.vy) = (0.0, 0.0);
+            self.floating.stats.put_on_deck += 1; // fix run 1: the detectors excuse this teleport
         }
     }
 }

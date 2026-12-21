@@ -1,0 +1,26 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- hole-floods-weight-off
+//
+// Spike 1 M3 run 4 (D4, plan G-0024): `hole-floods` with the F5 setting "water in a ship weighs" off. The same hole
+// floods the bow hold (the water is still counted, and still came out of the sea), but it weighs nothing, so the boat
+// doesn't list. (The D3 script `water-weight-off` does the same with water put in by the FillRoom tool.)
+// MEASURED (headless): 1,026 px in the bow hold after 25 s (it fills only to the outside level: the boat doesn't sink
+// lower without the weight), tilt 0.2°.
+#![enable(implicit_some)]
+(
+    title: "With 'water in a ship weighs' off, a flooding hold doesn't list the boat",
+    description: "Spike 1 M3 run 4 (D4): hole-floods with room water weight off. Water still pours into the bow hold through the hole, but the boat stays level (within 1 degree); the stern hold stays dry and the water total is exact every tick.",
+    scenario: "float-boat",
+    steps: [
+        Debug(Set(key: "floating.room_water_weight", value: Bool(false))),
+        Wait(600),
+        Mark("hole"),
+        Debug(Floating(OpenHole(ship: 0, bx: 0, by: 7))),
+        Wait(1500),                                           // 25 s: as far as hole-floods
+        Check(RoomWater(room: 2, min: 800, max: 1300)),       // measured 1,026
+        Check(ShipTilt(min: -1, max: 1)),
+        Check(RoomWaterPeak(room: 3, min: 0, max: 0)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

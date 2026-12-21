@@ -20,6 +20,8 @@
 #![enable(implicit_some)]
 (
     title: "Float lab (planks float, stone sinks)",
+    category: "Ships and floating",
+    tags: ["spike-1", "M3"],
     description: "Spike 1 M3: a stone basin of still water 48 blocks wide and 16 deep beside a quay. A planks block and a stone block drop into it at the start: the planks float about 70% under, the stone sinks to the floor and settles there.",
     seed: 1,
     start_block_x: 512,

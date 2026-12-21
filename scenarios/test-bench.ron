@@ -20,6 +20,8 @@
 #![enable(implicit_some)]
 (
     title: "Test bench (sand and water)",
+    category: "Start",
+    tags: ["spike-0", "M3b", "bench"],
     description: "A long stone room with three bays in the floor: sand, water, and sand under water. Pour and vacuum (F5 Tools) to see how sand and water behave together. Built for Hearty and the M3b scripts.",
     seed: 1,
     start_block_x: 512,

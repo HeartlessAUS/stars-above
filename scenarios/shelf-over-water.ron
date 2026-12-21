@@ -10,6 +10,8 @@
 #![enable(implicit_some)]
 (
     title: "Shelf over water (M4 slice 2)",
+    category: "Breaking and pieces",
+    tags: ["spike-0", "M4"],
     description: "A stone shelf hangs off the top of a short wall, over a water bay 4 blocks deep (3 of water). Dig the wall's top block (block 3, -4) and the shelf drops into the water and sinks to the bottom; the water it pushes aside rises round it.",
     seed: 1,
     start_block_x: 600,

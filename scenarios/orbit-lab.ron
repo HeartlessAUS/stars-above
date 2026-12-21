@@ -13,6 +13,8 @@
 #![enable(implicit_some)]
 (
     title: "Orbit lab (the tiny ship, no crate, for orbit tests)",
+    category: "Sky and orbit",
+    tags: ["spike-1", "M1"],
     description: "Ship pad's floor and sky with the tiny ship 6 blocks to your right and an empty hold. Use the F5 Space tab to put the ship in orbit without the climb, or get in with E and fly it up.",
     seed: 1,
     start_block_x: 512,

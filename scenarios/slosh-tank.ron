@@ -17,6 +17,8 @@
 #![enable(implicit_some)]
 (
     title: "Slosh tank (M7)",
+    category: "Water",
+    tags: ["spike-0", "M7"],
     description: "A stone tank 4 chunks wide: water 6 blocks deep at its left end, held back by a gate of held sand. Vacuum the gate from the top down (F5 Tools: Dig = Vacuum) and the water surges across the tank and settles. Built for net-slosh: what moving water costs a guest in bytes.",
     seed: 1,
     start_block_x: 512,

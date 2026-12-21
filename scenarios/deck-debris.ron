@@ -1,0 +1,36 @@
+// A dev scenario: how a test session starts. Edit freely; every field is optional.
+// Start it with:  run.cmd --scenario deck-debris
+//
+// DECK DEBRIS (Spike 1 M3 run 4, wrap-up finding 2): the tiny ship standing on a flat stone floor (as in aboard-pad),
+// with a 2 × 2-block stone piece hanging just over its roof and a second one over the bare floor beside it. Both drop
+// at the start and come to rest: the one on the floor settles back into blocks as every resting piece does; the one
+// on the ship's roof must stay a piece (a ship is a body, not ground: settled onto it, its blocks would hang in the
+// air and turn to rubble).
+//
+//      [][]          [][]      <- two loose stone pieces, 2 blocks over the roof and over the floor
+//     HHHHHHH
+//     H..H..H
+//     H..H..H
+//     HS.HC.H
+//   ==HHHTHHH==========        stone floor
+#![enable(implicit_some)]
+(
+    title: "Deck debris (a stone on a ship's roof)",
+    category: "Ships and floating",
+    tags: ["spike-1", "M3"],
+    description: "Spike 1 M3 run 4: the tiny ship on a flat stone floor, with one loose stone block dropping onto its roof and another onto the floor beside it. The one on the floor settles into blocks; the one on the roof stays a piece.",
+    seed: 1,
+    start_block_x: 512,
+    zoom: 2,
+    structures: [
+        (material: "air", x: -20, y: -40, w: 60, h: 40),
+        (material: "stone", x: -20, y: 0, w: 60, h: 4),
+    ],
+    ships: [
+        (x: 6, y: -5),
+    ],
+    pieces: [
+        (material: "stone", x: 8, y: -8, w: 2, h: 2),        // over the roof (the roof is at y -5)
+        (material: "stone", x: 18, y: -4, w: 2, h: 2),       // over the bare floor
+    ],
+)

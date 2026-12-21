@@ -21,11 +21,18 @@
 //! - `water.rs` (Spike 1 M2): the water rules (Spike 1 or Spike 0), levelling speed, rescans, falling speed-up.
 //! - `dev.rs` (report key, G-0026): category Developer: the recorder's length, the gameplay log's length, the
 //!   detectors' thresholds.
+//! - `menu.rs` (scenario menu, G-0029): category Scenario menu: its key (F1), pausing, what the number keys do, the
+//!   favourites and recent lists (the only `List` settings).
 
 mod dev; // report key (G-0026): the recorder, the gameplay log, the detectors
+mod display; // fix run 4 (G-0034, E-0014): frame cap, even game clock, the "uneven frames" log note
 mod groundwork; // Spike 1 M0 (G-0020)
+mod look; // visual bench (G-0028): the Look category, window drawing only
+mod menu; // scenario menu (G-0029): the menu key, pausing, number keys, favourites and recent
+pub use menu::DEFAULT_FAVOURITES;
 mod net;
 mod recover; // outside review SV-06: reading a damaged settings file line by line
+mod reporting; // fix run 5: crash report cap, smaller screenshots, log layout, stutter auto-reports
 mod saves;
 mod ships;
 mod space; // Spike 1 M1 run 2 (G-0022)
@@ -37,13 +44,15 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::Path;
 
-/// One setting's value. `Choice` is one of a fixed list of words (e.g. "low" / "medium" / "high").
+/// One setting's value. `Choice` is one of a fixed list of words (e.g. "low" / "medium" / "high"). `List` (scenario
+/// menu, G-0029) is a list of words the game keeps for you, like your favourite scenarios.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Value {
     Bool(bool),
     Int(i64),
     Float(f64),
     Choice(String),
+    List(Vec<String>),
 }
 
 impl fmt::Display for Value {
@@ -53,6 +62,7 @@ impl fmt::Display for Value {
             Value::Int(i) => write!(f, "{i}"),
             Value::Float(x) => write!(f, "{x}"),
             Value::Choice(c) => write!(f, "{c}"),
+            Value::List(l) => write!(f, "{}", l.join(", ")),
         }
     }
 }
@@ -112,6 +122,7 @@ impl SettingDef {
                 | (Value::Int(_), Value::Int(_))
                 | (Value::Float(_), Value::Float(_))
                 | (Value::Choice(_), Value::Choice(_))
+                | (Value::List(_), Value::List(_))
         );
         if !type_ok {
             let expected = match self.default {
@@ -119,6 +130,7 @@ impl SettingDef {
                 Value::Int(_) => "a whole number",
                 Value::Float(_) => "a number",
                 Value::Choice(_) => "one of a list of words",
+                Value::List(_) => "a list of words, like List([\"a\", \"b\"])",
             };
             return Err(SettingError::WrongType { key, expected });
         }
@@ -243,8 +255,7 @@ impl Settings {
         {
             changed.insert(d.key, &self.values[d.key]);
         }
-        let body = ron::ser::to_string_pretty(&changed, ron::ser::PrettyConfig::default())
-            .unwrap_or_default();
+        let body = ron::ser::to_string_pretty(&changed, pretty()).unwrap_or_default();
         format!(
             "// Stars Above settings: only the ones you changed. Delete a line to go back to its default.\n\
              // Lines this build doesn't use (a newer build's settings, or values it refuses) are kept as they are.\n{body}\n"
@@ -299,6 +310,13 @@ impl Settings {
         std::fs::write(&tmp, self.to_ron())?;
         std::fs::rename(&tmp, path)
     }
+}
+
+/// How the settings file is written: one setting per line. WHY `compact_arrays`: a `List` (favourites) then stays on
+/// its own line too, so a damaged file read line by line (`recover.rs`) still loses only the line with the typo.
+/// (Nothing else in the file is a list, so every older settings file is written exactly as before.)
+fn pretty() -> ron::ser::PrettyConfig {
+    ron::ser::PrettyConfig::default().compact_arrays(true)
 }
 
 /// Keep `text` (a settings file that couldn't be fully read) beside `path` as `<file name>.broken-<code>`, unless that
@@ -576,6 +594,10 @@ pub fn spike0_defs() -> Vec<SettingDef> {
     .chain(water::water_defs()) // Spike 1 M2
     .chain(space::space_defs()) // Spike 1 M1 run 2
     .chain(dev::dev_defs()) // report key (G-0026)
+    .chain(look::look_defs()) // visual bench (G-0028)
+    .chain(menu::menu_defs()) // scenario menu (G-0029)
+    .chain(display::display_defs()) // fix run 4 (G-0034): frame pacing
+    .chain(reporting::reporting_defs()) // fix run 5: sturdier bug reports
     .collect()
 }
 

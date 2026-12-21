@@ -41,7 +41,7 @@
 //! **Held generated sand** (Q-0019): every pixel written and every pixel pushed aside is a change, so held sand
 //! within `disturb_px` lets go (the `disturbed` list, `held.rs`).
 
-use super::{Crumble, find_room, movable};
+use super::{Crumble, Piece, find_room, movable};
 use crate::TICK_DT;
 use crate::particle_tuning::ParticleTuning;
 use crate::particles::{BurstKind, Particle, Spawn, dice};
@@ -174,7 +174,7 @@ impl Crumble {
         if !p.settle {
             return;
         }
-        let ready = self.ready_to_settle(players, p);
+        let ready = self.ready_to_settle(players, p, t.floating.settle_on_ships);
         if ready.is_empty() {
             return;
         }
@@ -218,12 +218,13 @@ impl Crumble {
     /// `net-many-pieces` with a budget of 256 px a tick: nearest first alone made 60,083 px of rubble (the islands
     /// on top of each pile settled first), lowest first 5,418 (no budget: 8,088). WHY nearest next: among pieces at
     /// the same height, what players can see becomes ground first.
-    fn ready_to_settle(&self, players: &[Player], p: &ParticleTuning) -> Vec<u32> {
+    fn ready_to_settle(&self, players: &[Player], p: &ParticleTuning, on_ships: bool) -> Vec<u32> {
         let width = self.size.width_px();
         let centres: Vec<(f64, f64)> = players
             .iter()
             .map(|pl| pl.world_centre(&self.places))
             .collect();
+        let mut keepers: Option<std::collections::HashSet<(i64, i64)>> = None;
         let mut ready: Vec<(std::cmp::Reverse<i64>, i64, u32)> = self
             .pieces
             .values()
@@ -235,6 +236,13 @@ impl Crumble {
             // above the top edge" filter is gone). Only a piece poking above the sky's ceiling stays a piece (it can
             // only get there past the lost-above line, which freezes it anyway).
             .filter(|pc| pc.bounds().1 >= crate::sky::CEILING_Y)
+            // Spike 1 M3 run 4 (wrap-up finding 2): nor one resting on a ship or crate (`rests_on_keeper`).
+            .filter(|pc| {
+                on_ships || {
+                    let k = keepers.get_or_insert_with(|| self.keeper_pixels());
+                    !rests_on_keeper(pc, k, width)
+                }
+            })
             .map(|pc| {
                 let near = nearest_player(&centres, (pc.pose.x, pc.pose.y), width);
                 (std::cmp::Reverse(pc.bounds().3), near, pc.id)
@@ -242,6 +250,17 @@ impl Crumble {
             .collect();
         ready.sort_unstable();
         ready.into_iter().map(|(_, _, id)| id).collect()
+    }
+
+    /// Run 4 (finding 2): every world pixel covered by a body that never settles (a ship, a crate, a frozen body),
+    /// x wrapped onto the planet.
+    fn keeper_pixels(&self) -> std::collections::HashSet<(i64, i64)> {
+        let width = self.size.width_px();
+        (self.pieces.values())
+            .filter(|pc| !pc.kind.can_settle(false))
+            .flat_map(|pc| pc.footprint.iter())
+            .map(|&(x, y)| (x.rem_euclid(width), y))
+            .collect()
     }
 
     /// Settle one piece: take it out of the physics world, pick its pose, turn its bitmap into world cells with three
@@ -517,6 +536,22 @@ pub(super) fn settle_angle(angle: f64, snap_deg: f64) -> f64 {
 /// (both bits), which stays put. Liquids (never in a piece today) stay as they are.
 pub(super) fn debris_byte(cell: u8) -> u8 {
     (cell & ID_MASK) | LOOSE
+}
+
+/// Run 4 (wrap-up finding 2): does piece `pc` rest on a body that never settles (`keepers`: their world pixels, x
+/// wrapped)? Yes if a pixel of a keeper lies 1 or 2 px under any of its own (2: a footprint's rounding can leave a
+/// pixel's gap). WHY it matters: settled onto a ship or crate, its blocks would hang in the air over a body that
+/// isn't ground, fail the hold check and fall as rubble (into the sea, from a boat's deck).
+fn rests_on_keeper(
+    pc: &Piece,
+    keepers: &std::collections::HashSet<(i64, i64)>,
+    width: i64,
+) -> bool {
+    !keepers.is_empty()
+        && pc.footprint.iter().any(|&(x, y)| {
+            let x = x.rem_euclid(width);
+            keepers.contains(&(x, y + 1)) || keepers.contains(&(x, y + 2))
+        })
 }
 
 /// How far (whole pixels) `at` is from the nearest of `players` (centres): the larger of across (the short way round

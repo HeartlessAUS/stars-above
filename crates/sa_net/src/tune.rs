@@ -17,7 +17,7 @@
 use crate::{
     AboardFrame, ChunkEncoding, CurrentPush, DensityModel, DragOn, ExitRule, FarChunks,
     FloatingModel, GravityFade, GuestSpawn, JoinMode, JumpOff, LevellingSpeed, LostToSpace,
-    MiningMode, MiningOrder, PlaceIntoLiquid, ReentryHeat, SidewaysPush, SplashAmount,
+    MiningMode, MiningOrder, PlaceIntoLiquid, ReentryHeat, SeatExit, SidewaysPush, SplashAmount,
     SubstepsFrom, ThrustReference, WaterModel, WavesPreset,
 };
 use serde::{Deserialize, Serialize};
@@ -131,6 +131,8 @@ choices_from_list!(AboardFrame:
 choices_from_all_and_name!(JumpOff);
 // Spike 1 M3 run 3 (slice C): how a piece's mass comes from its pixels (`floating.rs`).
 choices_from_all_and_name!(DensityModel);
+// Fix run 3 (I-0144): where E out of a seat puts you (`floating.rs`).
+choices_from_all_and_name!(SeatExit);
 
 #[cfg(test)]
 mod tests {
@@ -167,6 +169,7 @@ mod tests {
         each_option_once(&AboardFrame::ALL);
         each_option_once(&JumpOff::ALL);
         each_option_once(&DensityModel::ALL);
+        each_option_once(&SeatExit::ALL);
         each_option_once(&GravityFade::ALL);
         assert_eq!(GravityFade::NeverFades.ron_name(), "NeverFades");
     }

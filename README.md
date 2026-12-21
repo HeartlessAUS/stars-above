@@ -19,7 +19,8 @@ Single-player first, built so co-op and hosted servers can be switched on later.
 Windows, with Rust installed ([rustup.rs](https://rustup.rs)).
 1. Double-click `run.cmd` (or run `cargo run --profile play -p mq_client`). The first build takes about 30 seconds.
 2. **Move:** A/D run, Space or W jump, left mouse dig, right mouse place, Q/E pick a block, mouse wheel zoom.
-3. **Test rooms:** number keys 1–9 load a scenario (0 = next page): sand, water, collapsing towers, the ship pad…
+3. **Test rooms:** F1 opens the scenario menu: every test room by category (sand, water, collapsing towers, the
+   ship pad…), with search, favourites and recent. With F3 on, number keys 1–9 load your favourites.
    By the ship's seat, **E** gets in and out; **W** fires the thruster, **A/D** tilt.
 
 All keys can be changed in `settings.ron`. F3 shows what the game is doing, F5 opens the debug panel (every tuning
@@ -82,6 +83,7 @@ Libraries (all permissive licences, compatible with the GPL):
 | [renet](https://github.com/lucaspoffo/renet) (renet, renet_netcode) | networking | MIT or Apache-2.0 |
 | [serde](https://serde.rs), [RON](https://github.com/ron-rs/ron), [postcard](https://github.com/jamesmunns/postcard) | data files, messages, saves | MIT or Apache-2.0 |
 | [lz4_flex](https://github.com/PSeitz/lz4_flex) | save compression | MIT |
+| [image](https://github.com/image-rs/image) | smaller bug-report screenshots (already used by macroquad) | MIT or Apache-2.0 |
 | [proptest](https://github.com/proptest-rs/proptest) | property tests | MIT or Apache-2.0 |
 
 Techniques borrowed from other projects are credited in code comments where they're used.

@@ -9,8 +9,9 @@
 //!
 //! 1. [`ShipTerrain`]: what the box meets aboard: the ship's own cells (any non-empty pixel is solid, as a piece's
 //!    pixels are in the world), plus world rock and other pieces at the box's spot in the world (an upright box round
-//!    the same middle: approximate at an angle, but a pier over the deck still stops you). No sand rules, no water to
-//!    push, no wrap.
+//!    the same middle: approximate at an angle, but a pier over the deck still stops you). No sand rules, no wrap.
+//!    Run 4: the water in the ship's own rooms is swum in like any water ([`RoomWaterCells`], D5), and the world's
+//!    water is pushed out of the body's space after the step (E-0018, `floating/aboard_tick.rs`).
 //! 2. [`felt_acceleration`]: which way, and how hard, the player is pulled in the ship's frame (below).
 //! 3. The handover's geometry ([`should_board`], [`has_left`]): when a player in the world becomes a player aboard, and
 //!    back. The server side (transfers, the rules that need the world) is `floating/aboard_tick.rs`.
@@ -38,6 +39,7 @@ use crate::player::{PLAYER_H, PLAYER_W, Terrain, WorldTerrain, box_blocked};
 use crate::ship::to_local;
 use crate::tuning::Tuning;
 use crate::water;
+use crate::water_fall::{self, FallingContact};
 use sa_world::{MaterialTable, World};
 
 /// How a ship moves, as a player aboard feels it: its angle and spin now, and its (smoothed) accelerations.
@@ -139,6 +141,43 @@ pub(crate) struct Nearby<'a> {
     pub(crate) bitmap: &'a Bitmap,
 }
 
+/// Run 4 (D5): the water inside a ship's rooms as a player aboard meets it: which pixels of the ship's picture hold
+/// room water this tick (the shared integer fill, `sa_sim::rooms::fill_cells`, under the lagged roll), row by row.
+/// WHY it's swum in but never pushed aside: room water is an amount per room laid out flat (plan G-0024's decision),
+/// not pixels that move; a swimmer raising room water is on the plan's 'later' list.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct RoomWaterCells {
+    pub(crate) w: i64,
+    pub(crate) h: i64,
+    pub(crate) wet: Vec<bool>,
+}
+
+impl RoomWaterCells {
+    /// Does picture pixel (x, y) hold room water? (False outside the picture.)
+    pub(crate) fn at(&self, x: i64, y: i64) -> bool {
+        (0..self.w).contains(&x) && (0..self.h).contains(&y) && self.wet[(y * self.w + x) as usize]
+    }
+
+    /// The rows of a box whose top-left bitmap pixel is (bx, by) that touch room water, in the box or in the column
+    /// just beside it on either side (index 0 = the top row), like the world's water rule with 'push water' on.
+    pub(crate) fn rows(&self, bx: i64, by: i64) -> [bool; PLAYER_H as usize] {
+        let mut out = [false; PLAYER_H as usize];
+        for (i, row) in out.iter_mut().enumerate() {
+            let y = by + i as i64;
+            *row = (bx - 1..=bx + PLAYER_W).any(|x| self.at(x, y));
+        }
+        out
+    }
+}
+
+/// The top-left of the upright world box round the same middle as the ship-frame box at (x, y) (ship `frame`, a
+/// planet `width` px round). Run 4 (E-0018): shared by the terrain's world reads and the aboard water push.
+pub(crate) fn world_box_corner(frame: &Frame, width: f64, x: f64, y: f64) -> (f64, f64) {
+    let (hw, hh) = (PLAYER_W as f64 / 2.0, PLAYER_H as f64 / 2.0);
+    let (mx, my) = frame.to_world((x + hw, y + hh));
+    ((mx - hw).rem_euclid(width), my - hh)
+}
+
 /// What a player's box meets aboard a ship (see the file header). Positions are in the ship's own pixels.
 pub(crate) struct ShipTerrain<'a> {
     /// The ship's own (unturned) pixels.
@@ -151,15 +190,27 @@ pub(crate) struct ShipTerrain<'a> {
     pub(crate) others: Vec<Nearby<'a>>,
     /// The felt pull into the deck this tick (px/s²): gravity in this frame.
     pub(crate) down: f64,
+    /// Fix run 3 (E-0008): the world water rules' extra knowledge, as on the planet (`water_fall::Nearby`): the fall
+    /// counters round the box's world spot and every piece's world pixels (this ship's hull among them, so water
+    /// resting on its deck counts as held up).
+    pub(crate) water_near: water_fall::Nearby<'a>,
+    /// Run 4 (D5): the water in the ship's rooms this tick (None: none, or Spike 0), swum in with the usual rules.
+    pub(crate) room_water: Option<&'a RoomWaterCells>,
 }
 
 impl ShipTerrain<'_> {
     /// The top-left of an upright world box round the same middle as the ship-frame box at (x, y).
     fn world_corner(&self, x: f64, y: f64) -> (f64, f64) {
-        let (hw, hh) = (PLAYER_W as f64 / 2.0, PLAYER_H as f64 / 2.0);
-        let (mx, my) = self.frame.to_world((x + hw, y + hh));
-        let width = self.world.size().width_px() as f64;
-        ((mx - hw).rem_euclid(width), my - hh)
+        world_box_corner(&self.frame, self.world.size().width_px() as f64, x, y)
+    }
+
+    /// Run 4 (D5): the rows of the box at (x0, y0) (ship's pixels) touching room water (none without any).
+    fn room_rows(&self, x0: i64, y0: i64) -> [bool; PLAYER_H as usize] {
+        let Some(cells) = self.room_water else {
+            return [false; PLAYER_H as usize];
+        };
+        let (bx, by) = box_cell(self.bitmap, x0 as f64, y0 as f64);
+        cells.rows(bx, by)
     }
 
     /// Is world pixel (px, py) part of one of the other pieces?
@@ -211,7 +262,10 @@ impl Terrain for ShipTerrain<'_> {
         self.bitmap.get(bx, by) != 0 || self.piece_at(x, y)
     }
 
-    /// Water round the box: the world's, at the upright box's spot (room water inside ships comes with slice D).
+    /// Water round the box: the world's, at the upright box's spot, and (run 4, D5) the ship's room water in its own
+    /// frame: a row is wet if either says so.
+    /// Fix run 3 (E-0008): with the fall counters and the pieces, as on the planet, so falling water beside you is
+    /// never a body you can swim up (E-0007's rule now holds aboard too).
     fn wet_rows(
         &self,
         table: &MaterialTable,
@@ -220,24 +274,41 @@ impl Terrain for ShipTerrain<'_> {
         around: bool,
     ) -> [bool; PLAYER_H as usize] {
         let (wx, wy) = self.world_corner(x0 as f64, y0 as f64);
-        water::wet_rows(
+        let mut rows = water::wet_rows_near(
             self.world,
             table,
             wx.floor() as i64,
             wy.floor() as i64,
             around,
-        )
+            &self.water_near,
+        );
+        for (row, room) in rows.iter_mut().zip(self.room_rows(x0, y0)) {
+            *row |= room;
+        }
+        rows
     }
 
     fn submerged(&self, table: &MaterialTable, x0: i64, y0: i64, around: bool) -> f64 {
         let (wx, wy) = self.world_corner(x0 as f64, y0 as f64);
-        water::submerged(
+        let world = water::submerged_near(
             self.world,
             table,
             wx.floor() as i64,
             wy.floor() as i64,
             around,
-        )
+            &self.water_near,
+        );
+        // Run 4 (D5): the share of the box's rows in room water counts too (whichever is deeper).
+        let room = self.room_rows(x0, y0).iter().filter(|&&w| w).count() as f64 / PLAYER_H as f64;
+        world.max(room)
+    }
+
+    /// Fix run 3 (E-0008): the falling water touching the upright box at the same spot in the world, so it carries
+    /// a player on a deck down as it does on the planet (`water.fall_push`).
+    fn falling_contact(&self, table: &MaterialTable, x0: i64, y0: i64) -> FallingContact {
+        let (wx, wy) = self.world_corner(x0 as f64, y0 as f64);
+        let (x, y) = (wx.floor() as i64, wy.floor() as i64);
+        water_fall::falling_contact(self.world, table, &self.water_near, x, y)
     }
 
     fn wraps(&self) -> Option<i64> {
@@ -400,5 +471,95 @@ mod tests {
         );
         assert!(has_left(&b, -5.0, roof - 49.0, 4.0, 48.0), "49 px up");
         assert!(has_left(&b, -5.0, 16.5, 4.0, 48.0), "below the bottom");
+    }
+
+    /// A 24 × 64 test ship with one tall room (local x −8..8, y −28..28) whose lower half (picture rows 32..60) holds
+    /// room water, standing still in an empty sky.
+    fn half_full_room() -> (Bitmap, RoomWaterCells) {
+        let mut b = Bitmap::new(24, 64);
+        let mut wet = vec![false; 24 * 64];
+        for y in 0..64 {
+            for x in 0..24 {
+                let room = (4..20).contains(&x) && (4..60).contains(&y);
+                if !room {
+                    b.set(x, y, 7);
+                } else if y >= 32 {
+                    wet[(y * 24 + x) as usize] = true;
+                }
+            }
+        }
+        (b, RoomWaterCells { w: 24, h: 64, wet })
+    }
+
+    /// Run 4 (D5, plan G-0024): in a half-full room the player meets the room water as water: a box down in it is
+    /// under water, a box above it isn't, and holding jump from the floor swims up to the surface and keeps the head
+    /// out there (treading water), never reaching the ceiling. Fail-first: before run 4 the terrain read only the
+    /// world's water, so the same box was dry everywhere (checked by the `None` case).
+    #[test]
+    fn a_player_swims_at_the_surface_of_a_half_full_room() {
+        use crate::player::Player;
+        use crate::water_fall::{FallRule, Nearby as WaterNearby};
+        use sa_net::PlayerInput;
+        let (b, cells) = half_full_room();
+        let world = World::new_filled(
+            sa_world::WorldSize {
+                chunks_x: 8,
+                chunks_y: 4,
+            },
+            0,
+            sa_world::Material::Air,
+        );
+        let t = Tuning::default();
+        let table = MaterialTable::builtin();
+        let frame = Frame {
+            pose: Pose {
+                x: 200.0,
+                y: 100.0,
+                angle: 0.0,
+            },
+            ..Frame::default()
+        };
+        let terrain = |room_water| ShipTerrain {
+            bitmap: &b,
+            frame,
+            world: &world,
+            others: Vec::new(),
+            down: 900.0,
+            water_near: WaterNearby {
+                rule: FallRule::of(&t),
+                ..WaterNearby::default()
+            },
+            room_water,
+        };
+        // Local y = picture row − 32: a box from row 38 down to the floor (row 59) is wholly under water.
+        let deep = terrain(Some(&cells));
+        assert_eq!(deep.submerged(&table, -5, 6, true), 1.0);
+        assert!(
+            deep.submerged(&table, -5, -20, true) < 0.5,
+            "above the water"
+        );
+        assert_eq!(
+            terrain(None).submerged(&table, -5, 6, true),
+            0.0,
+            "without room water: dry"
+        );
+        // Holding jump from the floor: up to the surface (row 32 = local 0), head out, below the ceiling (local −28).
+        let mut p = Player::new(0, -5.0, 6.0);
+        let mut on = terrain(Some(&cells));
+        let jump = PlayerInput {
+            jump: true,
+            ..Default::default()
+        };
+        let mut highest = f64::MAX;
+        for _ in 0..240 {
+            p.step_on(&mut on, &table, &jump, &t, 1.0 / 60.0, &[]);
+            highest = highest.min(p.y);
+        }
+        assert!(highest > -28.0, "never at the ceiling: {highest}");
+        assert!(
+            p.y < 0.0 && p.y + PLAYER_H as f64 > 0.0,
+            "at the surface: top {}",
+            p.y
+        );
     }
 }

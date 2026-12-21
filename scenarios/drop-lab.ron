@@ -10,6 +10,8 @@
 #![enable(implicit_some)]
 (
     title: "Drop lab (M6 saves)",
+    category: "Breaking and pieces",
+    tags: ["spike-0", "M6"],
     description: "A stone slab (6 x 2 blocks) hangs high over a stone floor, with a block of sand beside it. The sand falls at once, which wakes the slab: it breaks off and falls 19 blocks onto a short peg under its left end, tips away from the start and lands on the floor. Made so a save can catch a piece in mid-air (falling fast, then tumbling) without waiting on the planet's own cave collapses.",
     seed: 1,
     start_block_x: 600,

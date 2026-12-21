@@ -25,7 +25,7 @@ use crate::physics::{Physics, PlayerBox};
 use crate::piece::Pose;
 use crate::place::{Frame, Place, Places, transfer};
 use crate::player::aboard::{
-    Nearby, ShipMotion, ShipTerrain, felt_acceleration, has_left, should_board,
+    Nearby, ShipMotion, ShipTerrain, felt_acceleration, has_left, should_board, world_box_corner,
 };
 use crate::player::{PLAYER_H, PLAYER_W, Player, box_blocked, box_in_piece};
 use crate::ship::to_world;
@@ -52,6 +52,9 @@ pub struct AboardStats {
     pub refused: u64,
     /// The biggest jump (px) in a player's world spot at a handover. A transfer keeps the spot, so this stays tiny.
     pub handover_jump_max_px: f64,
+    /// Fix run 1 (G-0031): times the test bench put player 0 on a deck (`PutOnDeck`, a teleport on purpose), so the
+    /// detectors excuse that tick's jump as they excuse a handover's.
+    pub put_on_deck: u64,
 }
 
 /// A ship's accelerations as a player aboard feels them: smoothed over `floating.aboard.feel_smoothing_s`.
@@ -104,14 +107,65 @@ pub(crate) fn step_player(
     let g = t.gravity_px_at(frame.to_world(feet).1);
     let felt = felt_acceleration(&floating.motion_of(id, frame), feet, (p.vx, p.vy), g, k);
     p.extra_accel = (felt.0, 0.0); // along the deck, before the speed step (`player.rs` step 0)
+    // Fix run 3 (E-0008): the world water rules aboard see what they see on the planet: the fall counters round the
+    // box (taken out of the player while the terrain borrows them, as `Player::step_with` does) and the pieces' mask.
+    let pieces = p.pieces.clone();
+    let falling = p.falling_near.take();
+    let room_water = floating.room_water_cells(id); // run 4 (D5): swum in like any water
+    let width = world.size().width_px() as f64;
+    let start = world_box_corner(frame, width, p.x, p.y); // run 4 (E-0018): where the body was, for the push
     let mut terrain = ShipTerrain {
         bitmap: &piece.bitmap,
         frame: *frame,
         world,
         others: nearby(crumble.pieces(), piece),
         down: felt.1,
+        water_near: crate::water_fall::Nearby {
+            falling: falling.as_ref(),
+            pieces: pieces.as_deref(),
+            rule: crate::water_fall::FallRule::of(t), // fix run 3 (I-0144)
+        },
+        room_water: room_water.as_ref(),
     };
     p.step_on(&mut terrain, table, input, t, TICK_DT, others);
+    p.falling_near = falling;
+    if t.floating.aboard.push_water && t.sim.water_displace {
+        let now = world_box_corner(frame, width, p.x, p.y);
+        push_world_water_aboard(p, world, table, t, (start, now), others);
+    }
+}
+
+/// Run 4 (E-0018): a player aboard pushes the world's water out of the space their body fills, as on the planet
+/// (`water::displace`, `player.rs` step 6): the upright world box round their ship-frame box, `moved` from `start` to
+/// `now` (world top-left corners). The ship's own hull and rooms are in the pieces' mask, so no water is pushed into
+/// them. WHY after the step, like the planet's push: water is never pushed ahead of a moving body. Before run 4 a pour
+/// onto a deck filled the box's space and a held jump swam up through it (about 50 px in 3 s).
+fn push_world_water_aboard(
+    p: &mut Player,
+    world: &mut World,
+    table: &MaterialTable,
+    t: &Tuning,
+    (start, now): ((f64, f64), (f64, f64)),
+    others: &[(i64, i64)],
+) {
+    let width = world.size().width_px();
+    let (x0, y0) = (start.0.floor() as i64, start.1.floor() as i64);
+    let (x1, y1) = (now.0.floor() as i64, now.1.floor() as i64);
+    let mut dx = x1 - x0;
+    if dx.abs() > width / 2 {
+        dx -= width * dx.signum(); // across the wrap seam: the short way round
+    }
+    let body = crate::water::Body {
+        corner: (x1, y1),
+        moved: (dx, y1 - y0),
+        reach: t.displace_lift_px,
+        others,
+        pieces: p.pieces.as_deref(),
+        flows_past: t.water.flows_past,
+        flows_past_px: t.water.flows_past_px.max(0),
+    };
+    let pushed = crate::water::displace(world, table, &body, &mut p.touched);
+    p.water_pushed += pushed as u32;
 }
 
 /// The pieces near ship `ship` (its bounds and 32 px round them), never the ship itself: what a player aboard can
@@ -177,7 +231,7 @@ pub(crate) fn player_boxes(
                     angle: pose.angle,
                     ignore: [Some(id), None],
                     stands_on: stands,
-                    weight_kg,
+                    weight_kg: aboard_weight_kg(t, pose.y),
                 }
             }
             Place::Planet => {
@@ -197,6 +251,31 @@ pub(crate) fn player_boxes(
             }
         })
         .collect()
+}
+
+/// Fix run 3 (E-0013): how heavy (kg) a player aboard a ship whose middle is at world y is on its deck. Below the edge
+/// of space: `floating.aboard.player_weight` × 3.44 kg, as before. Above it, only `floating.aboard.player_weight_space`
+/// of that (default 0.05).
+///
+/// WHY (Hearty, E-0013: "the ship should hardly rotate at all for weight difference, only in space"; and 21 Dec:
+/// "about 5% of today's tilt"): the weight is pushed into the deck at the player's feet, so standing at one end turns
+/// the ship. On water and on the ground that list is wanted (a crew at one end lists a boat). In space nothing holds
+/// the ship still for the player to lean on; the pull keeping them on the deck is the game's arcade "down" aboard
+/// (`player/aboard.rs`), so their full weight there turned a ship about 15° (E-0013's picture).
+pub(crate) fn aboard_weight_kg(t: &Tuning, ship_y: f64) -> f64 {
+    let a = &t.floating.aboard;
+    let share = if in_space(t, ship_y) {
+        a.player_weight_space
+    } else {
+        1.0
+    };
+    a.player_weight * share * crate::physics::PLAYER_MASS_KG
+}
+
+/// Is world height `y` (px, down +) above the edge of space (`space.atmosphere_top_px`), as the flight model reads
+/// a ship's height (`space/flight_model.rs`)?
+pub(crate) fn in_space(t: &Tuning, y: f64) -> bool {
+    t.ring().height(y) > t.space.atmosphere_top_px
 }
 
 /// Where ship `id`'s body will be when this tick's step ends: its pose now (a test path may just have placed it),

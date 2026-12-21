@@ -13,6 +13,8 @@
 #![enable(implicit_some)]
 (
     title: "Buried under a heap of sand",
+    category: "Sand and crumbs",
+    tags: ["spike-0", "M3b"],
     description: "A 7 x 5 block lump of sand drops on you and buries you. Hold jump to struggle up and out (uneven bursts; sand never traps you).",
     seed: 1,
     start_block_x: 512,

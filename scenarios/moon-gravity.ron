@@ -4,6 +4,8 @@
 #![enable(implicit_some)]
 (
     title: "Moon gravity",
+    category: "Gravity",
+    tags: ["spike-0", "M2"],
     description: "Seed 1 at 0.16 g: very floaty. Jumps clear several blocks; landing takes ages.",
     seed: 1,
     start_block_x: 512,

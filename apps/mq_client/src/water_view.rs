@@ -12,9 +12,17 @@
 //!
 //! WHY plain rectangles: at most a few thousand columns move at once, each one pixel wide; a rectangle each is the
 //! simplest crisp drawing at every zoom (as `particle_view.rs` does for particles).
+//!
+//! **Ground first (fix run 4, E-0012).** Hearty: "low splashing water/waves can hide ground pixels as it waves past,
+//! blocks should take priority". A trough on a beach where the water is only 1–2 px deep painted its background
+//! colour over the stone under the water, and a crest under a ledge painted water over the ledge. Now a crest is
+//! drawn only over the air above the surface and a trough only over the water under it (`sa_client`
+//! `look/ground_first.rs`, unit-tested), and `main.rs` draws pieces and ships after the waves, so a hull covers them.
 
 use crate::world_view::Screen;
 use macroquad::prelude::*;
+use sa_client::look::Kind;
+use sa_client::look::ground_first::{crest_px, trough_px};
 use sa_client::session::Session;
 use sa_client::view::sky;
 use sa_world::Material;
@@ -36,7 +44,7 @@ pub fn draw_waves(screen: &Screen, session: &Session) {
         if h == 0 {
             continue;
         }
-        let (sx, sy) = screen.at(x as f64, y as f64);
+        let (sx, sy) = screen.place(x as f64, y as f64, Kind::Water); // visual bench: whole pixels already
         if sx < -px
             || sx > screen_width()
             || sy < -screen.len(16.0)
@@ -45,15 +53,19 @@ pub fn draw_waves(screen: &Screen, session: &Session) {
             continue; // off screen
         }
         if h > 0 {
-            draw_rectangle(sx, sy - px * h as f32, px, px * h as f32, water);
+            // Ground first: only the air straight above the surface (a ledge above stops the crest).
+            let up = crest_px(h, y, |row| session.world.get(x, row));
+            draw_rectangle(sx, sy - px * up as f32, px, px * up as f32, water);
         } else {
+            // Ground first: only the water under the surface (a shallow beach's stone stays visible).
+            let down = trough_px(-h, y, |row| session.world.get(x, row));
             let ground = session.surface.get(x as usize).copied().unwrap_or(i64::MAX);
             let [r, g, b] = if y < ground {
                 sky(y, height_px)
             } else {
                 CAVE_RGB
             };
-            draw_rectangle(sx, sy, px, px * (-h) as f32, Color::from_rgba(r, g, b, 255));
+            draw_rectangle(sx, sy, px, px * down as f32, Color::from_rgba(r, g, b, 255));
         }
     }
 }

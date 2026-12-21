@@ -24,6 +24,8 @@
 #![enable(implicit_some)]
 (
     title: "Float boat (the test boat drops into still water)",
+    category: "Ships and floating",
+    tags: ["spike-1", "M3"],
     description: "Spike 1 M3: the float-lab basin with the harbour test boat (planks, a stone keel, two sealed holds, a cabin with doorways) dropping 16 px into still water at the start. It should float level with its deck just above the water.",
     seed: 1,
     start_block_x: 512,

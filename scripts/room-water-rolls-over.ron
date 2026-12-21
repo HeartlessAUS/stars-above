@@ -1,0 +1,28 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- room-water-rolls-over
+//
+// Spike 1 M3 run 4 (wrap-up finding 1, high): the room water's slosh lag must take the SHORT way round. The physics
+// reports a ship's angle in -180..180 degrees, so a boat rolling past upside down jumps from +179 to -179; the old
+// lag blended the raw difference (-358) and swung the water the long way round the hold for about 0.3 s, its weight
+// on the wrong side just when a capsizing boat needs it right. Here the float-boat's test boat, 400 water pixels in
+// its bow hold, is lifted clear of the basin by the test path and rolled 200 degrees each way (past upside down, a
+// roll every 10 s). The water's roll never strays from the ship's by more than its ordinary lag.
+// MEASURED (headless): with the fix the worst gap is 37.1 degrees (the lag at the fastest roll, 126 degrees a second
+// × 0.3 s); with the old blend put back for one run it was 176.4 (FAIL).
+#![enable(implicit_some)]
+(
+    title: "Room water follows a boat rolling past upside down the short way round",
+    description: "Spike 1 M3 run 4 (wrap-up finding 1): the float-boat with 400 water pixels in its bow hold is lifted out of the basin and rolled +-200 degrees (past upside down) by the test path. The room water's lagged roll never strays more than 60 degrees from the ship's (the old lag swung the long way round, 180 off), the hold keeps its 400 pixels and the water total is exact every tick.",
+    scenario: "float-boat",
+    steps: [
+        Wait(600),                                            // dropped in, settled level
+        Debug(Floating(FillRoom(ship: 0, room: 2, px: 400))),
+        Mark("rolling"),
+        Debug(Floating(TestPath(SlideRoll(lift_px: 120.0, speed: 0.0, roll_deg: 200.0, period_s: 10.0)))),
+        Wait(1260),                                           // 1 s hover, 4 s "slide" (still), then 16 s of rolling
+        Check(RoomWaterLagPeak(max_deg: 60)),
+        Check(RoomWater(room: 2, min: 400, max: 400)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

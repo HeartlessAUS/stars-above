@@ -4,6 +4,8 @@
 #![enable(implicit_some)]
 (
     title: "High gravity",
+    category: "Gravity",
+    tags: ["spike-0", "M2"],
     description: "Seed 1 at 2.5 g: heavy. Short hops, fast falls. Does the step-up still feel fine?",
     seed: 1,
     start_block_x: 512,

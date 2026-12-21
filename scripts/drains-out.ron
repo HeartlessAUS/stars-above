@@ -1,0 +1,31 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- drains-out
+//
+// Spike 1 M3 run 4 (D4, plan G-0024): a flooded room above the water outside drains through its hole. In aboard-pad
+// the tiny ship stands on dry stone; the FillRoom tool puts 300 water pixels into its hold (room 2, 384 px: 16 wide,
+// 24 tall), then OpenHole cuts the middle block of the hold's right wall (blocks 6, 2: picture rows 16-23). The water
+// above the hole's bottom runs out onto the floor; what lies below it stays (8 rows of 16 = 128 px, plus about a row
+// that stands in the hole itself). Every pixel that leaves the room appears in the world: the water total is exact.
+// MEASURED (headless): after 10 s the hold holds 188 (the last 2 px above the hole's sill trickle out slowly: the
+// flow goes with the square root of the head) and 112 lie on the floor right of the ship.
+#![enable(implicit_some)]
+(
+    title: "A flooded hold on dry land drains through a hole down to the hole's level",
+    description: "Spike 1 M3 run 4 (D4): aboard-pad's tiny ship on dry stone with 300 water pixels in its hold; a hole cut half-way up the hold's side wall lets the water above it run out onto the floor. The hold keeps the water below the hole, the floor gets the rest, and the water total is exact every tick.",
+    scenario: "aboard-pad",
+    steps: [
+        Wait(30),
+        Debug(Floating(FillRoom(ship: 0, room: 2, px: 300))),
+        Wait(30),
+        Check(RoomWater(room: 2, min: 300, max: 300)),
+        Mark("hole"),
+        Debug(Floating(OpenHole(ship: 0, bx: 6, by: 2))),     // the hold's right wall, middle block
+        Wait(600),                                            // 10 s
+        Check(RoomWater(room: 2, min: 140, max: 210)),        // down to about the hole's level (measured 188)
+        Check(CountAround(what: Material("water"), dx: 230, dy: -12, rx: 180, ry: 12, min: 90, max: 160, from: Start)),
+        Screenshot("the hold drained to the hole's level"),
+        Check(Suspicious(max: 0)),                            // incl. detector #10 (water aboard)
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

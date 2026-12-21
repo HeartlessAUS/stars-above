@@ -17,6 +17,8 @@
 #![enable(implicit_some)]
 (
     title: "Wading pool (the player pushes water)",
+    category: "Water",
+    tags: ["spike-0", "water-lite"],
     description: "A shallow stepped pool you can walk into and out of. Walk in: the water level rises by the water you push aside. Walk out: it falls back. Water-lite plan (G-0014).",
     seed: 1,
     start_block_x: 512,

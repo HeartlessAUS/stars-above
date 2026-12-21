@@ -21,6 +21,34 @@ Reports land in `target/agent/reports/`, screenshots in `target/agent/shots/<scr
 own settings (`target/agent/settings.ron`) and its own build folder, so it never touches Hearty's game, settings or
 build. It closes by itself when the script ends.
 
+### Agent window options
+Add these after `--agent --script <name>` (or `--agent --replay <folder>`):
+
+| Option | What it does |
+|---|---|
+| `--zoom <n>` | Starts the camera at this zoom (e.g. `--zoom 3`) instead of the scenario's own, so screenshots show pixels close up. Agent window only. |
+| `--realtime` | Runs ticks on the game's own clock (60 a second, through `display.smooth_frames`, mostly 0 or 1 tick a frame on a 144 Hz screen), as Hearty's game does. Without it the window runs exactly one tick a frame, which is right for screenshots but hides frame pacing. Use it to measure stutter. |
+| `--speed-out <file.csv>` | Also writes one CSV row per frame (below). The console always gets one `SPEED <script>: …` line at the end: fps average and 1% low, frame ms, work ms, the server's tick split, and `pacing:` (frame-time spread and the ticks-a-frame shares). |
+| `--replay <folder or .rec>` | Plays a recording (a bug report's folder too) instead of a script, a screenshot every 5 s of play. |
+
+Set `display.vsync` to false in `target/agent/settings.ron` when you want frame ms to be the true cost (with V-sync on
+a frame waits for the screen; `work_ms` still shows the cost).
+
+The speed CSV's columns, one row per frame (the first 10 frames are kept here but left out of the `SPEED` averages):
+
+| Column | Meaning |
+|---|---|
+| `frame` | The frame's number from the start. |
+| `frame_ms` | The whole frame (macroquad's frame time, the present included), ms. |
+| `work_ms` | Our own work: the ticks plus building the drawing, before the GPU and the wait for the screen, ms. |
+| `tick_us` | The script's ticks this frame (server tick plus the harness's bookkeeping), µs. |
+| `sim_us`, `support_us`, `pieces_us`, `physics_us`, `particles_us`, `net_us` | The server's split of those ticks: sand and water simulation, the support check, falling pieces, Rapier physics, flying particles, the outboxes (µs; all 0 in a guest's window). |
+| `pieces`, `particles` | Pieces and flying particles in the world now. |
+| `pictures`, `pictures_waiting` | Chunk pictures rebuilt this frame, and still waiting after it (the picture budget). |
+| `ticks` | Server ticks run this frame (with `--realtime`: 0, 1 or more). |
+| `game_ms` | The game clock's step this frame, after `display.smooth_frames` (even steps = smooth movement), ms. |
+| `wall_ms` | The time since the previous frame started, ms. |
+
 ## Writing a script
 ```ron
 #![enable(implicit_some)]
@@ -204,6 +232,25 @@ and, for floating (Spike 1 M3 run 3, slices C–D; `floating_checks.rs`; `body` 
   pixels in the bow hold list it 12–25° toward the bow; with the weight off, under 1°); `room-water-rolls`
   (aboard-pad: 200 pixels in the rolling tiny ship's hold stay exactly 200, water total exact every tick).
 
+and, for flooding (Spike 1 M3 run 4, D4–D6, `floating/flooding.rs`, `floating/room_news.rs`):
+- `RoomWaterPeak(room: 3, min: 0, max: 0)` the most water in room 3 of the first ship on any tick since the last `Mark`
+  (room 0 = all its rooms added up) · `RoomWaterLagPeak(max_deg: 60)` the furthest the room water's lagged roll was
+  from the ship's own, the short way round · `SeesRoomWater(client: 1, min: 1100, max: 2600, exact: true)` the room
+  water pixels client 1 draws in the first ship now, and (`exact`) that they are the host's own pixels (a guest's
+  news is up to 4 ticks old: ask for `exact` once the water is still).
+- Actions: `Debug(Floating(OpenHole(ship: 0, bx: 0, by: 7)))` cuts block (0, 7) of ship 0's picture out of its hull
+  (blocks counted as its layout's letters; a tool: the planks go in the ledger), so its rooms open there.
+- Settings through `Set`: `floating.leak_speed`, `floating.leak_k`, `floating.leak_cap`, `floating.settle_on_ships`,
+  `floating.aboard.push_water`.
+- Scripts: `hole-floods` (float-boat: a hole 16 px under the water floods the bow hold in about 20 s and lists the
+  boat toward the bow; the stern hold dry on every tick), `hole-floods-weight-off` (the same, weight off: level),
+  `drains-out` (aboard-pad: a holed hold on dry land drains to the hole's level onto the floor),
+  `room-water-rolls-over` (wrap-up finding 1: rolled past upside down, the water follows the short way round),
+  `deck-under-waterfall-long` (E-0018: a 5 s jump hold under a pour on the deck stays one jump high),
+  `net-flood-guest` (D6: a guest draws exactly the host's room water), `debris-on-deck` (finding 2: a stone on the
+  ship's roof stays a piece), `driftmail-room-water` (finding 5: a posted ship takes its room water),
+  `save-load-room-water` (finding 5: XFAIL until F2 saves room water).
+
 and, for the sky as stored world (Spike 1 bridge, G-0025; `sky_checks.rs`):
 - `SkyChunks(min: 4, max: 4)` sky chunks (above y = 0) stored now in the host's server's world. An untouched sky
   stores none; a chunk is stored once something is written into it, and stays until a load.
@@ -343,6 +390,8 @@ A failed check is written down and the script carries on, so one run shows every
 | `walk-on-moving-ship` | Spike 1 M3 A1 (fail-first; passes since slice B): on the `aboard-pad` scenario the test bench lifts the tiny ship 80 px and drives spike 004's path (hover 1 s, slide right at 300 px/s, then slide and roll ±20°) with you on its roof; P8 wants slip < 1 px/s, on the ground ≥ 95%, 12 ticks of walking (from standing) = 15–19 px each way. Before slice B (as spike 004's "today" row): slide 300.03 px/s and 87.1% (off the roof 7 ticks into the slide); roll 350.30 px/s. Slice B, feel 0 / 50 / 100%: slip 0.00 px/s in every phase, 100% on the ground, walks +17.22/−17.22, +17.22/−16.82, +17.23/−16.31 px. Conserved, never inside rock |
 | `walk-on-moving-ship-feel0` / `-feel100` | Spike 1 M3 slice B: the same path and checks with `floating.aboard.feel` at 0% (nothing felt) and 100% (⚠ exact: a roll pulls you along the deck). Both: slip 0.00 px/s, 100% on the ground; walks +17.22/−17.22 and +17.23/−16.31 px. FAIL with `--floating-model spike0` |
 | `ship-lifts-a-guest` | Spike 1 M3 B2 (outside review PH-02; 2 clients): you stand on the tiny ship's roof while the guest gets in and thrusts up for a second; the ship must rise ≥ 50 px with you on it (measured 81.5), slip 0.00 px/s, on the ground 100%, never inside it. `--floating-model spike0`: FAIL, the ship rises 0.4 px (your box pinned it) |
+| `visual-bench` | Visual bench (G-0028): the `visual-bench` stage's lanes in motion for the look pictures (one agent-window run per look, see the end of this file): 4 pieces, something tilted 10–60°, a splash, nothing made or lost |
+| `scenario-menu` | Scenario menu (G-0029): agent-window pictures of the F1 menu: open, filtered by "sand", the Water category, and `sea` after Enter loaded it (see the end of this file). Headless it just stands on the default planet |
 
 **Slices 3–4 and the slice 2 scripts.** `overhang-breaks`, `piece-on-sand`, `piece-into-water`, `standing-under`,
 `seam-collapse`, `seam-crowded`, `fringe-on-head` and `walk-into-piece` test pieces as pieces, so they start with
@@ -533,6 +582,40 @@ tick, so a replay names the first tick that differs. Two loads of the same save 
 - Scripts: `replay-roundtrip` (record `ship-lift-off`'s flight with a save and a particle landing between ticks, then
   `Replay("self")`: all 881 ticks equal, end fingerprint the same as `ship-lift-off`'s) · `start-from-save` (starts
   from the committed v1 drop-lab fixture, the slab falling; it lands, nothing made or lost).
+
+**Report key, run 2** (plan G-0026 steps 4–6: F9 and bug reports, the issues contract). The game writes a bug report
+folder when Hearty presses F9 and types a sentence, when a detector fires (auto-report), or when it crashes:
+`notes/issues/incoming/<YYYY-MM-DD-HHMMSS>-<f9|auto|crash>/` with `report.md` (frontmatter keys fixed by the contract),
+`start.sav` or `start.txt`, `inputs.rec`, `flight-log.ron`, `end.sav`, `shot.png`, `settings.ron`, `tuning.ron`
+(`sa_client`'s `report.rs`). Scripts do the same without a keyboard, into `target/agent/reports/incoming/` (never
+`notes/`):
+- Steps: `FileReport("words")` (a report exactly as F9 + Enter would write it) · `ReportBox("words")` (agent window
+  only: show the "What happened?" box with these words, for a `Screenshot`).
+- Check: `ReportWritten` (the last `FileReport`'s folder has the contract's 13 frontmatter keys, every linked file is
+  there, and its `inputs.rec` replays tick for tick to the same end fingerprint).
+- Command line: `--replay <report folder>` accepts a report folder (also renamed to `E-0042-files/`: the recording is
+  found by its name, `inputs.rec`) · `--replay <report folder> --to-script <name> [--expect-fail "<until>"]` copies
+  the recording into `scripts/fixtures/<name>/` and writes `scripts/<name>.ron` (Replay, then `Suspicious(max: 0)` and
+  `NeverInsideSolid`), then runs it once.
+- Scripts: `report-f9` (ship-pad: walk, the box, the report, "Report saved"; `ReportWritten` replays 130 of 130 ticks
+  exactly) · `ship-exit-on-water` (the N-0031 probe on float-boat, XFAIL until the N-0031 fix: E out of the floating
+  boat's seat throws the player about 3,700 px; its header has the numbers).
+
+**Fix run 1** (plan G-0031, the first bug-fix run from the Issues area; each issue got a failing script first):
+- Detectors (`sa_client` `detectors.rs`): #6 too fast (over `dev.speed_limit_px_s`, 5,000 px/s, not riding), #7 exit
+  jump (getting out lands more than `dev.exit_jump_px`, 64, beyond the ship's half-size from the seat), #8 lost
+  aboard (the ship-frame feet more than 64 px outside the ship's picture); #2 counts a push out of a piece only past
+  `dev.push_out_px` (2 px); #4 now checks walking-aboard handover ticks; #5 allows the designed 2 px boarding lift
+  (+0.01 px); the test bench's `PutOnDeck` is excused like a handover. The gameplay log notes where getting out put
+  you ("got out: now aboard ship 1 at (u, v)" or "on the planet at (x, y)").
+- New step `ReplayInputs("<path>")`: like `Replay`, but only the recording's inputs must play to the end; a tick that
+  differs is reported, not failed. A report's script keeps `Replay` while the bug is there (proof it reproduces) and
+  switches to `ReplayInputs` once the fix changes what happens.
+- Scripts: `ship-exit-on-water` (E-0001, marker gone: getting out of the boat's cabin seat stands you up by the seat,
+  aboard) · `sink-through-bow-deck` (E-0002, from the probe's report: `ReplayInputs`, no event, standing at the end)
+  · `roof-to-deck` (E-0003: walk off the cabin roof onto the bow deck, no 56 px jump, stays aboard) ·
+  `bow-climb-handover` (E-0005, Hearty's auto-report replayed exactly: the 2 px boarding lift is no longer an event).
+
 **Flight track run 1 scripts** (plan G-0027; each pins its own space numbers, so a change to the defaults can't move
 what it tests): `flight-m1b-parks` (launch-pad, `space.flight_model` = `Hover`: the ship put still 3,000 px up stays
 within 3 px for 30 s with its crate in the hold, then a 0.1 s nudge keeps it drifting up at 115 px/s; FAILS with m1a,
@@ -558,3 +641,89 @@ the three Spike 1 numbers; `presets/defaults.ron` is a clean start with today's 
 1,443), the top of the climb 4,585 px, the engine off 11.1 s after lift-off (Spike 1: 6.1 s), an orbit whose lowest
 point stays at 4,068 px for a lap; FAILS with Spike 1's atmosphere. `preset-load` and `landing-assist-on` were
 re-measured in the new air (their comments say so).
+
+**Visual bench (G-0028, I-0140; drawing only).** Scenario `visual-bench`: a flat stone stage with lanes side by side (a
+pool a crate drops into, a slab that tips over a ledge, the tiny ship beside the start, a crate that tumbles off a
+peg, a heap of crumbs). Script `visual-bench`: settling off (tilted pieces stay pieces), the ship on the test path
+`Tilt(lift_px: 16, roll_deg: 25)`, pictures wide at 3× and close at 6×, then a hop so the player is caught between
+pixels; checks 4 pieces, something tilted 10–60°, a splash, nothing made or lost. Its pictures are the point: the
+window's look comes from the `look.*` settings (F5 → Look, F7 presets), so run it once per look with a settings file:
+`target/agent/play/stars-above-mq.exe --agent --script visual-bench --settings target/agent/settings-look-<name>.ron`
+(a file holding e.g. `{ "display.vsync": Bool(false), "debug.show_overlay": Bool(false), "look.snap": Choice("all"),
+"look.rotation": Choice("rotsprite"), "look.camera": Choice("whole_pixels") }`), copying `target/agent/shots/visual-bench/`
+aside between runs. The look never reaches the server, so every other script's fingerprint is unchanged.
+
+**Scenario menu (G-0029, I-0112; window only).** Every scenario file now has a `category:` line (one of the menu's
+groups: Start, Water, Sand and crumbs, Breaking and pieces, Ships and floating, Sky and orbit, Gravity, World edges and
+stress) and short `tags:` (`["spike-1", "M2"]`); a test (`sa_scenarios`) fails if a scenario has no category or one
+not on that list. They're read only by the menu (`sa_scenarios::catalogue`), never into the scenario a save keeps or a
+guest is sent, so every fingerprint and byte count is unchanged. Agent-window step: `Menu("open")`, `Menu("close")`,
+`Menu("type sand")`, `Menu("clear")`, `Menu("up")` / `"down"` / `"left"` / `"right"`, `Menu("group Water")`,
+`Menu("favourite")`, `Menu("enter")` (loads the selected scenario as the number keys do; the script's checks then start
+again on the new world). The window acts on a `Menu` step at the start of its next frame, so `Wait(2)` before a
+`Screenshot`. Headless runs ignore it. Script: `scenario-menu`.
+
+**Fix run 2: the player and water (G-0032; E-0007, I-0135).** Two settings on the F5 Water tab (Set-only rows, like the
+floating ones): `water.fall_push` (default 15, 0 = off, ⚠ high values pin you under a waterfall) and
+`water.flows_past` (default on). `Debug(Set(key: "water.fall_push", value: Float(0.0)))`,
+`Debug(Set(key: "water.flows_past", value: Bool(false)))` (the old water-lite push exactly).
+- `climb-falling-water` (E-0007, made with `--replay <report> --to-script climb-falling-water --expect-fail E-0007`,
+  then rewritten: the generated exact-replay checks passed, and an exact replay can't pass once a fix changes what
+  happens): starts from `scripts/fixtures/climb-falling-water/climb-start.sav`, saved from Hearty's recording at tick
+  7,600 (mid-air in the water pouring down the shaft they dug). Holding jump 4 s: `Peak` ≤ 4 px and down ≥ 30 px
+  (before the fix: up 159.8 px; after: Peak 0.0, down 43.1); water and material totals exact.
+- `falling-water-pushes-down` (E-0007): the same moment, 12 ticks holding jump: 22.5 px down with `water.fall_push` 0,
+  45.0 px with the default (`Save`/`Load` between the two).
+- `water-flows-past` (I-0135, `shallow-pool`): walk right 0.75 s: no water on the head (was 21 px) and none against your
+  front above the surface (was 2); the pool settles level within 2 px. Fail-first proof:
+  `--first 'Debug(Set(key: "water.flows_past", value: Bool(false)))'`.
+- The gameplay log (`flight_log.rs`) gains `falling_water` (falling water touching the box) and `water_pushed` (water
+  pixels the body pushed aside or splashed out) per tick, and the events "under falling water (it carries you down)" /
+  "out from under falling water".
+
+**Fix run 3: ships, aboard water, detectors and settings (G-0033; E-0010, E-0013, E-0008, I-0144, I-0146).**
+- New check: `PieceDepthPeak(min: 1, max: 2)`: the deepest (px) any piece's pixels reached into player 0's box on any
+  tick since the last `Mark` (1 = only its outer ring: resting contact; aboard, the ship itself isn't counted).
+- Detector #2 aboard a ship counts a piece as inside the box only past `dev.push_out_px` (2) deep: a loose stone
+  resting against you on a rocking deck overlaps the upright box by 1 px (E-0010's false alarm). On the planet any
+  overlap still counts. The gameplay log has `piece_depth_px` per tick.
+- `inside-piece-on-deck` (E-0010, private: Hearty's recording, exact `Replay`; the fix is in the detector only):
+  no suspicious event, `PieceDepthPeak` 1..2.
+- In space a player's weight hardly turns their ship (E-0013): `floating.aboard.player_weight_space` (default 0.05,
+  Hearty: "about 5% of today's tilt"; 0 = none, 1 = as on water) scales the weight a player aboard presses on a ship
+  whose middle is above the edge of space. `ship-in-space-player-weight` (float-boat put 6,000 px up, Hover, stand at
+  the left end 5 s: at most 2°; measured -1.5°, before -36.6°) · `boat-lists-under-player` (on water the same stand
+  still lists the boat -1.5°; the space share changes nothing there) · `player-tilts-ship-in-space` (private,
+  Hearty's recording with `ReplayInputs`: -0.7° at the end, before -14.2°). Log: `weight_on_ship_kg` per tick.
+- Falling water aboard a ship (E-0008): the aboard water rule now has the fall counters and the pieces (water resting
+  on a deck is held up by the hull) and the falling-water push. `deck-under-waterfall` (float-boat deck, water poured
+  onto your head, hold jump 1 s: one jump, Peak 27.0 px; before 88.5). The log's wet rows are counted aboard too.
+- Settings (I-0144, defaults = the numbers that were built in): `water.body_px` ⚠ (6), `water.held_look_px` (64),
+  `water.head_look_px` (8), `water.flows_past_px` (10), `floating.aboard.exit_mode` ⚠ (auto: aboard if the seat's
+  room opens outside, else beside; always aboard; always beside) through `Debug(Set(...))`; the Developer settings
+  `dev.deck_memory_ticks`, `dev.deck_sink_px`, `dev.handover_jump_px`, `dev.aboard_lost_px`, `dev.report_append_s`.
+  Falling water carrying a swimmer down only to the water's own top speed (`max_fall` × `water_drag`) is the switch
+  `water.fall_push_swim_top` ⚠, off by default (on, 18 recorded scripts replay differently).
+- Public falling-water scripts (I-0146, no private saves): `waterfall-no-climb`, `waterfall-ground-stand`,
+  `pool-beside-waterfall-swims`, `waterfall-moon`. They make the waterfall with the pour tool held at a fixed spot
+  (`AimStart`), so they need no special scenario.
+
+**Fix run 5: sturdier bug reports (G-0035).** Reporting only: no script's fingerprint changed.
+- `--replay <report> --to-script <name>` now names its source report in the script's header by the issue id and a
+  path from the project folder (`// Source report: issue E-0042 (notes/issues/E-0042-files)`), never the path as
+  typed, and adds `scripts/<name>.ron` to `publish.json`'s `exclude` list itself (its fixtures are covered by
+  `scripts/fixtures/**`), so a recording of real play can't reach the public copy by someone forgetting. The line it
+  prints says what `publish.json` got.
+- Reports are smaller: `shot.png` is kept at most `dev.report_shot_width` wide (1280; 0 = full size), averaged in
+  whole-number blocks so one-pixel details stay visible, without a see-through channel (a 1440p sea screenshot:
+  3.7 MB → 0.38 MB); `flight-log.ron` is one row a line (`dev.report_log_layout` = rows; about half the size, still
+  RON). Replay reads old and new report folders alike (it only reads `inputs.rec`).
+- A report that fails half-way is removed again (no folder without `report.md`); a failed auto-report counts toward
+  `dev.auto_report_max` and waits out the cooldown; the failure goes into the gameplay log.
+- The copied `settings.ron` leaves out the join address (`net.address`) and any setting or line that points at a
+  place on the PC (`sa_client` `report/redact.rs`).
+- Crash reports: at most `dev.crash_report_max` (3) a run; written on a helper thread, so a fault while writing can't
+  abort the game; the home folder is shown as `~` in the panic text and backtrace.
+- Detector #9 (window only, `detectors/frames.rs`): frame times spread past `dev.uneven_frames_ms` (8 ms) for
+  `dev.uneven_frames_report_s` (10) seconds in a row → an auto-report (trigger `uneven_frames`, area `client`). The
+  harness has no frames, so no script sees it.

@@ -24,6 +24,7 @@ you want the reasoning, the measurements or the history behind a rule.
 | T | troubleshooting | a problem on the development PC and how it was solved |
 | L | session log | what one working session changed |
 | N | inbox drop | a raw note or bug report from Hearty, later turned into ideas or plans |
+| E | issue | a bug report, from the player (the game's F9 key), an automatic glitch detector or an agent (an AI helper): what happened, the cause found, the fix and how to check it |
 
 Comments sometimes point *inside* a note:
 - **Review findings** are numbered by severity (`H1` high, `M3` medium, `L2` low) or plainly (`finding 5`).
@@ -67,6 +68,12 @@ flowchart TD
   S3 --> K["Report key and gameplay log (G-0026)"]
 ```
 
+Play-testing with the report key then turned up bugs. Each became an **issue** (an `E` note), whether Hearty reported
+it with the F9 key, a glitch detector caught it, or an agent found it. Issues were fixed in numbered **fix runs**
+([G-0031](#g-0031) to [G-0036](#g-0036)): every bug starts as a script that fails, then gets its fix, then a one-line
+check Hearty can try. Two tools for choosing how the game looks and which scenario to load were built beside them
+([G-0028](#g-0028), [G-0029](#g-0029)).
+
 ## Index
 | Note | Kind | In one line |
 |---|---|---|
@@ -84,10 +91,19 @@ flowchart TD
 | [G-0025](#g-0025) | plan | Spike 1 bridge: the sky as real world, one settings table, frozen enum order |
 | [G-0026](#g-0026) | plan | the report key: a recorder, replays, a flight log and detectors for odd moments |
 | [G-0027](#g-0027) | plan | Spike 1 flight track: three flight models, smooth zoom, landing helpers, taller air |
+| [G-0028](#g-0028) | plan | the visual bench: switch snapping, rotation style and camera live to choose the game's look by eye |
+| [G-0029](#g-0029) | plan | the scenario menu: F1 opens scenarios by category, with search, recent and favourites |
+| [G-0031](#g-0031) | plan | fix run 1: boat bugs (seat-exit fling, sinking through the deck) and detector gaps |
+| [G-0032](#g-0032) | plan | fix run 2: falling water pushes you down instead of letting you climb; water flows past a runner |
+| [G-0033](#g-0033) | plan | fix run 3: a false alarm on a rocking deck, ship tilt in space, falling water aboard, fix-run numbers as settings |
+| [G-0034](#g-0034) | plan | fix run 4: even frame pacing, ground over waves, no gaps between water and hull, ship seat drawn right |
+| [G-0035](#g-0035) | plan | fix run 5: sturdier bug reports (safe crash hook, smaller reports, nothing private leaks) |
+| [G-0036](#g-0036) | plan | fix run 6: boat and crate pictures mixed up after switching scenarios |
 | [V-0006](#v-0006) | review | the F5 panel clicked in a real window: four fixes |
 | [V-0007](#v-0007) | review | water-lite review: ten findings, mostly cost, all fixed |
 | [V-0010](#v-0010) | review | M4 scale review: twenty findings about falling pieces, all fixed |
 | [V-0012](#v-0012) | review | Spike 1 readiness: 22 places Spike 0's code would trip Spike 1 up |
+| [P-0011](#p-0011) | proposal | safety guards: no push to the public copy without Hearty's OK |
 | [P-0013](#p-0013) | proposal | the Spike 1 plan: space, water, wind and more physics |
 | [P-0016](#p-0016) | proposal | six groundwork fixes folded into Spike 1's first milestone |
 | [D-0008](#d-0008) | decision | single-player first, but always a client and a server |
@@ -132,10 +148,28 @@ flowchart TD
 | [R-0008](#r-0008) | research | how other games handle support, break-off bodies and pixel particles |
 | [R-0010](#r-0010) | research | Spike 1 prior art: orbits, water, wind and deeper physics |
 | [X-0017](#x-0017) | delivery | water-lite play-test, and the exit-jump feedback |
+| [X-0023](#x-0023) | delivery | Spike 1 M0 play-test: water-safe building, a real simulation zone, smoother sand falls |
 | [T-0006](#t-0006) | troubleshooting | why the game reads `.git` itself instead of running git |
 | [T-0008](#t-0008) | troubleshooting | why `run.cmd` calls cargo by its full path |
 | [N-0031](#n-0031) | inbox drop | a ship on water can drop the player through its floor |
 | [L-0014](#l-0014) | session log | the first play-test fixes: ground jitter, step-up, gravity panel |
+| [E-0001](#e-0001) | issue | getting out of the floating boat's seat threw the player about 3,700 px |
+| [E-0002](#e-0002) | issue | the player sank through the deck over the boat's bow hold |
+| [E-0003](#e-0003) | issue | stepping from the cabin roof to the deck threw the player 65 px up |
+| [E-0004](#e-0004) | issue | detectors missed the seat-exit fling and false-alarmed on 1 px push-outs |
+| [E-0005](#e-0005) | issue | the first automatic report: a 2 px boarding lift counted as a jump |
+| [E-0007](#e-0007) | issue | players could climb falling water |
+| [E-0008](#e-0008) | issue | falling water didn't push down a player on a ship's deck |
+| [E-0010](#e-0010) | issue | an automatic "inside a piece" report on a rocking deck: a false alarm |
+| [E-0011](#e-0011) | issue | pixel-perfect look: sky-coloured gaps between water and the boat |
+| [E-0012](#e-0012) | issue | low waves and splashes were drawn over ground pixels |
+| [E-0013](#e-0013) | issue | a player standing on a ship in space tilted it too much |
+| [E-0014](#e-0014) | issue | the sea: fps readings past 144 and stuttering frames |
+| [E-0015](#e-0015) | issue | pixel-perfect look: the seat didn't sit on a tilted ship |
+| [E-0018](#e-0018) | issue | aboard a ship the player's body didn't push water aside |
+| [E-0019](#e-0019) | issue | the boat's edges drawn in a different texture |
+| [E-0020](#e-0020) | issue | a small floating crate drawn as a shrunken boat |
+| E-0042, E-0099 | issue | not real notes: example ids used in comments and tests |
 
 ---
 
@@ -524,6 +558,188 @@ the planet from orbit, and m1b and m1c have no path line.
 the F5 Space tab, the `flight-m1b-parks`, `flight-m1c-holds`, `zoom-ride`, `landing-assist-on` and `taller-atmosphere`
 scripts.
 
+### G-0028
+**Visual bench plan: try the game's look live.**
+Hearty hadn't decided how the finished game should look: off the pixel grid like Starbound, smooth only on moving
+things like Terraria, or fully pixel-aligned, and whether turning things should rotate smoothly or in a pixel style.
+So the plan builds a bench to choose by eye. It is **drawing only**: the server, physics, saves and every test
+fingerprint stay exactly as they were, because snapping happens when things are placed on screen.
+- **The scenario:** `visual-bench`, a flat stone stage with lanes side by side: a walking player, tumbling pieces,
+  a crumb heap that collapses, a pool with a splash, and a ship on a pad.
+- **Settings in a new F5 Look tab:** `look.snap` (today's look, off the grid, entities smooth, or everything on whole
+  world pixels), `look.rotation` (smooth, pixel-locked, or RotSprite ⚠ because it costs drawing time),
+  `look.camera` (smooth or whole pixels) and `look.rotation_steps` (turn in steps ⚠ low values look choppy). The plan
+  had three snap choices; four were built, because today's look already floors the player and rounds level pieces, so
+  "off" couldn't also mean "today".
+- **F7** cycles four presets: Starbound, Terraria, Pixel-perfect and Today. The preset's name shows for 2 s.
+- **RotSprite** (scale up ×8 with an edge-aware rule, turn, scale down picking the commonest colour) was written
+  from the algorithm's public description and credited in the file header. A ready-made crate for it was not used,
+  because its licence (AGPL-3.0) doesn't suit this project. Turned pictures are cached within fixed limits.
+
+Built result: all 158 older script fingerprints stayed identical. Frame time was about 0.69 ms for Today and 0.86 ms
+for RotSprite. Not routed through the new look at the time: the ship's seat, flame and rider body, re-entry glow,
+overlays and the planet placeholder (the seat was fixed later, [E-0015](#e-0015)).
+
+*Shaped:* `crates/sa_client/src/look.rs` and `look/pixel_turn.rs`, `crates/sa_settings/src/look.rs`,
+`apps/mq_client/src/look_view.rs` and `debug_panel/look_tab.rs`, `scenarios/visual-bench.ron`, the `visual-bench`
+script.
+
+### G-0029
+**Scenario menu plan: a categorised menu instead of pages of number keys.**
+By the time there were 58 scenarios, picking one meant number keys 1–9 with 0 for the next page (while F3 was on), and
+Hearty called seven pages of uncategorised scenarios no longer workable. The plan:
+- **One key opens a full-screen list** (F1 by default, a setting). The game pauses behind it when you play alone,
+  never when hosting. It has a search box (name, title, description, category), the last five loaded, and a
+  description under the highlighted row. Mouse and keyboard both work, and loading goes through the same path as the
+  number keys, saving the world you leave first.
+- **Number keys become favourites:** 1–9 load your nine favourites and 0 opens the menu; the old paging stays as a
+  setting. A ☆ toggle edits the favourites.
+- **Categories are data, not code:** each scenario file gets an optional `category:` and `tags:`; no category means
+  *Other*, and a test fails if any shipped scenario has none. Start, Water, Sand and crumbs, Breaking and pieces,
+  Ships and floating, Sky and orbit, Gravity, and World edges and stress.
+- **Settings** (category Scenario menu): `keys.scenario_menu`, `menu.pause_game`, `menu.number_keys`,
+  `menu.favourites`, `menu.recent`, `menu.recent_count` and `menu.show_tags`. Lists became a new kind of setting value.
+
+Built and merged: the menu's rules have no drawing in them (13 unit tests), and the window draws it with plain
+rectangles and text so agent screenshots show it. It is UI only, so no harness fingerprint or byte count changed.
+Changes from the plan: one category is shown at a time rather than collapsible headings, and four scenarios moved
+category. Still to do at the time: a hands-on mouse and keyboard check by a person. Left out on purpose: thumbnails,
+editing scenarios in the menu, a title screen.
+
+*Shaped:* `crates/sa_scenarios/src/lib.rs` (`catalogue`), `crates/sa_client/src/scenario_menu.rs`,
+`apps/mq_client/src/scenario_menu_view.rs` and `scenario_menu_view/draw.rs`, `crates/sa_settings/src/menu.rs`, the
+`scenario-menu` script, `crates/sa_client/tests/scenario_menu_load.rs`.
+
+### G-0031
+**Fix run 1: boat bugs and detector gaps.**
+The first bug-fix run, from the issue list the report key made possible. Five issues, each started by writing a
+script that fails (marked as an expected failure until its issue is fixed), then the fix, then the marker removed.
+- **[E-0004](#e-0004) first**, so the detectors could *see* the seat-exit fling ([E-0001](#e-0001)) before it was fixed.
+- Then [E-0001](#e-0001) (the fling), [E-0002](#e-0002) (sinking through the bow deck) and [E-0003](#e-0003)
+  (the roof-to-deck jump, which turned out to share E-0002's cause), then [E-0005](#e-0005) (a first real automatic
+  report).
+- **Rules for the run:** detector limits are ⚠-labelled settings; every script whose suspicious-event count changes is
+  listed with the reason; where a fix needs a design choice (where you land if there's no free spot), pick the safest
+  default and say so.
+
+Built and merged: 820 tests, 165 scripts; only `ship-exit-on-water`'s fingerprint changed, as the fix intended. New:
+`ship/exit_aboard.rs`, a `ReplayInputs` step (a script made from a report can pass once the bug is fixed, though play
+now differs), and a `generation` field in the flight log. Left: where you land when you get out was code, not a
+setting (a later run added `floating.aboard.exit_mode`), and the exit check ignores gravity.
+
+*Shaped:* `crates/sa_server/src/ship/exit_aboard.rs`, `crates/sa_server/src/water_waves.rs`,
+`crates/sa_client/src/detectors.rs`, `crates/sa_harness/src/lib.rs`, the `ship-exit-on-water`, `sink-through-bow-deck`,
+`roof-to-deck` and `bow-climb-handover` scripts.
+
+### G-0032
+**Fix run 2: the player and water.**
+Two issues, each starting from a failing script:
+- [E-0007](#e-0007): players could climb falling water. Hearty wanted that removed, and enough falling water to push
+  you *down*, following gravity.
+- Water held back by a running player (an idea from the [X-0023](#x-0023) play-test): water should flow *past* the
+  player, not stack up in front. Setting `water.flows_past`, on by default.
+
+The rules for the run: swimming up in still water must keep working (a script proves it), every water script still
+checks that nothing is made or lost, new numbers are settings with help text and a ⚠ where they can pin a player, and
+the player's water contact is logged so a report would show it (`falling_water`, `water_pushed`, and "under falling
+water" events).
+
+Built and merged: 826 tests, 168 scripts. 15 water and player fingerprints changed, every one explained by the two
+settings and the falling-water rule. `water.fall_push` (default 15) was a guess for Hearty's feel to settle; the
+thresholds it used (a 6 px body, 11 rows, 64 px) were constants until the next run made them settings.
+
+*Shaped:* `crates/sa_server/src/water_fall.rs`, `water.rs`, `water_tuning.rs` and `player.rs`,
+`crates/sa_server/src/tuning_table/water.rs`, the `climb-falling-water`, `falling-water-pushes-down` and
+`water-flows-past` scripts.
+
+### G-0033
+**Fix run 3: ships, aboard water, detectors and settings.**
+Five items, in order, each green before the next:
+- **A, [E-0010](#e-0010):** an automatic "inside a piece" report on a rocking deck. A false alarm, so the detector
+  was fixed.
+- **B, [E-0013](#e-0013):** a player standing at one end of a ship in space turned it too much. Hearty's answer was
+  "hardly at all: about 5% of today's tilt", so the new setting defaults to 0.05.
+- **C, [E-0008](#e-0008):** falling water didn't push down a player on a deck. The aboard rules now see falling water.
+  A 3 s jump hold under a pour still climbed about 50 px; that was [E-0018](#e-0018).
+- **D:** the numbers earlier fix runs had built in became settings, defaults equal to today's values so no fingerprint
+  changed: `floating.aboard.player_weight_space` ⚠, `floating.aboard.exit_mode` ⚠, `water.body_px` ⚠,
+  `water.held_look_px`, `water.head_look_px`, `water.flows_past_px`, `water.fall_push_swim_top` ⚠, and the detector
+  limits `dev.deck_memory_ticks`, `dev.deck_sink_px` ⚠, `dev.handover_jump_px` ⚠, `dev.aboard_lost_px` and
+  `dev.report_append_s` ⚠. A correctness fix that would change recorded play went behind a switch
+  (`water.fall_push_swim_top`, off), so report-made replays stay exact.
+- **E:** four public falling-water scripts on the `arena` and `dive-pool` scenarios, and four unit tests in
+  `water_fall.rs`, so the rules can be tried without any private recording.
+
+Built and merged: 835 tests on the branch, 177 scripts (168 old fingerprints unchanged, 9 new scripts). Scripts made
+from Hearty's recordings stay private by being left out of the public copy.
+
+*Shaped:* `crates/sa_server/src/floating/aboard_tick.rs`, `floating/tuning.rs`, `player/aboard.rs`,
+`crates/sa_client/src/detectors.rs` and `flight_log.rs`, `crates/sa_settings/src/dev.rs`,
+`crates/sa_server/src/tuning_table/floating.rs`, the `deck-under-waterfall`, `ship-in-space-player-weight`,
+`boat-lists-under-player` and `pool-beside-waterfall-swims` scripts.
+
+### G-0034
+**Fix run 4: look and frame pacing.**
+Drawing and frame timing only, so the server's physics and water rules were left alone. Measure first, then fix:
+- **A, [E-0014](#e-0014):** the sea scene's fps past 144 and stutter. The fps number was a mis-measured average; the
+  stutter was real.
+- **B, [E-0012](#e-0012):** ground and blocks are drawn over moving water, never under it (Hearty's rule).
+- **C, [E-0011](#e-0011):** gaps between water and a tilted boat. The window now draws exactly the pixels the world
+  counts as the boat, and ship rooms get a dark backdrop. `look.ship_gaps` is `filled` (new) or `see_through` (the
+  old look).
+- **D, [E-0015](#e-0015):** the seat and rider didn't sit on a tilted ship.
+
+For A the plan asked for numbers before and after, and said plainly that Hearty's eye decides what feels smooth: game
+clock step spread 4.66 → 0.59 ms, frame p99 17.3 → 14.3 ms, and F3 now reads about 144. Logging came with it: speed
+log rows, a frames line in F3 and in F9 reports, and a gameplay-log note when frames turn uneven
+(`dev.uneven_frames_ms`, 8). The build also gets an 8 MB main stack on Windows, after a replay overflowed the stack.
+
+Built: 846 tests, 168 scripts, fingerprints identical (drawing and timing only). Left at the time: the sea's physics
+tick is close to one 144 Hz refresh so some judder remains, guests' windows don't know ship rooms (they stay
+see-through), and fast pieces get no underlay.
+
+*Shaped:* `crates/sa_client/src/frame_pacing.rs`, `apps/mq_client/src/frame_pacing_view.rs`,
+`crates/sa_settings/src/display.rs`, `crates/sa_client/src/look/ground_first.rs`, `underlay.rs` and `attached.rs`,
+`apps/mq_client/src/water_view.rs`, `particle_view.rs`, `ship_view.rs` and `speed_log.rs`.
+
+### G-0035
+**Fix run 5: sturdier bug reports.**
+Bug reports are a living feature, so this run made the report pipeline harder to break and kinder to the person
+filing. Reporting only: no script fingerprint changed, and older report folders still replay.
+- **A crash hook that can't crash.** A panic inside a panic hook always aborts, so the hook only collects the message
+  and backtrace and a short-lived helper thread writes the folder. A guard stops reports about the report; at most
+  `dev.crash_report_max` (3) are written; your home folder shows as `~`.
+- **No half-written reports.** A failed write is reported, a half-made folder is removed (files one by one), and a
+  failed screenshot costs only the screenshot. Failures count towards the automatic-report cap.
+- **Nothing private leaks.** A redaction step replaces the network address, host and path settings, and lines holding
+  absolute paths, with a "removed from the bug report" comment.
+- **Smaller reports.** The screenshot is halved (`dev.report_shot_width`, 1280; 0 = full size) and the flight log is
+  one row a line (`dev.report_log_layout`). A folder is about 1.5–1.9 MB, down from 2–5.8.
+- **Report-made scripts stay private by themselves.** `--to-script` names its source by issue id or a path from the
+  project folder, never an absolute path, and adds its own script to the publish exclude list.
+- **A frame-stutter detector** (detector #9, `uneven_frames`), unit-tested but not yet seen live; and the replay
+  stack-overflow root fix (the `Session`'s big parts are boxed, 35 KB → about 4.5 KB).
+- One new direct dependency, `image` (MIT or Apache-2.0, already built by macroquad).
+
+Built: 876 tests, 177 scripts.
+
+*Shaped:* `apps/mq_client/src/report_crash.rs` and `report_shot.rs`, `crates/sa_client/src/report/redact.rs`,
+`crates/sa_client/src/detectors/frames.rs`, `crates/sa_client/src/flight_log.rs`,
+`crates/sa_harness/src/to_script.rs` and `publish_guard.rs`, `scripts/README.md`.
+
+### G-0036
+**Fix run 6: boat and crate pictures mixed up after switching scenarios.**
+A short, drawing-only run for two reports, [E-0019](#e-0019) and [E-0020](#e-0020). The first guess was the new
+underlay from fix run 4. The measured cause was older: the window cached each floating piece's picture by its piece
+number and version, but **piece numbers start again at 1 in every world**, so after switching scenarios, piece 1 was
+drawn with the last world's piece-1 picture, stretched or shrunk to fit. The fix is a stamp (world generation,
+materials version, rooms setting); any change drops every cached piece picture. Two new tests cover a new world
+reusing piece numbers. The bug dated from M4 and only showed up now because Hearty switches scenarios with F1 a lot.
+Fingerprints stayed identical, and the pixel-perfect shot for [E-0011](#e-0011) was byte-identical, so no sky gaps
+came back. Left: a dark sliver under the keel for about a second after a sudden tip, while the water refills.
+
+*Shaped:* `crates/sa_client/src/look/picture_stamp.rs`, `apps/mq_client/src/world_view.rs`.
+
 ---
 
 ## Reviews
@@ -618,6 +834,24 @@ shelter, and more).
 ---
 
 ## Proposals
+
+### P-0011
+**Safety guards: nothing goes to the public copy without Hearty's OK.**
+Agents (AI helpers) do much of the building here, and a written rule can be misread, while a check can't. Hearty
+accepted two small guards, both free to run and both easy to undo:
+- **A publish guard.** A git `pre-push` hook is installed in the public copy of the project. It refuses any push
+  unless an approval file exists, and an agent writes that file only after Hearty has said to publish (it records the
+  date and Hearty's words). The agent tooling also blocks `git push --no-verify` and making a repository public, so the
+  hook can't be skipped. The hook runs for every agent and every folder, because git runs it, not the agent.
+- **A game guard.** The agent tooling blocks commands that would kill Hearty's running game or other local tools,
+  except for a process the agent started itself in the same command.
+
+Both guards fail open (if the guard script itself crashes, the command runs) and every block says how to proceed. The
+agent tooling's own hook can't see a `git push` after a `cd` made in an earlier command, which is why the git hook
+exists as the second layer.
+
+*Cited in:* the `pre-push` hook the publish tool writes into the public copy. It lives in the copy's git folder, so it
+isn't part of the repository's files.
 
 ### P-0013
 **The Spike 1 plan: "Up, Over and Under".**
@@ -1224,6 +1458,29 @@ jump at the surface let you pogo. The fix:
 *Cited in:* `crates/sa_server/src/player.rs` and `water.rs`, `crates/sa_sim/src/lib.rs`, the harness's `Peak` check,
 the `swim-up` and `water-exit-jump` scripts.
 
+### X-0023
+**Spike 1 M0 play-test: water-safe building, a real simulation zone, smoother sand falls.**
+The groundwork milestone ([G-0020](#g-0020)) handed over for play-testing. Most of it is invisible (the game now
+proves every tick that no pixel is made or lost), so the try-it steps covered the three things you can see:
+- **Placing a block in water pushes the water aside** (or refuses to place it, a setting). It never deletes water any
+  more, and the water total is checked every tick in tests.
+- **F3 shows the simulation zone** (how many chunks run at full speed, how many far ones wait) and how many chunk
+  pictures were rebuilt this frame. In the `sandstorm` scenario the first second of the big sand fall should feel
+  smoother: its worst frame went from 11.3 to 8.4 ms ([I-0074](#i-0074)).
+- **The step button** (F5 → pause simulation, then one tick at a time) was an optional check.
+
+The new settings, with their defaults: placing a block into water (push aside), far chunks (every 4th tick; ⚠ "asleep"
+lets sand hang until you come back), simulation zone size (4 tiles, now real: [I-0075](#i-0075)), chunk pictures per
+frame (32; ⚠ low values make far chunks lag a moment), and a made-or-lost warning (off).
+
+Hearty's feedback, filed as ideas rather than built here: falling crumbs shouldn't hold a player up (you should fall
+straight through them); water held back by a running player should "flow past" (built in fix run 2,
+[G-0032](#g-0032)); and pieces, crumbs and ships should hit sand and water harder, by size and speed (big splashes,
+slams that displace sand). The ship-on-water floor bug ([N-0031](#n-0031)) was filed too, first in line for the
+report key's gameplay log ([G-0026](#g-0026)).
+
+*Cited in:* `scripts/water-flows-past.ron`.
+
 ---
 
 ## Troubleshooting
@@ -1278,3 +1535,212 @@ After the first walk-and-dig play-test:
 - Block mining ([I-0046](#i-0046)) and softened, run-up-able terrain were built as switchable experiments.
 
 *Cited in:* `scripts/stand-still.ron`.
+
+---
+
+## Issues
+
+Each issue below is a bug found in play-testing or by the game's own tools. The notes follow one pattern: what
+happened, the cause that was found, the fix, and a one-line check. Most were fixed in the fix runs
+([G-0031](#g-0031) to [G-0036](#g-0036)). Some scripts made from play recordings stay private; the recordings
+themselves are never published.
+
+### E-0001
+**Getting out of the floating boat's seat threw the player about 3,700 px.**
+Found by an agent's probe of the ship-on-water report ([N-0031](#n-0031)). On the `float-boat` scenario, a player who
+walked into the cabin and sat down kept a place in the ship's own frame, while the seat wrote world pixels. On *E* out,
+those world pixels were read as ship-frame numbers, and the player was thrown about 3,700 px across the planet at up to
+−13,900 px/s. The fix (fix run 1): sitting down moves you onto the planet first, and getting out of a seat whose room
+opens to the outside stands you up at the seat, still aboard (a closed cockpit still puts you beside the ship). The
+`ship-exit-on-water` script now passes: moved 0.4 px, no detector events. Check: on `float-boat`, walk into the cabin,
+press E to sit and E again, and you stand next to the seat on the boat.
+
+*Shaped:* `crates/sa_server/src/ship/exit_aboard.rs` and `ship.rs`, `crates/sa_client/src/flight_log.rs`, the
+`ship-exit-on-water` script.
+
+### E-0002
+**The player sank through the deck over the boat's bow hold.**
+The closest match to Hearty's "fall under the floor" report ([N-0031](#n-0031)). Dropping about 32 px onto the deck over
+the bow hold, the player was never taken aboard ("no free spot", for 20 ticks) while their feet sank through the plank
+and below the keel into the water. The cause: water currents drifted every wet player, including ones standing aboard
+whose position is in the ship's own frame, and the drift wrapped x by the planet's width, so the player's box left the
+deck. The fix (fix run 1): only players on the planet drift; the water moves the ship and you go with it. A new
+detector (#8, "lost aboard") flags a player who is "aboard" but far outside their ship's picture. Check: on
+`float-boat`, drop or jump onto the deck at the bow end and stand there a few seconds.
+
+*Shaped:* `crates/sa_server/src/water_waves.rs`, `crates/sa_client/src/detectors.rs`, the `sink-through-bow-deck`
+script.
+
+### E-0003
+**Stepping from the cabin roof to the deck threw the player 65 px up.**
+Found by a throwaway probe. Walking off the boat's cabin roof onto the deck, the "walked off a ship" handover threw the
+player about 65 px up before they fell back aboard. It had the same cause as [E-0002](#e-0002) (water drift while
+aboard), so the same fix cured it; the detectors now also check walking-on and walking-off handovers instead of
+excusing them. Check: stand on the cabin roof and walk off its left edge: you drop onto the deck with no jump.
+
+*Shaped:* `crates/sa_server/src/water_waves.rs`, `crates/sa_client/src/detectors.rs`, the `roof-to-deck` script.
+
+### E-0004
+**The detectors missed the seat-exit fling, and false-alarmed on 1 px push-outs.**
+Two faults in the glitch detectors from the report-key work ([G-0026](#g-0026)). They *missed* the fling of
+[E-0001](#e-0001): a ship exit counts as a handover, which the position-jump check excuses, and the next ticks are
+aboard, which are excused too. And they *false-alarmed* in `sky-try-it`, where a tipping shelf pushes the player out by
+exactly 1 px for three ticks running and each push-out counted towards "inside a piece". The fix (fix run 1): three new
+detectors, each a ⚠-labelled setting under Developer: **too fast** (5,000 px/s while not riding), **getting out lands
+too far** (64 px from the seat) and **lost aboard**; and push-outs of 2 px or less no longer count. `sky-try-it` went
+from 1 event to 0, and no other script started raising events.
+
+*Shaped:* `crates/sa_client/src/detectors.rs`, `crates/sa_settings/src/dev.rs`, `apps/mq_client/src/dev_settings.rs`,
+the `ship-exit-on-water` and `sky-try-it` scripts.
+
+### E-0005
+**The first automatic report: a 2 px boarding lift counted as a jump.**
+The first real report the game wrote by itself, from Hearty's play on `float-boat`: "a walking-aboard handover moved
+the player 2.0 px (more than 2 px)". It was not a real jump. Climbing onto the bow lifts you exactly 2 px by design,
+and float rounding made it count as "more than 2". The fix (fix run 1): the detector needs 0.01 px more before it
+counts; the game itself is unchanged. The recording, replayed exactly as a script (`bow-climb-handover`), now raises
+no event. Check: swim to the bow of `float-boat` and climb onto the deck: no "Auto-report saved" message.
+
+*Shaped:* `crates/sa_client/src/detectors.rs`, `crates/sa_client/src/flight_log.rs`.
+
+### E-0007
+**Players could climb falling water.**
+From Hearty's F9 report in the `sea` scenario: "currently, players can climb falling water, this is to be removed as
+its not a mechanic we want", and enough falling water should push you *down*, following gravity. The cause: any water
+beside you counted as a body of water, so a thin stream pouring past made you "swimming", and holding jump swam you up
+it. The fix (fix run 2): water beside you counts only if it is held up and wide (a pool, not a stream), and falling
+water on your head and sides carries you down. The strength is `water.fall_push` (default 15; 0 = off; ⚠ high values
+can pin you under a waterfall). Swimming up in a still pool still works (`swim-up` passes). Check: dig a shaft under
+the `sea`, so water pours down it, jump in and hold jump: you are pushed down into the pool, not up.
+
+*Shaped:* `crates/sa_server/src/water_fall.rs`, `water.rs`, `water_tuning.rs`, `player.rs` and `lib.rs`, the
+`climb-falling-water` and `falling-water-pushes-down` scripts.
+
+### E-0008
+**Falling water didn't push down a player on a ship's deck.**
+Found by an automated read-only code review of the [E-0007](#e-0007) fix, not yet reproduced when written. The fix
+applied only on the planet: a player *aboard* a ship read the world's water without its fall counters, so they could
+still swim up a stream onto a deck. The fix (fix run 3): the water rules aboard now see the fall counters and the
+pieces, and the falling-water push runs aboard too. `deck-under-waterfall`: a 27 px peak, down from 88.5. A longer jump
+hold still climbed about 50 px, because a body aboard didn't push water aside yet ([E-0018](#e-0018)). Check: pour
+water onto yourself on the boat's deck and hold jump: one hop at most.
+
+*Shaped:* `crates/sa_server/src/player/aboard.rs`, `floating/aboard_tick.rs`, `lib.rs` and `report_view.rs`, the
+`deck-under-waterfall` script.
+
+### E-0010
+**An automatic "inside a piece" report on a rocking deck: a false alarm.**
+The game wrote this report itself, three times in one `float-boat` session: the player's box was "inside a piece" for 3
+ticks while aboard. Replaying it showed no real sink. A loose stone that had broken off the hull rested against the
+player on the rocking deck and overlapped only the outer 1 px ring of their box, which is normal contact. The fix (fix
+run 3): aboard a ship, a piece counts as inside the player only when it is deeper than 2 px (`dev.push_out_px`); a real
+sink of 3 px or more still reports, and on the planet any overlap still counts. The flight log now records how deep
+each overlap is. Check: rock the boat with loose debris on its deck and stand against it: no auto-report.
+
+*Shaped:* `crates/sa_client/src/detectors.rs` and `flight_log.rs`, `crates/sa_harness/src/lib.rs` (the `PieceDepthPeak`
+check), the `debris-on-deck` script.
+
+### E-0011
+**Pixel-perfect look: sky-coloured gaps between water and the boat.**
+Hearty's F9 report on `float-boat`: "visual issues in pixel perfect: gaps with water, objects on rotated ships". One
+bug per issue, so the second half became [E-0015](#e-0015). The cause was drawing: the world pushes water out of every
+pixel a boat covers and out of its rooms, but the picture never covered exactly those pixels, so sky showed through as
+bands and slivers. The fix (fix run 4): under each slowly moving floating piece the window draws exactly the pixels the
+world counts as that piece (the *underlay*), and a ship's rooms get a dark backdrop. The new look has dark holds and
+cabin instead of see-through ones; `look.ship_gaps` = `see_through` brings the old look back. Left at the time: guests'
+windows don't know ship rooms, and fast-moving pieces get no underlay. Check: on `float-boat` with the Pixel-perfect
+preset (F7), tip the boat: holds stay dark, never sky.
+
+*Shaped:* `crates/sa_client/src/look/underlay.rs`, `apps/mq_client/src/world_view.rs` and `look_view.rs`,
+`crates/sa_client/src/session/ships.rs`, `crates/sa_settings/src/display.rs` (`look.ship_gaps`).
+
+### E-0012
+**Low waves and splashes were drawn over ground pixels.**
+Hearty's F9 report at the shoreline: low splashing water and waves "can hide ground pixels as it waves past, blocks
+should take priority". It was a drawing bug, not physics: no water cells were found inside ground. Waves, troughs and
+splash drops were drawn without looking at the cell under them, and after ships. The fix (fix run 4): crests are drawn
+only over air, troughs only over water, drops never over solid cells, and moving water is drawn before pieces, ships
+and players. Check: splash at the shoreline and beside the boat: no blue on grey stone or over the hull's planks.
+
+*Shaped:* `crates/sa_client/src/look/ground_first.rs`, `apps/mq_client/src/water_view.rs`, `particle_view.rs` and
+`main.rs`.
+
+### E-0013
+**A player standing on a ship in space tilted it too much.**
+Hearty's F9 report: "the ship should hardly rotate at all for weight difference, only in space". With the player
+standing at one end, the boat in space tilted about 15°. Hearty's answer to the question was about 5% of that tilt.
+The fix (fix run 3): above the top of the atmosphere, the player's weight turns the ship at 5% of before
+(`floating.aboard.player_weight_space`, default 0.05; 0 = none, 1 = as before; ⚠). On water and on the ground nothing
+changed, so a boat still lists under you. On Hearty's recording the tilt went from −14.2° to −0.7°. Check: fly the boat
+into space and stand at one end: it hardly turns; land on water and it still lists.
+
+*Shaped:* `crates/sa_server/src/floating/aboard_tick.rs` and `floating/tuning.rs`,
+`crates/sa_server/src/tuning_table/floating.rs`, the `ship-in-space-player-weight` and `boat-lists-under-player`
+scripts.
+
+### E-0014
+**The sea: fps readings past 144 and stuttering frames.**
+Hearty's F9 report in `sea`, on a 144 Hz screen: the fps "skyrockets past 144" and frames go choppy, only while
+physics runs. Two causes were found. The fps jump was mostly the F3 counter: an average of 1 ÷ each frame's time read
+369 (up to 864) while the real rate stayed at 142–144 with V-sync on. The choppiness was real: frames that ran a
+physics tick took about 8.7 ms and the others about 0.3 ms, and the game clock moved by those uneven steps. The fix
+(fix run 4): an even game clock (`display.smooth_frames`), an honest F3 fps with a frames line, an optional frame cap
+(`display.max_fps`, 0 = off), and chunk-picture rebuilds spread to the frames between ticks
+(`display.spread_pictures`). Measured: the game clock's step spread fell from 4.66 to 0.59 ms. Only partly fixed: the
+sea's physics tick is close to one 144 Hz refresh, so some judder remains, and Hearty's eye decides what feels
+smooth. Fix run 5 added a detector for frames that stay uneven.
+
+*Shaped:* `crates/sa_client/src/frame_pacing.rs`, `apps/mq_client/src/frame_pacing_view.rs`, `main.rs`,
+`speed_log.rs` and `agent.rs`, `crates/sa_settings/src/display.rs`, `crates/sa_client/src/detectors/frames.rs`.
+
+### E-0015
+**Pixel-perfect look: the seat didn't sit on a tilted ship.**
+The second half of Hearty's report in [E-0011](#e-0011), "objects on rotated ships". The seat was a cushion at hip
+height that hung about 5 px above the deck in every look, and it was drawn smooth while the pixel looks draw the hull
+on a pixel grid. The fix (fix run 4): the seat gets a post down to the deck, and in the pixel looks the seat and the
+seated player are drawn on the hull's own grid, turning and snapping with it. Check: board the boat in each F7 look
+and tilt it: the seat and the seated player stay on the deck.
+
+*Shaped:* `crates/sa_client/src/look/attached.rs`, `apps/mq_client/src/ship_view.rs`.
+
+### E-0018
+**Aboard a ship the player's body didn't push water aside.**
+Found by fix run 3 while fixing [E-0008](#e-0008). On land the player's body pushes water out of its space; aboard a
+ship it didn't, so a steady pour onto a player on a deck still let a long jump hold climb about 50 px. The fix (built
+with the flooding run of Spike 1's M3, [G-0024](#g-0024)): a player aboard now pushes the world's water out of their
+space as on land (`floating.aboard.push_water`, on). Holding jump for 5 s under a pour: a peak of 25.3 px, against 40.1
+without the push. Check: on the boat deck under a pour, hold jump for 5 s and you stay about one jump high.
+
+*Shaped:* `crates/sa_server/src/floating/aboard_tick.rs` and `floating/tuning.rs`, `player/aboard.rs`,
+`crates/sa_server/src/tuning_table/floating.rs`, the `deck-under-waterfall-long` script.
+
+### E-0019
+**The boat's edges drawn in a different texture.**
+Hearty's F9 report in the pixel-perfect look: "ship texturing issue with pixel perfect". Strips along the boat's sides
+and bottom showed a fine texture that didn't match the hull's block texture. The first guess was fix run 4's new
+underlay ([E-0011](#e-0011)); the real cause was older. The window kept each floating piece's picture by piece number,
+and **piece numbers start again at 1 in every world**. After Hearty played `float-lab` and then switched to
+`float-boat`, the boat was drawn with `float-lab`'s crate picture stretched to the boat's size, and the "edge strips"
+were the real boat showing through the crate's see-through corners. The fix (fix run 6): every cached piece picture is
+dropped when a new world loads. The bug dated from M4 and only showed because scenarios get switched often. Check: play
+`float-lab`, then load `float-boat` with F1: a normal boat with dark holds.
+
+*Shaped:* `crates/sa_client/src/look/picture_stamp.rs`, `apps/mq_client/src/world_view.rs`.
+
+### E-0020
+**A small floating crate drawn as a shrunken boat.**
+Hearty's F9 report in `float-lab`: a tipped 2 × 2 wooden frame drawn with a black whole-pixel staircase behind it.
+Hearty noted that restarting fixed it, which pointed at switching scenarios without restarting. It was
+[E-0019](#e-0019) the other way round: after `float-boat`, `float-lab`'s crate (piece 1) was drawn as the tipped boat
+shrunk to 16 × 16, and the air pocket round the real crate showed as the black staircase. The same fix (fix run 6)
+covers it. Check: play `float-boat`, then load `float-lab` with F1: the crate floats as a crate.
+
+*Shaped:* `crates/sa_client/src/look/picture_stamp.rs`.
+
+### E-0042 (example id)
+Not a real note. Comments and tests use it as a sample issue number, for example for a report folder renamed
+`E-0042-files/` (`crates/sa_client/src/replay.rs` and `report.rs`, `crates/sa_harness/src/to_script.rs`).
+
+### E-0099 (example id)
+Not a real note. A test in `crates/sa_harness/src/to_script.rs` uses it as a sample issue number for a report folder
+outside the project.

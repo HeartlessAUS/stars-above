@@ -13,6 +13,8 @@
 #![enable(implicit_some)]
 (
     title: "A deep sand bed",
+    category: "Sand and crumbs",
+    tags: ["spike-0", "M3b"],
     description: "40 px of loose sand over stone. Stand to sink your feet in (footprints either side), walk to leave a trail.",
     seed: 1,
     start_block_x: 512,

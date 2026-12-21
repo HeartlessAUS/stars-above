@@ -14,6 +14,8 @@
 #![enable(implicit_some)]
 (
     title: "Orbit sandfall (a sand column falling while you are in orbit)",
+    category: "Sky and orbit",
+    tags: ["spike-1", "M1"],
     description: "A tall cleared cavern with a column of sand hanging near the top and the tiny ship (no crate) to your right. Get in and use the F5 Space tab to go into orbit; the sand below should fall straight down, never shedding sideways in mid-air.",
     seed: 1,
     start_block_x: 512,

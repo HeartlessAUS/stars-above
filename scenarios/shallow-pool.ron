@@ -10,6 +10,8 @@
 #![enable(implicit_some)]
 (
     title: "A shallow pool between walls (M4 review V-0010, H6)",
+    category: "Water",
+    tags: ["spike-0", "M4"],
     description: "A pool 2 blocks (16 px) deep and 15 blocks wide, shallower than you are tall, between stone walls 3 blocks (24 px) high. You start standing on its floor in the middle. Used to be a trap once you'd spent your exit jump: the floor never re-armed it.",
     seed: 1,
     start_block_x: 512,

@@ -2655,6 +2655,7 @@ dependencies = [
 name = "mq_client"
 version = "0.0.1"
 dependencies = [
+ "image 0.24.9",
  "macroquad",
  "physbench",
  "sa_client",
@@ -3671,6 +3672,7 @@ dependencies = [
  "sa_save",
  "sa_scenarios",
  "sa_server",
+ "sa_sim",
  "sa_world",
  "serde",
 ]

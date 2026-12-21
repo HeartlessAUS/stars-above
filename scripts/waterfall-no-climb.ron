@@ -1,0 +1,35 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+//   cargo run -p sa_harness -- waterfall-no-climb
+//
+// Fix run 3 (plan G-0033; idea I-0146): a public check of E-0007's rule (falling water can't be climbed; it carries
+// you down). E-0007's own scripts start from a save of Hearty's world, which stays private, so the public repo's CI
+// had only unit tests for it. This one makes its waterfall with the pour tool held at a fixed spot 40 px above the
+// arena's floor (`AimStart`, so it doesn't follow the player), at 600 px/s: a steady stream onto the head that splits
+// down both sides.
+// MEASURED (21 Dec): Peak 6.2 px, MovedY +0.4 (a pinned hop). With `water.fall_push` 0 the same hold is an ordinary
+// jump, Peak 26.2 px: this script FAILS then (its fail-first proof:
+// `--first 'Debug(Set(key: "water.fall_push", value: Float(0.0)))'`).
+#![enable(implicit_some)]
+(
+    title: "Holding jump under a waterfall doesn't climb it",
+    description: "I-0146: on the arena, a stream poured onto your head (600 px/s from 40 px up); holding jump for 3 s gets you at most a pinned hop, never up the stream; nothing made or lost.",
+    scenario: "arena",
+    steps: [
+        Wait(30),
+        Select("water"),
+        PlaceTool(Pour),
+        Debug(PourRate(600.0)),
+        AimStart(5, -40),                                     // over the middle of your head, fixed in the world
+        Hold(Place),
+        Wait(60),                                             // a second of water pouring onto you
+        Mark("under the waterfall"),
+        Screenshot("under the waterfall"),
+        Hold(Jump), Wait(180), Release(Jump),
+        Screenshot("after 3 s holding jump"),
+        Check(Peak(min: 0, max: 12)),                         // a pinned hop at most (measured 6.2; no push: 26.2)
+        Check(MovedY(min: -2, max: 10)),                      // not lifted (measured +0.4)
+        Release(Place),
+        Check(WaterTotal),
+        Check(Suspicious(max: 0)),
+    ],
+)

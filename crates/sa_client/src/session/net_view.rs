@@ -55,6 +55,8 @@ pub struct GuestLink {
     pub(super) seats: Vec<(u32, f64, f64)>,
     /// Spike 1 M1 run 2 (C5): every hot ship's re-entry heat as last sent (`ShipHeat`): ship piece id → 0–255.
     pub(super) heat: std::collections::BTreeMap<u32, u8>,
+    /// Spike 1 M3 run 4 (D6): ships' room maps and room water as last sent (`ShipRooms`, `RoomWater`; `room_view.rs`).
+    pub(super) rooms: super::room_view::GuestRooms,
 }
 
 impl GuestLink {
@@ -73,6 +75,7 @@ impl GuestLink {
             host_stats: None,
             seats: Vec::new(),
             heat: std::collections::BTreeMap::new(),
+            rooms: Default::default(),
         }
     }
 
@@ -273,6 +276,20 @@ impl Session {
                             g.heat.insert(id, b);
                         }
                     }
+                }
+            }
+            // Spike 1 M3 run 4 (D6): a ship's room map, and ships' room water (`room_view.rs`). Ships whose pieces
+            // have gone are forgotten whenever news arrives.
+            ServerMsg::ShipRooms { ship, w, h, runs } => {
+                if let Some(g) = self.guest.as_mut() {
+                    g.rooms.on_ship_rooms(ship, w, h, &runs);
+                }
+            }
+            ServerMsg::RoomWater { tick, ships } => {
+                let pieces: std::collections::BTreeSet<u32> = self.pieces.keys().copied().collect();
+                if let Some(g) = self.guest.as_mut() {
+                    g.rooms.on_room_water(tick, ships);
+                    g.rooms.retain(|id| pieces.contains(&id));
                 }
             }
             _ => {}

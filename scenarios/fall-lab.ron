@@ -11,6 +11,8 @@
 #![enable(implicit_some)]
 (
     title: "Fall lab: heavy slabs fall a long way (M4 slices 3-4)",
+    category: "Breaking and pieces",
+    tags: ["spike-0", "M4"],
     description: "You start on top of a stone pillar 12 blocks tall. A 5 x 2 block slab hangs off each side of its top by a one-block neck. Right: dig the neck (block 2, -12) and the slab falls 10 blocks onto the stone floor: a hard landing that chips pixels off it (debris particles). Left: dig the neck (block -2, -12) and the slab falls 11 blocks into a water bay 9 blocks wide (3 of water): it splashes water out as particles, which land back as water.",
     seed: 1,
     start_block_x: 600,

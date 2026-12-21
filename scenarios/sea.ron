@@ -8,6 +8,8 @@
 #![enable(implicit_some)]
 (
     title: "Sea (a beach on the normal planet)",
+    category: "Water",
+    tags: ["spike-1", "M2"],
     description: "The normal planet with a sea 40 px above its average ground line. You start on a beach with the sea to your left. Spike 1 M2.",
     seed: 1,
     start_block_x: 606,

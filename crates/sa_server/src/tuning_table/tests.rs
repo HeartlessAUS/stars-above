@@ -23,11 +23,21 @@ fn ron_text_of(v: &TuneValue) -> String {
     }
 }
 
-/// The rows added after the bridge with no legacy command (set only by `Set`, saves and presets), exactly: Spike 1
+/// The rows added after the bridge with no legacy command (set only by `Set`, saves and presets), exactly: fix run
+/// 2's player-and-water settings (G-0032, on the Water tab before the floating rows), Spike 1
 /// M3 slice B's walking-aboard settings and M3 run 3's slice C (density and buoyancy) and D (room water) (the
 /// floating tab's rows), then the bridge run 3's sky settings (L5), then the flight track's flight model and landing
-/// helpers (G-0027 A, D): in the table's row order.
-const SET_ONLY: [&str; 20] = [
+/// helpers (G-0027 A, D), then fix run 3's (G-0033) water numbers (on the Water tab after fix run 2's), aboard
+/// weight in space and the seat exit, then M3 run 4's aboard water push (E-0018) and flooding numbers (D4): in the
+/// table's row order.
+const SET_ONLY: [&str; 34] = [
+    "water.fall_push",
+    "water.flows_past",
+    "water.body_px",
+    "water.held_look_px",
+    "water.head_look_px",
+    "water.flows_past_px",
+    "water.fall_push_swim_top",
     "floating.aboard.frame",
     "floating.aboard.feel",
     "floating.aboard.feel_smoothing_s",
@@ -35,12 +45,19 @@ const SET_ONLY: [&str; 20] = [
     "floating.aboard.player_weight",
     "floating.aboard.air_reach_px",
     "floating.aboard.leave_margin_px",
+    "floating.aboard.player_weight_space",
+    "floating.aboard.exit_mode",
+    "floating.aboard.push_water",
     "floating.density_model",
     "floating.buoyancy",
     "floating.water_drag",
     "floating.settle_afloat",
     "floating.room_water_weight",
     "floating.slosh_lag_s",
+    "floating.leak_speed",
+    "floating.leak_k",
+    "floating.leak_cap",
+    "floating.settle_on_ships",
     "sky.blocks_hold",
     "sky.sand_gravity",
     "space.flight_model",

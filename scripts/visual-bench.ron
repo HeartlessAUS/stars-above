@@ -1,0 +1,38 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:
+//   cargo run -p sa_harness -- visual-bench            (no window, prints PASS/FAIL)
+//   agent window (pictures in target/agent/shots/visual-bench/):
+//   cargo run --profile play --target-dir target/agent -p mq_client -- --agent --script visual-bench
+//   With `--settings <file>` holding `look.*` values (e.g. "look.rotation": Choice("rotsprite")) the same pictures
+//   come out in another look (plan G-0028 step 7: one run per preset, pictures at the same ticks).
+#![enable(implicit_some)]
+(
+    title: "Visual bench: the same moving things, ready to be drawn in every look",
+    description: "Visual bench (G-0028, I-0140): on the visual-bench stage a crate drops into the pool and splashes, a slab tips over a ledge and rests tilted, a crate tumbles off a peg, crumbs heap up, and the tiny ship hovers 16 px up tilted 25 degrees (the test path, no pilot). Settling is off so the tilted pieces stay pieces for the pictures. Pictures wide at 3x, then close at 6x; the player hops at the end so it is caught between pixels. The checks pin what the pictures show (4 pieces, something tilted, splash made, nothing made or lost); the pictures themselves are the agent window's (one run per look).",
+    scenario: "visual-bench",
+    steps: [
+        Debug(Particles(Settle(false))),    // resting pieces stay pieces, so a tilted slab stays tilted for the pictures
+        Debug(Floating(TestPath(Tilt(lift_px: 16.0, roll_deg: 25.0)))), // the ship: hover 16 px, then tilt 25 degrees
+        Zoom(-1),                           // 4x -> 3x for the wide pictures: every lane but the far crumbs in view
+        Mark("start"),
+        Wait(30),
+        Screenshot("falling"),
+        Wait(30),
+        Screenshot("splash and tipping"),
+        Wait(90),
+        Check(Pieces(min: 4, max: 4)),      // 3 loose pieces and the ship
+        Check(PieceTilt(min: 10, max: 60)), // at least one piece well off level (the ship at 25, the slab)
+        Check(Splashed(min: 1, max: 100000)),
+        Check(PixelsConserved),
+        Screenshot("resting, wide"),
+        Zoom(2),                            // 3x -> 6x, close enough to see the pixels
+        Wait(90),                           // the zoom glides there (camera.zoom_smoothing)
+        Check(DrawnZoom(min: 5.99, max: 6.01)),
+        Screenshot("tilted ship and slab, close"),
+        Hold(Jump), Wait(9), Release(Jump),  // caught mid-hop: the player between whole pixels
+        Screenshot("mid-hop, close"),
+        Wait(60),
+        Check(OnGround(true)),
+        Check(PixelsConserved),
+    ],
+)

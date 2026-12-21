@@ -17,6 +17,8 @@
 #![enable(implicit_some)]
 (
     title: "Sea all round (bench)",
+    category: "Water",
+    tags: ["spike-1", "M2", "bench"],
     description: "The normal planet drowned: one sea wrapping the whole strip, over every hill, with a dry chamber sealed under the start. A bench for Spike 1's water. Spike 1 M2.",
     seed: 1,
     start_block_x: 512,

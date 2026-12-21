@@ -80,6 +80,12 @@ impl Session {
         self.recorder.as_ref().map(Recorder::size)
     }
 
+    /// Where this session's world began (the last load): kept on every load, recorder on or off. A report's
+    /// `start.sav` / `start.txt` comes from here (report key run 2).
+    pub fn start_point(&self) -> Option<&Start> {
+        self.start_point.as_ref()
+    }
+
     /// The check hash of the server now (see [`check_hash`]); None for a guest.
     pub fn check_hash(&self) -> Option<u32> {
         self.srv().map(check_hash)
@@ -113,6 +119,13 @@ impl Session {
     /// Keep `point` as the start, and start the recorder again from it if it's on (a load begins a new recording: the
     /// plan's "restart from the new load").
     fn new_start(&mut self, point: StartPoint, prior: Vec<u8>) {
+        let what = match &point {
+            StartPoint::Scenario { name, .. } => format!("loaded scenario {name}"),
+            StartPoint::Save { name, bytes } => {
+                format!("loaded save {name} ({} bytes)", bytes.len())
+            }
+        };
+        self.log_note(what); // report key run 2: the gameplay log says what was loaded
         let start = Start {
             point,
             materials_ron: self.materials.to_ron(),
@@ -137,6 +150,7 @@ impl Session {
     /// Hook: something changed the server without a message (see [`RecEvent`]). Nothing happens while the recorder is
     /// off.
     pub(super) fn rec_event(&mut self, e: RecEvent) {
+        self.note_event(&e); // report key run 2: into the gameplay log too (`session/log_notes.rs`)
         if let Some(r) = self.recorder.as_mut() {
             r.on_event(e);
         }
@@ -171,7 +185,7 @@ impl Session {
         if let Ok(t) = codec::from_bytes(&start.prior_tuning) {
             server.tuning = t;
         }
-        s.server = Some(server);
+        s.server = Some(Box::new(server)); // fix run 5: boxed, so a Session stays small (session.rs)
         let mut warnings = match &start.point {
             StartPoint::Scenario { name, scenario_ron } => {
                 let scenario = sa_scenarios::parse(scenario_ron)

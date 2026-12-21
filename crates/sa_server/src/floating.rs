@@ -22,10 +22,14 @@
 //! pieces are afloat (they don't settle into blocks); `actions.rs`: `Tip`. A mixed piece's mass comes from its
 //! pixels (`physics/mass.rs`).
 //!
-//! **Slice D (rooms and room water, P7's second half; this run: D1–D3).** `rooms.rs`: each ship's rooms, found when
+//! **Slice D (rooms and room water, P7's second half; run 3: D1–D3).** `rooms.rs`: each ship's rooms, found when
 //! it's made (`sa_sim::rooms`, the region engine's second Rule) and put in the pieces' mask so world water keeps out
-//! (`crumble/rooms_mask.rs`); `room_water.rs`: the water inside them (the `FillRoom` tool for now; flooding through
-//! openings is D4), laid out deepest-first under the lagged roll and weighing on the ship.
+//! (`crumble/rooms_mask.rs`); `room_water.rs`: the water inside them, laid out deepest-first under the lagged roll
+//! and weighing on the ship.
+//!
+//! **Run 4 (D4–D6).** `flooding.rs`: water in and out through a ship's openings (holes, doorways, between rooms);
+//! `actions.rs` gains `OpenHole` (cut a block out of a hull: the scripts' hole until slice E digs ships);
+//! `room_news.rs`: guests are told each ship's room map and room water, so every window draws it.
 //!
 //! ```text
 //!  Server::handle  Debug(Floating(TestPath / PutOnDeck))  ──► floating_action: remembered in `FloatingState`
@@ -44,7 +48,9 @@ pub use tuning::FloatingTuning;
 // Slice B: walking aboard, the server's side (handovers, the player boxes, stepping a player aboard).
 mod aboard_tick;
 pub use aboard_tick::AboardStats;
-pub(crate) use aboard_tick::{player_boxes, step_player, with_world_view, world_copy};
+pub(crate) use aboard_tick::{
+    aboard_weight_kg, player_boxes, step_player, with_world_view, world_copy,
+};
 #[cfg(test)]
 mod aboard_tests;
 // Slice C (C0): loose pieces a scenario drops in at the start (`floating/loose.rs`).
@@ -62,6 +68,11 @@ mod float_tests;
 mod rooms;
 // Slice D (D3): water inside a ship's rooms, that weighs and slops (`floating/room_water.rs`).
 mod room_water;
+// Run 4 (D4): water in and out of rooms through a ship's openings (`floating/flooding.rs`).
+mod flooding;
+pub use flooding::{FloodStats, ONE_G_PX, RoomFlow};
+// Run 4 (D6): telling guests about ships' rooms and their water (`floating/room_news.rs`).
+mod room_news;
 
 use crate::Server;
 use sa_net::FloatingCmd;
@@ -94,6 +105,10 @@ pub(crate) struct FloatingState {
     rooms: BTreeMap<u32, sa_sim::rooms::ShipRooms>,
     /// Slice D (D3): each ship's room water, by piece id (`floating/room_water.rs`).
     water: BTreeMap<u32, room_water::ShipWater>,
+    /// Run 4 (D4): flooding's work numbers and each ship's rooms' last tick (`floating/flooding.rs`).
+    flood: flooding::FloodState,
+    /// Run 4 (D6): what the guests were last told about each ship's rooms and room water (`floating/room_news.rs`).
+    news: room_news::RoomNewsState,
 }
 
 impl Server {
@@ -105,6 +120,7 @@ impl Server {
             FloatingCmd::PutOnDeck { ship, u } => self.floating.put_on_deck = Some((ship, u)),
             FloatingCmd::Tip { ship, deg } => self.floating.tip = Some((ship, deg)),
             FloatingCmd::FillRoom { ship, room, px } => self.fill_room(ship, room, px),
+            FloatingCmd::OpenHole { ship, bx, by } => self.open_hole(ship, bx, by), // run 4 (D4)
             FloatingCmd::Model(_) => {} // a setting, not an action (`Tuning::apply`, `floating/tuning.rs`)
         }
     }

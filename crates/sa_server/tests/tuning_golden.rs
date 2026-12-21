@@ -533,6 +533,10 @@ fn hash(t: &Tuning) -> u64 {
         f.settle_afloat,
         f.room_water_weight,
         f.slosh_lag_s,
+        f.leak_speed, // M3 run 4 (D4), appended after slosh_lag_s
+        f.leak_k,
+        f.leak_cap,
+        f.settle_on_ships, // M3 run 4 (finding 2)
     ));
     let floating_tail = tail.len();
     tail.extend(sa_net::codec::to_bytes(&t.sky));
@@ -543,6 +547,8 @@ fn hash(t: &Tuning) -> u64 {
     // Flight track run 1 (G-0027) appended five fields at the end of `space`, which comes just before `floating` in
     // postcard's bytes (`planet` isn't serialised): cut them out of the middle the same way (`without_flight_fields`).
     let head = without_flight_fields(t, &all[..all.len() - tail.len()], floating_tail);
+    // Fix run 2 (G-0032) appended two fields at the end of `water`, which comes just before `space`: cut them out too.
+    let head = without_player_water_fields(t, &head, floating_tail);
     let d = Tuning::default().floating;
     assert_eq!(
         (
@@ -562,8 +568,22 @@ fn hash(t: &Tuning) -> u64 {
         "a legacy command changed an M3 floating setting"
     );
     assert_eq!(
-        (f.room_water_weight, f.slosh_lag_s),
-        (d.room_water_weight, d.slosh_lag_s),
+        (
+            f.room_water_weight,
+            f.slosh_lag_s,
+            f.leak_speed,
+            f.leak_k,
+            f.leak_cap,
+            f.settle_on_ships
+        ),
+        (
+            d.room_water_weight,
+            d.slosh_lag_s,
+            d.leak_speed,
+            d.leak_k,
+            d.leak_cap,
+            d.settle_on_ships
+        ),
         "a legacy command changed an M3 room water setting"
     );
     assert_eq!(
@@ -607,6 +627,66 @@ fn without_flight_fields(t: &Tuning, head: &[u8], floating_tail: usize) -> Vec<u
     );
     let mut out = head[..start].to_vec();
     out.extend_from_slice(&head[end_of_space..]);
+    out
+}
+
+/// `head` (as [`without_flight_fields`] left it: the flight fields already cut out of `space`) without fix run 2's
+/// two appended `water` fields (`fall_push`, `flows_past`; G-0032) and fix run 3's five after them (`body_px`,
+/// `held_look_px`, `head_look_px`, `flows_past_px`, `fall_push_swim_top`; G-0033, I-0144), checked to be their
+/// defaults: no legacy command may touch them. `water` is serialised just before `space`, which is just before
+/// `floating`'s old part.
+fn without_player_water_fields(t: &Tuning, head: &[u8], floating_tail: usize) -> Vec<u8> {
+    let (w, s) = (&t.water, &t.space);
+    let fields = sa_net::codec::to_bytes(&(
+        w.fall_push,
+        w.flows_past,
+        w.body_px,
+        w.held_look_px,
+        w.head_look_px,
+        w.flows_past_px,
+        w.fall_push_swim_top,
+    ));
+    let flight = sa_net::codec::to_bytes(&(
+        s.flight_model,
+        s.landing_assist,
+        s.landing_assist_height_px,
+        s.landing_assist_lift,
+        s.landing_assist_level,
+    ));
+    let floating_old = sa_net::codec::to_bytes(&t.floating).len() - floating_tail;
+    let space_old = sa_net::codec::to_bytes(&t.space).len() - flight.len();
+    let end_of_water = head.len() - floating_old - space_old;
+    let start = end_of_water - fields.len();
+    assert_eq!(
+        &head[start..end_of_water],
+        &fields[..],
+        "fix run 2's fields are the end of `water`"
+    );
+    let d = Tuning::default().water;
+    assert_eq!(
+        (w.fall_push, w.flows_past),
+        (d.fall_push, d.flows_past),
+        "a legacy command changed a fix run 2 water setting"
+    );
+    assert_eq!(
+        (
+            w.body_px,
+            w.held_look_px,
+            w.head_look_px,
+            w.flows_past_px,
+            w.fall_push_swim_top
+        ),
+        (
+            d.body_px,
+            d.held_look_px,
+            d.head_look_px,
+            d.flows_past_px,
+            d.fall_push_swim_top
+        ),
+        "a legacy command changed a fix run 3 water setting"
+    );
+    let mut out = head[..start].to_vec();
+    out.extend_from_slice(&head[end_of_water..]);
     out
 }
 

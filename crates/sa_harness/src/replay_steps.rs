@@ -5,7 +5,8 @@
 //! - `Record(true)` switches the recorder on. It must come before the first tick (a recording starts right after a
 //!   load), so put it first; `Record(false)` switches it off.
 //! - `Replay("self")` replays this script's own recording so far; `Replay("<path>")` replays a recording file (a
-//!   `.rec` file, or a folder holding `recording.rec`; relative paths are from the project folder). The replay gets a
+//!   `.rec` file, or a folder holding one: `inputs.rec` in a bug report's folder, `recording.rec` from `--record`;
+//!   relative paths are from the project folder). The replay gets a
 //!   session of its own, made at the recording's start, which then REPLACES the script's session: one tick per
 //!   `advance`, so the agent window shows it moving and later checks look at the replayed world. When it ends, the
 //!   step passes only if every tick's check hash and the end fingerprint equal the recording's.
@@ -23,19 +24,37 @@ pub(crate) struct ReplayRun {
     pub(crate) replay: Replay,
     /// What the step named (`self` or a path), for its result line.
     pub(crate) what: String,
+    /// `Replay` (true): every tick must equal the recording. `ReplayInputs` (false, fix run 1): the recording's inputs
+    /// are played and a difference is only reported, because a bug fixed since the report was made SHOULD change
+    /// what happens (the script's own checks then say whether the bug is gone).
+    pub(crate) exact: bool,
 }
 
 impl ReplayRun {
     /// The step's result line and whether it passed.
     pub(crate) fn verdict(&self, s: &Session) -> (bool, String) {
         let r: ReplayResult = self.replay.result(s);
-        (r.exact(), format!("Replay('{}'): {}", self.what, r.line()))
+        if self.exact {
+            return (r.exact(), format!("Replay('{}'): {}", self.what, r.line()));
+        }
+        let ended = r.ticks == r.recorded_ticks;
+        let line = format!(
+            "ReplayInputs('{}'): {} (inputs only: a difference is allowed)",
+            self.what,
+            r.line()
+        );
+        (ended, line)
     }
 }
 
-/// Start `Replay(what)`: read the recording (this session's own for `self`), make the replay's session and put it
-/// in place of `s`. `outbox`: the script's own driftmail folder.
-pub(crate) fn start(what: &str, s: &mut Session, outbox: PathBuf) -> Result<ReplayRun, String> {
+/// Start `Replay(what)` (`exact`) or `ReplayInputs(what)`: read the recording (this session's own for `self`), make
+/// the replay's session and put it in place of `s`. `outbox`: the script's own driftmail folder.
+pub(crate) fn start(
+    what: &str,
+    exact: bool,
+    s: &mut Session,
+    outbox: PathBuf,
+) -> Result<ReplayRun, String> {
     let rec = if what == "self" {
         s.recording()
             .ok_or("Replay(\"self\") needs Record(true) as the script's first step")?
@@ -47,6 +66,7 @@ pub(crate) fn start(what: &str, s: &mut Session, outbox: PathBuf) -> Result<Repl
     Ok(ReplayRun {
         replay,
         what: what.to_string(),
+        exact,
     })
 }
 

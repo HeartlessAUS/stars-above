@@ -43,6 +43,10 @@ proptest = "=1.12.0"
 macroquad = "=0.4.16"
 # Rigid-body physics for M4's falling pieces (chosen by the physics bench, D-0020). Plain Rust, no engine.
 rapier2d = "=0.36.1"
+# Fix run 5: the bug report's screenshot (shot.png), written smaller and without macroquad's `export_png`, which
+# panics when a file can't be written. NOT a new crate: macroquad already builds this exact version (with png and
+# tga), so nothing new is downloaded or compiled. Licence: MIT OR Apache-2.0.
+image = { version = "=0.24.9", default-features = false, features = ["png"] }
 # postcard: things to compact bytes (MIT OR Apache-2.0; 2.0 is still a release candidate, so 1.2), without its
 # embedded-device extras. Used by M6 saves (G-0018: serde → postcard → lz4_flex) and M7's message bytes (G-0017).
 postcard = { version = "=1.2.0", default-features = false, features = ["use-std"] }

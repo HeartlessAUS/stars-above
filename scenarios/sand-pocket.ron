@@ -10,6 +10,8 @@
 #![enable(implicit_some)]
 (
     title: "Sand pocket over your head",
+    category: "Sand and crumbs",
+    tags: ["spike-0", "M3"],
     description: "A stone tub of sand on a one-block shelf, up and to the right. Dig the shelf (block 6, -5) and the sand pours through.",
     seed: 1,
     start_block_x: 512,

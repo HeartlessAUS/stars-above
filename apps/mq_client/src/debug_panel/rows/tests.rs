@@ -106,7 +106,13 @@ fn no_tab_spells_out_a_settings_label() {
 
 #[test]
 fn the_panels_tabs_are_the_tables_tabs() {
-    assert_eq!(super::super::TABS, tuning_table::F5_TABS);
+    // The server's settings table names the F5 tabs its rows live on. The visual bench's Look tab (G-0028) comes after
+    // them: it holds YOUR window's settings, never the server's, so the table has no rows for it (and sa_server stays
+    // untouched by a drawing-only change).
+    let tabs = super::super::TABS;
+    let server = tuning_table::F5_TABS;
+    assert_eq!(&tabs[..server.len()], &server[..]);
+    assert_eq!(&tabs[server.len()..], &["Look"]);
 }
 
 #[test]

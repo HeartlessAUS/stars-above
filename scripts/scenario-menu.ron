@@ -1,0 +1,42 @@
+// Scenario menu (plan G-0029, idea I-0112): pictures of the F1 menu in the agent window: open on the default planet,
+// filtered by "sand", the Water category chosen, and the world after Enter loaded `sea` from it.
+//
+//   cargo run --profile play --target-dir target/agent -p mq_client -- --agent --script scenario-menu
+//
+// Pictures land in target/agent/shots/scenario-menu/. The menu is drawn with plain rectangles and text (not macroquad's
+// `ui`), so the screenshots show it. Headless (`sa_harness`) there's no menu: the `Menu` steps do nothing there and the
+// script just stands on the default planet, so its fingerprint only says the menu changes nothing in the world.
+// The window carries a `Menu` command out at the start of its next frame, hence a `Wait(2)` before each picture.
+#![enable(implicit_some)]
+(
+    title: "Scenario menu pictures (agent window)",
+    description: "Open the menu, search 'sand', pick the Water category, load sea from it.",
+    scenario: "default",
+    steps: [
+        Wait(30),
+        Menu("open"),
+        Wait(2),
+        Screenshot("menu open"),
+        Menu("type sand"),
+        Wait(2),
+        Screenshot("filtered sand"),
+        Menu("clear"),
+        Menu("group Water"),
+        Menu("down"),
+        Menu("down"),
+        Menu("down"),
+        Wait(2),
+        Screenshot("category Water"),
+        Menu("enter"),
+        Wait(90),
+        Screenshot("after loading"),
+        // Open it again: `sea` is now at the top of Recent, and the menu opens on the Water category with sea chosen.
+        Menu("open"),
+        Menu("group Recent"),
+        Wait(2),
+        Screenshot("recent"),
+        Menu("close"),
+        Wait(2),
+        Check(ClientMatchesServer),
+    ],
+)

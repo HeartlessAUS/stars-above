@@ -10,6 +10,8 @@
 #![enable(implicit_some)]
 (
     title: "Pieces crowded round the whole planet (M4 review V-0010, H1)",
+    category: "World edges and stress",
+    tags: ["spike-0", "M4"],
     description: "A flat stone floor right round the planet (block row 120, below every hill), with a 2 x 1 stone island floating 12 blocks above it every 32 blocks (256 px): 32 of them, too close together for the physics seam window's old 'biggest gap' rule. One more island, 4 blocks long, lies across the planet's wrap seam (block columns 1021..1023 and 0). Switch 'break off at load' on and they all fall at once. Before the V-0010 fix the seam window had nowhere to go and the piece across the seam fell out of the bottom of the world.",
     seed: 1,
     start_block_x: 16,

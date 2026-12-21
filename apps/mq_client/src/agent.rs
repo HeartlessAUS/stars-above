@@ -23,6 +23,10 @@
 //! - Report key (G-0026 step 2): `--agent --replay <folder or .rec file>` plays a recording (`sa_client`'s
 //!   `replay.rs`) one tick per frame instead of a script, with a picture every 5 seconds of play and one at the end
 //!   (`target/agent/shots/replay-<name>/`); the report says whether every tick matched the recording.
+//! - Frame pacing (fix run 4, G-0034, E-0014): `--realtime` runs the ticks on the game's own clock instead (60 a
+//!   second whatever the screen's rate, through `display.smooth_frames` like the game), so `--speed-out` shows the
+//!   frame times, game clock steps and ticks a frame that Hearty's window has. The world plays exactly the same
+//!   ticks either way; only how many fall in each frame changes.
 
 use macroquad::prelude::*;
 use sa_client::session::Session;
@@ -62,6 +66,10 @@ pub struct AgentRun {
     finished: bool,
     /// Frame and tick times for the speed check (`speed_log.rs`; printed as a `SPEED` line at the end).
     speed: crate::speed_log::SpeedLog,
+    /// Fix run 4 (G-0034, E-0014): `--realtime` runs ticks on the game's own clock (60 a second, however fast the
+    /// screen is) instead of one a frame, so the speed log shows the frame pacing Hearty's game has. The clock's time
+    /// not yet used by a tick (s), like the session's own.
+    realtime: Option<f64>,
 }
 
 impl AgentRun {
@@ -107,27 +115,63 @@ impl AgentRun {
             shots_taken: 0,
             finished: false,
             speed: crate::speed_log::SpeedLog::from_args(),
+            realtime: std::env::args().any(|a| a == "--realtime").then_some(0.0),
         };
         Ok((run, session))
     }
 
-    /// Instead of reading the keyboard: move the script on by one tick (or stop for a picture). A guest window (M7
-    /// `--join`) then applies whatever the host has sent.
-    pub fn advance(&mut self, session: &mut Session) {
-        self.speed.tick_starts();
+    /// Instead of reading the keyboard: move the script on by one tick (or stop for a picture), or with `--realtime`
+    /// by the ticks `game_dt` (the game clock's step, s) makes due. A guest window (M7 `--join`) then applies
+    /// whatever the host has sent. Returns the world ticks run.
+    pub fn advance(&mut self, session: &mut Session, game_dt: f64) -> u32 {
+        self.speed.frame_starts(get_frame_time(), game_dt);
+        let due = match self.realtime.as_mut() {
+            None => 1,
+            Some(left) => {
+                // The session's own accumulator rule (`Session::update`), so the ticks a frame match the game's.
+                *left = (*left + game_dt).min(0.25);
+                let n = (*left / sa_server::TICK_DT).floor();
+                *left -= n * sa_server::TICK_DT;
+                n as u32
+            }
+        };
+        let mut ticked = 0;
+        for _ in 0..due {
+            if self.finished {
+                break;
+            }
+            ticked += self.step(session) as u32;
+        }
+        ticked
+    }
+
+    /// One step of the script (see [`AgentRun::advance`]). True if a world tick ran.
+    fn step(&mut self, session: &mut Session) -> bool {
         let started = std::time::Instant::now();
-        match self.runner.advance(session) {
+        let ticked = match self.runner.advance(session) {
             Advance::Ticked => {
                 // Report key: a replay has no Screenshot steps of its own, so it gets a picture every few seconds.
-                if self.runner.replaying() && self.runner.ticks.is_multiple_of(REPLAY_SHOT_EVERY) {
+                // Not with `--realtime` (fix run 4): saving a picture stalls a frame, which would spoil the timing.
+                if self.realtime.is_none()
+                    && self.runner.replaying()
+                    && self.runner.ticks.is_multiple_of(REPLAY_SHOT_EVERY)
+                {
                     self.pending_shot = Some(format!("replay tick {}", session.tick_count()));
                 }
+                true
             }
-            Advance::Screenshot(label) => self.pending_shot = Some(label),
-            Advance::Done => self.finished = true,
-        }
+            Advance::Screenshot(label) => {
+                self.pending_shot = Some(label);
+                false
+            }
+            Advance::Done => {
+                self.finished = true;
+                false
+            }
+        };
         session.net_receive();
-        (self.speed).tick_done(get_frame_time(), started.elapsed(), session);
+        (self.speed).tick_done(started.elapsed(), session, ticked);
+        ticked
     }
 
     /// What the script is pressing and pointing at (for drawing the cursor).
@@ -148,6 +192,23 @@ impl AgentRun {
     /// Flight track (G-0027 B): tell the script what zoom this frame drew (its `DrawnZoom` checks read it).
     pub fn set_drawn_zoom(&mut self, zoom: f64) {
         self.runner.view.drawn_zoom = Some(zoom);
+    }
+
+    /// What the script's report steps want on screen (report key run 2): the "What happened?" box's words and the
+    /// last saved report's folder name.
+    pub fn report_view(&self) -> (Option<String>, Option<String>) {
+        let v = &self.runner.view;
+        (v.report_box.clone(), v.report_saved.clone())
+    }
+
+    /// Scenario menu (G-0029): the script's `Menu(...)` commands since the last frame, used once.
+    pub fn take_menu_commands(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.runner.view.menu)
+    }
+
+    /// Scenario menu (G-0029): the menu loaded another scenario under the script; its checks start again from it.
+    pub fn world_replaced(&mut self) {
+        self.runner.world_replaced();
     }
 
     /// A screenshot will be taken after this frame is drawn (so anything that only updates now and then, like the F6
@@ -212,6 +273,15 @@ fn script_from_args() -> Option<String> {
 /// Report key: `--replay <folder or .rec file>` (a recording to play in the window), if given.
 fn replay_from_args() -> Option<String> {
     value_from_args("--replay")
+}
+
+/// Fix run 4: `--zoom <z>` (agent mode only): the camera's zoom on every new world instead of the scenario's, so a
+/// replayed report can be looked at as closely as Hearty did (a report's "zoom: 8.00"; the wheel isn't recorded).
+pub fn zoom_from_args() -> Option<f64> {
+    if !agent_mode() {
+        return None;
+    }
+    value_from_args("--zoom").and_then(|z| z.parse().ok())
 }
 
 /// How often (ticks) a replay in the window takes a picture: every 5 seconds of play.

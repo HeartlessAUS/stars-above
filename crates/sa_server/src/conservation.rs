@@ -113,6 +113,19 @@ impl Server {
         self.conservation.ledger.merge(entries);
     }
 
+    /// Run 4 (the flight log's water detector, `sa_client` `detectors.rs` #10): water now (world, particles, pieces
+    /// and ships' room water) less what tools made and what left with driftmail, less the start: 0 while nothing has
+    /// been made or lost. Cheap: the world keeps running counts.
+    pub fn water_balance(&self) -> i64 {
+        let w = Material::Water as usize;
+        let totals = self.material_totals();
+        let start = self.conservation.start.unwrap_or(totals);
+        totals[w] as i64
+            - self.conservation.ledger.0[w]
+            - self.conservation.exported.0[w]
+            - start[w] as i64
+    }
+
     /// Does every material's total, less what the tools did, still equal the start? (See the file header.) Before
     /// the first tick everything trivially adds up.
     pub fn conservation(&self) -> ConservationReport {

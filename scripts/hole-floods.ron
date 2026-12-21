@@ -1,0 +1,35 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- hole-floods            (no window, prints PASS/FAIL)
+//
+// Spike 1 M3 run 4 (D4, plan G-0024): flooding through an opening. The float-boat's test boat settles level in the
+// basin; then the OpenHole tool (a script's stand-in for digging a ship, which is slice E) cuts the bottom block of
+// the bow hold's outer wall (layout column 0, row 7: about 16 px under the water). The sea pours in by the leak rule
+// (`floating/flooding.rs`), the water's weight in the bow lists the boat toward the bow, and the solid bulkhead keeps
+// the stern hold dry. Every pixel that comes in leaves the sea beside the boat: the water total is exact every tick.
+// MEASURED (headless, leak speed 1.0, leak_k 0.03): bow hold 56 px after 1 s, 610 after 10 s, 1,261 after 20 s, full
+// (1,408 with the hole's 64) by about 25 s (the plan's "about 20 s" for 1,344 px). List toward the bow -4.9° at 10 s,
+// -26.7° at 20 s (the deck then nears the water and the cabin's doorways let water in too: -39.5° at 25 s, where it
+// stays: sinking is run 5's).
+#![enable(implicit_some)]
+(
+    title: "A hole below the waterline floods the bow hold and lists the boat",
+    description: "Spike 1 M3 run 4 (D4): float-boat, a block cut out of the bow hold's wall 16 px under the water. Water comes in within a second, the bow hold fills in about 20 s, the stern hold stays dry every tick behind its solid bulkhead, the boat lists toward the bow, and the water total is exact every tick.",
+    scenario: "float-boat",
+    steps: [
+        Wait(600),                                            // 10 s: dropped in, settled level
+        Check(ShipTilt(min: -2, max: 2)),
+        Check(RoomWater(room: 2, min: 0, max: 0)),
+        Mark("hole"),
+        Debug(Floating(OpenHole(ship: 0, bx: 0, by: 7))),     // the bow hold's outer wall, bottom block
+        Wait(60),
+        Check(RoomWater(room: 2, min: 1, max: 200)),          // the sea is in within a second (measured 56)
+        Wait(1140),                                           // 20 s since the hole
+        Check(RoomWater(room: 2, min: 1100, max: 1408)),      // nearly full (measured 1,261)
+        Check(ShipTilt(min: -35, max: -18)),                  // toward the bow (anticlockwise = -): measured -26.7
+        Screenshot("the bow hold flooded, the boat listing toward it"),
+        Check(RoomWaterPeak(room: 3, min: 0, max: 0)),        // the stern hold dry on EVERY tick
+        Check(Suspicious(max: 0)),                            // incl. detector #10: no water appeared or vanished aboard
+        Check(WaterTotal),                                    // world + particles + room water, exact every tick
+        Check(MaterialTotal),                                 // the hole's planks went through the ledger (a tool)
+    ],
+)

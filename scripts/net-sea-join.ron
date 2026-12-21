@@ -21,7 +21,9 @@
         // Re-measured at the merge with Spike 1 M1 (its `Tuning.space` rides in every join's Tuning message, ~90 B
         // more for a dry join and a sea join alike): dry beach 2,289 B, this sea join 2,321 B. Same rule, dry ± 5%:
         // 2,175..2,403 B.
-        Check(BytesTotal(client: 1, min: 2175, max: 2403)),
+        // Re-measured in fix run 2 (G-0032: two water settings appended to the Tuning every join carries, 9 B): dry
+        // beach 2,388 B, this sea join 2,411 B. Same rule, dry ± 5%: 2,269..2,507 B.
+        Check(BytesTotal(client: 1, min: 2269, max: 2507)),
         Check(WaterTotal),
         Check(ClientMatchesServer),
     ],

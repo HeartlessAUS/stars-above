@@ -10,6 +10,8 @@
 #![enable(implicit_some)]
 (
     title: "Two stone crates on a flat floor (M4 review V-0010, H4)",
+    category: "Breaking and pieces",
+    tags: ["spike-0", "M4"],
     description: "A flat stone floor 40 blocks wide. A 2 x 2 block stone crate floats 1 block up, 5 blocks to your right; a 1 x 1 crate floats 1 block up, 6 blocks to your left. With 'break off at load' on they drop onto the floor and rest there as pieces. Walk into them: they're walls (too tall to step onto), and you can't shove them.",
     seed: 1,
     start_block_x: 300,

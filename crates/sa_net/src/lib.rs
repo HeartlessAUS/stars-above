@@ -63,7 +63,11 @@ use serde::{Deserialize, Serialize};
 /// 15: flight track run 1 (G-0027, branch `s1-flight`): the flight model and landing helper settings appended to
 /// `Tuning.space` (`space.flight_model`, `space.landing_assist…`; `FlightModel` in `space.rs`), which change the
 /// `ServerMsg::Tuning` bytes.
-pub const PROTOCOL_VERSION: u32 = 15;
+/// 16: Spike 1 M3 run 4 (G-0024 D4–D6): `ServerMsg::ShipRooms` and `ServerMsg::RoomWater` (appended; room water on
+/// every window), `FloatingCmd::OpenHole` (appended), and the flooding and aboard-water settings in
+/// `Tuning.floating` (the `ServerMsg::Tuning` bytes). From 16 on, `codec.rs`'s `the_wire_matches_its_protocol_version`
+/// fails when a message's bytes change without this number moving.
+pub const PROTOCOL_VERSION: u32 = 16;
 
 mod particles;
 pub use particles::{ParticleCmd, ParticleDot, SplashAmount};
@@ -90,7 +94,10 @@ pub use space::{
 
 // Spike 1 M3 (G-0024): floating, flooding and walking aboard; slice A: the test bench (a scripted ship path).
 mod floating;
-pub use floating::{AboardFrame, DensityModel, FloatingCmd, FloatingModel, JumpOff, TestPath};
+pub use floating::{
+    AboardFrame, DensityModel, FloatingCmd, FloatingModel, JumpOff, RoomWaterNews, SeatExit,
+    TestPath,
+};
 
 // Spike 1 bridge (G-0025 T1–T2): one setting's value for `DebugCmd::Set`, and the choice lists the settings table and
 // the F5 panel share.
@@ -582,6 +589,23 @@ pub enum ServerMsg {
     /// every 6 ticks for the ships whose heat moved by 1/255 or more, and every hot ship to a guest that has just
     /// joined. A guest draws the glow and the gauge from it (the host's window reads its server). World lane.
     ShipHeat(Vec<(u32, u8)>),
+    // ---- Spike 1 M3 run 4 (G-0024 D6) ----
+    /// A ship's rooms (its holds and cabin, `sa_sim::rooms`), so a guest can draw the water in them: the ship's piece
+    /// id, its picture's size, and the room map (one room id per pixel, row by row, 0 = in no room) as runs of
+    /// (id, how many) (`sa_sim::rooms::map_runs`: a few hundred bytes). Sent when a ship is made, when its hull is cut
+    /// (a hole joins a room), and to a guest that has just joined. World lane: rarely sent, must not be lost.
+    ShipRooms {
+        ship: u32,
+        w: u16,
+        h: u16,
+        runs: Vec<(u16, u32)>,
+    },
+    /// Ships whose room water changed (counts, or the lagged "down" it lies along): at most every 4 ticks a ship, and
+    /// every ship with water to a guest that has just joined. World lane: room water is matter, not a look.
+    RoomWater {
+        tick: u64,
+        ships: Vec<floating::RoomWaterNews>,
+    },
 }
 
 /// What a guest's F3 shows about the host (M7 step C, `ServerMsg::Stats`): what the host's outbox is doing for

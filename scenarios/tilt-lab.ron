@@ -10,6 +10,8 @@
 #![enable(implicit_some)]
 (
     title: "Tilt lab: a slab lands at about 30 degrees and settles (M4 slice 3)",
+    category: "Breaking and pieces",
+    tags: ["spike-0", "M4"],
     description: "A beam sticks out of a wall high on the left; a 4-block neck hangs from its right end, and a stone slab 8 blocks long hangs from the neck. Under the slab's left end stands a ledge 3 blocks tall. Dig the neck's bottom block (block 2, -8; within reach from the start): the slab drops onto the ledge, tips over its corner and comes to rest with its right end on the floor, about 30 degrees off level (a stop block keeps it from sliding away). Half a second later it settles back into pixels through three shears.",
     seed: 1,
     start_block_x: 600,

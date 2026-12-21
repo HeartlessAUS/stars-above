@@ -260,3 +260,51 @@ fn stepping_off_a_sliding_ship_keeps_its_speed_unless_set_not_to() {
     assert!(keep > 150.0, "keeps the ship's speed: {keep:.1}");
     assert!(nothing < 0.0, "only your own (walking left): {nothing:.1}");
 }
+
+/// Fix run 3 (E-0013): a player aboard presses their whole weight on a ship below the edge of space and only
+/// `floating.aboard.player_weight_space` of it above (Hearty: "about 5% of today's tilt"); 0 there = none at all.
+#[test]
+fn a_player_weighs_only_a_share_on_a_ship_in_space() {
+    use super::aboard_tick::aboard_weight_kg;
+    use crate::physics::PLAYER_MASS_KG;
+    let mut t = crate::tuning::Tuning::default();
+    let ring = t.ring();
+    let edge = t.space.atmosphere_top_px;
+    let (below, above) = (ring.y_at(edge - 10.0), ring.y_at(edge + 10.0));
+    assert_eq!(
+        aboard_weight_kg(&t, below),
+        PLAYER_MASS_KG,
+        "on water: as before"
+    );
+    let share = aboard_weight_kg(&t, above) / PLAYER_MASS_KG;
+    assert!((share - 0.05).abs() < 1e-12, "in space: 5%: {share}");
+    t.floating.aboard.player_weight_space = 0.0;
+    assert_eq!(aboard_weight_kg(&t, above), 0.0);
+    t.floating.aboard.player_weight = 2.0;
+    assert_eq!(aboard_weight_kg(&t, below), 2.0 * PLAYER_MASS_KG);
+}
+
+/// Fix run 3 (E-0008): water resting on a ship's roof beside a player aboard is a body of water (held up by the
+/// hull, a piece), as it would be on the planet's ground. Before the fix the aboard water rule knew nothing of
+/// pieces, so the hull under it was air and the water "fell": 0 wet rows.
+#[test]
+fn water_resting_on_a_deck_is_a_body_for_a_player_aboard() {
+    let (mut s, ship) = ship_with_guest(FloatingModel::Spike1, true);
+    assert_eq!(s.player_place(1), Some(Place::Ship(ship)));
+    // 12 rows of water from the guest's right side to the roof's right end (x 256), resting on the roof (top at
+    // y 160). The box's world spot is what the aboard water rule reads.
+    let me = s.players().into_iter().find(|p| p.id == 1).unwrap();
+    let right = me.x.floor() as i64 + PLAYER_W;
+    let water = sa_world::Material::Water as u8;
+    for y in 148..160 {
+        for x in right..256 {
+            s.world.set_cell(x, y, water);
+        }
+    }
+    let view = s.player_view(1).unwrap();
+    assert_eq!(view.wet_rows, 12, "{view:?}");
+    assert!(
+        view.swimming,
+        "more than half the box is beside held-up water"
+    );
+}

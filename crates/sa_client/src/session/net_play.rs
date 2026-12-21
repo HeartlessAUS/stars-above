@@ -135,7 +135,7 @@ impl Session {
         port: u16,
         tries: u16,
     ) -> Result<SocketAddr, String> {
-        if let Some(addr) = self.host.as_ref().and_then(NetHost::addr) {
+        if let Some(addr) = self.host.as_deref().and_then(NetHost::addr) {
             return Ok(addr);
         }
         let Some(server) = self.server.as_ref() else {
@@ -152,7 +152,7 @@ impl Session {
             tries,
         )?;
         let addr = host.addr().ok_or("the host has no address")?;
-        self.host = Some(host);
+        self.host = Some(Box::new(host)); // fix run 5: boxed, so a Session stays small (session.rs)
         Ok(addr)
     }
 

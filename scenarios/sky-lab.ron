@@ -26,6 +26,8 @@
 #![enable(implicit_some)]
 (
     title: "Sky lab (a platform in the sky, the tiny ship, a falling rock and a shelf on a pillar)",
+    category: "Sky and orbit",
+    tags: ["spike-1", "bridge"],
     description: "A stone platform 24 blocks wide, about 1,800 px above the ground (above the edge of space: its blocks hold themselves), with the tiny ship parked on it and a rock that drops onto it at the start. 600 px below its left end, a shelf on a single pillar 1,200 px up: below the edge of space, so dig the pillar under it and the shelf falls. The sky is real world: dig, place, pour sand, fly the ship off and land it back.",
     seed: 1,
     start_block_x: 512,

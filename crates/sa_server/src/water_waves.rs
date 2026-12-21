@@ -18,6 +18,7 @@
 //! its own copy from the same kicks. Currents change how water moves (they steer the pixel step), so they stay on the
 //! server and are never sent.
 
+use crate::place::Place;
 use crate::player::{box_blocked, box_in_piece};
 use crate::{PLAYER_H, PLAYER_W, Server, TICK_DT, obstacle_of};
 use sa_net::WaveKick;
@@ -68,6 +69,13 @@ impl Server {
     /// drift of the position and not a push on the speed: the controller pulls the speed back toward what the keys
     /// ask every tick (400 px/s² in water), which swallowed any gentle push whole.
     fn drift_with_current(&mut self, i: usize, share: f64) {
+        // Fix run 1 (E-0002, E-0003): only a player on the planet drifts. A player aboard keeps x/y in their SHIP's
+        // own frame (`place.rs`); drifting them added a world step to those numbers and wrapped x with the planet's
+        // width (u −40 → 8,152), so the box left every deck cell: it sank through the plank (E-0002) or was handed
+        // off the ship 56 px higher (E-0003). The ship itself is what the water moves; whoever stands on it goes along.
+        if self.players[i].place != Place::Planet {
+            return;
+        }
         let b = obstacle_of(&self.players[i], self.crumble.places());
         if !self.wet(b) {
             return;

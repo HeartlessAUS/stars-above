@@ -10,6 +10,8 @@
 #![enable(implicit_some)]
 (
     title: "Buried in a sand shaft",
+    category: "Sand and crumbs",
+    tags: ["spike-0", "M3"],
     description: "The player stands in a 3-block-wide stone shaft and sand pours in on top, burying them. Jumping climbs up through the loose sand (it never traps you, Q-0014 A1).",
     seed: 1,
     start_block_x: 512,

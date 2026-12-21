@@ -15,6 +15,8 @@
 #![enable(implicit_some)]
 (
     title: "Ship by the wrap seam (fly across it)",
+    category: "Ships and floating",
+    tags: ["spike-0", "M5"],
     description: "The tiny ship with its crate, 18 blocks short of the planet's wrap seam, on a stone floor that runs across the seam. Get in (E), fly right across the seam and land on the far side. The physics engine's own world doesn't wrap, so its seam window moves out of the way as the ship nears it (F5 Crumble > show colliders draws it in magenta).",
     seed: 1,
     start_block_x: 1000,

@@ -18,7 +18,11 @@
 
 pub mod build_info;
 pub mod camera;
+// Fix run 4 (G-0034, E-0014): an even game clock, a frame cap and honest frame numbers (F3, speed log, reports).
+pub mod frame_pacing;
 pub mod git_head;
+// Visual bench (G-0028, I-0140): where moving things sit on screen and how they turn (F5 Look tab). Drawing only.
+pub mod look;
 // Spike 1 M1 run 3 (slice D): the view from orbit's maths: sky ramp, placeholder planet, path line, glow side.
 pub mod orbit_view;
 // Spike 1 M0 (D1, I-0074): at most N chunk pictures rebuilt a frame, nearest first, none starved.
@@ -29,9 +33,14 @@ pub mod presets;
 // `replay.rs` plays a recording back tick for tick.
 pub mod recorder;
 pub mod replay;
+// Scenario menu (G-0029, I-0112): the menu's rules with no drawing (search, categories, favourites, recent).
+pub mod scenario_menu;
 // Report key (G-0026 step 3): the rolling gameplay log and the detectors that notice when something looks wrong.
 pub mod detectors;
 pub mod flight_log;
+// Report key run 2 (G-0026 step 4): a bug report's folder (the issues contract), filled from a session; where reports
+// go and when an auto-report may be saved (`report/policy.rs`).
+pub mod report;
 pub mod session;
 pub mod support_view;
 pub mod view;

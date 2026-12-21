@@ -10,6 +10,8 @@
 #![enable(implicit_some)]
 (
     title: "Chandelier: a slab drops onto your head and can't be held (M4 slice 3)",
+    category: "Breaking and pieces",
+    tags: ["spike-0", "M4"],
     description: "A beam sticks out of a wall high on the left; a 5-block neck hangs from it, and a 3 x 1 block stone slab hangs from the neck right over the start. Dig the neck's bottom block (block 0, -7) from where you stand: the slab drops onto your head and rests there. When it settles back into pixels nothing holds its blocks up (your head isn't ground), so it becomes RUBBLE: loose stone that slides off you onto the floor and stays there (rubble never fades). Nothing breaks off again.",
     seed: 1,
     start_block_x: 600,

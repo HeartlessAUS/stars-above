@@ -65,13 +65,16 @@ const FOLLOWED: [FloatBody; 5] = [
 ];
 
 /// One tick's sample: the feet in the first ship's frame (None: no ship), standing on something?, a move key
-/// held by the script that tick?, and (slice C) the y of each followed body ([`FOLLOWED`]).
-#[derive(Clone, Copy, Debug)]
+/// held by the script that tick?, (slice C) the y of each followed body ([`FOLLOWED`]), and (run 4) the first ship's
+/// water per room and how far its water's lagged roll was from the ship's own (degrees, the short way round).
+#[derive(Clone, Debug)]
 struct Sample {
     feet: Option<(f64, f64)>,
     on_ground: bool,
     moving: bool,
     body_y: [Option<f64>; 5],
+    rooms: Vec<u32>,
+    lag_off_deg: Option<f64>,
 }
 
 /// What the floating checks remember from a `Mark` on: where the feet were in the ship's frame then, and one
@@ -101,12 +104,24 @@ pub(crate) fn mark(s: &Session) -> FloatMark {
 
 /// Every tick after a `Mark`: one sample. `moving` = the script held Left or Right for player 0 this tick.
 pub(crate) fn observe(mark: &mut FloatMark, s: &Session, moving: bool) {
+    let ship = body_id(s, FloatBody::Ship);
     mark.samples.push(Sample {
         feet: feet_on_ship(s),
         on_ground: s.me().on_ground,
         moving,
         body_y: FOLLOWED.map(|b| body_y(s, b)),
+        rooms: ship.map_or(Vec::new(), |id| s.room_water(id)),
+        lag_off_deg: ship.and_then(|id| lag_off_deg(s, id)),
     });
+}
+
+/// Run 4 (wrap-up finding 1): how far ship `id`'s room water's lagged roll is from the ship's own angle now, degrees,
+/// the short way round (None: no room water record).
+fn lag_off_deg(s: &Session, id: u32) -> Option<f64> {
+    let (lag, _) = s.room_water_down(id)?;
+    let angle = s.server_pieces().get(&id)?.pose.angle;
+    let d = (angle - lag).rem_euclid(std::f64::consts::TAU);
+    Some(d.min(std::f64::consts::TAU - d).to_degrees())
 }
 
 /// The worst slip along the deck (px/s) over any whole second since the mark with no move key held, or None if
@@ -191,6 +206,37 @@ pub(crate) fn check(c: &Check, s: &Session, mark: &Mark, since: &str) -> (bool, 
             max_pct,
         } => submerged(s, *body, *min_pct, *max_pct),
         Check::RoomWater { room, min, max } => room_water(s, *room, *min, *max),
+        Check::RoomWaterPeak { room, min, max } => {
+            let in_room = |x: &Sample| -> u32 {
+                match *room {
+                    0 => x.rooms.iter().sum(),
+                    r => x.rooms.get(r as usize - 1).copied().unwrap_or(0),
+                }
+            };
+            let peak = m.samples.iter().map(in_room).max().unwrap_or(0);
+            let which = if *room == 0 {
+                "all rooms".to_string()
+            } else {
+                format!("room {room}")
+            };
+            (
+                (*min..=*max).contains(&peak),
+                format!(
+                    "RoomWaterPeak({which}) {min}..{max}: at most {peak} water pixels ({ticks} ticks {since})"
+                ),
+            )
+        }
+        Check::RoomWaterLagPeak { max_deg } => {
+            let worst = (m.samples.iter())
+                .filter_map(|x| x.lag_off_deg)
+                .fold(0.0f64, f64::max);
+            (
+                worst <= *max_deg,
+                format!(
+                    "RoomWaterLagPeak ≤ {max_deg}°: the room water's roll was at most {worst:.1}° from the ship's ({ticks} ticks {since})"
+                ),
+            )
+        }
         Check::Bob {
             body,
             min_px,
@@ -253,6 +299,8 @@ mod tests {
                 on_ground: i % 2 == 0,
                 moving: i >= moving_from,
                 body_y: [None; 5],
+                rooms: Vec::new(),
+                lag_off_deg: None,
             })
             .collect()
     }

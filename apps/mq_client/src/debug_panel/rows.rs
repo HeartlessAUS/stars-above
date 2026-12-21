@@ -115,7 +115,7 @@ pub(crate) fn footer(ui: &mut Ui, tab: &str) {
 }
 
 /// How many characters of the help fit on one line of the panel (macroquad's font: 7 px a letter, 540 px wide).
-const FOOTER_CHARS: usize = 74;
+pub(crate) const FOOTER_CHARS: usize = 74;
 
 /// The widget a row is drawn with.
 #[derive(Clone, Copy)]
@@ -250,8 +250,8 @@ fn drop_down(
     (i != was).then(|| TuneValue::Choice(names[i].clone()))
 }
 
-/// Cut `text` into lines of at most `width` characters, at spaces.
-fn wrap(text: &str, width: usize) -> Vec<String> {
+/// Cut `text` into lines of at most `width` characters, at spaces (also the Look tab's help lines).
+pub(crate) fn wrap(text: &str, width: usize) -> Vec<String> {
     let mut lines = vec![String::new()];
     for word in text.split_whitespace() {
         let line = lines.last_mut().expect("never empty");

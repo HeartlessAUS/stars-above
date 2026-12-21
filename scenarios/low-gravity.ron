@@ -4,6 +4,8 @@
 #![enable(implicit_some)]
 (
     title: "Low gravity (Mars-like)",
+    category: "Gravity",
+    tags: ["spike-0", "M2"],
     description: "Seed 1 at 0.38 g: floaty, high jumps. For testing how movement and falling feel on a light planet.",
     seed: 1,
     start_block_x: 512,

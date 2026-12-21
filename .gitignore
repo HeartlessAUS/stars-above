@@ -5,9 +5,12 @@
 .idea/
 Thumbs.db
 .DS_Store
-# Your personal game settings (written by the game)
-settings.ron
-settings.ron.tmp
+# Your personal game settings (written by the game). Anchored with "/" so it doesn't also hide the settings copy
+# each bug report keeps beside its issue note.
+/settings.ron
+/settings.ron.tmp
+# Bug reports the game writes when there is no notes/ folder (report_key=on): recordings of real play stay private.
+/reports/
 # Your saved worlds (M6: written by the game when you quit; never published, never committed)
 saves/
 # Driftmail (Spike 1 M1, I-0104): pieces that flew off your worlds, written by the game next to saves/; never committed.

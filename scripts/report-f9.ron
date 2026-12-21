@@ -1,0 +1,30 @@
+// REPORT F9 (report key run 2, plan G-0026 step 4): what pressing F9, typing a sentence and pressing Enter does, played
+// by a script. The game records from the moment the world loads (dev.recorder = since_load), so the script switches
+// the recorder on first, walks a little, shows the "What happened?" box (agent window: a picture of it), files the
+// report and shows "Report saved: <folder>" (a second picture).
+//
+// The report goes to target/agent/reports/incoming/<YYYY-MM-DD-HHMMSS>-f9/ (UTC), never into notes/: a script's report
+// isn't a real bug. ReportWritten checks the issues contract (report.md's 13 frontmatter keys, every linked file
+// beside it) and replays the report's inputs.rec tick for tick to the same end fingerprint.
+//
+// Agent window: cargo run --profile play --target-dir target/agent -p mq_client -- --agent --script report-f9
+#![enable(implicit_some)]
+(
+    title: "report-f9",
+    description: "F9 + a sentence + Enter writes a report folder that follows the issues contract and replays exactly.",
+    scenario: "ship-pad",
+    steps: [
+        Record(true),
+        Wait(60),
+        Hold(Right), Wait(40), Release(Right),
+        Wait(30),
+        ReportBox("The ship floor let me fall through after I got off the seat"),
+        Screenshot("f9 box"),
+        FileReport("The ship floor let me fall through after I got off the seat"),
+        Wait(20),
+        Screenshot("report saved"),
+        Check(ReportWritten),
+        Check(Suspicious(max: 0)),
+        Check(NeverInsideSolid),
+    ],
+)

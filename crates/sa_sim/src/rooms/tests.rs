@@ -151,6 +151,39 @@ fn the_fill_is_exact_deepest_first_and_moves_to_the_low_side() {
     );
 }
 
+/// Run 4 (D6): the room map travels as runs and comes back exactly; a guest's room lists, built from the map, give
+/// the same fill as the server's rooms at any angle, after a dig too; damaged runs are refused. And D4's surface is
+/// the depth of the fill's shallowest pixel.
+#[test]
+fn a_guests_copy_of_the_room_map_fills_exactly_like_the_servers() {
+    let (w, h, k) = picture(&TINY);
+    let mut a = ShipRooms::build(w, h, &k);
+    a.dig(&block(6, 2)); // a hole in the hold's right wall: a guest must lay water out in the hole's pixels too
+    assert_eq!(a.cells(2).len(), 384 + 64);
+    let runs = map_runs(a.room_map());
+    assert!(runs.len() < 200, "{} runs", runs.len());
+    let map = map_from_runs(&runs, (w * h) as usize).expect("adds up");
+    assert_eq!(map, a.room_map());
+    assert_eq!(map_from_runs(&runs, (w * h) as usize + 1), None);
+    let lists = cells_of_map(w, &map);
+    assert_eq!(lists.len(), a.count() as usize);
+    for down in [(0, 256), (165, 196), (-88, 240), (256, 0)] {
+        for (i, cells) in lists.iter().enumerate() {
+            let room = i as u16 + 1;
+            for n in [0, 1, 57, 300, 9999] {
+                assert_eq!(fill_cells(cells, n, down), a.fill(room, n, down));
+            }
+        }
+    }
+    let f = a.fill(2, 100, (0, 256));
+    let s = a.surface(2, 100, (0, 256)).unwrap();
+    assert_eq!(
+        s,
+        f.iter().map(|&(x, y)| depth(x, y, (0, 256))).min().unwrap()
+    );
+    assert_eq!(a.surface(2, 0, (0, 256)), None);
+}
+
 // ---- The required proptest (plan G-0024 D1) and its simple independent versions ----
 
 /// The rooms of a picture by a plain flood fill (doorways are walls): empty pixels joined to the outside aren't in

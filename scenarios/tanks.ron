@@ -9,6 +9,8 @@
 #![enable(implicit_some)]
 (
     title: "Three tanks and a sealed one",
+    category: "Water",
+    tags: ["spike-1", "M2"],
     description: "Three tanks joined by a pipe at the bottom, the left one full: they should all end at the same level. The sealed tank on the right never changes. Spike 1 M2.",
     seed: 1,
     start_block_x: 512,

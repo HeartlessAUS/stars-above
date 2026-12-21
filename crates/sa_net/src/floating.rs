@@ -124,6 +124,33 @@ impl JumpOff {
     }
 }
 
+/// Where E out of a ship's seat puts you (fix run 3, I-0144; setting `floating.aboard.exit_mode`;
+/// `sa_server` `ship/exit_aboard.rs`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SeatExit {
+    /// Stand up aboard when the seat's room opens to the outside, otherwise beside the ship (default: fix run 1).
+    #[default]
+    Auto,
+    /// Always stand up aboard where you sat (when walking aboard is on and there's room), even in a walled-in cockpit.
+    Aboard,
+    /// Always beside the ship (before fix run 1).
+    Beside,
+}
+
+impl SeatExit {
+    /// Every choice, in menu order.
+    pub const ALL: [SeatExit; 3] = [SeatExit::Auto, SeatExit::Aboard, SeatExit::Beside];
+
+    /// The F5 words.
+    pub fn name(self) -> &'static str {
+        match self {
+            SeatExit::Auto => "aboard if the room opens outside",
+            SeatExit::Aboard => "always aboard (!)",
+            SeatExit::Beside => "always beside the ship",
+        }
+    }
+}
+
 /// How a piece's mass is worked out from its pixels (Spike 1 M3 C1, outside review GP-06; setting
 /// `floating.density_model`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -170,6 +197,22 @@ pub enum FloatingCmd {
     /// An action (slice D, D3): put `px` water pixels into room `room` of ship number `ship` (a TOOL: the pixels are
     /// made, and written in the nothing-made-or-lost ledger like a pour).
     FillRoom { ship: u32, room: u32, px: u32 },
+    /// An action (run 4, D4's test tool until slice E's digging): cut the hull pixels of block (`bx`, `by`) (8 × 8
+    /// px, counted from the top-left of the ship's picture, as its layout's letters are) out of ship number `ship`,
+    /// so its rooms get an opening there. A TOOL: the pixels leave through the nothing-made-or-lost ledger like dug
+    /// pixels. Done at once.
+    OpenHole { ship: u32, bx: i64, by: i64 },
+}
+
+/// Run 4 (D6): one ship's room water as a guest is told it: the ship's piece id, the whole-number "down" its water
+/// lies along (×256, in the ship's own picture: the server's lagged roll, sent so a guest never works it out from
+/// floating-point sines, which can differ between computers), and each room's water pixels (index = room id − 1).
+/// The guest lays the pixels out with the shared integer fill (`sa_sim::rooms::fill_cells`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoomWaterNews {
+    pub ship: u32,
+    pub down: (i16, i16),
+    pub counts: Vec<u32>,
 }
 
 impl FloatingCmd {
@@ -181,6 +224,7 @@ impl FloatingCmd {
                 | FloatingCmd::PutOnDeck { .. }
                 | FloatingCmd::Tip { .. }
                 | FloatingCmd::FillRoom { .. }
+                | FloatingCmd::OpenHole { .. }
         )
     }
 }

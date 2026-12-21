@@ -80,6 +80,7 @@ fn list() -> Vec<(&'static str, VariantFinder)> {
         ("SkySandGravity", variants::<SkySandGravity>), // Spike 1 bridge run 3
         ("DensityModel", variants::<DensityModel>), // Spike 1 M3 run 3 (slice C)
         ("FlightModel", variants::<FlightModel>), // flight track run 1 (G-0027 A)
+        ("SeatExit", variants::<SeatExit>),   // fix run 3 (I-0144)
     ]
 }
 

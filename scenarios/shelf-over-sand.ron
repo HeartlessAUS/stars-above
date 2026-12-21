@@ -10,6 +10,8 @@
 #![enable(implicit_some)]
 (
     title: "Shelf over sand (M4 slice 2)",
+    category: "Sand and crumbs",
+    tags: ["spike-0", "M4"],
     description: "A stone shelf hangs off the top of a short wall, over a sand bed. Dig the wall's top block (block 3, -4) and the shelf falls onto the sand and rests on it.",
     seed: 1,
     start_block_x: 600,

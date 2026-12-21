@@ -10,6 +10,8 @@
 #![enable(implicit_some)]
 (
     title: "Collapse lab (M4 slice 2)",
+    category: "Breaking and pieces",
+    tags: ["spike-0", "M4"],
     description: "Things to knock down. Right of the start: a 2 x 8 block stone tower standing on a one-block neck; dig the neck (block 3, -1) and the tower falls as one piece. Left of the start: an overhang (5 blocks, 2 tall) that only touches its cliff by 1 pixel, held up by a stone prop; dig the prop's bottom block (-6, -1) and the overhang falls, the cliff stays.",
     seed: 1,
     start_block_x: 600,

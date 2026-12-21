@@ -9,6 +9,8 @@
 #![enable(implicit_some)]
 (
     title: "Waterfall (falling water speeds up)",
+    category: "Water",
+    tags: ["spike-1", "M2"],
     description: "A basin drains down a 400 px shaft into a pool. Watch the stream: with Spike 1's water it pours faster and faster. Spike 1 M2.",
     seed: 1,
     start_block_x: 512,

@@ -264,3 +264,9 @@ DensityModel 1 Average
 FlightModel 0 RealOrbit
 FlightModel 1 Hover
 FlightModel 2 LevelHold
+SeatExit 0 Auto
+SeatExit 1 Aboard
+SeatExit 2 Beside
+ServerMsg 18 ShipRooms
+ServerMsg 19 RoomWater
+FloatingCmd 5 OpenHole

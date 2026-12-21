@@ -100,6 +100,8 @@ mod tuning;
 // place their ranges are enforced, and lenient reading of saved tunings.
 pub mod tuning_table;
 mod water;
+// Fix run 2 (E-0007, G-0032): falling water never holds a player up, and carries them down (`water_fall.rs`).
+mod water_fall;
 // Spike 1 M2 (G-0023): the water switches (`water_tuning.rs`) and the body-wide water step after the simulation
 // (`water_tick.rs`: bodies and the leveller).
 mod water_tick;
@@ -115,6 +117,7 @@ pub use clients::{ClientNetStats, NewPiece, apply_chunk, player_chunk};
 pub use conservation::{ConservationReport, Ledger, Mismatch};
 pub use edit::{DIG_RADIUS_PX, Edits, REACH_PX, act_with, aim_point, mining_cells};
 pub use floating::{FloatInfo, FloatingStats, FloatingTuning, WATER_DRAG_PER_S};
+pub use floating::{FloodStats, ONE_G_PX, RoomFlow}; // Spike 1 M3 run 4 (D4): flooding
 pub use particle_tuning::ParticleTuning;
 pub use particles::{Burst, BurstKind, Particle, ParticleStats, Particles};
 pub use player::snapshot::saved_choices;
@@ -466,6 +469,7 @@ impl Server {
         }
         self.welcome_extras(id); // the host's feel numbers (M7 step C, `guests.rs`)
         self.welcome_heat(id); // Spike 1 M1 (C5): every hot ship's glow (`space/heat.rs`)
+        self.welcome_rooms(id); // Spike 1 M3 run 4 (D6): ships' rooms and room water (`floating/room_news.rs`)
         self.clients
             .tell_others(id, &ServerMsg::PlayerJoined { id });
         state
@@ -767,6 +771,7 @@ impl Server {
         self.send_tuning_if_changed(); // an F5 change reaches the guests (M7 step C, `guests.rs`)
         self.send_seats_if_changed(); // a ship made or gone: the guests' seats (M5 + M7 merge, `guests.rs`)
         self.send_heat_if_changed(); // Spike 1 M1 (C5): ships' heat, at most every 6 ticks (`space/heat.rs`)
+        self.send_room_news(); // Spike 1 M3 run 4 (D6): room maps and room water (`floating/room_news.rs`)
         let players = self.players();
         let size = self.world.size();
         (self.clients).note_and_grow(&news, &players, self.tick, &self.tuning.net, size);
@@ -825,6 +830,21 @@ impl Server {
                 .collect();
             let p = &mut self.players[i];
             p.pieces = pieces.clone();
+            // Fix run 2 (E-0007): the simulation's fall counters round the box, so falling water never holds the
+            // player up and carries them down (`water_fall.rs`). None while nothing near them is falling. Fix run 3
+            // (E-0008): aboard a ship too, round the box's spot in the world: a player on a deck reads the world's
+            // water there (`player/aboard.rs`), so the same rule applies (this comment used to say "its frame has no
+            // world water rules", which was wrong).
+            let corner = match p.place {
+                place::Place::Planet => p.pixel(),
+                place::Place::Ship(_) => p.world_box(self.crumble.places()),
+            };
+            p.falling_near = water_fall::FallingNear::round_box(
+                self.sim.falling(),
+                self.world.size().width_px(),
+                corner,
+                &water_fall::FallRule::of(&self.tuning), // fix run 3 (I-0144): the window reaches the rule's looks
+            );
             let input = self.inputs.get(&p.id).copied().unwrap_or_default();
             let was = obstacle_of(p, self.crumble.places());
             // Spike 1 M3 (B3): aboard a ship the player walks on its own cells; on the planet, `step_with` as before

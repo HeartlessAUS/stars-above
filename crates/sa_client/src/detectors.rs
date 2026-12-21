@@ -7,13 +7,24 @@
 //! | # | Detector | Fires when | Setting |
 //! |---|---|---|---|
 //! | 1 | inside solid | the box overlaps solid world pixels for `suspicious_ticks` ticks in a row, on the planet | `dev.suspicious_ticks` (3) |
-//! | 2 | inside a piece | the box overlaps a piece for `suspicious_ticks` ticks in a row, or the server crushed the player | `dev.suspicious_ticks` |
-//! | 3 | fell through a deck | within `deck_memory_ticks` (60) of being aboard, riding or standing on ship N, the feet are `deck_sink_px` (2) deep inside N's hull, or cross below its keel while within its width (in N's own frame) | built in |
-//! | 4 | position jump | the position moved more than `teleport_px` (12) further than either speed (before or after the tick) explains, on a tick with no handover, boarding, exit, push-out or load | `dev.teleport_px` (12) |
-//! | 5 | handover jump or not a number | a walking-aboard handover moved the player's spot more than `handover_jump_px` (2), or a position or speed isn't a number | built in |
+//! | 2 | inside a piece | the box overlaps a piece (or was pushed out of one by more than `push_out_px`, 2) for `suspicious_ticks` ticks in a row, or the server crushed the player; aboard a ship (fix run 3) only a piece more than `push_out_px` deep in the box counts | `dev.suspicious_ticks`, `dev.push_out_px` |
+//! | 3 | fell through a deck | within `deck_memory_ticks` (60) of being aboard, riding or standing on ship N, the feet are `deck_sink_px` (2) deep inside N's hull, or cross below its keel while within its width (in N's own frame) | `dev.deck_memory_ticks`, `dev.deck_sink_px` (fix run 3) |
+//! | 4 | position jump | the position moved more than `teleport_px` (12) further than either speed (before or after the tick) explains, on a tick with no seat boarding or exit, push-out, test-bench teleport or load (fix run 1: a walking-aboard handover IS checked) | `dev.teleport_px` (12) |
+//! | 5 | handover jump or not a number | a walking-aboard handover moved the player's spot more than `handover_jump_px` (2; fix run 1: by more than 0.01 px, as boarding lifts up to exactly 2 px by design), or a position or speed isn't a number | `dev.handover_jump_px` (fix run 3) |
+//! | 6 | too fast | not riding, and the player's speed is over `speed_limit_px_s` (5,000 px/s: five times the fastest fall) | `dev.speed_limit_px_s` |
+//! | 7 | exit jump | getting out of a ship put the player more than `exit_jump_px` (64) further from the seat than the ship's own half-size | `dev.exit_jump_px` |
+//! | 8 | lost aboard | aboard ship N, but the feet the server keeps in N's own frame are more than `aboard_lost_px` (64) outside N's picture | `dev.aboard_lost_px` (fix run 3) |
+//! | 9 | uneven frames | the window's frame times spread past `dev.uneven_frames_ms` (8 ms) for `dev.uneven_frames_report_s` (10) seconds in a row (window only; `detectors/frames.rs`) | fix run 5 |
+//! | 10 | water aboard | on a tick a ship holds room water, the water balance (world + particles + room water, less the tools' ledger) moves: water appeared or vanished aboard (exact: no threshold) | M3 run 4 |
 //!
 //! Each fires ONCE when its condition starts, and again only after it has cleared (a player stuck in rock for ten
 //! seconds is one event, not 600). While riding, the box is out of the world (it sits in the seat), so only #5 looks.
+//!
+//! Fix run 1 (E-0004, plan G-0031): #6 and #7 are new, because the seat-exit fling (E-0001: 3,700 px at −13,907 px/s)
+//! raised nothing (an exit is a handover, excused from #4, and the next ticks were aboard, excused too). And #2 now
+//! counts a push out of a piece only if it moved the player more than `push_out_px` (2) beyond their speed: a tipping
+//! shelf nudging a player 1 px three ticks running (`sky-try-it` tick 780) is the server doing its job, not a glitch.
+//! #8 came with E-0002 (a deck player's ship-frame x wrapped by the planet's width, invisible in the world spot).
 //!
 //! ```text
 //!  every tick: session ──► TickFacts (flight_log::facts) ──► Detectors::observe ──► Vec<Suspicion>
@@ -26,6 +37,12 @@
 
 use serde::Serialize;
 use std::collections::BTreeMap;
+
+mod frames; // fix run 5: detector #9, frames that stay uneven (fed by the window once a second)
+
+/// How far (px) a handover jump may pass `handover_jump_px` and still be the limit itself (fix run 1, E-0005: float
+/// noise on a designed 2 px boarding lift).
+const HANDOVER_SLACK_PX: f64 = 0.01;
 
 /// The detectors' thresholds (the Developer settings, plan G-0026; ⚠ lower = more false alarms).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -40,6 +57,20 @@ pub struct DetectorSettings {
     pub deck_sink_px: f64,
     /// The biggest walking-aboard handover jump (px) that's still fine (a transfer keeps the spot: tiny).
     pub handover_jump_px: f64,
+    /// `dev.speed_limit_px_s`: the fastest (px/s) a player who isn't riding may move before it counts (default
+    /// 5,000: the fastest fall is about 1,000 px/s, a ship's top speed 960).
+    pub speed_limit_px_s: f64,
+    /// `dev.exit_jump_px`: how much further (px) than the ship's own half-size a player may land from the seat
+    /// when getting out (default 64: a spot beside a small ship is 20–50 px from its seat).
+    pub exit_jump_px: f64,
+    /// `dev.push_out_px`: a push out of a piece counts towards #2 only if it moved the player more than this (px)
+    /// beyond their speed (default 2: a tipping piece nudging you 1 px is the server doing its job). Fix run 3
+    /// (E-0010): aboard a ship, a piece counts as inside the box only if it reaches more than this deep into it.
+    pub push_out_px: f64,
+    /// #8 (fix run 1, E-0002): how far (px) outside its ship's picture a player who is "aboard" it may stand, in the
+    /// ship's own frame, before it counts as lost (a player leaves a ship's outline by a few px before being handed
+    /// back to the planet; E-0002 put one 8,000 px out).
+    pub aboard_lost_px: f64,
 }
 
 impl Default for DetectorSettings {
@@ -50,6 +81,10 @@ impl Default for DetectorSettings {
             deck_memory_ticks: 60,
             deck_sink_px: 2.0,
             handover_jump_px: 2.0,
+            speed_limit_px_s: 5000.0,
+            exit_jump_px: 64.0,
+            push_out_px: 2.0,
+            aboard_lost_px: 64.0,
         }
     }
 }
@@ -69,6 +104,15 @@ pub struct ShipFacts {
     pub on_deck: bool,
 }
 
+/// Where a player aboard stands in their ship's own frame (fix run 1, detector #8).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
+pub struct AboardAt {
+    /// The feet (u, v), px from the middle of the ship's picture, as the server keeps them.
+    pub feet: (f64, f64),
+    /// Half the ship's picture's width and height.
+    pub half: (f64, f64),
+}
+
 /// Everything the detectors look at for one tick (built from a session by `flight_log::facts`).
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct TickFacts {
@@ -84,19 +128,34 @@ pub struct TickFacts {
     /// The ship ridden (box out of the world) and the ship walked aboard (in its frame).
     pub riding: Option<u32>,
     pub aboard: Option<u32>,
+    /// Fix run 1 (E-0002): the feet aboard, as the server keeps them (the ship's own frame, NOT worked out from the
+    /// world spot), and half that ship's picture: a broken ship-frame number shows here even when the world spot
+    /// still looks sane.
+    pub aboard_at: Option<AboardAt>,
     /// The box overlaps solid world pixels / a piece's pixels.
     pub inside_solid: bool,
     pub inside_piece: bool,
+    /// Fix run 3 (E-0010): how deep (px) a piece's pixels reach into the box (0 = none, 1 = the outer ring only; the
+    /// ship you're aboard isn't counted). Aboard, a piece counts as "inside" only deeper than `dev.push_out_px`.
+    pub piece_depth_px: u8,
     /// Running counters: players moved out of pieces, pixels of crushing, handovers (aboard + ship boarding and
     /// exits) and the biggest handover jump so far.
     pub players_moved: u64,
     pub crushed_px: u64,
     pub handovers: u64,
+    /// Fix run 1 (E-0003): the walking-aboard handovers alone (on and off a deck: part of `handovers`). They keep
+    /// the world spot, so #4 checks their ticks instead of excusing them.
+    pub aboard_handovers: u64,
     pub handover_jump_max_px: f64,
     /// The planet's width (px), for positions across the wrap seam.
     pub width: f64,
     /// Ships near the player.
     pub ships: Vec<ShipFacts>,
+    /// Run 4 (detector #10): the server's water balance (`Server::water_balance`: 0 = nothing made or lost; a guest
+    /// 0), the water in every ship's rooms (px), and what flooding moved this tick (into rooms, out of rooms).
+    pub water_balance: i64,
+    pub room_water_px: u64,
+    pub flood_px: (u32, u32),
 }
 
 /// Which detector fired.
@@ -105,10 +164,41 @@ pub enum SuspicionKind {
     InsideSolid,
     InsidePiece,
     Crushed,
-    FellThroughDeck { ship: u32 },
-    PositionJump { px: f64 },
-    HandoverJump { px: f64 },
+    FellThroughDeck {
+        ship: u32,
+    },
+    PositionJump {
+        px: f64,
+    },
+    HandoverJump {
+        px: f64,
+    },
     NotANumber,
+    /// #6 (fix run 1): faster than `speed_limit_px_s` while not riding.
+    TooFast {
+        px_s: f64,
+    },
+    /// #7 (fix run 1): getting out of ship `ship` landed `px` from the seat.
+    ExitJump {
+        ship: u32,
+        px: f64,
+    },
+    /// #8 (fix run 1): "aboard" ship `ship` but `px` outside its picture, in its own frame.
+    LostAboard {
+        ship: u32,
+        px: f64,
+    },
+    /// #9 (fix run 5): the window's frame times spread `spread_ms` (this second) after `seconds` uneven seconds in a
+    /// row.
+    UnevenFrames {
+        spread_ms: f64,
+        seconds: u32,
+    },
+    /// #10 (run 4): water appeared (+) or vanished (−) on a tick a ship held room water: room water + world water
+    /// didn't add up (`px` pixels this tick).
+    WaterAboard {
+        px: i64,
+    },
 }
 
 /// One suspicious event: when, which detector, and a sentence for people.
@@ -133,6 +223,12 @@ pub struct Detectors {
     on_ship: BTreeMap<u32, u64>,
     deck_fired: BTreeMap<u32, bool>,
     nan_fired: bool,
+    /// #6 has fired and the speed hasn't come back under the limit yet.
+    fast_fired: bool,
+    /// #8 has fired and the player hasn't been back inside their ship's picture (or off it) since.
+    lost_fired: bool,
+    /// #9 (fix run 5): uneven seconds in a row (the window's frame times; never fed by the harness).
+    frames: frames::FrameSpread,
     /// Every event so far.
     pub events: Vec<Suspicion>,
 }
@@ -158,12 +254,17 @@ impl Detectors {
         let mut out = Vec::new();
         self.not_a_number(f, &mut out);
         self.handover_jump(f, &mut out);
+        self.water_aboard(f, &mut out); // run 4 (#10): looks whether riding or not
         if f.riding.is_none() {
             self.inside(f, &mut out);
             self.decks(f, &mut out);
             self.position_jump(f, &mut out);
+            self.too_fast(f, &mut out);
+            self.exit_jump(f, &mut out);
+            self.lost_aboard(f, &mut out);
         } else {
             (self.solid_run, self.piece_run) = (0, 0);
+            self.fast_fired = false;
         }
         for s in &f.ships {
             if f.aboard == Some(s.id) || f.riding == Some(s.id) || s.on_deck {
@@ -182,6 +283,29 @@ impl Detectors {
         (self.solid_run, self.piece_run) = (0, 0);
         self.on_ship.clear();
         self.deck_fired.clear();
+        self.fast_fired = false;
+        self.lost_fired = false;
+    }
+
+    /// #10 (run 4, flooding): the water balance moved on a tick when a ship held room water (this tick or the one
+    /// before): water appeared or vanished aboard. WHY only then: this detector is for room water and flooding, which
+    /// move pixels between a ship and the world every tick; the harness's `WaterTotal` covers the rest. It fires on
+    /// every tick the balance moves (each is a separate loss), never while it holds still.
+    fn water_aboard(&mut self, f: &TickFacts, out: &mut Vec<Suspicion>) {
+        let Some(l) = &self.last else {
+            return;
+        };
+        let px = f.water_balance - l.water_balance;
+        if px == 0 || (f.room_water_px == 0 && l.room_water_px == 0) {
+            return;
+        }
+        let (into, from) = f.flood_px;
+        let text = format!(
+            "water {} aboard: {px:+} px this tick (room water now {} px; flooding moved {into} in, {from} out)",
+            if px > 0 { "appeared" } else { "vanished" },
+            f.room_water_px
+        );
+        out.push(event(f, SuspicionKind::WaterAboard { px }, text));
     }
 
     /// #5b: a position or speed that isn't a number (once).
@@ -200,11 +324,15 @@ impl Detectors {
         self.nan_fired |= bad;
     }
 
-    /// #5a: the biggest handover jump went up past the limit.
+    /// #5a: the biggest handover jump went up past the limit. Fix run 1 (E-0005, Hearty's first real auto-report):
+    /// boarding lifts the box out of a deck by at most 2 px on purpose (`BOARD_LIFT_PX` in `sa_server`'s
+    /// `floating/aboard_tick.rs`), so a jump of exactly the limit plus float noise (2.000000001 px, climbing out of the
+    /// water onto the boat's bow) fired "2.0 px (more than 2 px)". A jump now has to pass the limit by
+    /// [`HANDOVER_SLACK_PX`] (a hundredth of a pixel, what the log's two decimals can show) to count.
     fn handover_jump(&mut self, f: &TickFacts, out: &mut Vec<Suspicion>) {
         let before = self.last.as_ref().map_or(0.0, |l| l.handover_jump_max_px);
         let px = f.handover_jump_max_px;
-        if px > before && px > self.settings.handover_jump_px {
+        if px > before && px > self.settings.handover_jump_px + HANDOVER_SLACK_PX {
             let text = format!(
                 "a walking-aboard handover moved the player {px:.1} px (more than {} px)",
                 self.settings.handover_jump_px
@@ -230,11 +358,10 @@ impl Detectors {
             );
             out.push(event(f, SuspicionKind::InsideSolid, text));
         }
-        let moved_out = self
-            .last
-            .as_ref()
-            .is_some_and(|l| f.players_moved > l.players_moved);
-        self.piece_run = if f.inside_piece || moved_out {
+        let moved_out = self.last.as_ref().is_some_and(|l| {
+            f.players_moved > l.players_moved && unexplained_px(l, f) > self.settings.push_out_px
+        });
+        self.piece_run = if self.in_a_piece(f) || moved_out {
             self.piece_run + 1
         } else {
             0
@@ -258,6 +385,18 @@ impl Detectors {
                 f.crushed_px - crushed_before
             );
             out.push(event(f, SuspicionKind::Crushed, text));
+        }
+    }
+
+    /// #2's "inside a piece" for one tick. On the planet: any overlap (the server moves a planet player out of a piece
+    /// every tick, so an overlap left over is real). Fix run 3 (E-0010): aboard a ship, only a piece reaching more
+    /// than `push_out_px` into the box. WHY: aboard, nothing moves the player out of a piece; the box Rapier sees turns
+    /// with the deck and a loose stone rests against it, so its rounded world pixels overlap the upright box by 1 px
+    /// (measured in Hearty's float-boat report: depth 1 on every flagged tick). A real sink goes deeper.
+    fn in_a_piece(&self, f: &TickFacts) -> bool {
+        match f.aboard {
+            Some(_) => f64::from(f.piece_depth_px) > self.settings.push_out_px,
+            None => f.inside_piece,
         }
     }
 
@@ -299,32 +438,106 @@ impl Detectors {
         }
     }
 
-    /// #4: moved further than the speed explains, on a tick with nothing that moves a player by itself.
+    /// #4: moved further than the speed explains, on a tick with nothing that moves a player by itself. Fix run 1
+    /// (E-0003): a walking-aboard handover (on or off a deck) is checked too, not excused: it keeps the world spot, so
+    /// a jump on that tick is a bug (stepping off the boat's roof threw the player 56 px up, and nothing fired).
     fn position_jump(&mut self, f: &TickFacts, out: &mut Vec<Suspicion>) {
         let Some(l) = self.last.as_ref() else {
             return;
         };
+        let walked = f.aboard_handovers != l.aboard_handovers;
+        let others = |t: &TickFacts| t.handovers - t.aboard_handovers.min(t.handovers);
         let excused = l.riding.is_some()
-            || l.aboard.is_some()
-            || f.aboard.is_some()
-            || f.handovers != l.handovers
+            || (!walked && (l.aboard.is_some() || f.aboard.is_some()))
+            || others(f) != others(l)
             || f.players_moved != l.players_moved;
         if excused {
             return;
         }
-        let dt = sa_server::TICK_DT;
-        let dx = sa_world::shortest_dx(l.x, f.x, f.width.max(1.0));
-        let dy = f.y - l.y;
-        let off = |vx: f64, vy: f64| (dx - vx * dt).hypot(dy - vy * dt);
-        let px = off(l.vx, l.vy).min(off(f.vx, f.vy));
+        let px = unexplained_px(l, f);
         if px > self.settings.teleport_px {
+            let what = if walked {
+                "walking on or off a ship moved the player"
+            } else {
+                "the player jumped"
+            };
             let text = format!(
-                "the player jumped {px:.1} px more than their speed explains (from ({:.1}, {:.1}) to ({:.1}, {:.1}))",
+                "{what} {px:.1} px more than their speed explains (from ({:.1}, {:.1}) to ({:.1}, {:.1}))",
                 l.x, l.y, f.x, f.y
             );
             out.push(event(f, SuspicionKind::PositionJump { px }, text));
         }
     }
+
+    /// #6 (fix run 1, E-0004): faster than `speed_limit_px_s` while not riding (once, until it slows down again).
+    fn too_fast(&mut self, f: &TickFacts, out: &mut Vec<Suspicion>) {
+        let speed = f.vx.hypot(f.vy);
+        let fast = speed > self.settings.speed_limit_px_s; // a NaN speed is never "fast": #5b names it
+        if fast && !self.fast_fired {
+            let text = format!(
+                "the player moves at {speed:.0} px/s (more than {:.0}) without riding a ship, at ({:.1}, {:.1})",
+                self.settings.speed_limit_px_s, f.x, f.y
+            );
+            out.push(event(f, SuspicionKind::TooFast { px_s: speed }, text));
+        }
+        self.fast_fired = fast;
+    }
+
+    /// #7 (fix run 1, E-0004): the tick a player gets out of a ship, how far they landed from the seat (where their
+    /// box was last tick) beyond the ship's half-size. WHY the half-size: the spot beside a ship is about that far
+    /// from its seat, so a bigger ship's ordinary exit isn't a false alarm; the fling of E-0001 was 3,700 px.
+    fn exit_jump(&mut self, f: &TickFacts, out: &mut Vec<Suspicion>) {
+        let Some(l) = self.last.as_ref() else {
+            return;
+        };
+        let Some(ship) = l.riding else {
+            return; // not getting out this tick
+        };
+        let half = (l.ships.iter())
+            .find(|s| s.id == ship)
+            .map_or(0.0, |s| s.half.0.max(s.half.1));
+        let dx = sa_world::shortest_dx(l.x, f.x, f.width.max(1.0));
+        let px = dx.hypot(f.y - l.y);
+        let allowed = half + self.settings.exit_jump_px;
+        if px > allowed {
+            let text = format!(
+                "getting out of ship {ship} put the player {px:.1} px from the seat (more than {allowed:.0}): from ({:.1}, {:.1}) to ({:.1}, {:.1})",
+                l.x, l.y, f.x, f.y
+            );
+            out.push(event(f, SuspicionKind::ExitJump { ship, px }, text));
+        }
+    }
+
+    /// #8 (fix run 1, E-0002 / E-0003): aboard a ship, but the feet the server keeps in its frame are more than
+    /// `aboard_lost_px` outside its picture. In E-0002 a water current wrapped a deck player's ship-frame x by the
+    /// planet's width (u −40 → 8,152): the world spot still looked right, but the player was off every deck cell and
+    /// sank through the plank. Once, until they're back inside (or off the ship).
+    fn lost_aboard(&mut self, f: &TickFacts, out: &mut Vec<Suspicion>) {
+        let (Some(ship), Some(at)) = (f.aboard, f.aboard_at) else {
+            self.lost_fired = false;
+            return;
+        };
+        let ((u, v), half) = (at.feet, at.half);
+        let px = (u.abs() - half.0).max(v.abs() - half.1).max(0.0);
+        let lost = px > self.settings.aboard_lost_px;
+        if lost && !self.lost_fired {
+            let text = format!(
+                "lost aboard: the player is aboard ship {ship} but at (u {u:.1}, v {v:.1}) in its frame, {px:.0} px outside its picture"
+            );
+            out.push(event(f, SuspicionKind::LostAboard { ship, px }, text));
+        }
+        self.lost_fired = lost;
+    }
+}
+
+/// How far (px) the player's position moved beyond what either speed (last tick's or this tick's) explains, the short
+/// way round the planet. Shared by #2's push-outs and #4.
+fn unexplained_px(l: &TickFacts, f: &TickFacts) -> f64 {
+    let dt = sa_server::TICK_DT;
+    let dx = sa_world::shortest_dx(l.x, f.x, f.width.max(1.0));
+    let dy = f.y - l.y;
+    let off = |vx: f64, vy: f64| (dx - vx * dt).hypot(dy - vy * dt);
+    off(l.vx, l.vy).min(off(f.vx, f.vy))
 }
 
 /// A suspicion at this tick.
@@ -367,6 +580,26 @@ mod tests {
         assert!(run(&mut d, (0..600).map(still)).is_empty());
     }
 
+    /// #10 (run 4): water vanishing on a tick a ship holds room water fires (with the pixels lost); a steady balance
+    /// while flooding moves water never does; a balance moving with no room water anywhere is left to `WaterTotal`.
+    #[test]
+    fn water_appearing_or_vanishing_aboard() {
+        let mut d = Detectors::default();
+        let tick = |t, balance, room| TickFacts {
+            water_balance: balance,
+            room_water_px: room,
+            flood_px: (3, 0),
+            ..still(t)
+        };
+        let flooding = (0..60).map(|t| tick(t, 0, t * 3));
+        assert!(run(&mut d, flooding).is_empty(), "flooding that adds up");
+        let lost = run(&mut d, [tick(60, -2, 180), tick(61, -2, 183)]);
+        assert_eq!(lost, vec![SuspicionKind::WaterAboard { px: -2 }]);
+        assert!(d.events.last().unwrap().text.contains("vanished"));
+        let mut dry = Detectors::default();
+        assert!(run(&mut dry, [tick(0, 0, 0), tick(1, 5, 0)]).is_empty());
+    }
+
     /// #1: inside solid for 3 ticks fires once; 2 ticks don't; it fires again only after clearing.
     #[test]
     fn inside_solid_fires_once_after_its_ticks() {
@@ -396,12 +629,15 @@ mod tests {
         );
     }
 
-    /// #2: inside a piece (or moved out of one) 3 ticks running, and any crushing.
+    /// #2: inside a piece (or pushed out of one by more than 2 px) 3 ticks running, and any crushing. Fix run 1
+    /// (E-0004): three 1 px push-outs in a row (a tipping shelf nudging you, `sky-try-it` tick 780) don't count.
     #[test]
     fn inside_a_piece_and_crushing() {
         let mut d = Detectors::default();
-        let moved = |t, n| TickFacts {
+        // Pushed out by 3 px each tick (x moves with no speed to explain it).
+        let moved = |t, n: u64| TickFacts {
             players_moved: n,
+            x: 100.0 + 3.0 * n as f64,
             ..still(t)
         };
         assert_eq!(
@@ -411,9 +647,124 @@ mod tests {
         let crush = TickFacts {
             crushed_px: 40,
             players_moved: 3,
+            x: 109.0,
             ..still(5)
         };
         assert_eq!(run(&mut d, [crush]), vec![SuspicionKind::Crushed]);
+        let mut d = Detectors::default();
+        let nudged = |t, n: u64| TickFacts {
+            players_moved: n,
+            x: 100.0 + n as f64,
+            ..still(t)
+        };
+        let nudges = [nudged(1, 0), nudged(2, 1), nudged(3, 2), nudged(4, 3)];
+        assert!(run(&mut d, nudges).is_empty(), "1 px push-outs are fine");
+    }
+
+    /// #2 aboard (fix run 3, E-0010): a loose stone resting against the box on a rocking deck (1 px deep, ticks on
+    /// end) is contact, not inside; a piece 3 px deep for 3 ticks (a real sink) still fires, and on the planet any
+    /// overlap still counts.
+    #[test]
+    fn aboard_only_a_piece_deeper_than_the_push_out_counts() {
+        let aboard = |t, depth: u8| TickFacts {
+            aboard: Some(1),
+            inside_piece: depth > 0,
+            piece_depth_px: depth,
+            ..still(t)
+        };
+        let mut d = Detectors::default();
+        assert!(
+            run(&mut d, (1..30).map(|t| aboard(t, 1))).is_empty(),
+            "resting contact"
+        );
+        assert!(
+            run(&mut d, (30..40).map(|t| aboard(t, 2))).is_empty(),
+            "exactly the limit"
+        );
+        assert_eq!(
+            run(&mut d, (40..43).map(|t| aboard(t, 3))),
+            vec![SuspicionKind::InsidePiece],
+            "a real sink"
+        );
+        let planet = |t| TickFacts {
+            inside_piece: true,
+            piece_depth_px: 1,
+            ..still(t)
+        };
+        let mut d = Detectors::default();
+        assert_eq!(
+            run(&mut d, (1..4).map(planet)),
+            vec![SuspicionKind::InsidePiece]
+        );
+    }
+
+    /// #6 (fix run 1, E-0004): over 5,000 px/s while walking fires once, again only after slowing down; riding a
+    /// fast ship never does.
+    #[test]
+    fn too_fast() {
+        // Only #6 matters here (these made-up speeds don't add up to positions, so #4 fires too).
+        let fast = |kinds: Vec<SuspicionKind>| {
+            (kinds.iter())
+                .filter(|k| matches!(k, SuspicionKind::TooFast { .. }))
+                .count()
+        };
+        let at = |t, vy: f64| TickFacts { vy, ..still(t) };
+        let mut d = Detectors::default();
+        assert_eq!(fast(run(&mut d, [at(1, 1000.0), at(2, 4900.0)])), 0);
+        let fling = [at(3, -7455.0), at(4, -13907.0), at(5, 100.0), at(6, 6000.0)];
+        assert_eq!(fast(run(&mut d, fling)), 2, "the fling, then again");
+        let riding = (10..20).map(|t| TickFacts {
+            riding: Some(3),
+            ..at(t, 9000.0)
+        });
+        let mut d = Detectors::default();
+        assert!(run(&mut d, riding).is_empty(), "flying fast is fine");
+    }
+
+    /// #7 (fix run 1, E-0004): getting out beside a ship is fine; the E-0001 fling (thousands of px) isn't.
+    #[test]
+    fn exit_jumps() {
+        let ship = ShipFacts {
+            id: 3,
+            half: (68.0, 36.0),
+            ..Default::default()
+        };
+        let seat = TickFacts {
+            riding: Some(3),
+            ships: vec![ship],
+            ..still(1)
+        };
+        let out_at = |x: f64, y: f64| TickFacts { x, y, ..still(2) };
+        let mut d = Detectors::default();
+        assert!(
+            run(&mut d, [seat.clone(), out_at(30.0, 50.0)]).is_empty(),
+            "70 px beside"
+        );
+        let mut d = Detectors::default();
+        assert!(matches!(
+            run(&mut d, [seat, out_at(4000.0, 400.0)])[..],
+            [SuspicionKind::ExitJump { ship: 3, .. }]
+        ));
+    }
+
+    /// #8 (fix run 1, E-0002): aboard with the feet at u 8,152 in a 136 px boat's frame (a planet-wrapped x) fires
+    /// once; a few px past the side (about to be handed back to the planet) doesn't.
+    #[test]
+    fn lost_aboard() {
+        let at = |t, u: f64| TickFacts {
+            aboard: Some(1),
+            aboard_at: Some(AboardAt {
+                feet: (u, -4.0),
+                half: (68.0, 36.0),
+            }),
+            ..still(t)
+        };
+        let mut d = Detectors::default();
+        assert!(run(&mut d, [at(1, -40.0), at(2, -75.0)]).is_empty());
+        assert!(matches!(
+            run(&mut d, [at(3, 8151.8), at(4, 8151.8)])[..],
+            [SuspicionKind::LostAboard { ship: 1, .. }]
+        ));
     }
 
     /// #3 (N-0031): standing on a boat's deck, then the feet sink into the hull: fires once; standing on it again
@@ -494,6 +845,24 @@ mod tests {
             },
         ];
         assert!(run(&mut d, handover).is_empty());
+        // Fix run 1 (E-0003): walking off a deck keeps the spot, so a 56 px jump on that tick fires.
+        let mut d = Detectors::default();
+        let walked_off = [
+            TickFacts {
+                aboard: Some(1),
+                ..at(1, 100.0, 0.0)
+            },
+            TickFacts {
+                handovers: 1,
+                aboard_handovers: 1,
+                y: -6.0,
+                ..at(2, 100.0, 0.0)
+            },
+        ];
+        assert!(matches!(
+            run(&mut d, walked_off)[..],
+            [SuspicionKind::PositionJump { .. }]
+        ));
         let mut d = Detectors::default();
         let load = [
             at(1, 100.0, 0.0),
@@ -517,6 +886,8 @@ mod tests {
             ..still(t)
         };
         assert!(run(&mut d, [h(1, 0.5), h(2, 1.9)]).is_empty());
+        // Fix run 1 (E-0005): exactly the designed 2 px boarding lift, plus float noise, isn't a jump.
+        assert!(run(&mut d, [h(3, 2.000_000_001)]).is_empty());
         assert!(matches!(
             run(&mut d, [h(3, 3.5), h(4, 3.5)])[..],
             [SuspicionKind::HandoverJump { .. }]

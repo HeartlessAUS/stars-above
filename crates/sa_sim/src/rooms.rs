@@ -424,14 +424,84 @@ impl ShipRooms {
 
     /// D3: room `room`'s `count` deepest pixels along `down` (a whole-number direction, e.g. (0, 256) = straight down
     /// the picture), deepest first; ties: lower along the perpendicular first, then by row and column. Integers only,
-    /// so every copy gives the same pixels. More than the room holds: all of it.
+    /// so every copy gives the same pixels. More than the room holds: all of it. (The rule is [`fill_cells`]'s, which
+    /// a guest's window runs on the room map it was sent.)
     pub fn fill(&self, room: u16, count: u32, down: (i32, i32)) -> Vec<(i64, i64)> {
-        let (dx, dy) = (down.0 as i64, down.1 as i64);
-        let mut c = self.cells(room).to_vec();
-        c.sort_by_key(|&(x, y)| (-(x * dx + y * dy), x * dy - y * dx, y, x));
-        c.truncate(count as usize);
-        c
+        fill_cells(self.cells(room), count, down)
     }
+
+    /// Run 4 (D4): how deep the surface of room `room`'s water lies along `down` (the [`depth`] of its shallowest
+    /// filled pixel), or None when it holds none. A pixel with a depth at or past it is under the room's water.
+    pub fn surface(&self, room: u16, count: u32, down: (i32, i32)) -> Option<i64> {
+        surface_of(self.cells(room), count, down)
+    }
+}
+
+/// How deep picture pixel (x, y) lies along `down` (whole numbers: px × 256 for a unit-length `down`). Bigger is
+/// deeper. The fill's own sort key, so a pixel's depth and the fill always agree.
+pub fn depth(x: i64, y: i64, down: (i32, i32)) -> i64 {
+    x * down.0 as i64 + y * down.1 as i64
+}
+
+/// The shared integer fill (D3; run 4 shares it with every window, D6): of `cells` (a room's pixels, row by row),
+/// the `count` deepest along `down`, deepest first; ties lower along the perpendicular first, then by row and column.
+pub fn fill_cells(cells: &[(i64, i64)], count: u32, down: (i32, i32)) -> Vec<(i64, i64)> {
+    let (dx, dy) = (down.0 as i64, down.1 as i64);
+    let mut c = cells.to_vec();
+    c.sort_by_key(|&(x, y)| (-depth(x, y, down), x * dy - y * dx, y, x));
+    c.truncate(count as usize);
+    c
+}
+
+/// The depth of the shallowest of `cells`' `count` filled pixels (see [`ShipRooms::surface`]).
+pub fn surface_of(cells: &[(i64, i64)], count: u32, down: (i32, i32)) -> Option<i64> {
+    if count == 0 || cells.is_empty() {
+        return None;
+    }
+    let filled = fill_cells(cells, count, down);
+    filled.last().map(|&(x, y)| depth(x, y, down))
+}
+
+/// Run 4 (D6): a room map (one room id per pixel, row by row) as runs of (id, how many), so it travels in a few
+/// hundred bytes: a ship's picture is mostly long runs of "no room" and of one room.
+pub fn map_runs(map: &[u16]) -> Vec<(u16, u32)> {
+    let mut runs: Vec<(u16, u32)> = Vec::new();
+    for &id in map {
+        match runs.last_mut() {
+            Some((last, n)) if *last == id => *n += 1,
+            _ => runs.push((id, 1)),
+        }
+    }
+    runs
+}
+
+/// The room map back from [`map_runs`], or None if the runs don't add up to exactly `len` pixels (a damaged message).
+pub fn map_from_runs(runs: &[(u16, u32)], len: usize) -> Option<Vec<u16>> {
+    let total: u64 = runs.iter().map(|&(_, n)| n as u64).sum();
+    if total != len as u64 {
+        return None;
+    }
+    let mut map = Vec::with_capacity(len);
+    for &(id, n) in runs {
+        map.extend(std::iter::repeat_n(id, n as usize));
+    }
+    Some(map)
+}
+
+/// Each room's pixels (index = id − 1), row by row, from a `w`-wide room map: the same lists the server's rooms keep,
+/// so [`fill_cells`] lays a guest's room water out exactly as the server's.
+pub fn cells_of_map(w: i64, map: &[u16]) -> Vec<Vec<(i64, i64)>> {
+    let rooms = map.iter().copied().max().unwrap_or(0) as usize;
+    let mut cells = vec![Vec::new(); rooms];
+    if w <= 0 {
+        return cells;
+    }
+    for (i, &id) in map.iter().enumerate() {
+        if id > 0 {
+            cells[id as usize - 1].push((i as i64 % w, i as i64 / w));
+        }
+    }
+    cells
 }
 
 /// The doorway groups (see [`ShipRooms::doorways`]).

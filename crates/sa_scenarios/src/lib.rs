@@ -1,7 +1,7 @@
 //! # sa_scenarios: DEV SCENARIOS (start anywhere, with anything, in any conditions)
 //!
 //! A scenario is a small text file in `scenarios/` that says how a test session starts. Start one with
-//! `run.cmd --scenario wrap-seam`, or in game with the number keys while the F3 overlay is showing.
+//! `run.cmd --scenario wrap-seam`, or in game from the scenario menu (F1, G-0029) or the favourites' number keys.
 //! Agents use the same files for tests and benchmarks, so "it broke in the cave" can be replayed exactly.
 //!
 //! **Fields:** title, description, seed, start position, zoom, gravity (M2), pre-built `structures` (M3: rectangles
@@ -9,9 +9,103 @@
 //! preset (Spike 1 M1) and loose `pieces` (Spike 1 M3: blocks that fall as bodies, to float or sink). Later milestones
 //! add inventory, time and weather, and generation overrides. Missing fields use the defaults, so old scenario files
 //! keep working when new fields arrive.
+//!
+//! **Menu fields (scenario menu, plan G-0029):** `category: "Water"` (which group of the menu it's listed under; one
+//! of [`CATEGORIES`]) and `tags: ["spike-1", "M2"]` (short words shown beside it and searched). They're read by
+//! [`catalogue`] into a [`ScenarioInfo`], NOT into [`Scenario`]: see [`ScenarioInfo`] for why.
 
 use serde::{Deserialize, Serialize};
 use std::path::Path;
+
+/// The scenario menu's categories, in the order its left column lists them (plan G-0029's table; Hearty can move a
+/// scenario by editing its `category:` line). A test checks every shipped scenario uses one of these.
+pub const CATEGORIES: &[&str] = &[
+    "Start",
+    "Water",
+    "Sand and crumbs",
+    "Breaking and pieces",
+    "Ships and floating",
+    "Sky and orbit",
+    "Gravity",
+    "World edges and stress",
+];
+
+/// Where a scenario with no `category:` line is listed (always last).
+pub const OTHER: &str = "Other";
+
+/// What the scenario menu shows for one scenario (plan G-0029): its file name, title, description, category and
+/// tags.
+///
+/// WHY these live here and not in [`Scenario`]: a scenario's text ([`to_text`]) goes into every save and is sent to
+/// every guest that joins. A menu-only field there would make every save and every guest's welcome a few bytes
+/// bigger (and change every harness line that reports those bytes) for something only the menu reads. So
+/// [`Scenario`] simply skips `category` and `tags` when it reads a file (serde ignores fields a struct doesn't have),
+/// and [`catalogue`] reads them on their own.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ScenarioInfo {
+    /// The file name without `.ron`, e.g. "sand-bed": what `--scenario` and the menu load.
+    pub name: String,
+    pub title: String,
+    pub description: String,
+    /// The `category:` line, or "" when the file has none (then it's listed under [`OTHER`]).
+    pub category: String,
+    /// Short words like "spike-1" or "M3": which spike or milestone it came from.
+    pub tags: Vec<String>,
+}
+
+impl ScenarioInfo {
+    /// The menu group it's listed under: its category, or [`OTHER`] when it has none.
+    pub fn group(&self) -> &str {
+        if self.category.trim().is_empty() {
+            OTHER
+        } else {
+            &self.category
+        }
+    }
+}
+
+/// Just the parts of a scenario file the menu needs (every other field is skipped while reading).
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct MenuFields {
+    title: String,
+    description: String,
+    category: String,
+    tags: Vec<String>,
+}
+
+/// Read one scenario's menu fields from its text.
+pub fn parse_info(name: &str, text: &str) -> Result<ScenarioInfo, String> {
+    let f: MenuFields =
+        ron::from_str(text).map_err(|e| format!("scenario file couldn't be read: {e}"))?;
+    Ok(ScenarioInfo {
+        name: name.to_string(),
+        title: f.title,
+        description: f.description,
+        category: f.category,
+        tags: f.tags,
+    })
+}
+
+/// Every scenario in `dir` as the menu lists them, in [`list`] order. A file that can't be read is still listed
+/// (titled with its name, the reason as its description, under [`OTHER`]), so it isn't silently missing: loading it
+/// then shows the same reason.
+pub fn catalogue(dir: &Path) -> Vec<ScenarioInfo> {
+    list(dir)
+        .into_iter()
+        .map(|name| {
+            let text =
+                std::fs::read_to_string(dir.join(format!("{name}.ron"))).map_err(|e| e.to_string());
+            text.and_then(|t| parse_info(&name, &t))
+                .unwrap_or_else(|e| ScenarioInfo {
+                    title: name.clone(),
+                    description: format!("Can't be read: {e}"),
+                    name,
+                    ..Default::default()
+                })
+        })
+        .collect()
+}
 
 /// One scenario. Every field is optional in the file (`#[serde(default)]`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -377,5 +471,46 @@ mod tests {
             // M7: a guest gets the scenario as text; it must read back exactly the same.
             assert_eq!(parse(&to_text(&s)).unwrap(), s, "{n}: text round trip");
         }
+    }
+
+    /// Scenario menu (plan G-0029): EVERY shipped scenario has a `category:` line naming one of [`CATEGORIES`], so a
+    /// new scenario can't slip into the menu uncategorised (or under a typo like "Watr"). If this fails, add a line
+    /// like `category: "Water",` under the scenario's title.
+    #[test]
+    fn every_shipped_scenario_has_a_category_from_the_list() {
+        let all = catalogue(&real_dir());
+        assert_eq!(all.len(), list(&real_dir()).len());
+        let missing: Vec<&str> = (all.iter())
+            .filter(|i| i.category.trim().is_empty())
+            .map(|i| i.name.as_str())
+            .collect();
+        assert!(missing.is_empty(), "no category: {missing:?}");
+        let unknown: Vec<String> = (all.iter())
+            .filter(|i| !CATEGORIES.contains(&i.category.as_str()))
+            .map(|i| format!("{}: {:?}", i.name, i.category))
+            .collect();
+        assert!(unknown.is_empty(), "not one of {CATEGORIES:?}: {unknown:?}");
+        for i in &all {
+            assert!(!i.title.is_empty(), "{}: the menu needs a title", i.name);
+        }
+    }
+
+    /// The menu fields are read by `parse_info`, and skipped by `parse`, so a scenario's text (saves, guests) is
+    /// exactly what it was before the menu (plan G-0029: no harness fingerprint or byte count may change).
+    #[test]
+    fn menu_fields_are_read_for_the_menu_but_never_reach_the_scenario_text() {
+        let text = r#"(title: "T", description: "D", category: "Water", tags: ["spike-1", "M2"], seed: 5)"#;
+        let info = parse_info("x", text).unwrap();
+        assert_eq!(info.group(), "Water");
+        assert_eq!(info.tags, ["spike-1", "M2"]);
+        let s = parse(text).unwrap();
+        assert_eq!(s.seed, 5);
+        assert_eq!(
+            s,
+            parse(r#"(title: "T", description: "D", seed: 5)"#).unwrap()
+        );
+        assert!(!to_text(&s).contains("category") && !to_text(&s).contains("tags"));
+        let bare = parse_info("y", "(seed: 1)").unwrap();
+        assert_eq!(bare.group(), OTHER, "no category line: listed under Other");
     }
 }

@@ -10,6 +10,8 @@
 #![enable(implicit_some)]
 (
     title: "A pool to swim in",
+    category: "Water",
+    tags: ["spike-0", "M3"],
     description: "The player starts in a pool 11 blocks wide and 7 deep. Hold jump to swim up; water slows falling and running.",
     seed: 1,
     start_block_x: 512,

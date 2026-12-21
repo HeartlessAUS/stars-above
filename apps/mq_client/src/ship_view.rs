@@ -18,9 +18,11 @@
 //! Ship frame: px from the centre of the ship's picture, y down, turned with the ship (clockwise +), as on the server.
 
 use crate::input;
-use crate::world_view::{SUIT, Screen}; // SUIT: our suit's colour, so a rider and a walker match
+use crate::world_view::{SUIT, Screen, piece_place}; // SUIT: our suit's colour, so a rider and a walker match
 use macroquad::prelude::*;
-use sa_client::session::Session;
+use sa_client::look::attached::{FrameRect, seat_rects, turned_pixels};
+use sa_client::look::{Kind, PiecePlace};
+use sa_client::session::{ClientPiece, Session};
 use sa_net::{PlayerInput, PlayerState, ShipControls};
 use sa_server::{PLAYER_H, PLAYER_W};
 use sa_settings::Settings;
@@ -72,16 +74,24 @@ fn turned_rect(screen: &Screen, centre: (f64, f64), angle: f64, r: (f64, f64, f6
 }
 
 /// Our player in the seat, tilted with the ship. Returns false when we're not riding (the caller draws us walking).
+/// Visual bench (G-0028): placed as a rider and turned to the ship's DRAWN angle (stepped or pixel-turned with the
+/// look), so the rider stays in its seat in every look. Fix run 4 (E-0015): in the pixel styles the body is drawn on
+/// the hull picture's own pixel grid, like the hull.
 pub fn draw_rider(screen: &Screen, session: &Session) -> bool {
     let me = session.me();
     let Some(p) = me.riding.and_then(|id| session.pieces.get(&id)) else {
         return false;
     };
-    let angle = session.piece_draw_pose(p).angle;
-    let (x, y) = session.player_draw_pos();
-    let centre = (x + PLAYER_W as f64 / 2.0, y + PLAYER_H as f64 / 2.0);
-    draw_body(screen, centre, angle, me.facing, SUIT);
+    let at = piece_place(screen, session, p);
+    let centre = rider_centre(screen, session.player_draw_pos());
+    draw_body(screen, centre, &at, me.facing, SUIT);
     true
+}
+
+/// A rider's middle (world px) from its box's top-left, placed as a rider ([`Kind::Rider`]).
+fn rider_centre(screen: &Screen, top_left: (f64, f64)) -> (f64, f64) {
+    let (x, y) = screen.look().place(top_left.0, top_left.1, Kind::Rider);
+    (x + PLAYER_W as f64 / 2.0, y + PLAYER_H as f64 / 2.0)
 }
 
 /// Another player (M7) riding ship `riding`, drawn in its seat and tilted with the ship like [`draw_rider`], in
@@ -101,49 +111,64 @@ pub fn draw_other_rider(
     let Some(p) = riding.and_then(|id| session.pieces.get(&id)) else {
         return false;
     };
-    let angle = session.piece_draw_pose(p).angle;
-    let centre = (
-        top_left.0 + PLAYER_W as f64 / 2.0,
-        top_left.1 + PLAYER_H as f64 / 2.0,
-    );
-    draw_body(screen, centre, angle, facing, suit);
+    let at = piece_place(screen, session, p);
+    let centre = rider_centre(screen, top_left);
+    draw_body(screen, centre, &at, facing, suit);
     true
 }
 
-/// The player's body: the same parts and colours as `world_view::draw_figure`, but turned about the box's middle.
-fn draw_body(screen: &Screen, centre: (f64, f64), angle: f64, facing: i8, suit: Color) {
+/// The player's body: the same parts and colours as `world_view::draw_figure`, but turned about the box's middle to
+/// the ship's drawn angle (`at.angle`). Fix run 4 (E-0015): in the pixel styles (`at.step` is Some) the parts become
+/// whole pixels on the hull picture's grid ([`draw_parts`]).
+fn draw_body(screen: &Screen, centre: (f64, f64), at: &PiecePlace, facing: i8, suit: Color) {
     let (w, h) = (PLAYER_W as f64, PLAYER_H as f64);
-    // Each part's top-left measured from the box's top-left, as in draw_player; moved to the box's middle here.
-    let part = |dx: f64, dy: f64, pw: f64, ph: f64, c: Color| {
-        turned_rect(
-            screen,
-            centre,
-            angle,
-            (dx - w / 2.0, dy - h / 2.0, pw, ph),
-            c,
-        );
-    };
-    part(0.0, 0.0, w, h, Color::from_rgba(28, 30, 40, 255)); // outline
-    part(1.0, 7.0, w - 2.0, 9.0, suit); // suit
-    part(
-        1.0,
-        16.0,
-        w - 2.0,
-        h - 17.0,
-        Color::from_rgba(60, 62, 78, 255),
-    ); // legs and boots
-    part(2.0, 1.0, w - 4.0, 6.0, Color::from_rgba(210, 214, 224, 255)); // helmet
     let visor_x = if facing >= 0 { w - 5.0 } else { 2.0 };
-    part(visor_x, 2.0, 3.0, 3.0, Color::from_rgba(70, 190, 220, 255)); // visor
+    // Each part's top-left measured from the box's top-left, as in draw_player; moved to the box's middle here.
+    let parts = [
+        (0.0, 0.0, w, h, Color::from_rgba(28, 30, 40, 255)), // outline
+        (1.0, 7.0, w - 2.0, 9.0, suit),                      // suit
+        (
+            1.0,
+            16.0,
+            w - 2.0,
+            h - 17.0,
+            Color::from_rgba(60, 62, 78, 255),
+        ), // legs and boots
+        (2.0, 1.0, w - 4.0, 6.0, Color::from_rgba(210, 214, 224, 255)), // helmet
+        (visor_x, 2.0, 3.0, 3.0, Color::from_rgba(70, 190, 220, 255)), // visor
+    ]
+    .map(|(dx, dy, pw, ph, c)| ((dx - w / 2.0, dy - h / 2.0, pw, ph), c));
+    draw_parts(screen, centre, at, &parts);
+}
+
+/// Draw `parts` (rectangles in a frame turned to the ship's drawn angle about `centre`, each with its colour; later
+/// parts over earlier ones). Smooth look: turned rectangles, as before. Pixel styles (fix run 4, E-0015): the pixels
+/// of the hull picture's own grid whose middles land in a part ([`turned_pixels`]), so they turn and snap the way
+/// the hull does.
+fn draw_parts(screen: &Screen, centre: (f64, f64), at: &PiecePlace, parts: &[(FrameRect, Color)]) {
+    if at.step.is_none() {
+        for (r, c) in parts {
+            turned_rect(screen, centre, at.angle, *r, *c);
+        }
+        return;
+    }
+    let one = screen.len(1.0);
+    for (r, c) in parts {
+        for ((x, y), _) in turned_pixels(&[*r], centre, at.angle, (at.left, at.top)) {
+            let (sx, sy) = screen.at(x, y);
+            draw_rectangle(sx, sy, one, one, *c);
+        }
+    }
 }
 
 /// Every ship's seat (the built-in server's ships; a guest gets them from the host, `Session::seats`) and every
-/// firing thruster's flame. Drawn after the pieces, before the players.
+/// firing thruster's flame. Drawn after the pieces, before the players. Visual bench (G-0028): they turn with the
+/// ship's DRAWN angle about its drawn middle ([`attached`]); they stay smooth rectangles in the pixel styles.
 pub fn draw_ships(screen: &Screen, session: &Session) {
     for (id, u, v) in session.seats() {
         if let Some(p) = session.pieces.get(&id) {
-            let pose = session.piece_draw_pose(p);
-            draw_seat(screen, (pose.x, pose.y), pose.angle, (u, v));
+            let (centre, at) = attached(screen, session, p);
+            draw_seat(screen, centre, &at, (u, v));
         }
     }
     for player in session.all_players() {
@@ -151,11 +176,21 @@ pub fn draw_ships(screen: &Screen, session: &Session) {
     }
 }
 
-/// A seat: a cushion at the rider's hips and a back rest behind them (`seat` = where the rider's middle goes).
-fn draw_seat(screen: &Screen, centre: (f64, f64), angle: f64, (u, v): (f64, f64)) {
+/// Where things fixed to piece `p` turn about this frame, and how its picture is drawn (the look's, `sa_client`
+/// `look.rs`: the drawn angle, and in the pixel styles the picture's grid).
+fn attached(screen: &Screen, session: &Session, p: &ClientPiece) -> ((f64, f64), PiecePlace) {
+    let pose = session.piece_draw_pose(p);
+    let at = piece_place(screen, session, p);
+    (screen.look().attached_centre((pose.x, pose.y), &at), at)
+}
+
+/// A seat: a cushion at the rider's hips, a back rest behind them and (fix run 4, E-0015) a post down to the deck, so
+/// an empty seat stands on the floor instead of hanging 5 px above it (`seat` = where the rider's middle goes;
+/// `sa_client` `look/attached.rs` `seat_rects`). In the pixel styles it's drawn on the hull's own pixel grid.
+fn draw_seat(screen: &Screen, centre: (f64, f64), at: &PiecePlace, seat: (f64, f64)) {
     let c = Color::from_rgba(92, 70, 52, 255);
-    turned_rect(screen, centre, angle, (u - 6.0, v + 4.0, 12.0, 3.0), c); // cushion
-    turned_rect(screen, centre, angle, (u - 7.0, v - 4.0, 2.0, 11.0), c); // back rest
+    let parts = seat_rects(seat).map(|r| (r, c));
+    draw_parts(screen, centre, at, &parts);
 }
 
 /// The flame under a firing thruster: two flickering triangles pointing along the ship's "down".
@@ -169,14 +204,15 @@ fn draw_flame(screen: &Screen, session: &Session, player: &PlayerState) {
     let Some(p) = session.pieces.get(&ship) else {
         return;
     };
-    let pose = session.piece_draw_pose(p);
+    let (centre, place) = attached(screen, session, p);
+    let angle = place.angle;
     let (u, v) = (at.0 as f64, at.1 as f64);
     // A flicker: the flame's length wobbles a few times a second (time-based, so it's the same at any frame rate).
     let flicker = 1.0 + 0.25 * (get_time() * 31.0).sin() * (get_time() * 17.0).cos();
     let flame = |half: f64, len: f64, c: Color| {
         let pts = [(u - half, v), (u + half, v), (u, v + len * flicker)];
         let [a, b, tip] = pts.map(|q| {
-            let (x, y) = turn((pose.x, pose.y), pose.angle, q);
+            let (x, y) = turn(centre, angle, q);
             let (sx, sy) = screen.at(x, y);
             vec2(sx, sy)
         });

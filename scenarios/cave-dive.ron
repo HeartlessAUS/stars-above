@@ -4,6 +4,8 @@
 #![enable(implicit_some)]
 (
     title: "Cave dive",
+    category: "Start",
+    tags: ["spike-0", "M1"],
     description: "Starts deep underground (seed 7) to look at caves, sand pockets and the bedrock floor.",
     seed: 7,
     start_block_x: 300,

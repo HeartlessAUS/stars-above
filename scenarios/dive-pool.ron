@@ -18,6 +18,8 @@
 #![enable(implicit_some)]
 (
     title: "Dive pool (jump in, climb out)",
+    category: "Water",
+    tags: ["spike-0", "water-lite"],
     description: "A pool with a straight side to jump in from and steps to walk out on. Jump in: the water level rises by the water you push aside. Walk out up the steps: it falls back. Water-lite review V-0007.",
     seed: 1,
     start_block_x: 512,

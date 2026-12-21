@@ -18,6 +18,8 @@
 #![enable(implicit_some)]
 (
     title: "Sand leaning on you: 20 px left, 8 px right",
+    category: "Sand and crumbs",
+    tags: ["spike-0", "M3b"],
     description: "Walk left: 20 px of sand against you is a wall (jump on top instead). Walk right: 8 px of sand slows you to under half speed; jump on top of it and you walk at full speed, your feet pushing the top few pixels aside.",
     seed: 1,
     start_block_x: 512,
