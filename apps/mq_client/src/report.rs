@@ -538,23 +538,24 @@ mod tests {
     /// agent's worktree copy, which copy and that the gateway won't see it there.
     #[test]
     fn the_saved_line_names_the_folder_and_the_worktree() {
-        let home = Path::new(r"C:\Users\example");
-        let main = Path::new(r"C:\Users\example\AGENTS\projects\stars-above");
-        let folder = main.join(r"notes\issues\incoming\2026-12-22-145915-f9");
+        // Forward slashes: they split paths on Windows AND Linux (GitHub's Linux check failed on backslashes).
+        let home = Path::new("C:/Users/example");
+        let main = Path::new("C:/Users/example/AGENTS/projects/stars-above");
+        let folder = main.join("notes/issues/incoming/2026-12-22-145915-f9");
         assert_eq!(
             saved_message(&folder, main, None, Some(home)),
             "Report saved: 2026-12-22-145915-f9 in notes/issues/incoming"
         );
-        let wt = Path::new(r"C:\Users\example\AGENTS\.worktrees\dumby\projects\stars-above");
-        let folder = wt.join(r"notes\issues\incoming\2026-12-22-145915-f9");
+        let wt = Path::new("C:/Users/example/AGENTS/.worktrees/dumby/projects/stars-above");
+        let folder = wt.join("notes/issues/incoming/2026-12-22-145915-f9");
         assert_eq!(
             saved_message(&folder, wt, Some("dumby"), Some(home)),
             "Report saved: 2026-12-22-145915-f9 in worktree dumby's notes/issues/incoming (an agent's copy: main's gateway won't see it)"
         );
         // Outside the project (the reports folder setting): the folder as written, home shown as `~`.
-        let elsewhere = Path::new(r"C:\Users\example\Desktop\reports\2026-12-22-145915-f9");
+        let elsewhere = Path::new("C:/Users/example/Desktop/reports/2026-12-22-145915-f9");
         let line = saved_message(elsewhere, main, None, Some(home));
-        assert!(line.contains(r"~\Desktop\reports"), "{line}");
+        assert!(line.contains("~/Desktop/reports"), "{line}");
         assert!(!line.contains("example"), "{line}");
     }
 
