@@ -1,23 +1,23 @@
 // A test script for the agent harness (sa_harness; how-to: scripts/README.md).
 // 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- save-load-room-water
 //
-// Spike 1 M3 run 4 (wrap-up finding 5, part): room water isn't saved yet. Saves learn ships' room water in slice F2
-// (run 5: the `!floating` save section); until then a save and load forgets the water in a ship's hold. (WaterTotal
-// can't see the loss: a load starts the count again from the loaded world, so the hold's own count is the check.)
-// This script is written now, failing on purpose (XFAIL), so run 5 can't forget it: when F2 saves room water it
-// passes, and its `expect_fail` line must go. MEASURED: RoomWater 0 after the load (400 before).
+// Spike 1 M3 run 4 (wrap-up finding 5, part) wrote this fail-first (XFAIL): room water wasn't saved, so a save and
+// load forgot the water in a ship's hold (MEASURED then: RoomWater 0 after the load, 400 before). M3 run 5b (slice
+// F2) saves it in the critical `!floating` section (`sa_save` `floating.rs`), so it passes now and its `expect_fail`
+// line is gone. (WaterTotal can't see a loss on its own: a load starts the count again from the loaded world, so the
+// hold's own count is the check; SameAsSaved compares the whole moment.)
 #![enable(implicit_some)]
 (
-    title: "Room water survives a save and load (expected to fail until F2)",
-    description: "Spike 1 M3 run 4 (wrap-up finding 5): the float-boat with 400 water pixels in its bow hold is saved and loaded. The hold should still hold 400 pixels and the water total should still add up. Until slice F2 (run 5) saves room water, the load forgets it: XFAIL.",
+    title: "Room water survives a save and load",
+    description: "Spike 1 M3 run 4 (wrap-up finding 5) and run 5b (F2): the float-boat with 400 water pixels in its bow hold is saved and loaded. The hold still holds 400 pixels, the load gives back exactly the saved moment, and the water total still adds up.",
     scenario: "float-boat",
-    expect_fail: (until: "M3 slice F2 (run 5: room water in saves)", checks: ["RoomWater"]),
     steps: [
         Wait(600),
         Debug(Floating(FillRoom(ship: 0, room: 2, px: 400))),
         Wait(30),
         Save("room-water"),
         Load("room-water"),
+        Check(SameAsSaved),
         Wait(2),
         Check(RoomWater(room: 2, min: 400, max: 400)),
         Check(WaterTotal),

@@ -1,0 +1,34 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. `clients: 2` = this session hosts and client 1 joins it over renet's in-memory link (M7).
+// `As(1)` makes the following Hold/Aim/Select steps drive client 1 (the guest); `As(0)` the host again.
+// Run it:  cargo run -p sa_harness -- net-guest-collects            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "A guest collects crumbs and sees its own tally",
+    description: "Background walls part B (G-0039): on the arena, client 1 (the guest) mines the stone under its feet. The host's server turns every mined pixel into a crumb and, once a block's worth lies by the guest, pulls it into the GUEST and adds it to the guest's tally, not the host's. The host sends the guest its tally (ServerMsg::Collected), so the guest's F3 line and reports show it. Nothing is made or lost and the guest's world equals the server's.",
+    scenario: "arena",
+    clients: 2,
+    steps: [
+        // Measured with crumbs collected within 12 px of you; the game default became your mining reach (48 px,
+        // Hearty 22 Dec), which collects the dug crumbs this script counts or needs, so it keeps 12.
+        Debug(Set(key: "crumbs.collect_radius_px", value: Float(12.0))),
+        Wait(120),                      // both land; the guest is welcomed and caught up
+        WaitUntilAgree(120),
+        Check(Players(min: 2, max: 2)),
+        As(1),
+        Aim(0, 16),                     // the stone under the guest's feet
+        Hold(Dig),
+        As(0),
+        WaitUntil(Collected(client: 1, material: "stone", min: 1, max: 99), 900),
+        As(1),
+        Release(Dig),
+        As(0),
+        Wait(60),
+        Check(Collected(client: 1, material: "stone", min: 1, max: 3)),
+        Check(Collected(client: 0, min: 0, max: 0)),
+        Check(MaterialTotal),
+        WaitUntilAgree(300),
+        Check(ClientsAgree),
+        Check(ClientMatchesServer),
+    ],
+)

@@ -23,14 +23,30 @@ fn ron_text_of(v: &TuneValue) -> String {
     }
 }
 
-/// The rows added after the bridge with no legacy command (set only by `Set`, saves and presets), exactly: fix run
-/// 2's player-and-water settings (G-0032, on the Water tab before the floating rows), Spike 1
-/// M3 slice B's walking-aboard settings and M3 run 3's slice C (density and buoyancy) and D (room water) (the
-/// floating tab's rows), then the bridge run 3's sky settings (L5), then the flight track's flight model and landing
-/// helpers (G-0027 A, D), then fix run 3's (G-0033) water numbers (on the Water tab after fix run 2's), aboard
-/// weight in space and the seat exit, then M3 run 4's aboard water push (E-0018) and flooding numbers (D4): in the
-/// table's row order.
-const SET_ONLY: [&str; 34] = [
+/// The rows added after the bridge with no legacy command (set only by `Set`, saves and presets), exactly, in the
+/// table's row order: M3 run 5b's piece budget for floating and orbiting pieces (beside `max_pieces` on the pieces
+/// tab), fix run 2's and fix run 3's player-and-water settings (G-0032, G-0033; Water tab), the bridge run 3's sky
+/// settings (L5), the flight track's flight model and landing helpers (G-0027 A, D), then the Floating tab's rows
+/// (M3 slice B's walking aboard, run 3's density, buoyancy and room water, run 4's flooding, run 5a's digging and
+/// sinking, run 6a's own splash). M3 run 6a (F1) moved the floating rows off the Water tab onto the Floating tab,
+/// which is the table's last, so they now come after the space rows. Fix run 7's three aboard rows follow
+/// `snap_to_deck`. Background walls (G-0039) put their support row `background.hold_px` at the end of the
+/// Crumble tab, so it comes first. Background walls part B (mining crumbs) put six rows at the end of the Crumbs tab
+/// (before the Crumble tab, so first of all) and `floating.back_hole_rate` at the end of the Floating tab (last), after fix run 8's `water_out_beside`.
+/// Fix run 9 adds `water.flows_round_px` (Water tab), `particles.lone_drip_speed` (Particles tab) and
+/// `floating.beside_max_rise_px` (after `water_out_beside`). Fix run 10a adds `water.push_max_rise_px` (Water tab,
+/// after `flows_round_px`), `floating.slope_buoyancy_px` and `floating.wall_less_rooms_go` (after
+/// `dug_holes_stay_outside`).
+const SET_ONLY: [&str; 62] = [
+    "mining.drops_crumbs", // background walls part B (G-0039): Crumbs tab
+    "crumbs.collect_px",
+    "crumbs.collect_radius_px",
+    "crumbs.collect_s",
+    "crumbs.pack_after_s",
+    "crumbs.collect_any",
+    "background.hold_px", // background walls (G-0039): Crumble tab, the earliest tab with a set-only row
+    "max_permanent_pieces",
+    "particles.lone_drip_speed", // fix run 9 (E-0050)
     "water.fall_push",
     "water.flows_past",
     "water.body_px",
@@ -38,6 +54,15 @@ const SET_ONLY: [&str; 34] = [
     "water.head_look_px",
     "water.flows_past_px",
     "water.fall_push_swim_top",
+    "water.flows_round_px",   // fix run 9 (E-0049)
+    "water.push_max_rise_px", // fix run 10a (E-0051/E-0065)
+    "sky.blocks_hold",
+    "sky.sand_gravity",
+    "space.flight_model",
+    "space.landing_assist",
+    "space.landing_assist_height_px",
+    "space.landing_assist_lift",
+    "space.landing_assist_level",
     "floating.aboard.frame",
     "floating.aboard.feel",
     "floating.aboard.feel_smoothing_s",
@@ -48,6 +73,10 @@ const SET_ONLY: [&str; 34] = [
     "floating.aboard.player_weight_space",
     "floating.aboard.exit_mode",
     "floating.aboard.push_water",
+    "floating.aboard.snap_to_deck",   // M3 run 5a (E-0022)
+    "floating.aboard.enter_reach_px", // fix run 7 (E-0032)
+    "floating.aboard.unstick_px",     // fix run 7 (E-0037)
+    "floating.aboard.exit_search_px", // fix run 7 (E-0030)
     "floating.density_model",
     "floating.buoyancy",
     "floating.water_drag",
@@ -58,13 +87,19 @@ const SET_ONLY: [&str; 34] = [
     "floating.leak_k",
     "floating.leak_cap",
     "floating.settle_on_ships",
-    "sky.blocks_hold",
-    "sky.sand_gravity",
-    "space.flight_model",
-    "space.landing_assist",
-    "space.landing_assist_height_px",
-    "space.landing_assist_lift",
-    "space.landing_assist_level",
+    "floating.ships_diggable", // M3 run 5a (E0, E2, design gap 8(3))
+    "floating.dig_every_ticks",
+    "floating.ships_can_sink",
+    "floating.unsinkable_max_pct",
+    "floating.room_water_min_g",
+    "floating.own_splash_px", // M3 run 6a (E-0026)
+    "floating.own_splash_speed",
+    "floating.water_out_beside",       // fix run 8 (E-0041)
+    "floating.beside_max_rise_px",     // fix run 9 (E-0047/E-0051)
+    "floating.dug_holes_stay_outside", // fix run 9 (E-0029/E-0056)
+    "floating.slope_buoyancy_px",      // fix run 10a (E-0058)
+    "floating.wall_less_rooms_go",     // fix run 10a (E-0059)
+    "floating.back_hole_rate",         // background walls part B (G-0039 step 12)
 ];
 
 /// T1: about 143 rows, every key unique and found at its path in `Tuning::default()`'s RON with the same value.

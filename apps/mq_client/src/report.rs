@@ -40,6 +40,8 @@ use sa_net::PlayerInput;
 use sa_settings::Settings;
 use std::path::{Path, PathBuf};
 
+mod dumby_hooks; // Dumby (bench/dumby): the sandbox folder, Dumby's report button, what its text view reads
+
 /// How long the "Report saved" and "Auto-report saved" lines stay (s).
 const SAVED_MESSAGE_S: f64 = 4.0;
 const AUTO_MESSAGE_S: f64 = 10.0;
@@ -71,6 +73,8 @@ pub struct ReportKey {
     message: Option<(String, Color, f64)>,
     /// Agent mode: reports are off here (scripts use the harness's `FileReport`); F3 says so.
     agent: bool,
+    /// Dumby (bench/dumby): its report button's press and answer (`report/dumby_hooks.rs`).
+    dumby: dumby_hooks::DumbyReports,
 }
 
 impl ReportKey {
@@ -86,9 +90,12 @@ impl ReportKey {
     ) -> ReportKey {
         let mode = ReportKeyMode::from_choice(settings.choice("dev.report_key"));
         let folder = settings.choice("dev.report_folder");
-        let base = (!agent)
-            .then(|| policy::report_base(mode, folder, project_root, Path::new("reports")))
-            .flatten();
+        // Dumby (bench/dumby): a `--dumby` window always writes into its sandbox under target/dumby/, never notes/.
+        let base = dumby_hooks::base(settings, || {
+            (!agent)
+                .then(|| policy::report_base(mode, folder, project_root, Path::new("reports")))
+                .flatten()
+        });
         let recorder = settings.choice("dev.recorder");
         if base.is_some() && recorder == "since_load" {
             let rec = crate::dev_settings::recorder(settings);
@@ -120,6 +127,7 @@ impl ReportKey {
             typing: None,
             message: None,
             agent,
+            dumby: Default::default(),
         }
     }
 
@@ -204,6 +212,7 @@ impl ReportKey {
         if self.save_requested {
             self.save_f9(session, settings, extra_where.clone());
         }
+        self.dumby_after_draw(session, settings, &extra_where); // Dumby's report button (nothing without --dumby)
         if self.typing.is_none()
             && let Some((e, swimming)) = self.pending_auto.take()
         {
@@ -330,16 +339,15 @@ impl ReportKey {
 
     /// Fix run 5, detector #9: one second of frame numbers from the window. A stutter that lasts
     /// `dev.uneven_frames_report_s` seconds over `dev.uneven_frames_ms` becomes a suspicious event and, like any
-    /// detector's, an auto-report after this frame's draw (cooldown and maximum as always).
+    /// detector's, an auto-report after this frame's draw (cooldown and maximum as always). Fix run 10b (E-0048): the
+    /// rule is `dev.uneven_frames_rule` (default: missed refreshes, not the frame-start spread).
     pub fn frame_second(&mut self, tick: u64, second: &FrameSummary, settings: &Settings) {
         if !self.watching {
             return;
         }
-        let limit = settings.float("dev.uneven_frames_ms");
         let need = settings.int("dev.uneven_frames_report_s").max(0) as u32;
-        let line = second.line();
-        let Some(e) = (self.detectors).frame_second(tick, second.spread_ms, limit, need, &line)
-        else {
+        let rule = crate::frame_pacing_view::uneven_rule(settings);
+        let Some(e) = (self.detectors).frame_second_by(tick, second, rule, need) else {
             return;
         };
         self.log.note(e.tick, format!("suspicious: {}", e.text));
@@ -362,9 +370,10 @@ impl ReportKey {
         settings: &Settings,
         (source, words, trigger, area): (ReportSource, String, String, String),
         shot: Option<Image>,
-        extra_where: Vec<String>,
+        mut extra_where: Vec<String>,
     ) -> Result<PathBuf, String> {
         let base = self.base.clone().ok_or("reports are off")?;
+        dumby_hooks::before_write(&base, settings, &mut extra_where)?; // Dumby: sandbox + night cap (else nothing)
         let time = report_crash::local_now();
         let r = Request {
             source,
@@ -437,12 +446,17 @@ fn folder_name(folder: &Path) -> String {
 }
 
 /// `found_in:`: the commit, plus the program file's date in local time (`7675bef (exe 2026-12-20 18:02)`) and the
-/// build profile (a play build and a dev build can differ).
+/// build profile (a play build and a dev build can differ). Fix run 9 (E-0054): a stale stamp says so, with the
+/// commit HEAD moved to before the build (`d32cd5f (exe 2026-12-21 22:26, play, STALE STAMP: built after 235a55f)`).
 fn found_in(stamp: &BuildStamp) -> String {
     let profile = if cfg!(debug_assertions) {
         "dev"
     } else {
         "play"
+    };
+    let profile = match &stamp.stale {
+        Some(newer) => format!("{profile}, STALE STAMP: built after {newer}"),
+        None => profile.to_string(),
     };
     let exe = stamp
         .built

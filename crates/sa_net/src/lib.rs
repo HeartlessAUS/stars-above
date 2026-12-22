@@ -67,7 +67,17 @@ use serde::{Deserialize, Serialize};
 /// every window), `FloatingCmd::OpenHole` (appended), and the flooding and aboard-water settings in
 /// `Tuning.floating` (the `ServerMsg::Tuning` bytes). From 16 on, `codec.rs`'s `the_wire_matches_its_protocol_version`
 /// fails when a message's bytes change without this number moving.
-pub const PROTOCOL_VERSION: u32 = 16;
+/// 18: Spike 1 M3 run 5b (track 5b; 17 is track 5a's): `Tuning.max_permanent_pieces` appended (the piece budget for
+/// floating and orbiting pieces, wrap-up finding 3), which changes the `ServerMsg::Tuning` bytes. No message changed
+/// shape (the wire hash below is the same number as 16's).
+/// 19: background walls (G-0039): `ServerMsg::ChunkBack` and `ServerMsg::ShipBack` (appended: a chunk's back wall,
+/// a ship's mined back wall), `PlaceTool::MineBack` / `PlaceBack` (appended: right click mines or builds the back wall;
+/// `PlayerInput`'s bytes are unchanged, so recordings still read), and `Tuning.background` (appended), which changes
+/// the `ServerMsg::Tuning` bytes.
+/// 20: background walls part B, mining crumbs (G-0039): `ServerMsg::Collected` (appended: a guest's own collected
+/// tally) and `Tuning.mining` / `Tuning.crumbs` / `floating.back_hole_rate` (appended), which change the
+/// `ServerMsg::Tuning` bytes.
+pub const PROTOCOL_VERSION: u32 = 20;
 
 mod particles;
 pub use particles::{ParticleCmd, ParticleDot, SplashAmount};
@@ -107,6 +117,10 @@ pub use tune::{Choices, TuneValue};
 // Spike 1 bridge run 3 (G-0025 L5): the sky's two world settings' choices (`Tuning.sky`).
 mod sky;
 pub use sky::{SkyBlocksHold, SkySandGravity};
+
+// Background walls part B (G-0039 step 11): a player's collected crumbs (`ServerMsg::Collected`).
+mod crumbs;
+pub use crumbs::{Tally, TallyRow};
 
 /// Which player. 0 is the local (or host) player.
 pub type PlayerId = u32;
@@ -148,6 +162,18 @@ pub struct PlayerInput {
     pub ship_controls: ShipControls,
 }
 
+impl PlayerInput {
+    /// Background walls (G-0039): is the place key held with the mine-the-back-wall tool?
+    pub fn mine_back(&self) -> bool {
+        self.place && self.place_tool == PlaceTool::MineBack
+    }
+
+    /// Background walls (G-0039): is the place key held with the build-a-back-wall tool?
+    pub fn place_back(&self) -> bool {
+        self.place && self.place_tool == PlaceTool::PlaceBack
+    }
+}
+
 /// What the "place" button does (F5 "Tools" tab). Each player picks their own; the server enforces it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PlaceTool {
@@ -157,6 +183,13 @@ pub enum PlaceTool {
     /// Stream the selected material from the cursor while held: pixels appear at random spots within the pour
     /// radius and fall (sand, gravel and water fall as they are; dirt and stone fall as loose crumbs).
     Pour,
+    /// Background walls (G-0039; appended): mine the back wall at the cursor while held, pixel by pixel, only where
+    /// the pixel in front is empty (right click's default job, setting `edit.right_click`). WHY a place tool and not
+    /// a new `PlayerInput` field: the input's bytes stay as they were, so recorded inputs (replay fixtures) still read.
+    MineBack,
+    /// Background walls (G-0039; appended): build a back wall of the selected block in the cell at the cursor, marked
+    /// BUILT (it holds up the block in front). Setting `edit.right_click` = place_background.
+    PlaceBack,
 }
 
 /// What the "dig" button does (F5 "Tools" tab). Each player picks their own; the server enforces it.
@@ -606,6 +639,24 @@ pub enum ServerMsg {
         tick: u64,
         ships: Vec<floating::RoomWaterNews>,
     },
+    // ---- Background walls (G-0039) ----
+    /// A chunk's back wall changed (mined, built) or differs from the one a guest rebuilt from the scenario: all its
+    /// 4,096 background bytes, run-length packed (`rle::encode`). Sent with the chunk's ordinary news, only for chunks
+    /// whose back wall was ever written (the natural back wall every window works out from the seed itself).
+    ChunkBack {
+        cx: i64,
+        cy: i64,
+        #[serde(with = "codec::bytes")]
+        data: Vec<u8>,
+    },
+    /// A ship's mined back wall (background walls, G-0039): every room pixel of the ship (its picture, px from the
+    /// top-left) whose back wall is gone. Sent whole when it changes, and to a guest when it joins. The host's own
+    /// window reads its server.
+    ShipBack { ship: u32, holes: Vec<(u16, u16)> },
+    // ---- Background walls part B: mining crumbs (G-0039 step 11) ----
+    /// This guest's own collected tally (crumbs pulled in, by material), whole, whenever it changes and when it
+    /// joins. Only the guest it belongs to is sent it; the host's own window reads its server.
+    Collected(crumbs::Tally),
 }
 
 /// What a guest's F3 shows about the host (M7 step C, `ServerMsg::Stats`): what the host's outbox is doing for

@@ -28,6 +28,10 @@
 //! differed: the line names the first). A bug report's folder works too (run 2: its `inputs.rec`, found by name).
 //! `--replay <report folder> --to-script <name> [--expect-fail "<until>"]` (run 2, step 6) turns the report into
 //! `scripts/<name>.ron` plus `scripts/fixtures/<name>/`, then runs it once (`to_script.rs`).
+//!
+//! `--cost` (Spike 1 M3 run 5b) prints, after each script's line, where its server ticks spent their time (tick p50 /
+//! p99 / max, then each part of the tick biggest first; `tick_costs.rs`). `--replay` always prints it. For real
+//! numbers build with `--profile play` (the default dev build's own crates are barely optimised).
 
 use sa_harness::{Report, Step, list, run_headless_with, run_replay};
 use sa_net::{DebugCmd, FloatingCmd, FloatingModel, WaterCmd, WaterModel};
@@ -70,17 +74,21 @@ fn main() -> ExitCode {
     };
     if names.is_empty() {
         eprintln!(
-            "Usage: cargo run -p sa_harness -- <script name> | --all  [--water-model spike0|spike1] [--floating-model spike0|spike1] [--first '<step>'] [--record [--verify-replay]]  |  --replay <folder or .rec>   (run in the project folder)"
+            "Usage: cargo run -p sa_harness -- <script name> | --all  [--water-model spike0|spike1] [--floating-model spike0|spike1] [--first '<step>'] [--record [--verify-replay]] [--cost]  |  --replay <folder or .rec>   (run in the project folder)"
         );
         return ExitCode::from(2);
     }
     let mut failed = 0;
     let mut replays = ReplayTally::default();
+    let cost = args.iter().any(|a| a == "--cost"); // run 5b: each script's tick split after its line
     for name in &names {
         match run_headless_with(scripts, scenarios, name, &first) {
             Ok((report, session)) => {
                 if !print_report(name, &report) {
                     failed += 1;
+                }
+                if cost {
+                    println!("{}", report.cost);
                 }
                 if record {
                     keep_recording(name, &session, verify.then_some(scenarios), &mut replays);
@@ -171,6 +179,7 @@ fn replay_main(scenarios: &Path, path: &str) -> ExitCode {
             for line in &report.log {
                 println!("    {line}");
             }
+            println!("{}", report.cost); // run 5b: where the ticks' time went (`tick_costs.rs`)
             if report.ok() {
                 ExitCode::SUCCESS
             } else {

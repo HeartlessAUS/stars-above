@@ -197,7 +197,7 @@ impl Session {
     /// Every player's state on the server (the harness's `SameAsSaved` check compares them). Host only (a guest:
     /// none).
     pub fn server_players(&self) -> Vec<sa_net::PlayerState> {
-        self.srv().map_or_else(Vec::new, Server::players)
+        self.srv().map_or_else(Vec::new, super::ServerRead::players)
     }
 
     /// Everything a save of this world holds: the server's snapshot plus the scenario and who saved it when. None for
@@ -207,7 +207,10 @@ impl Session {
     /// once (`Server::send_news_now`) instead of with the next tick: so our copy equals the saved world at the moment
     /// of saving, as the harness's `SameAsSaved` (and a load straight after) expects.
     pub fn save_file(&mut self, opts: &SaveOptions) -> Option<SaveFile> {
-        self.server.as_ref()?; // a guest has no server: nothing to save
+        if !self.has_server() {
+            return None; // a guest has no server: nothing to save
+        }
+        self.bring_server_home(); // G-0037: a save needs the server here, exactly up to date
         self.rec_event(crate::recorder::RecEvent::Saved); // report key: a save lands particles; replayed here
         let server = self.server.as_mut()?;
         let mut file = server.snapshot(opts.whole_world);

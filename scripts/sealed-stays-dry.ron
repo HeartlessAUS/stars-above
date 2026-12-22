@@ -1,0 +1,29 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- sealed-stays-dry         (no window, prints PASS/FAIL)
+//
+// Spike 1 M3 run 5a (E4, plan G-0024, P7 "sealed"): the harbour's sealed boat (BOAT_SEALED: walls where the harbour
+// boat has doorways, a solid bulkhead; the scenario's SECOND ship) for 60 s while you make waves beside it: you walk
+// along the quay and the harbour boat, jump off its bow into the sea and swim out to the sealed boat, bumping into
+// it. Not one pixel of water ever gets into either boat (the harbour boat has no hole; its doorways stay above the
+// waves), checked every tick.
+#![enable(implicit_some)]
+(
+    title: "Harbour: the sealed boat stays dry for 60 s while you swim and splash beside it",
+    description: "Spike 1 M3 run 5a (E4, P7): you jump off the harbour boat's bow into the sea and swim out to the sealed boat; for 60 s neither boat ever holds a pixel of water in any room (checked every tick). Nothing made or lost.",
+    scenario: "harbour",
+    steps: [
+        Wait(600),                                            // the boats settle (10 s)
+        Mark("waves"),
+        Hold(Left),
+        WaitUntil(MovedX(min: -9999, max: -275), 400),        // the bow deck's end
+        Hold(Jump), Wait(20), Release(Jump),                  // off the bow into the sea
+        Wait(600),                                            // swim out to the sealed boat (holding Left)
+        Release(Left),
+        Hold(Jump), Wait(120), Release(Jump),                 // splash about beside it
+        Wait(2600),                                           // about 60 s since the mark
+        Screenshot("the sealed boat after 60 s of splashing"),
+        Check(AllShipsRoomWaterPeak(max: 0)),                 // every room of both boats, every tick since the mark
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

@@ -138,6 +138,7 @@ impl Session {
         if let Some(addr) = self.host.as_deref().and_then(NetHost::addr) {
             return Ok(addr);
         }
+        self.bring_server_home(); // G-0037: hosting runs in plain mode (the network ends live on this thread)
         let Some(server) = self.server.as_ref() else {
             return Err("you joined someone else's game: only its host can host".into());
         };

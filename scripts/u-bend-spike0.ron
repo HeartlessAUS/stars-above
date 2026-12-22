@@ -7,6 +7,9 @@
     description: "Spike 1 M2 (B3): u-bend-levels with the water model switched to Spike 0 (water-lite) first. Digging the plug lets a little water over, but 10 s later the arms still stand 20 px or more apart and the leveller moved nothing: this documents the old water and proves the switch really brings it back.",
     scenario: "u-bend",
     steps: [
+        // Background walls part B: the old mining (no crumbs). This script digs the plug to open the bend; with mining
+        // crumbs on, the plug stays full of its own crumbs and the water can't get through.
+        Debug(Set(key: "mining.drops_crumbs", value: Bool(false))),
         Debug(Water(Model(Spike0))),
         Wait(60),
         Check(ActiveChunks(min: 0, max: 0)),

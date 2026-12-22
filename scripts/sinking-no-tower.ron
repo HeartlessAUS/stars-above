@@ -1,0 +1,44 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- sinking-no-tower       (no window, prints PASS/FAIL)
+//
+// Fix run 9 (E-0047, E-0051; Hearty: "i.. have no idea anymore, water going crazy, physics stuff probably" and
+// "sunk ship can cause water ripples above water when movin g around"). The harbour's `sinks` run: dig the boat's bow
+// below the waterline and let it sink. As the sea rises round the sinking boat, the small plank floating nearby used
+// to sink into its own pushed-aside water, ride up on it and build a hollow tower of water 200+ px tall (fix run 8's
+// "beside" search climbed any column of water already standing above the sea). Measured on main before the fix: 785
+// water pixels in the band 60 to 100 px above the quay by the time the boat is sunk. Now nothing stands there at any
+// of the checks, while the boat still sinks. `floating.beside_max_rise_px` -1 (no ceiling) brings the towers back.
+#![enable(implicit_some)]
+(
+    title: "A sinking boat raises no towers or spikes of water above the sea",
+    description: "Fix run 9 (E-0047/E-0051): harbour, dig the boat's bow below the waterline and stay aboard while it sinks; then swim about over the wreck. At every check no water stands 60-100 px above the quay (before the fix, 785 pixels of towers by the time it sank); the boat still sinks; nothing made or lost; no detector fires.",
+    scenario: "harbour",
+    steps: [
+        Wait(600),                                            // the boats settle (10 s)
+        Hold(Left),
+        WaitUntil(MovedX(min: -9999, max: -250), 400),        // quay, stern deck, cabin, out onto the bow deck
+        Release(Left),
+        Wait(30),
+        Mark("dig"),
+        AimStart(-276, 15),                                   // the bow's outer wall, under water
+        Hold(Dig), Wait(60), Release(Dig),
+        Wait(600),
+        // No check while it goes down: the raised stern pours its room water out (a real falling stream).
+        Screenshot("the bow going down"),
+        WaitUntil(ShipSunk(true), 3000),
+        Check(CountAround(what: Material("water"), dx: -250, dy: -80, rx: 250, ry: 20, min: 0, max: 0, from: Start)),
+        Screenshot("sunk: no towers"),
+        Wait(120),
+        Check(CountAround(what: Material("water"), dx: -250, dy: -80, rx: 250, ry: 20, min: 0, max: 0, from: Start)),
+        Mark("swim"),
+        Hold(Right), Wait(60), Release(Right),                // about over the wreck (Hearty: "when moving around")
+        Hold(Jump), Wait(60), Release(Jump),
+        Hold(Left), Wait(90), Release(Left),
+        Wait(120),
+        Check(CountAround(what: Material("water"), dx: -250, dy: -80, rx: 250, ry: 20, min: 0, max: 0, from: Start)),
+        Screenshot("swimming over the wreck"),
+        Check(Suspicious(max: 0)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

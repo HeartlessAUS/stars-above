@@ -1,0 +1,39 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. `clients: 2` = this session hosts; Join(1) brings client 1 in later (M7).
+// Run it:  cargo run -p sa_harness -- net-bg-guest-sees            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "A late joiner gets the changed back walls; then sees new ones live",
+    description: "Background walls (G-0039): the host digs a floor block out of the back-wall lab, mines its back wall and builds a dirt back wall in the air. Only then does client 1 join: its Welcome rebuilds the lab (the scenario's built back wall included), and the catch-up sends every chunk whose back wall changed (ChunkBack). It must equal the server (back walls are in the fingerprint). Then the host mines the built back wall away again and the guest sees that live, with that chunk's news.",
+    scenario: "back-lab",
+    clients: 2,
+    steps: [
+        // Background walls part B: the old mining (no crumbs). This script digs the front out to mine the back wall
+        // behind an EMPTY hole; with mining crumbs on, the dug block's crumbs would fill it (back-wall-crumbs).
+        Debug(Set(key: "mining.drops_crumbs", value: Bool(false))),
+        Debug(CrumbFadeS(0.0)),
+        Debug(GuestSpawn(ScenarioStart)),
+        Wait(60),
+        AimStart(-12, 12),
+        Hold(Dig), Wait(150), Release(Dig),
+        Hold(MineBack), Wait(150), Release(MineBack),
+        Select("dirt"),
+        AimStart(-20, -20),
+        Hold(PlaceBack), Wait(2), Release(PlaceBack),
+        Check(Background(x: -24, y: -24, w: 8, h: 8, min: 64, max: 64, built: true)),
+        Mark("joining"),
+        Join(1),
+        WaitUntilAgree(300),
+        Check(ClientsAgree),
+        Check(Players(min: 2, max: 2)),
+        // Live: mine the built back wall away; the guest's copy follows.
+        Mark("live"),
+        AimStart(-20, -20),
+        Hold(MineBack), Wait(120), Release(MineBack),
+        Check(Background(x: -24, y: -24, w: 8, h: 8, min: 0, max: 0)),
+        WaitUntilAgree(300),
+        Check(ClientsAgree),
+        Check(ClientMatchesServer),
+        Check(Backlog(client: 1, max_chunks: 0, max_age: 0)),
+    ],
+)

@@ -1,0 +1,28 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- dug-cabin-stays-outside      (no window, prints PASS/FAIL)
+//
+// Fix run 9 (E-0056, E-0029; Hearty: "background issues in harbour, in this image, no background was mined with right
+// click, either something is breaking the background, or the ship spawns broken"). Hearty dug the harbour boat's
+// cabin roof and walls from outside (left click). Each dug hull pixel joined the room it touched (`ShipRooms::dig`),
+// so the cabin's room grew out into the open air, and the dark room colour was drawn where the roof had been, in a
+// jagged shape sticking up above the hull. Now a hole dug in from outside stays outside
+// (`floating.dug_holes_stay_outside`): the cabin keeps its size, and it opens onto the hole.
+// Measured: the cabin (room 1) has 576 px; after the roof hole it has 640 with the setting off, 576 with it on.
+#![enable(implicit_some)]
+(
+    title: "A hole dug into the cabin roof from outside joins no room (no dark room colour in the open air)",
+    description: "Fix run 9 (E-0056/E-0029): harbour; cut one block out of the boat's cabin roof (from outside). The cabin room keeps its 576 px (before the fix: 640, the hole joined it and was drawn dark); the cabin now has openings; nothing made or lost.",
+    scenario: "harbour",
+    steps: [
+        Wait(120),
+        Check(RoomSize(room: 1, min: 576, max: 576)),
+        Check(Openings(min: 64, max: 64)),                    // the cabin's two doorways
+        Debug(Floating(OpenHole(ship: 0, bx: 8, by: 0))),
+        Wait(30),
+        Check(RoomSize(room: 1, min: 576, max: 576)),
+        Check(Openings(min: 65, max: 999)),                   // and now the hole (72 measured)
+        Screenshot("the roof hole: no dark room colour in it"),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

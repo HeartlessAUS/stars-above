@@ -1,0 +1,33 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. AimStart(x, y) is measured from the scenario's start corner, y DOWN. Run it:
+//   cargo run -p sa_harness -- back-wall-crumbs            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "Mining a back wall drops its crumbs in front",
+    description: "Background walls part B (G-0039; Hearty: 'foreground and background mining drops crumbs for every pixel'). In the back-wall lab a floor block is dug out the OLD way (mining.drops_crumbs off for that dig, so the hole is empty: a back wall is only mined where the front is clear), then crumbs go back on and the player mines the back wall behind the hole. Every back-wall pixel mined drops a crumb of the back wall's material (dirt) in FRONT, where it was cut; they fall to the bottom of the hole, and the back wall behind landed crumbs can't be mined until they're gone (the front must be clear). Both ledgers stay exact: the back wall's count went down by what the world's went up by.",
+    scenario: "back-lab",
+    steps: [
+        Debug(Set(key: "mining.drops_crumbs", value: Bool(false))),
+        Wait(60),
+        AimStart(-12, 12),              // the floor block one block left of the start, one block down
+        Hold(Dig), Wait(240), Release(Dig),
+        Wait(60),
+        Check(CountAround(what: Material("stone"), dx: -12, dy: 12, rx: 3, ry: 3, min: 0, max: 0, from: Start)),
+        Check(Background(x: -16, y: 8, w: 8, h: 8, min: 64, max: 64)),
+        Debug(Set(key: "mining.drops_crumbs", value: Bool(true))),
+        Mark("back wall"),
+        Hold(MineBack), Wait(60), Screenshot("back-wall crumbs falling"), Wait(180), Release(MineBack),
+        Wait(60),
+        Check(Background(x: -16, y: 8, w: 8, h: 8, min: 1, max: 32)),
+        // Each back-wall pixel mined dropped a crumb of the back wall's material (dirt here) in front, where it was
+        // cut. They fall to the bottom of the hole, and a back-wall pixel with a crumb in front of it can't be mined
+        // (the front must be clear): measured 43 of 64 mined, the 21 behind the landed crumbs stay.
+        Check(CrumbsDropped(back: true, min: 32, max: 63)),
+        Check(CrumbsDropped(material: "dirt", min: 32, max: 63)),
+        Check(CountAround(what: Loose, dx: -12, dy: 12, rx: 4, ry: 4, min: 32, max: 64, from: Start)),
+        Check(Collected(min: 0, max: 0)),
+        Check(MaterialTotal),
+        Check(ClientMatchesServer),
+        Screenshot("back crumbs"),
+    ],
+)

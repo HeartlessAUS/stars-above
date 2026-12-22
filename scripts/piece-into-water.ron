@@ -9,6 +9,9 @@
     description: "M4 slice 2 (G-0015): the player mines the top block of a short wall; the shelf hanging off it breaks off and drops into a water bay. Water isn't solid to physics, so the shelf sinks to the bottom; the water inside its footprint is pushed out and up, so the pool rises. Not one water pixel is lost (1536 before and after) and every material's total is conserved.",
     scenario: "shelf-over-water",
     steps: [
+        // Measured with crumbs collected within 12 px of you; the game default became your mining reach (48 px,
+        // Hearty 22 Dec), which collects the dug crumbs this script counts or needs, so it keeps 12.
+        Debug(Set(key: "crumbs.collect_radius_px", value: Float(12.0))),
         // The slice 2 world (M4 slices 3–4 have their own scripts): pieces stay pieces once they land; no chips, no
         // splashes (the `splash` script drops a piece into this bay with them on).
         Debug(Particles(Settle(false))),

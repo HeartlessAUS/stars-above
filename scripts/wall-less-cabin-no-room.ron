@@ -1,0 +1,33 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- wall-less-cabin-no-room      (no window, prints PASS/FAIL)
+//
+// Fix run 10a (E-0059, found by fix run 9 replaying Hearty's E-0056 inputs): the harbour boat's cabin is 3 × 3 blocks
+// of room under a 5-block planks roof, with a doorway (3 blocks tall) on each side, so its only hull walls are the
+// roof. Dig the whole roof away (from outside) and nothing is left round the cabin's room but the deck under it, yet
+// the room stayed a room: drawn as a dark 3 × 3 block rectangle standing on the deck in the open air. Now a room with
+// no hull beside or above it (doorways aren't walls) and no water in it stops being a room
+// (`floating.wall_less_rooms_go`, `ShipRooms::wall_less`). Before the fix this script failed on the second
+// `RoomSize` (the cabin still had its 576 px).
+#![enable(implicit_some)]
+(
+    title: "A cabin with its roof and walls dug away is no room any more (no dark rectangle on the deck)",
+    description: "Fix run 10a (E-0059): harbour; cut the boat's whole cabin roof (5 blocks) out from outside. The cabin's room (576 px) stops being a room (0 px), the holds stay rooms, nothing is made or lost.",
+    scenario: "harbour",
+    steps: [
+        Wait(120),
+        Check(RoomSize(room: 1, min: 576, max: 576)),
+        Debug(Floating(OpenHole(ship: 0, bx: 6, by: 0))),
+        Debug(Floating(OpenHole(ship: 0, bx: 7, by: 0))),
+        Debug(Floating(OpenHole(ship: 0, bx: 8, by: 0))),
+        Debug(Floating(OpenHole(ship: 0, bx: 9, by: 0))),
+        Debug(Floating(OpenHole(ship: 0, bx: 10, by: 0))),
+        Wait(30),
+        Check(RoomSize(room: 1, min: 0, max: 0)),            // the cabin: no room left
+        Check(RoomSize(room: 2, min: 1, max: 99999)),        // the bow hold is still a room
+        Check(RoomSize(room: 3, min: 1, max: 99999)),        // and the stern hold
+        Check(ShipSunk(false)),
+        Screenshot("the cabin's roof dug away: no dark rectangle on the deck"),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

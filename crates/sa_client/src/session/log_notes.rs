@@ -65,8 +65,8 @@ pub(super) fn from_msgs(notes: &mut Vec<(u64, String)>, tick: u64, msgs: &[Clien
     }
 }
 
-/// Add a note, dropping the oldest past [`KEEP`].
-fn push(notes: &mut Vec<(u64, String)>, tick: u64, what: String) {
+/// Add a note, dropping the oldest past [`KEEP`]. (Fix run 10b: also used by `place_watch.rs`.)
+pub(super) fn push(notes: &mut Vec<(u64, String)>, tick: u64, what: String) {
     if notes.len() >= KEEP {
         notes.remove(0);
     }

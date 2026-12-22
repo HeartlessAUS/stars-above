@@ -60,6 +60,16 @@ movement.
 Developer changes (the F5 debug panel: gravity, step-up, speeds, mining mode) are messages too
 (`ClientMsg::Debug`), so the server stays in charge of how the game behaves.
 
+**The world's own thread** (setting `sim.own_thread`, on by default when playing alone). The built-in server can
+tick on a thread of its own while the window draws at the monitor's rate, so a slow tick never makes a frame late.
+The window sends each tick's messages to that thread and applies the finished ticks' messages to its copy, drawing
+one tick behind the newest it asked for (so the blend between ticks stays smooth). After each tick the thread also
+copies the numbers the window reads (`ServerView`: ships, pieces, statistics); bigger questions (a fingerprint of
+every pixel) are asked between ticks. Saves, loads, hosting and replayed events bring the server back to the window
+thread for the moment they need it. The ticks, their order and their messages are exactly those of the plain mode, so
+the world is identical either way (`crates/sa_client/src/session/sim_play.rs` tests it tick for tick); the test
+harness always uses the plain mode.
+
 ## The world
 - Planets are flat strips that wrap around: walk far enough and you're back where you started.
 - Everything is made of blocks; each block is 8×8 pixels of a material. Digging chips pixels away. Loose material

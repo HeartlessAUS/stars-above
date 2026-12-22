@@ -64,6 +64,65 @@ pub struct FloatingTuning {
     /// Run 4 (wrap-up finding 2): may a debris piece resting on a ship or crate settle into world blocks (off,
     /// default)? On = before run 4: it settled, its blocks hung over a body that isn't ground and fell as rubble.
     pub settle_on_ships: bool,
+    /// Run 5a (E0): can players dig holes in ships' hulls by aiming at them and mining, like a block (on, default)?
+    /// Off: digging at a ship digs the world behind it, as before run 5 (nothing: a ship's pixels aren't the world's).
+    pub ships_diggable: bool,
+    /// Run 5a (E0): how often a dig into a ship takes its pixels out, ticks (6 default, 1–30). The digging speed is
+    /// the same whatever this is (the budget builds up in between); WHY not every tick: each cut rebuilds the ship's
+    /// collider and sends guests its whole picture, so 10 cuts a second keeps both cheap.
+    pub dig_every_ticks: i64,
+    /// Run 5a (E2, A-0018 #10): ⚠ can a ship sink (on, default)? Off: a holed ship still floods and lists, but water
+    /// never holds it more than `unsinkable_max_pct` under (its buoyancy is raised when it has to be; Q-0027).
+    pub ships_can_sink: bool,
+    /// Run 5a (E2): with sinking off, the most of a ship (percent of its hull and rooms) that may go under water (90
+    /// default, 50–100).
+    pub unsinkable_max_pct: f64,
+    /// Run 5a (design gap 8(3)): below this felt pull (in g, 0.1 default, 0–1), a ship's room water keeps the last
+    /// "down" it had instead of following the ship's own (free fall, a tumbling wreck): WHY: with almost no weight
+    /// there is no down for the water to find, and following the hull's roll would spin it round with the hull.
+    pub room_water_min_g: f64,
+    /// Run 6a (E-0026): falling water that lands within this many px of a floating body moving slower than
+    /// `own_splash_speed` makes no wave kick (0–64; 0 default = every landing kicks, as before run 6a; 16 lets the
+    /// harbour fall asleep). WHY: a resting boat's sub-pixel bob pushes whole water pixels onto its deck, they run off
+    /// its ends and land beside it, and their kicks rocked it again for ever (`floating/own_splash.rs`). WHY off by
+    /// default: measured, at 16 the float-boat falls asleep 1.4° off level and seven older scripts change.
+    pub own_splash_px: i64,
+    /// Run 6a (E-0026): below this speed (px/s, its fastest point; 30 default, 0–600) a floating body's own splash is
+    /// quiet; a body dropping in faster still makes ripples.
+    pub own_splash_speed: f64,
+    /// Fix run 8 (E-0041): water a floating body's outline newly covers goes out beside the body (sideways, or down
+    /// through it and up beside it), never up through it onto its deck (`crumble/beside.rs`). Off = before fix run 8:
+    /// the nearest free spot, which for water under the middle of a wide hull was its deck.
+    pub water_out_beside: bool,
+    /// Background walls part B (G-0039 step 12): each mined back-wall pixel of a ship's room is an opening; this
+    /// scales the flow through each one (1 = like an opening in the hull). WHY below 1: a hull hole lets water in
+    /// only along its inner edge (one row of opening pixels), but EVERY pixel of a back-wall hole is an opening, so at
+    /// 1 a back-wall hole floods several times faster than a hull hole the same size. The default was measured so a
+    /// back-wall hole floods about as fast as a hull hole the same size (`bg-boat-back-hole-floods`, `hole-floods`).
+    pub back_hole_rate: f64,
+    /// Fix run 9 (E-0047/E-0051): with `water_out_beside`, the most px above the surface of the water a body floats in
+    /// that its pushed-aside water may go (0–64; default 3). WHY: the search climbed any column of water already
+    /// standing above the sea and put more on top, so a small plank built itself a tower (`crumble/beside.rs`). Below
+    /// 0 (−1) = no limit, exactly fix run 8. WHY 3 (measured): 1 and 2 also stop the towers, but the sea beside a
+    /// sinking hull then rises so evenly that `sinks` no longer sinks within 60 s and `ship-exit-on-water`'s cabin
+    /// stays dry; 3 keeps both, and the towers stay gone.
+    pub beside_max_rise_px: i64,
+    /// Fix run 9 (E-0029, E-0056): a hole dug into a ship from outside stays outside: its pixels join no room (the
+    /// room opens onto the hole). Off = they join the room they reach, as before: the room then reaches out into the
+    /// open air, drawn in the dark room colour where the hull was (a jagged shape above a dug cabin).
+    pub dug_holes_stay_outside: bool,
+    /// Fix run 10a (E-0058): on sloping water (the surface beside a body higher on one side) the water's push turns a
+    /// body at most this wide (px, its outline's width; 0–4096, 0 = off) as if it pushed square to the surface, not
+    /// straight up (`physics/float.rs` `slope_point`). Off = before fix run 10a: straight up at the middle of what's
+    /// under, which on a lasting slope turned a small block the same way at every angle, so it spun for ever like a
+    /// windmill. WHY only small bodies (default 48, a 2 × 2 block at any angle is 23 px): a long hull reads the slope
+    /// across its whole length, where a pixel of difference between its two readings is noise (the water in the gap at
+    /// a quay), and it rights itself strongly anyway; measured, the rule on the moored harbour boat tilts it 2.2°.
+    pub slope_buoyancy_px: i64,
+    /// Fix run 10a (E-0059): a ship's room with no walls left (no hull beside or above it, only its floor; doorways
+    /// aren't walls) and no water in it stops being a room when a dig leaves it so (`floating/dig.rs`). Off = before
+    /// fix run 10a: rooms stay for ever, so a cabin with its roof dug away still drew its dark room on the deck.
+    pub wall_less_rooms_go: bool,
 }
 
 impl Default for FloatingTuning {
@@ -81,9 +140,28 @@ impl Default for FloatingTuning {
             leak_k: LEAK_K,
             leak_cap: 32,
             settle_on_ships: false,
+            ships_diggable: true,
+            dig_every_ticks: 6,
+            ships_can_sink: true,
+            unsinkable_max_pct: 90.0,
+            room_water_min_g: 0.1,
+            own_splash_px: 0,
+            own_splash_speed: 30.0,
+            water_out_beside: true,
+            back_hole_rate: BACK_HOLE_RATE,
+            beside_max_rise_px: 3,
+            dug_holes_stay_outside: true,
+            slope_buoyancy_px: 48,
+            wall_less_rooms_go: true,
         }
     }
 }
+
+/// Background walls part B: the default for `floating.back_hole_rate` (see the field). MEASURED (harbour boat, bow
+/// hold, ship block row 6, headless): a 64 px back-wall hole at 1.0 let in 416 px in its first second (full, 1,344,
+/// within 5 s); a 64 px hull hole in the same hold's outer wall let in 54 px in 1 s and 271 in 5 s; at 0.125 the
+/// back-wall hole let in 54 and 276. (A hull hole opens along its inner edge, 8 px of 64; a back-wall hole everywhere.)
+pub const BACK_HOLE_RATE: f64 = 0.125;
 
 /// Run 4 (D4): the default for `floating.leak_k` (see the field), measured with `hole-floods`.
 pub const LEAK_K: f64 = 0.03;
@@ -107,6 +185,11 @@ impl FloatingTuning {
     /// D2: are ships' rooms kept (in the pieces' mask, holding room water)? Spike 1's floating.
     pub fn rooms_on(&self) -> bool {
         self.spike1()
+    }
+
+    /// Run 5a (E0): can a player's dig cut a ship's hull (Spike 1 and the setting both say so)?
+    pub fn ships_dig_on(&self) -> bool {
+        self.spike1() && self.ships_diggable
     }
 }
 
@@ -143,6 +226,22 @@ pub struct AboardTuning {
     /// Run 4 (E-0018): does a player aboard a ship push the world's water out of their body's space, as on the planet
     /// (on, default)? Off = before run 4: water poured onto a deck fills your box and you can swim up a pour.
     pub push_water: bool,
+    /// Run 5a (E-0022): does a player standing on a deck sit exactly on its pixel grid (on, default)? Off = before
+    /// run 5a: standing in shallow room water your feet could rest up to a pixel into the deck.
+    pub snap_to_deck: bool,
+    /// Fix run 7 (E-0032): how close (px) a player in the world must get to one of a ship's rooms through an
+    /// opening (a dug hole, a doorway, a broken hull), from any side, to come aboard (`player/aboard.rs`
+    /// `at_room_opening`). 0 = off (before fix run 7: you could only get aboard by standing on the hull or being
+    /// wholly inside the outline, so a ship couldn't be entered from below or by swimming in at a doorway).
+    pub enter_reach_px: i64,
+    /// Fix run 7 (E-0037): the most px a tick a player aboard is lifted out of the world's ground (crumbs, sand) a
+    /// settling ship has carried their body into (`player/aboard.rs` `ShipTerrain::unstick_px`). 256 = at once, as
+    /// before fix run 7 (Hearty: "crumbs under water teleports you up").
+    pub unstick_px: i64,
+    /// Fix run 7 (E-0030): how far (px) round the seat getting out may look for room, level with the seat or above
+    /// it and to the sides, when the usual spots beside the ship are blocked (`ship.rs` `nearest_exit_near_seat`).
+    /// Nothing free that close: you stay seated and the HUD says there's no room. 0 = off (before fix run 7).
+    pub exit_search_px: i64,
 }
 
 impl Default for AboardTuning {
@@ -158,6 +257,10 @@ impl Default for AboardTuning {
             player_weight_space: 0.05,
             exit_mode: SeatExit::Auto,
             push_water: true,
+            snap_to_deck: true,
+            enter_reach_px: 2,
+            unstick_px: 3,
+            exit_search_px: 32,
         }
     }
 }
@@ -197,16 +300,22 @@ mod tests {
         let text = ron::to_string(&t).unwrap();
         let part = ",floating:(model:Spike0,aboard:(frame:Ship,feel:100.0,feel_smoothing_s:0.25,\
                     jump_off:Keep,player_weight:1.0,air_reach_px:48,leave_margin_px:4,player_weight_space:0.05,exit_mode:Auto,\
-                    push_water:true),\
+                    push_water:true,snap_to_deck:true,enter_reach_px:2,unstick_px:3,exit_search_px:32),\
                     density_model:PerMaterial,buoyancy:true,water_drag:1.0,settle_afloat:false,\
-                    room_water_weight:true,slosh_lag_s:0.3,leak_speed:1.0,leak_k:0.03,leak_cap:32,settle_on_ships:false)";
+                    room_water_weight:true,slosh_lag_s:0.3,leak_speed:1.0,leak_k:0.03,leak_cap:32,settle_on_ships:false,\
+                    ships_diggable:true,dig_every_ticks:6,ships_can_sink:true,unsinkable_max_pct:90.0,room_water_min_g:0.1,\
+                    own_splash_px:0,own_splash_speed:30.0,water_out_beside:true,back_hole_rate:0.125,beside_max_rise_px:3,dug_holes_stay_outside:true,\
+                    slope_buoyancy_px:48,wall_less_rooms_go:true)";
         assert!(text.contains(part), "{text}");
         let back: Tuning = ron::from_str(&text).unwrap();
         assert_eq!(back.floating, t.floating);
-        // Slice B's saves: no slice C or D fields (nor run 4's); they get their defaults.
+        // Slice B's saves: no slice C or D fields (nor run 4's, run 5a's, run 6a's, fix run 8's or part B's); they get their defaults.
         let slice_b = text.replace(
             ",density_model:PerMaterial,buoyancy:true,water_drag:1.0,settle_afloat:false,\
-             room_water_weight:true,slosh_lag_s:0.3,leak_speed:1.0,leak_k:0.03,leak_cap:32,settle_on_ships:false",
+             room_water_weight:true,slosh_lag_s:0.3,leak_speed:1.0,leak_k:0.03,leak_cap:32,settle_on_ships:false,\
+             ships_diggable:true,dig_every_ticks:6,ships_can_sink:true,unsinkable_max_pct:90.0,room_water_min_g:0.1,\
+             own_splash_px:0,own_splash_speed:30.0,water_out_beside:true,back_hole_rate:0.125,beside_max_rise_px:3,dug_holes_stay_outside:true,\
+             slope_buoyancy_px:48,wall_less_rooms_go:true",
             "",
         );
         let back: Tuning = ron::from_str(&slice_b).unwrap();

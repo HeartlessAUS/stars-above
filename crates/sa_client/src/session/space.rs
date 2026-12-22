@@ -14,6 +14,7 @@
 //!
 //! A child of `session.rs`, so the hook there stays one line.
 
+use super::ServerRead;
 use super::Session;
 use sa_net::ClientMsg;
 use sa_server::space::{DriftmailOut, Lap, Ring, SpaceStats};
@@ -28,7 +29,7 @@ impl Session {
 
     /// The ship the space actions and the lap count are about (the one someone rides, else the first). A guest: none.
     pub fn flown_ship(&self) -> Option<u32> {
-        self.srv().and_then(Server::flown_ship)
+        self.srv().and_then(ServerRead::flown_ship)
     }
 
     /// The planet's ring (its shape and gravity) from the tuning this session uses: heights, orbit maths.
@@ -39,7 +40,7 @@ impl Session {
     /// Run 2: the space counters (exits refused above the edge of space, driftmail sent, ticks at top speed, the flown
     /// ship's heat). A guest: all 0 (the host's F3 numbers carry what a guest sees).
     pub fn space_stats(&self) -> SpaceStats {
-        self.srv().map(Server::space_stats).unwrap_or_default()
+        self.srv().map(ServerRead::space_stats).unwrap_or_default()
     }
 
     /// Run 2 (C5): ship `id`'s re-entry heat, 0 (cold) – 1. The host reads its server; a guest the last `ShipHeat`
@@ -58,14 +59,20 @@ impl Session {
     /// only changes when the folder or this world's name did (a new or loaded world gets it on the next frame).
     pub fn post_driftmail_to(&mut self, dir: Option<&Path>) {
         let origin = self.world_name();
-        let Some(server) = self.server.as_mut() else {
+        if !self.has_server() {
             return; // a guest: the host posts its world's driftmail
-        };
+        }
         let want = dir.map(|d| DriftmailOut {
             dir: d.to_path_buf(),
             origin,
         });
-        if server.driftmail() != want.as_ref() {
+        // G-0037: compared with the last tick's copy, so a normal frame never waits for the simulation thread; only a
+        // change brings the server home to set it.
+        if self.srv().and_then(|s| s.driftmail()) != want.as_ref() {
+            self.bring_server_home();
+            let Some(server) = self.server.as_mut() else {
+                return;
+            };
             server.set_driftmail(want);
             self.rec_event(crate::recorder::RecEvent::Driftmail(dir.is_some())); // report key
         }

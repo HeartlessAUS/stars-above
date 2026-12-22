@@ -1,0 +1,38 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Aim(x, y) is measured from the player's centre, y DOWN; AimStart(x, y) and `from: Start` from
+// the scenario's start corner (where its structures are measured from). Run it:
+//   cargo run -p sa_harness -- bg-mine-needs-front-clear            (no window, prints PASS/FAIL)
+//   agent window: see scripts/README.md
+#![enable(implicit_some)]
+(
+    title: "The back wall is mined only once the block in front is dug out",
+    description: "Background walls (G-0039; Hearty: 'requires foreground in block removed first'). In the back-wall lab the player holds right click (mine the back wall) on a floor block two blocks to the left: nothing happens, the stone in front is still there. Then they dig the block out and mine again: its back wall goes, pixel by pixel, and the block beside it keeps its own. Nothing made or lost; the client's copy (back walls included) equals the server's.",
+    scenario: "back-lab",
+    steps: [
+        // Background walls part B: the old mining (no crumbs). This script digs the front out to mine the back wall
+        // behind an EMPTY hole; with mining crumbs on, the dug block's crumbs would fill it (back-wall-crumbs).
+        Debug(Set(key: "mining.drops_crumbs", value: Bool(false))),
+        Debug(CrumbFadeS(0.0)),         // crumbs never fade, so every pixel can be counted
+        Wait(60),
+        Check(OnGround(true)),
+        // The floor block (-2, 1): px -16..-8, 8..16 from the start. Its natural back wall is whole.
+        Check(Background(x: -16, y: 8, w: 8, h: 8, min: 64, max: 64)),
+        Check(Background(x: -16, y: 8, w: 8, h: 8, min: 0, max: 0, built: true)),   // natural, not built
+        AimStart(-12, 12),
+        Mark("mine behind stone"),
+        Hold(MineBack), Wait(120), Release(MineBack),
+        Check(Background(x: -16, y: 8, w: 8, h: 8, min: 64, max: 64)),               // the stone in front is still there
+        Check(WorldUnchanged),
+        // Dig the block out (the floor block above it first: it's in the way of nothing, the cursor reaches through).
+        Hold(Dig), Wait(150), Release(Dig),
+        Check(CountAround(what: Solid, dx: -12, dy: 12, rx: 3, ry: 3, min: 0, max: 0, from: Start)),
+        Screenshot("front dug out, back wall still there"),
+        Mark("mine behind the hole"),
+        Hold(MineBack), Wait(150), Release(MineBack),
+        Check(Background(x: -14, y: 10, w: 4, h: 4, min: 0, max: 0)),                // the middle of it: gone
+        Check(Background(x: -32, y: 24, w: 8, h: 8, min: 64, max: 64)),              // a floor block further down and along: untouched
+        Check(PixelsConserved),
+        Check(ClientMatchesServer),
+        Screenshot("back wall mined: the sky shows through"),
+    ],
+)

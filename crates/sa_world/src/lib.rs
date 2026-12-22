@@ -22,6 +22,7 @@
 //! Saves (M6, crate `sa_save`) keep only the chunks that changed; the rest is generated again from the seed, which
 //! is why generation carries a version number ([`GENERATOR_VERSION`]).
 
+mod background; // background walls (G-0039): the layer behind every pixel
 mod chunk;
 mod coords;
 mod generate;
@@ -32,6 +33,7 @@ mod sea; // Spike 1 M2 (G-0023): a sea at generation
 mod sky; // Spike 1 bridge K1 (G-0025): the sky as stored world, sparse
 mod world;
 
+pub use background::{BUILT, NaturalBack, is_built};
 pub use chunk::{CHUNK, Chunk};
 pub use coords::{BLOCK_PX, BLOCKS_PER_CHUNK, CHUNK_PX, shortest_dx, wrap_x};
 pub use generate::{
@@ -41,4 +43,4 @@ pub use material::{FIXED, HELD, ID_MASK, LOOSE, Material, is_fixed, is_held, is_
 pub use materials::{Behaviour, MaterialProps, MaterialTable};
 pub use sea::{PlanetRecipe, add_sea, sea_top_y};
 pub use sky::{SKY_ROWS, Sky};
-pub use world::{MATERIAL_IDS, World, WorldSize};
+pub use world::{MATERIAL_IDS, World, WorldSize}; // background walls (G-0039)

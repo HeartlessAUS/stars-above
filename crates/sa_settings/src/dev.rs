@@ -108,7 +108,85 @@ pub(crate) fn dev_defs() -> Vec<SettingDef> {
     .into_iter()
     .chain(report_defs())
     .chain(fix_run_3_defs())
+    .chain(m3_run_6a_defs())
+    .chain(fix_run_9_defs())
+    .chain(fix_run_10a_defs())
     .collect()
+}
+
+/// Fix run 10a (E-0051, E-0065): detector #12, water standing above the sea (pillars and towers). Appended last, so
+/// older settings files still load.
+fn fix_run_10a_defs() -> Vec<SettingDef> {
+    vec![
+        SettingDef {
+            key: "dev.water_tower_ticks",
+            category: "Developer",
+            label: "Detectors: water above the sea (ticks)",
+            help: "Detector #12 warns (and the game files an auto-report) when water stands \"Gameplay log: water tower (px)\" or more above the sea, round a floating body or you, for this many ticks in a row (60 = 1 s). Real water spreads out; a pillar or tower standing for half a second is a bug.",
+            default: Value::Int(30),
+            range: Some((1.0, 3600.0)),
+            choices: &[],
+            risk: Some(
+                "Low values: a splash standing tall for a moment can warn (more false alarms).",
+            ),
+        },
+        SettingDef {
+            key: "dev.float_spin_turns",
+            category: "Developer",
+            label: "Detectors: floating piece spins (turns)",
+            help: "Detector #13 warns (and the game files an auto-report), and the gameplay log notes it, when a floating piece has turned this many whole turns one way over the last 10 s or so (a block spinning like a windmill). A boat rocking on waves turns back and forth and never adds up.",
+            default: Value::Float(1.0),
+            range: Some((0.1, 20.0)),
+            choices: &[],
+            risk: Some(
+                "Low values: a piece rolling over once as it lands can warn (more false alarms).",
+            ),
+        },
+    ]
+}
+
+/// Fix run 9 (E-0047, E-0051, E-0057, E-0058): the gameplay log notes water standing above the sea beside a floating
+/// body. Appended last, so older settings files still load.
+fn fix_run_9_defs() -> Vec<SettingDef> {
+    vec![SettingDef {
+        key: "dev.water_tower_px",
+        category: "Developer",
+        label: "Gameplay log: water tower (px)",
+        help: "The gameplay log notes when water stands this many px or more above the sea beside or over a floating body or round you (the towers fix run 9 removed, the pillars fix run 10a removed), and when it's gone again. Fix run 10a: standing that high for \"Detectors: water above the sea (ticks)\" also warns (detector #12).",
+        default: Value::Int(24),
+        range: Some((4.0, 512.0)),
+        choices: &[],
+        risk: Some("Low: more notes while a holed boat pours its water out."),
+    }]
+}
+
+/// M3 run 6a (E-0025): a cap per kind of gameplay-log event, so one chatty event (a setting flipped every frame) can't
+/// push the real story out of a report. Appended last, so older settings files still load.
+fn m3_run_6a_defs() -> Vec<SettingDef> {
+    vec![
+        SettingDef {
+            key: "dev.flight_log_kind_cap",
+            category: "Developer",
+            label: "Gameplay log: most of one kind of event",
+            help: "How many events of one kind (\"driftmail on\", \"ship # sunk\", a detector's warning; numbers don't count) the log keeps in each window below. Past that they are only counted, and one line says how many were left out. 0 = no cap.",
+            default: Value::Int(30),
+            range: Some((0.0, 2000.0)),
+            choices: &[],
+            risk: Some(
+                "Low: a report may miss repeats of one event you wanted to see (the count still shows). 0: one event repeating every frame can push everything else out of the log.",
+            ),
+        },
+        SettingDef {
+            key: "dev.flight_log_kind_window_s",
+            category: "Developer",
+            label: "Gameplay log: the cap's window (s)",
+            help: "The window the cap above counts over, in seconds: at most that many events of one kind in this long.",
+            default: Value::Int(10),
+            range: Some((1.0, 600.0)),
+            choices: &[],
+            risk: None,
+        },
+    ]
 }
 
 /// Fix run 3 (I-0144, plan G-0033): the detectors' last built-in numbers and the F9 append window, as settings.
@@ -285,6 +363,16 @@ fn report_defs() -> Vec<SettingDef> {
             "A report holds a picture of the screen as it was when you pressed the key (before the box appeared).",
             true,
             None,
+        ),
+        // Fix run 10b (I-0070): Hearty, "the agent test window should load behind everything else".
+        dev_bool(
+            "dev.agent_window_behind",
+            "Agent windows open behind",
+            "Agent test windows (--agent) go behind your other windows as soon as they open and hand the keyboard back to the window you were using, so a test run never jumps in front of your work or catches your keys. Their screenshots still work. Off = they open in front like a normal window.",
+            true,
+            Some(
+                "The window still flashes up for a moment while it opens (Windows shows it before the game can move it).",
+            ),
         ),
     ]
 }

@@ -78,5 +78,51 @@ pub(crate) fn display_defs() -> Vec<SettingDef> {
             choices: &["filled", "see_through"],
             risk: None,
         },
+        // M3 run 6a (E-0021): appended after `look.ship_gaps` (a settings file is read by key, so older files load).
+        SettingDef {
+            key: "look.air_pocket_px",
+            category: "Look",
+            label: "Air pockets beside floating things (px)",
+            help: "After a sudden move (a boat tipping, a crate falling fast into water) the water takes a moment to flow back into the space a hull has just left, which showed as a dark sliver. With gaps 'filled', air reached from the water under the waterline, within this many px of a floating thing, is drawn as water. 0 = drawn as the world has it (the dark sliver).",
+            default: Value::Int(8),
+            range: Some((0.0, 32.0)),
+            choices: &[],
+            risk: Some(
+                "High: a real air gap near a floating thing (a dug tunnel under the water) may look like water for a moment.",
+            ),
+        },
+        // Fix run 10b (E-0048, E-0055, E-0060, E-0062..64): appended after `look.air_pocket_px`.
+        SettingDef {
+            key: "dev.uneven_frames_rule",
+            category: "Developer",
+            label: "Stutter rule",
+            help: "How the window decides a second of frames was uneven (the gameplay log's note and the stutter auto-report). missed_refreshes: more than 'Stutter: missed refreshes per s' screen refreshes showed no new picture (what you see as a hitch). spread: the old rule, the slowest frame start minus the quickest over 'note uneven frames over (ms)'.",
+            default: Value::Choice("missed_refreshes".into()),
+            range: None,
+            choices: &["missed_refreshes", "spread"],
+            risk: Some(
+                "spread reports stutter on a steady screen whenever about one frame in a hundred is slow (V-sync's queue hides it): most harbour auto-reports were this.",
+            ),
+        },
+        SettingDef {
+            key: "dev.uneven_frames_missed",
+            category: "Developer",
+            label: "Stutter: missed refreshes per s",
+            help: "With the missed_refreshes stutter rule: a second counts as uneven when more than this many screen refreshes showed no new picture (3 on a 144 Hz screen = 2%). The refresh is guessed from the steadiest second so far.",
+            default: Value::Int(3),
+            range: Some((1.0, 60.0)),
+            choices: &[],
+            risk: None,
+        },
+        SettingDef {
+            key: "graphics.turn_threads",
+            category: "Graphics",
+            label: "Threads turning ship pictures",
+            help: "With a pixel style that turns pictures itself (look.rotation = rotsprite), a bobbing or flooding boat needs a new turned picture almost every tick. This many processor threads share the work (the picture is exactly the same). 1 = the window's own thread only, as before.",
+            default: Value::Int(4),
+            range: Some((1.0, 16.0)),
+            choices: &[],
+            risk: None,
+        },
     ]
 }

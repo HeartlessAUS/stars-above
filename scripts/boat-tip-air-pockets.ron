@@ -1,0 +1,35 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- boat-tip-air-pockets       (no window, prints PASS/FAIL)
+// In the agent window (screenshots in target/agent/shots/boat-tip-air-pockets/):
+//   cargo run --profile play -p mq_client -- --agent --script boat-tip-air-pockets
+//
+// Spike 1 M3 run 6a (E-0021): the moment the dark sliver showed. The float-boat settles, a Tip turns it 30° and lets
+// go, and pictures are taken while it swings back: the pixels its hull has just left are air for a tick or a few
+// dozen until the water flows back in. With `look.air_pocket_px` (8, F5 Look) the window draws those pockets as the
+// water they're about to be (`sa_client` `look/air_pocket.rs`); at 0 they show cave-dark, as before run 6a. Drawing
+// only, so headless the checks are just the totals (a window run is the real check: look at the pictures).
+#![enable(implicit_some)]
+(
+    title: "The float-boat tipped 30°: no dark sliver where its hull just was (look at the pictures)",
+    description: "Spike 1 M3 run 6a (E-0021): the float-boat is tipped 30° and swings back; pictures at 2, 6, 15, 30 and 60 ticks after the tip show the water round the hull with no cave-dark sliver (look.air_pocket_px 8). Drawing only: headless it checks that no water or material is made or lost.",
+    scenario: "float-boat",
+    steps: [
+        Wait(600),                                            // 10 s: dropped in, settled
+        Screenshot("afloat before the tip"),
+        Debug(Floating(Tip(ship: 0, deg: 30))),
+        Wait(2),
+        Screenshot("tipped, 2 ticks"),
+        Wait(4),
+        Screenshot("swinging back, 6 ticks"),
+        Wait(9),
+        Screenshot("swinging back, 15 ticks"),
+        Wait(15),
+        Screenshot("swinging back, 30 ticks"),
+        Wait(30),
+        Screenshot("swinging back, 60 ticks"),
+        Wait(240),
+        Check(ShipTilt(min: -3, max: 3)),                     // upright again (as boat-rights-itself)
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

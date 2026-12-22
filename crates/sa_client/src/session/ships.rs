@@ -13,6 +13,7 @@
 //!
 //! A child of `session.rs`, so the hook there stays one line.
 
+use super::ServerRead;
 use super::Session;
 use sa_net::PlayerId;
 use sa_scenarios::Scenario;
@@ -75,12 +76,12 @@ pub(crate) fn add_scenario_pieces(
 impl Session {
     /// The ships' numbers on the built-in server (F5 Ship tab, harness). A guest: zeros.
     pub fn ship_stats(&self) -> ShipStats {
-        self.srv().map(Server::ship_stats).unwrap_or_default()
+        self.srv().map(ServerRead::ship_stats).unwrap_or_default()
     }
 
     /// Every ship on the built-in server (piece id, seat, thruster). A guest: none.
     pub fn server_ships(&self) -> Vec<Ship> {
-        self.srv().map(Server::ships).unwrap_or_default()
+        self.srv().map(ServerRead::ships).unwrap_or_default()
     }
 
     /// Every ship's seat: (ship piece id, the seat's middle in the ship's own frame), for drawing. Hosting or alone:
@@ -88,6 +89,7 @@ impl Session {
     pub fn seats(&self) -> Vec<(u32, f64, f64)> {
         match (self.srv(), self.guest.as_ref()) {
             (Some(s), _) => (s.ships().iter())
+                .filter(|sh| sh.has_seat) // run 5a (E1): a boat has no seat to draw
                 .map(|sh| (sh.id, sh.seat.0, sh.seat.1))
                 .collect(),
             (None, Some(g)) => g.seats.clone(),
@@ -97,7 +99,7 @@ impl Session {
 
     /// The loose crates' piece ids on the built-in server. A guest: none.
     pub fn server_crates(&self) -> Vec<u32> {
-        self.srv().map(Server::crates).unwrap_or_default()
+        self.srv().map(ServerRead::crates).unwrap_or_default()
     }
 
     /// The ship player `id` rides, as the built-in server knows it (a guest: from the last `Players` it got).
@@ -129,7 +131,9 @@ impl Session {
 
     /// Spike 1 M3 (C3): the floating step's work numbers (a guest: zeros).
     pub fn floating_stats(&self) -> sa_server::FloatingStats {
-        self.srv().map(Server::floating_stats).unwrap_or_default()
+        self.srv()
+            .map(ServerRead::floating_stats)
+            .unwrap_or_default()
     }
 
     /// Spike 1 M3 (D3): ship `id`'s water per room on the built-in server (index = room id − 1; a guest: none).
@@ -151,13 +155,26 @@ impl Session {
 
     /// Spike 1 M3 run 4 (D4): flooding's work numbers on the built-in server (a guest: zeros).
     pub fn flood_stats(&self) -> sa_server::FloodStats {
-        self.srv().map(Server::flood_stats).unwrap_or_default()
+        self.srv().map(ServerRead::flood_stats).unwrap_or_default()
+    }
+
+    /// Spike 1 M3 run 5a (E0): digging ships' numbers on the built-in server (a guest: zeros).
+    pub fn ship_dig_stats(&self) -> sa_server::ShipDigStats {
+        self.srv()
+            .map(ServerRead::ship_dig_stats)
+            .unwrap_or_default()
+    }
+
+    /// Spike 1 M3 run 5a (E2): is ship `id` sunk now (its highest pixel under the waterline beside it)? None: no
+    /// such ship, or a guest.
+    pub fn ship_sunk(&self, id: u32) -> Option<bool> {
+        self.srv().and_then(|s| s.ship_sunk(id))
     }
 
     /// Spike 1 M3 run 4 (the water detector): the built-in server's water balance (`Server::water_balance`: 0 = no
     /// water made or lost; a guest: 0).
     pub fn water_balance(&self) -> i64 {
-        self.srv().map_or(0, Server::water_balance)
+        self.srv().map_or(0, ServerRead::water_balance)
     }
 
     /// Spike 1 M3 run 4: all the water in every ship's rooms on the built-in server (pixels; a guest: 0).
@@ -175,14 +192,16 @@ impl Session {
     pub fn ship_room_pixels(&self, id: u32) -> Option<(i64, i64, Vec<bool>)> {
         let Some(srv) = self.srv() else {
             let m = self.guest_room_map(id)?;
-            return Some((m.w, m.h, m.map.iter().map(|&r| r > 0).collect()));
+            let mut mask: Vec<bool> = m.map.iter().map(|&r| r > 0).collect();
+            // Background walls (G-0039): a mined back-wall pixel isn't backdrop: the world behind shows through.
+            let holes = (self.guest.as_ref()).and_then(|g| g.rooms.back_holes.get(&id));
+            for &(x, y) in holes.into_iter().flatten() {
+                if let Some(b) = mask.get_mut(y as usize * m.w as usize + x as usize) {
+                    *b = false;
+                }
+            }
+            return Some((m.w, m.h, mask));
         };
-        let rooms = srv.ship_rooms(id)?;
-        let (w, h) = rooms.size();
-        let mask = (0..h)
-            .flat_map(|y| (0..w).map(move |x| (x, y)))
-            .map(|(x, y)| rooms.room_at(x, y) > 0)
-            .collect();
-        Some((w, h, mask))
+        srv.ship_room_mask(id) // G-0037: the mask itself is made in `sim_thread.rs` (`ServerRead`)
     }
 }

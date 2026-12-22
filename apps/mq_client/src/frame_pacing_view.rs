@@ -6,6 +6,8 @@
 //! ```text
 //!   get_frame_time() ──game_dt (display.smooth_frames)──► the even step the game clock moves by
 //!        (the session's ticks, the player's and pieces' blending, the camera's glide all use it)
+//!   game_dt also notes when the frame STARTED (fix run 7, E-0038): the time between starts is the frame time the
+//!        record, F3, bug reports and the stutter detector read; the frame's own work goes beside it as "work ms"
 //!   end of the frame ──frame_done(ticks run)──► the record (F3 line, bug reports) + an "uneven frames" log note
 //!   before next_frame ──wait_for_cap (display.max_fps)──► sleep until the next frame's deadline
 //! ```
@@ -14,8 +16,19 @@
 //! [`SPIN_S`] before the deadline and gives up its time slice in a short loop for the rest.
 
 use macroquad::prelude::get_time;
+use std::sync::OnceLock;
+use std::time::Instant;
+
+/// Fix run 7 (E-0038): seconds since the first call, on the process's steady clock. WHY not macroquad's `get_time`:
+/// the frame starts are noted from `game_dt`, which the windowless tests call too, and macroquad's clock needs a
+/// window.
+fn now_s() -> f64 {
+    static ZERO: OnceLock<Instant> = OnceLock::new();
+    ZERO.get_or_init(Instant::now).elapsed().as_secs_f64()
+}
 use sa_client::frame_pacing::{
-    FrameCap, FrameRow, FrameStats, FrameSummary, GameClock, UnevenWatch, picture_budget,
+    FrameCap, FrameRow, FrameStarts, FrameStats, FrameSummary, GameClock, UnevenRule, UnevenWatch,
+    picture_budget,
 };
 use sa_settings::Settings;
 use std::time::Duration;
@@ -35,8 +48,11 @@ pub struct Pacing {
     stats: FrameStats,
     cap: FrameCap,
     uneven: UnevenWatch,
-    /// This frame's own time and the clock's step (s), kept for the frame's row.
+    /// Fix run 7 (E-0038): when each frame started; the time since the last start feeds the record and detector.
+    starts: FrameStarts,
+    /// This frame's own time (macroquad's), the time since the last frame started and the clock's step (s).
     raw_s: f64,
+    wall_s: f64,
     game_s: f64,
     /// The last second's and the last 10 seconds' numbers, and how long since they were worked out.
     f3: Option<FrameSummary>,
@@ -46,30 +62,42 @@ pub struct Pacing {
 
 impl Pacing {
     /// This frame's step for the game clock (s): `raw` (macroquad's frame time) evened out over the last
-    /// `display.smooth_frames` frames (0 = the raw time).
+    /// `display.smooth_frames` frames (0 = the raw time). Call at the very start of the frame: it also notes when the
+    /// frame started (fix run 7, E-0038), for the frame numbers.
     pub fn game_dt(&mut self, raw: f64, s: &Settings) -> f64 {
         let frames = s.int("display.smooth_frames").max(0) as usize;
         self.raw_s = raw;
+        self.wall_s = self.starts.start(now_s(), raw);
         self.game_s = self.clock.step(raw, frames);
         self.game_s
     }
 
     /// Call at the end of the frame with the server ticks it ran. Returns a sentence for the gameplay log when the
     /// frame times have spread past `dev.uneven_frames_ms` (at most every 10 s).
+    ///
+    /// Fix run 7 (E-0038): the record's frame time is the time between frame STARTS (what the screen shows), and
+    /// the frame's own work (its start to now: input, ticks, building the drawing) goes beside it as "work ms".
     pub fn frame_done(&mut self, ticks: u32, s: &Settings) -> Option<String> {
+        let work_s = self.starts.started_at().map_or(self.raw_s, |t| now_s() - t);
         self.stats.push(FrameRow {
-            frame_ms: self.raw_s * 1000.0,
+            frame_ms: self.wall_s * 1000.0,
+            work_ms: work_s * 1000.0,
             game_ms: self.game_s * 1000.0,
             ticks,
         });
-        self.since_summary += self.raw_s;
+        self.since_summary += self.wall_s;
         if self.since_summary >= SUMMARY_EVERY_S || self.f3.is_none() {
             self.since_summary = 0.0;
-            self.f3 = self.stats.summary(F3_SECONDS);
-            self.report = self.stats.summary(REPORT_SECONDS);
+            // Fix run 10b (E-0048): with the missed refreshes, once the screen's refresh has been guessed.
+            let refresh = self.uneven.refresh_ms();
+            self.f3 = self
+                .stats
+                .summary(F3_SECONDS)
+                .map(|f| f.with_refresh(refresh));
+            self.report = (self.stats.summary(REPORT_SECONDS)).map(|f| f.with_refresh(refresh));
         }
-        let limit = s.float("dev.uneven_frames_ms");
-        self.uneven.frame(self.raw_s, &self.stats, limit)
+        self.uneven
+            .frame_with(self.wall_s, &self.stats, uneven_rule(s))
     }
 
     /// Fix run 5: the numbers of the second of frames just checked (once a second; None between checks), for the
@@ -123,6 +151,16 @@ impl Pacing {
             settings_words(s)
         )
     }
+}
+
+/// Fix run 10b (E-0048): the stutter rule the settings ask for (`dev.uneven_frames_rule`, `dev.uneven_frames_missed`;
+/// `dev.uneven_frames_ms` 0 = off), for the gameplay log's note and detector #9.
+pub fn uneven_rule(s: &Settings) -> Option<UnevenRule> {
+    UnevenRule::from_settings(
+        s.choice("dev.uneven_frames_rule"),
+        s.int("dev.uneven_frames_missed"),
+        s.float("dev.uneven_frames_ms"),
+    )
 }
 
 /// "V-sync on, cap off, even clock 8": the three pacing settings in words.

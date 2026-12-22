@@ -152,6 +152,7 @@ fn glow_at(screen: &Screen, (x, y): (f64, f64), (dx, dy): (f64, f64), heat: f64)
 }
 
 /// D4: while riding, the heat gauge (with re-entry heat on) and the flight numbers line (`hud.flight_numbers`).
+/// Fix run 7 (E-0030): and for 3 s after E found no room to get out, a line saying so.
 pub fn draw_hud(session: &Session, s: &Settings) {
     let Some(ship) = session.me().riding else {
         return;
@@ -162,6 +163,45 @@ pub fn draw_hud(session: &Session, s: &Settings) {
     if s.bool("hud.flight_numbers") {
         draw_numbers(session, ship);
     }
+    let k = session.ship_stats();
+    if k.exits_refused > 0 && session.tick_count().saturating_sub(k.refused_at_tick) < NOTICE_TICKS
+    {
+        draw_notice(
+            "No room to get out here: move the ship or dig round it",
+            136.0,
+        );
+    }
+}
+
+/// How long (ticks, 3 s) a one-line notice ("no room to get out", "lost above") stays on screen.
+const NOTICE_TICKS: u64 = 180;
+
+/// Fix run 7 (E-0033): for 3 s after a piece flew past the lost-above line and left as driftmail, a line saying so
+/// (riding or not). WHY: Hearty saw debris "lost in space" with nothing to say where it went; leaving is by design
+/// (driftmail), so the fix is to show it, not to keep the piece.
+pub fn draw_driftmail_notice(session: &Session) {
+    let st = session.space_stats();
+    if st.exported > 0 && session.tick_count().saturating_sub(st.exported_at_tick) < NOTICE_TICKS {
+        draw_notice(
+            "A piece flew past the lost-above line: sent off as driftmail",
+            176.0,
+        );
+    }
+}
+
+/// One centred line on a dark band, `above_bottom` px up from the bottom of the window.
+fn draw_notice(text: &str, above_bottom: f32) {
+    let dims = measure_text(text, None, 22, 1.0);
+    let x = (screen_width() - dims.width) / 2.0;
+    let top = screen_height() - above_bottom;
+    draw_rectangle(
+        x - 8.0,
+        top,
+        dims.width + 16.0,
+        30.0,
+        Color::new(0.0, 0.0, 0.0, 0.65),
+    );
+    draw_text(text, x, top + 22.0, 22.0, WHITE);
 }
 
 /// The heat gauge: a bar at the right of the screen, filling from yellow to red, with the percentage.

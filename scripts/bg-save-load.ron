@@ -1,0 +1,46 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Aim(x, y) is measured from the player's centre, y DOWN; AimStart(x, y) and `from: Start` from
+// the scenario's start corner (where its structures are measured from). Run it:
+//   cargo run -p sa_harness -- bg-save-load            (no window, prints PASS/FAIL)
+//   agent window: see scripts/README.md
+#![enable(implicit_some)]
+(
+    title: "Mined and built back walls are saved and come back",
+    description: "Background walls (G-0039): in the back-wall lab the player digs a floor block out and mines its back wall, then builds a dirt back wall in the open air above the floor (setting 'place background block'). The world is saved (only the changed back walls go into the save's !background section), the player mines more, and loading gives back exactly the saved back walls. The client's copy equals the server's; nothing made or lost since the load.",
+    scenario: "back-lab",
+    steps: [
+        // Background walls part B: the old mining (no crumbs). This script digs the front out to mine the back wall
+        // behind an EMPTY hole; with mining crumbs on, the dug block's crumbs would fill it (back-wall-crumbs).
+        Debug(Set(key: "mining.drops_crumbs", value: Bool(false))),
+        Debug(CrumbFadeS(0.0)),
+        Wait(60),
+        Check(OnGround(true)),
+        AimStart(-12, 12),
+        Hold(Dig), Wait(150), Release(Dig),
+        Hold(MineBack), Wait(150), Release(MineBack),
+        Check(Background(x: -14, y: 10, w: 4, h: 4, min: 0, max: 0)),
+        // A built dirt back wall in the air two blocks above the floor, left of the player: block (-3, -3).
+        Select("dirt"),
+        AimStart(-20, -20),
+        Hold(PlaceBack), Wait(2), Release(PlaceBack),
+        Check(Background(x: -24, y: -24, w: 8, h: 8, min: 64, max: 64, built: true)),
+        Mark("saving"),
+        Save("back"),
+        Screenshot("saved"),
+        // Play on: mine the built back wall away again.
+        AimStart(-20, -20),
+        Hold(MineBack), Wait(120), Release(MineBack),
+        Check(Background(x: -24, y: -24, w: 8, h: 8, min: 0, max: 0)),
+        Check(WorldChanged),
+        Load("back"),
+        Check(SameAsSaved),
+        Check(WorldUnchanged),          // since mark "saving": the back walls went back to the saved ones
+        Check(Background(x: -24, y: -24, w: 8, h: 8, min: 64, max: 64, built: true)),
+        Check(Background(x: -14, y: 10, w: 4, h: 4, min: 0, max: 0)),
+        Check(ClientMatchesServer),
+        Mark("loaded"),
+        Wait(60),
+        Check(PixelsConserved),
+        Screenshot("loaded"),
+    ],
+)

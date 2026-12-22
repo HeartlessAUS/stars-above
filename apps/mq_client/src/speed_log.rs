@@ -27,6 +27,7 @@
 
 use sa_client::frame_pacing::{FrameRow, FrameSummary};
 use sa_client::session::Session;
+use sa_server::TickPart;
 use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -60,6 +61,114 @@ struct Row {
     ticks: u32,
     game_ms: f64,
     wall_ms: f64,
+    /// Run 5b (E-0016): the server's own time for the frame's ticks (`TickCost`, µs), and three parts the columns
+    /// above don't show: water bodies and the leveller, waves, floating before and after the physics step.
+    server_us: u64,
+    water_us: u64,
+    waves_us: u64,
+    float_us: u64,
+    /// Fix run 7 (E-0039): the window's own parts this frame, µs: the chunk and piece pictures brought up to date
+    /// (`view.sync`: rebuilds and GPU uploads) and drawing the world (`view.draw`). WHY: float-boat's tick frames
+    /// spent ~7 ms of work in the window, not the tick; these say which part.
+    sync_us: u64,
+    draw_us: u64,
+    /// Fix run 7 (E-0039): µs from the frame's start to each of the window's milestones ([`Mark`]), 0 = not reached.
+    marks: [u64; Mark::COUNT],
+    /// Fix run 10b (E-0048): finer window parts this frame ([`Part`]): each moving layer's drawing time (µs) and the
+    /// piece pictures remade (count and pixels).
+    parts: [u64; Part::COUNT],
+}
+
+/// Fix run 10b (E-0048): finer parts of a window frame, noted by `main.rs` and `world_view.rs` with [`note_part`] and
+/// written as the CSV's last columns. WHY: in the harbour replays the slow frames spent 20-40 ms between "world
+/// drawn" and "layers drawn" (the moving layers), and the milestones couldn't say which layer.
+#[derive(Clone, Copy, Debug)]
+pub enum Part {
+    /// µs drawing each moving layer (`MOVING_LAYERS`, in `Layer`'s order).
+    Particles = 0,
+    Waves,
+    Pieces,
+    ShipParts,
+    Glow,
+    Others,
+    Player,
+    /// Piece pictures made again this frame (a piece's pixels or its room water changed), and their pixels.
+    PieceTextures,
+    PieceTexturePx,
+    /// Floating pieces' underlays and air-pocket pictures made again this frame.
+    Underlays,
+    Pockets,
+    /// µs spent on air pockets, underlays and turned piece copies (a pixel style's turn) this frame.
+    PocketsUs,
+    UnderlaysUs,
+    TurnedUs,
+    /// µs of `TurnedUs` spent turning pictures on the processor (the rest: making their textures).
+    TurnCpuUs,
+    /// µs spent remaking piece pictures (`piece_textures` of them) this frame.
+    PieceTextureUs,
+}
+
+impl Part {
+    /// How many parts there are (the CSV's last columns).
+    pub const COUNT: usize = 16;
+    /// The CSV column names, in order.
+    pub const NAMES: &str = "layer_particles_us,layer_waves_us,layer_pieces_us,layer_ships_us,layer_glow_us,layer_others_us,layer_player_us,piece_textures,piece_texture_px,underlays,pockets,pockets_us,underlays_us,turned_us,turn_cpu_us,piece_texture_us";
+
+    /// The part that times drawing moving layer `l`.
+    pub fn of_layer(l: sa_client::look::ground_first::Layer) -> Part {
+        use sa_client::look::ground_first::Layer;
+        match l {
+            Layer::Particles => Part::Particles,
+            Layer::Waves => Part::Waves,
+            Layer::Pieces => Part::Pieces,
+            Layer::ShipParts => Part::ShipParts,
+            Layer::Glow => Part::Glow,
+            Layer::Others => Part::Others,
+            Layer::Player => Part::Player,
+        }
+    }
+}
+
+thread_local! {
+    /// The parts noted since the last frame was written down (see [`note_part`]).
+    static PARTS: std::cell::Cell<[u64; Part::COUNT]> = const { std::cell::Cell::new([0; Part::COUNT]) };
+}
+
+/// Fix run 10b: add `v` to this frame's `part` (any window thread code may call it; only agent runs write it out).
+/// WHY a thread-local and not a method: the drawing code (`world_view.rs`) and `main.rs` can note parts without the
+/// speed log being passed down to them, and outside agent runs nothing reads it (a few adds a frame).
+pub fn note_part(part: Part, v: u64) {
+    PARTS.with(|p| {
+        let mut a = p.get();
+        a[part as usize] += v;
+        p.set(a);
+    });
+}
+
+/// This frame's parts, and start again from zero.
+fn take_parts() -> [u64; Part::COUNT] {
+    PARTS.with(|p| p.replace([0; Part::COUNT]))
+}
+
+/// Fix run 7 (E-0039): milestones in a frame of `main.rs` `play_frame`, so the CSV shows where a frame's work went
+/// (each column is the time from the frame's start to that point; the difference of two is the part between).
+#[derive(Clone, Copy, Debug)]
+pub enum Mark {
+    /// The script's ticks are done (and the world thread's finished ticks applied).
+    Ticked = 0,
+    /// The pictures are up to date and the world is drawn (`view.sync`, `view.draw`).
+    WorldDrawn,
+    /// The moving things (pieces, ships, players, water) are drawn.
+    LayersDrawn,
+    /// The overlay and HUD lines are drawn.
+    OverlayDrawn,
+    /// The report key's bookkeeping is done (the gameplay log's tick rows, the detectors).
+    Reported,
+}
+
+impl Mark {
+    /// How many milestones there are (the CSV's `mark_*` columns).
+    pub const COUNT: usize = 5;
 }
 
 /// Every frame's numbers so far (see the file header).
@@ -121,6 +230,11 @@ impl SpeedLog {
         r.net_us += s.net_us();
         r.pieces = crumble.pieces;
         r.particles = particles.flying;
+        let cost = s.tick_cost(); // run 5b
+        r.server_us += cost.total_us as u64;
+        r.water_us += cost.of(TickPart::Water) as u64;
+        r.waves_us += cost.of(TickPart::Waves) as u64;
+        r.float_us += (cost.of(TickPart::FloatBefore) + cost.of(TickPart::FloatAfter)) as u64;
     }
 
     /// Call when the frame's drawing commands are all built (before macroquad hands them to the GPU), with this
@@ -130,6 +244,22 @@ impl SpeedLog {
             r.work_ms = t.elapsed().as_secs_f64() * 1000.0;
             r.pictures = pictures.rebuilt;
             r.pictures_waiting = pictures.waiting;
+            r.parts = take_parts(); // fix run 10b (E-0048)
+        }
+    }
+
+    /// Fix run 7 (E-0039): how long this frame's picture sync and world drawing took (see [`Row`]'s `sync_us`).
+    pub fn window_parts(&mut self, sync: Duration, draw: Duration) {
+        if let Some(r) = self.rows.last_mut() {
+            r.sync_us = sync.as_micros() as u64;
+            r.draw_us = draw.as_micros() as u64;
+        }
+    }
+
+    /// Fix run 7 (E-0039): note that this frame reached milestone `m` (the time since the frame started).
+    pub fn mark(&mut self, m: Mark) {
+        if let (Some(t), Some(r)) = (self.started, self.rows.last_mut()) {
+            r.marks[m as usize] = t.elapsed().as_micros() as u64;
         }
     }
 
@@ -137,12 +267,15 @@ impl SpeedLog {
     pub fn finish(&self, name: &str) -> String {
         if let Some(path) = &self.out {
             let mut csv = String::from(
-                "frame,frame_ms,work_ms,tick_us,sim_us,support_us,pieces_us,physics_us,particles_us,net_us,pieces,particles,pictures,pictures_waiting,ticks,game_ms,wall_ms\n",
+                "frame,frame_ms,work_ms,tick_us,sim_us,support_us,pieces_us,physics_us,particles_us,net_us,pieces,particles,pictures,pictures_waiting,ticks,game_ms,wall_ms,server_us,water_us,waves_us,float_us,sync_us,draw_us,mark_ticked,mark_world,mark_layers,mark_overlay,mark_reported,",
             );
+            csv.push_str(Part::NAMES); // fix run 10b (E-0048): the finer window parts, last
+            csv.push('\n');
             for (i, r) in self.rows.iter().enumerate() {
-                let _ = writeln!(
+                let m = r.marks;
+                let _ = write!(
                     csv,
-                    "{i},{:.3},{:.3},{},{},{},{},{},{},{},{},{},{},{},{},{:.3},{:.3}",
+                    "{i},{:.3},{:.3},{},{},{},{},{},{},{},{},{},{},{},{},{:.3},{:.3},{},{},{},{},{},{},{},{},{},{},{}",
                     r.frame_ms,
                     r.work_ms,
                     r.tick_us,
@@ -158,8 +291,23 @@ impl SpeedLog {
                     r.pictures_waiting,
                     r.ticks,
                     r.game_ms,
-                    r.wall_ms
+                    r.wall_ms,
+                    r.server_us,
+                    r.water_us,
+                    r.waves_us,
+                    r.float_us,
+                    r.sync_us,
+                    r.draw_us,
+                    m[0],
+                    m[1],
+                    m[2],
+                    m[3],
+                    m[4]
                 );
+                for p in r.parts {
+                    let _ = write!(csv, ",{p}");
+                }
+                csv.push('\n');
             }
             if let Some(dir) = path.parent() {
                 let _ = std::fs::create_dir_all(dir);
@@ -222,6 +370,7 @@ fn pacing(rows: &[Row]) -> String {
         .iter()
         .map(|r| FrameRow {
             frame_ms: r.frame_ms,
+            work_ms: r.work_ms,
             game_ms: r.game_ms,
             ticks: r.ticks,
         })

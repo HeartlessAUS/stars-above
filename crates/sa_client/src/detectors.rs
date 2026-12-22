@@ -8,7 +8,7 @@
 //! |---|---|---|---|
 //! | 1 | inside solid | the box overlaps solid world pixels for `suspicious_ticks` ticks in a row, on the planet | `dev.suspicious_ticks` (3) |
 //! | 2 | inside a piece | the box overlaps a piece (or was pushed out of one by more than `push_out_px`, 2) for `suspicious_ticks` ticks in a row, or the server crushed the player; aboard a ship (fix run 3) only a piece more than `push_out_px` deep in the box counts | `dev.suspicious_ticks`, `dev.push_out_px` |
-//! | 3 | fell through a deck | within `deck_memory_ticks` (60) of being aboard, riding or standing on ship N, the feet are `deck_sink_px` (2) deep inside N's hull, or cross below its keel while within its width (in N's own frame) | `dev.deck_memory_ticks`, `dev.deck_sink_px` (fix run 3) |
+//! | 3 | fell through a deck | within `deck_memory_ticks` (60) of being aboard, riding or standing on ship N, the feet are `deck_sink_px` (2) deep inside N's hull (fix run 7: measured along the world's up for a player who isn't aboard), or cross below its keel while within its width (in N's own frame) | `dev.deck_memory_ticks`, `dev.deck_sink_px` (fix run 3) |
 //! | 4 | position jump | the position moved more than `teleport_px` (12) further than either speed (before or after the tick) explains, on a tick with no seat boarding or exit, push-out, test-bench teleport or load (fix run 1: a walking-aboard handover IS checked) | `dev.teleport_px` (12) |
 //! | 5 | handover jump or not a number | a walking-aboard handover moved the player's spot more than `handover_jump_px` (2; fix run 1: by more than 0.01 px, as boarding lifts up to exactly 2 px by design), or a position or speed isn't a number | `dev.handover_jump_px` (fix run 3) |
 //! | 6 | too fast | not riding, and the player's speed is over `speed_limit_px_s` (5,000 px/s: five times the fastest fall) | `dev.speed_limit_px_s` |
@@ -16,6 +16,9 @@
 //! | 8 | lost aboard | aboard ship N, but the feet the server keeps in N's own frame are more than `aboard_lost_px` (64) outside N's picture | `dev.aboard_lost_px` (fix run 3) |
 //! | 9 | uneven frames | the window's frame times spread past `dev.uneven_frames_ms` (8 ms) for `dev.uneven_frames_report_s` (10) seconds in a row (window only; `detectors/frames.rs`) | fix run 5 |
 //! | 10 | water aboard | on a tick a ship holds room water, the water balance (world + particles + room water, less the tools' ledger) moves: water appeared or vanished aboard (exact: no threshold) | M3 run 4 |
+//! | 11 | place tool switched | the place key's tool changed while it stayed held (E-0061: a quick right click reached the tick as "place the selected block"; `session/place_watch.rs`) | fix run 10b |
+//! | 12 | water above the sea | water stands `water_tower_px` (24) or more above the sea round a floating body or the player (a pillar or a tower: `FloatingStats::water_above_sea_px`) for `water_tower_ticks` (30) ticks in a row | `dev.water_tower_px`, `dev.water_tower_ticks` (fix run 10a) |
+//! | 13 | floating piece spins | a floating piece has turned `float_spin_turns` (1) whole turns one way over the last 10 s or so (`FloatingStats::spin_turns`: a windmill; a rocking boat stays near 0) | `dev.float_spin_turns` (fix run 10a) |
 //!
 //! Each fires ONCE when its condition starts, and again only after it has cleared (a player stuck in rock for ten
 //! seconds is one event, not 600). While riding, the box is out of the world (it sits in the seat), so only #5 looks.
@@ -71,6 +74,14 @@ pub struct DetectorSettings {
     /// ship's own frame, before it counts as lost (a player leaves a ship's outline by a few px before being handed
     /// back to the planet; E-0002 put one 8,000 px out).
     pub aboard_lost_px: f64,
+    /// #12 (fix run 10a, E-0051/E-0065): how high (px) water must stand above the sea (`dev.water_tower_px`, 24, the
+    /// same number as the flight log's tower event) for `water_tower_ticks` ticks in a row before it counts.
+    pub water_tower_px: u64,
+    /// #12: ticks in a row (`dev.water_tower_ticks`, 30 = half a second). WHY not at once: a splash or a pixel
+    /// toppling off a wave can stand tall for a tick; a pillar stands for seconds.
+    pub water_tower_ticks: u32,
+    /// #13 (fix run 10a, E-0058): whole turns one way lately (`dev.float_spin_turns`, 1) a floating piece must make.
+    pub float_spin_turns: f64,
 }
 
 impl Default for DetectorSettings {
@@ -85,6 +96,9 @@ impl Default for DetectorSettings {
             exit_jump_px: 64.0,
             push_out_px: 2.0,
             aboard_lost_px: 64.0,
+            water_tower_px: 24,
+            water_tower_ticks: 30,
+            float_spin_turns: 1.0,
         }
     }
 }
@@ -156,6 +170,14 @@ pub struct TickFacts {
     pub water_balance: i64,
     pub room_water_px: u64,
     pub flood_px: (u32, u32),
+    /// Fix run 10b (detector #11, E-0061): presses of the place key whose tool changed while held, so far.
+    pub place_tool_switches: u64,
+    /// Fix run 10a (detector #12): the tallest water standing above the sea round a floating body or a player now
+    /// (px; `FloatingStats::water_above_sea_px`, the server's own number; 0 for a guest).
+    pub water_above_sea_px: u64,
+    /// Fix run 10a (detector #13): the most whole turns any floating piece has made one way lately
+    /// (`FloatingStats::spin_turns`; 0 for a guest).
+    pub float_spin_turns: f64,
 }
 
 /// Which detector fired.
@@ -199,6 +221,24 @@ pub enum SuspicionKind {
     WaterAboard {
         px: i64,
     },
+    /// Dumby (bench/dumby; appended): the tester's player stayed within `px` of one place for `seconds`. Fed only by
+    /// a window started with `--dumby` (`apps/mq_client/src/dumby/stuck.rs`), never by the harness.
+    DumbyStuck {
+        seconds: u32,
+        px: f64,
+    },
+    /// #11 (fix run 10b, E-0061): the place key's tool changed while it was held (a quick right click reached the
+    /// tick as "place the selected block").
+    PlaceToolSwitched,
+    /// #12 (fix run 10a, E-0051/E-0065): water stood `px` px above the sea (a pillar or a tower) for
+    /// `water_tower_ticks` ticks in a row.
+    WaterAboveSea {
+        px: u64,
+    },
+    /// #13 (fix run 10a, E-0058): a floating piece turned `turns` whole turns one way lately (a windmill).
+    FloatSpin {
+        turns: f64,
+    },
 }
 
 /// One suspicious event: when, which detector, and a sentence for people.
@@ -229,6 +269,12 @@ pub struct Detectors {
     lost_fired: bool,
     /// #9 (fix run 5): uneven seconds in a row (the window's frame times; never fed by the harness).
     frames: frames::FrameSpread,
+    /// #12 (fix run 10a): ticks in a row with water standing `water_tower_px` above the sea, and whether it has
+    /// fired since it last came down.
+    tower_run: u32,
+    tower_fired: bool,
+    /// #13 (fix run 10a): fired since the last time no floating piece was spinning.
+    spin_fired: bool,
     /// Every event so far.
     pub events: Vec<Suspicion>,
 }
@@ -255,6 +301,9 @@ impl Detectors {
         self.not_a_number(f, &mut out);
         self.handover_jump(f, &mut out);
         self.water_aboard(f, &mut out); // run 4 (#10): looks whether riding or not
+        self.place_tool_switched(f, &mut out); // fix run 10b (#11)
+        self.water_above_sea(f, &mut out); // fix run 10a (#12): the world round the player, riding or not
+        self.float_spin(f, &mut out); // fix run 10a (#13): any floating piece
         if f.riding.is_none() {
             self.inside(f, &mut out);
             self.decks(f, &mut out);
@@ -285,6 +334,45 @@ impl Detectors {
         self.deck_fired.clear();
         self.fast_fired = false;
         self.lost_fired = false;
+        (self.tower_run, self.tower_fired) = (0, false);
+        self.spin_fired = false;
+    }
+
+    /// #13 (fix run 10a, E-0058): a floating piece has turned `float_spin_turns` whole turns one way lately
+    /// (`TickFacts::float_spin_turns`): a body spinning like a windmill. Fires once, and again only after every
+    /// floating piece has slowed to under half that.
+    fn float_spin(&mut self, f: &TickFacts, out: &mut Vec<Suspicion>) {
+        let line = self.settings.float_spin_turns.max(0.1);
+        if f.float_spin_turns < line / 2.0 {
+            self.spin_fired = false;
+        } else if f.float_spin_turns >= line && !self.spin_fired {
+            self.spin_fired = true;
+            let turns = f.float_spin_turns;
+            let text =
+                format!("a floating piece keeps turning: {turns:.1} whole turns one way lately");
+            out.push(event(f, SuspicionKind::FloatSpin { turns }, text));
+        }
+    }
+
+    /// #12 (fix run 10a, E-0051/E-0065): water has stood `water_tower_px` or more above the sea round a floating body
+    /// or a player (`TickFacts::water_above_sea_px`) for `water_tower_ticks` ticks in a row: a pillar or a tower that
+    /// real water would have spread out. Fires once, and again only after the water has come back down.
+    fn water_above_sea(&mut self, f: &TickFacts, out: &mut Vec<Suspicion>) {
+        let s = &self.settings;
+        if f.water_above_sea_px < s.water_tower_px.max(1) {
+            (self.tower_run, self.tower_fired) = (0, false);
+            return;
+        }
+        self.tower_run = self.tower_run.saturating_add(1);
+        if self.tower_run >= s.water_tower_ticks.max(1) && !self.tower_fired {
+            self.tower_fired = true;
+            let px = f.water_above_sea_px;
+            let text = format!(
+                "water standing {px} px above the sea (a pillar or a tower) for {} ticks",
+                self.tower_run
+            );
+            out.push(event(f, SuspicionKind::WaterAboveSea { px }, text));
+        }
     }
 
     /// #10 (run 4, flooding): the water balance moved on a tick when a ship held room water (this tick or the one
@@ -306,6 +394,19 @@ impl Detectors {
             f.room_water_px
         );
         out.push(event(f, SuspicionKind::WaterAboard { px }, text));
+    }
+
+    /// #11 (fix run 10b, E-0061): the place key's tool changed while it was held (the session's count went up). Fires
+    /// on every such press: each one placed or built something the player didn't ask for.
+    fn place_tool_switched(&mut self, f: &TickFacts, out: &mut Vec<Suspicion>) {
+        let before = self
+            .last
+            .as_ref()
+            .map_or(f.place_tool_switches, |l| l.place_tool_switches);
+        if f.place_tool_switches > before {
+            let text = "the place key's tool changed while it was held (a quick right click placed the selected block?)";
+            out.push(event(f, SuspicionKind::PlaceToolSwitched, text.to_string()));
+        }
     }
 
     /// #5b: a position or speed that isn't a number (once).
@@ -578,6 +679,55 @@ mod tests {
     fn standing_still_is_never_suspicious() {
         let mut d = Detectors::default();
         assert!(run(&mut d, (0..600).map(still)).is_empty());
+    }
+
+    /// #12 (fix run 10a, E-0051/E-0065): water standing 24 px or more above the sea fires after 30 ticks in a row,
+    /// once; a splash of 29 ticks never does; once the water has come down it can fire again.
+    #[test]
+    fn water_standing_above_the_sea_for_half_a_second() {
+        let mut d = Detectors::default();
+        let tick = |t, px| TickFacts {
+            water_above_sea_px: px,
+            ..still(t)
+        };
+        let splash = (0..29).map(|t| tick(t, 60)).chain([tick(29, 0)]);
+        assert!(run(&mut d, splash).is_empty(), "a moment's splash");
+        let low = (30..200).map(|t| tick(t, 23));
+        assert!(run(&mut d, low).is_empty(), "under the 24 px line");
+        let pillar = (200..400).map(|t| tick(t, 64));
+        assert_eq!(
+            run(&mut d, pillar),
+            vec![SuspicionKind::WaterAboveSea { px: 64 }],
+            "a pillar: once, at its 30th tick"
+        );
+        let again = [tick(400, 0)]
+            .into_iter()
+            .chain((401..431).map(|t| tick(t, 30)));
+        assert_eq!(run(&mut d, again).len(), 1, "down, then up again");
+    }
+
+    /// #13 (fix run 10a, E-0058): a floating piece past 1 whole turn one way lately fires once; a rocking boat's
+    /// 0.3 never does; it fires again only after the spin has dropped under half a turn.
+    #[test]
+    fn a_floating_piece_spinning_round() {
+        let mut d = Detectors::default();
+        let tick = |t, turns| TickFacts {
+            float_spin_turns: turns,
+            ..still(t)
+        };
+        assert!(
+            run(&mut d, (0..300).map(|t| tick(t, 0.3))).is_empty(),
+            "rocking"
+        );
+        let spin = (300..400).map(|t| tick(t, 0.9 + (t - 300) as f64 * 0.01));
+        assert_eq!(run(&mut d, spin).len(), 1, "a windmill: once");
+        let slowing = (400..450).map(|t| tick(t, 0.8));
+        assert!(
+            run(&mut d, slowing).is_empty(),
+            "still over half a turn: no second event"
+        );
+        let again = [tick(450, 0.2), tick(451, 1.5)];
+        assert_eq!(run(&mut d, again).len(), 1, "stopped, then spinning again");
     }
 
     /// #10 (run 4): water vanishing on a tick a ship holds room water fires (with the pixels lost); a steady balance

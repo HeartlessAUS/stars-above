@@ -1,0 +1,56 @@
+// A dev scenario: how a test session starts. Edit freely; every field is optional (see big-pool.ron for the list).
+// Start it with:  run.cmd --scenario harbour
+//
+// HARBOUR (Spike 1 M3 run 5a, plan G-0024 E3): the sea scenario's beach (seed 1, the sea 40 px above the average
+// ground line, start block 606) with a stone quay out over the sea, the harbour BOAT moored at its end and the
+// SEALED boat further out. Measured first (21 Dec, a throwaway probe): the sea's surface is 6 px below the start
+// block's top; it shelves down westwards, 26 px deep 48 px out, 106 px at 144 px, 170 px at 240 px, then up again
+// (120 px at 400, 56 at 480).
+//
+//            sealed boat        planks stone      BOAT (moored)             quay (top 5 px above the beach)   you
+//   ~~~~~~~[======]~~~~~~~~~~~~~~~P~~~~~S~~~~~~[====^====]========================================== @ beach
+//   ~~~~~~~[======]~~~~~~~~~~~~~~~~~~~~~~~~~~~~[=========]~~~~~~|~~~~~~~~~~~~~~~~~~~|~~~~~~~~~~~
+//   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ basin (dug deeper) ~~~~~~~~|~~~~~~~~~~~~~~~ legs
+//
+// Numbers (blocks from the start; px where it says so):
+// - the quay: stone, 144 × 8 px, its top 5 px above the start's ground (so the boat's deck, which rests about 5 px
+//   above the sea's surface, is level with it, and the 5 px step from the beach is one the player steps up), on two
+//   legs down to the sea floor;
+// - a basin under the boat: water from 1 block under the surface to 17 blocks down (blocks -36..-17), so the boat
+//   has at least 80 px of water under it everywhere (its right end would have only ~77 px on the bare sea floor).
+//   WHY the quay's far leg stands just right of it: a scenario builds water (and sand) after the still blocks, so a
+//   leg inside the basin would be washed out;
+// - BOAT (built-in, `ship/layout.rs`): blocks -35..-18 across, its top 5 blocks up (its deck's top level with the
+//   quay's; it settles ~3 px to its rest draft); its right end against the quay's end;
+// - BOAT_SEALED: blocks -70..-53 (the sea there is 56-88 px deep), the same height (no doorways, solid bulkhead: it
+//   never takes water);
+// - a planks block and a stone block (2 × 2 each) over the open water between the boats, dropping at the start: the
+//   planks float about 70% under, the stone sinks to the bottom.
+//
+// Scripts: harbour-drops, walk-the-deck, walk-into-cabin, sinks, sinking-off-floats, sealed-stays-dry,
+// harbour-try-it (run 5a, E4).
+#![enable(implicit_some)]
+(
+    title: "Harbour (a boat to walk on, dig and sink)",
+    category: "Ships and floating",
+    tags: ["spike-1", "M3"],
+    description: "The sea's beach with a stone quay, the harbour boat moored at its end and a sealed boat further out. A planks block and a stone block drop into the water at the start: the planks float, the stone sinks. Walk along the quay onto the boat, into its cabin, or aim at its hull below the waterline and dig: it floods, lists bow first and sinks (F5 Floating: ships can sink).",
+    seed: 1,
+    start_block_x: 606,
+    zoom: 2,
+    planet: (sea_level_px: 40),
+    structures: [
+        (material: "water", x: -36, y: 1, w: 19, h: 16),                    // the basin: dug deeper under the boat
+        (material: "stone", x: -144, y: -5, w: 144, h: 8, px: true),        // the quay: top 5 px above the beach
+        (material: "stone", x: -136, y: 3, w: 8, h: 133, px: true),         // its far leg, beside the basin
+        (material: "stone", x: -64, y: 3, w: 8, h: 80, px: true),           // its near leg, down to the sea floor
+    ],
+    ships: [
+        (x: -35, y: -5, with_crate: false, layout: ["BOAT"]),               // moored at the quay's end
+        (x: -70, y: -5, with_crate: false, layout: ["BOAT_SEALED"]),        // further out
+    ],
+    pieces: [
+        (material: "crate", x: -46, y: -5, w: 2, h: 2),                     // planks (0.7): floats
+        (material: "stone", x: -41, y: -5, w: 2, h: 2),                     // stone (2.6): sinks
+    ],
+)

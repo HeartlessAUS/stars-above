@@ -1,0 +1,32 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- net-join-during-drop
+//
+// Spike 1 M3 run 5b (E-0023): a guest joins the float-boat at tick 60, while the boat is still dropping into the
+// basin. Before run 5b this script's `ClientsAgree` never passed (3-4 chunks round the boat, (65..69, 10), differed).
+// MEASURED cause: not the join. The float-boat bobs for ever, and the water pixels against its two ends (chunk edges
+// x = 4,223/4,224 and 4,352) change every tick or two, for good; a guest gets a chunk at most every `net.chunk_gap`
+// ticks, so its copy is always a tick or three behind there, and the two worlds are never equal on the same tick.
+// A guest joining at tick 600 (as `net-flood-guest` does) only agreed because it happened to look in a still moment:
+// the same check at tick 960 fails for it too. The server's own news is complete (checked tick by tick for every
+// part of the tick: no chunk changed without going out).
+// So this script checks what must hold: the guest is in the game with every piece, and every chunk it has different
+// from the server is one already on its way, for at most 10 ticks (`GuestsBehind`).
+#![enable(implicit_some)]
+(
+    title: "A guest who joins while the boat is still dropping keeps up with the host",
+    description: "Spike 1 M3 run 5b (E-0023): a guest joins the float-boat one second in, while the boat drops into the basin and splashes. Within 5 s, and still 10 s later with the boat bobbing, every chunk the guest has different from the host's is one already on its way to it, sent at most 10 ticks late; its pieces are the host's.",
+    scenario: "float-boat",
+    clients: 2,
+    steps: [
+        Debug(GuestSpawn(ScenarioStart)),
+        Wait(60),                                             // the boat is still dropping
+        Join(1),
+        Wait(300),                                            // 5 s to catch up (the catch-up waits from the join)
+        Check(GuestsBehind(max_ticks: 10)),                   // caught up: only what changed lately is on its way
+        Mark("bobbing"),
+        Wait(600),                                            // the boat lands, splashes and bobs
+        Check(GuestsBehind(max_ticks: 10)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

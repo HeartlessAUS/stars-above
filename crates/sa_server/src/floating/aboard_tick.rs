@@ -12,6 +12,7 @@
 //!     ├─► update_places (every ship's frame after the physics step)
 //!     └─► floating_after_physics (here): each ship's felt acceleration, smoothed; then the handovers:
 //!            on the planet, feet on ship N's hull or inside its outline  ──transfer──► aboard N
+//!            (fix run 7, E-0032: or at an opening of one of N's rooms, from any side: a hole, a doorway)
 //!            aboard N, past its sides by the margin / above it by the reach / below it, with a free spot in the world
 //!            below the edge of space  ──transfer + jump-off rule──► the planet   (else: stays aboard, counted)
 //! ```
@@ -25,7 +26,8 @@ use crate::physics::{Physics, PlayerBox};
 use crate::piece::Pose;
 use crate::place::{Frame, Place, Places, transfer};
 use crate::player::aboard::{
-    Nearby, ShipMotion, ShipTerrain, felt_acceleration, has_left, should_board, world_box_corner,
+    Nearby, ShipMotion, ShipTerrain, at_room_opening, felt_acceleration, has_left, should_board,
+    world_box_corner,
 };
 use crate::player::{PLAYER_H, PLAYER_W, Player, box_blocked, box_in_piece};
 use crate::ship::to_world;
@@ -55,6 +57,13 @@ pub struct AboardStats {
     /// Fix run 1 (G-0031): times the test bench put player 0 on a deck (`PutOnDeck`, a teleport on purpose), so the
     /// detectors excuse that tick's jump as they excuse a handover's.
     pub put_on_deck: u64,
+    /// Fix run 7 (E-0032): of `boarded`, the handovers through an opening of a room (a hole, a doorway), from any
+    /// side, rather than by standing on the hull (the flight log notes them).
+    pub through_opening: u64,
+    /// Fix run 9 (E-0046/E-0052): the biggest handover jump (px) less the part a rule lifted on purpose beyond the
+    /// deck's [`BOARD_LIFT_PX`] (the opening rule lifts a box under a ship's bottom edge up to `enter_reach_px` + 0.5
+    /// px). This is what detector #5 judges against its 2 px; `handover_jump_max_px` stays the raw number for the log.
+    pub handover_check_max_px: f64,
 }
 
 /// A ship's accelerations as a player aboard feels them: smoothed over `floating.aboard.feel_smoothing_s`.
@@ -70,6 +79,12 @@ fn aboard_on(t: &Tuning) -> bool {
 }
 
 impl FloatingState {
+    /// Run 5a (design gap 8(3), `room_water.rs`): ship `id`'s smoothed acceleration (px/s², y down; 0 before it has
+    /// one).
+    pub(crate) fn felt_accel(&self, id: u32) -> (f64, f64) {
+        self.felt.get(&id).map_or((0.0, 0.0), |f| f.accel)
+    }
+
     /// How ship `id` moves now as a player aboard feels it: its frame's angle and spin, and its smoothed accelerations.
     fn motion_of(&self, id: u32, frame: &Frame) -> ShipMotion {
         let felt = self.felt.get(&id).copied().unwrap_or_default();
@@ -126,12 +141,29 @@ pub(crate) fn step_player(
             rule: crate::water_fall::FallRule::of(t), // fix run 3 (I-0144)
         },
         room_water: room_water.as_ref(),
+        unstick_px: t.floating.aboard.unstick_px,
     };
     p.step_on(&mut terrain, table, input, t, TICK_DT, others);
     p.falling_near = falling;
+    if t.floating.aboard.snap_to_deck {
+        snap_feet_to_deck(p);
+    }
     if t.floating.aboard.push_water && t.sim.water_displace {
         let now = world_box_corner(frame, width, p.x, p.y);
         push_world_water_aboard(p, world, table, t, (start, now), others);
+    }
+}
+
+/// Run 5a (E-0022): a player standing on a deck (on the ground, not rising) sits exactly on the pixel grid of the
+/// ship's frame, as a landing does (`player.rs` `move_y`: "sit exactly on the pixel grid"). WHY: the controller
+/// counts the box's rows from its top floored, so a box whose top is anywhere in a 1 px band counts as standing on
+/// the same floor row; a landing snaps it to the band's top, but standing in shallow room water nothing lands (the
+/// water holds the player up a hair), so the feet rested up to a pixel INTO the deck, and the upright box the world
+/// sees overlapped the hull for a pixel row (E-0022: getting out of the seat in a cabin with 5 px of water). Snapping
+/// keeps the same rows, so it can never put the box into anything.
+fn snap_feet_to_deck(p: &mut Player) {
+    if p.on_ground && p.vy >= 0.0 {
+        p.y = p.y.floor();
     }
 }
 
@@ -163,6 +195,14 @@ fn push_world_water_aboard(
         pieces: p.pieces.as_deref(),
         flows_past: t.water.flows_past,
         flows_past_px: t.water.flows_past_px.max(0),
+        // Fix run 10a (E-0065): standing on a sunk ship, never a pillar on the sea over you (`water::sea_ceiling`).
+        sea_ceiling: crate::water::sea_ceiling(
+            world,
+            table,
+            p.pieces.as_deref(),
+            (x1, y1),
+            (t.water.push_rise_px(), t.displace_lift_px),
+        ),
     };
     let pushed = crate::water::displace(world, table, &body, &mut p.touched);
     p.water_pushed += pushed as u32;
@@ -369,11 +409,17 @@ impl Server {
     /// they're inside with room among its cells. WHY the lift: on a tilted deck the world's pixel staircase can put
     /// the feet up to a pixel or so into the ship's straight deck line; the box is lifted out (at most
     /// [`BOARD_LIFT_PX`], counted in `handover_jump_max_px`) rather than refused.
+    /// Fix run 7 (E-0032): or whose room they've reached through an opening (a dug hole, a doorway), from any side,
+    /// swimming or walking (`floating.aboard.enter_reach_px`, `player/aboard.rs` `at_room_opening`).
     fn try_board(&mut self, i: usize) {
         let places = self.crumble.places();
         let (x, y) = self.players[i].world_pos(places);
         let feet_w = (x + PLAYER_W as f64 / 2.0, y + PLAYER_H as f64);
         let (w, h) = (PLAYER_W as f64, PLAYER_H as f64);
+        let reach = self.tuning.floating.aboard.enter_reach_px;
+        let pid = self.players[i].id;
+        let just_left = self.floating.left_through.get(&pid).copied();
+        let mut still_near_left = false;
         let ship = places.frames().find_map(|(id, f)| {
             let bitmap = &self.crumble.pieces().get(&id)?.bitmap;
             let (u, v) = f.to_local(feet_w, places.width());
@@ -383,10 +429,25 @@ impl Server {
             }
             let lift = (0..=BOARD_LIFT_PX)
                 .map(|l| l as f64)
-                .find(|l| should_board(bitmap, u - w / 2.0, v - h - l))?;
-            Some((id, lift))
+                .find(|l| should_board(bitmap, u - w / 2.0, v - h - l));
+            let opening = (self.crumble.room_cells(id))
+                .and_then(|rooms| at_room_opening(bitmap, rooms, u - w / 2.0, v - h, reach));
+            // The hysteresis: someone who has just left this ship isn't handed back through the same opening until
+            // they've moved out of its reach.
+            let opening = match opening {
+                Some(_) if just_left == Some(id) => {
+                    still_near_left = true;
+                    None
+                }
+                o => o,
+            };
+            let deck = lift.map(|l| (id, l, false));
+            deck.or(opening.map(|l| (id, l, true)))
         });
-        let Some((id, lift)) = ship else {
+        if !still_near_left {
+            self.floating.left_through.remove(&pid);
+        }
+        let Some((id, lift, via_opening)) = ship else {
             return;
         };
         let before = self.players[i].world_pos(places);
@@ -394,7 +455,9 @@ impl Server {
         transfer(p, Place::Ship(id), places);
         p.y -= lift;
         self.floating.stats.boarded += 1;
-        self.note_handover_jump(i, before);
+        self.floating.stats.through_opening += via_opening as u64;
+        // Fix run 9 (E-0046/E-0052): the opening rule's lift past the deck's 2 px is on purpose (see AboardStats).
+        self.note_handover_jump(i, before, (lift - BOARD_LIFT_PX as f64).max(0.0));
     }
 
     /// Player `i`, aboard ship `id`: back to the planet if they've left its outline (or `forced`: the setting went
@@ -458,12 +521,15 @@ impl Server {
             JumpOff::Nothing => (p.vx, p.vy) = (p.vx - ship_v.0, p.vy - ship_v.1),
         }
         p.extra_accel = (0.0, 0.0); // the deck's pull stays with the deck
+        // Fix run 7 (E-0032): not handed straight back through the opening they've just left by (`try_board`).
+        self.floating.left_through.insert(p.id, id);
         self.floating.stats.left += 1;
-        self.note_handover_jump(i, before);
+        self.note_handover_jump(i, before, 0.0);
     }
 
     /// Note how far player `i`'s world spot moved at a handover (from `before`), the short way round the planet.
-    fn note_handover_jump(&mut self, i: usize, before: (f64, f64)) {
+    /// `on_purpose`: px of it a rule lifted deliberately beyond the deck's lift (fix run 9: not judged by detector #5).
+    fn note_handover_jump(&mut self, i: usize, before: (f64, f64), on_purpose: f64) {
         let places = self.crumble.places();
         let now = self.players[i].world_pos(places);
         let w = places.width();
@@ -471,6 +537,7 @@ impl Server {
         let jump = dx.min(w - dx).hypot(now.1 - before.1);
         let st = &mut self.floating.stats;
         st.handover_jump_max_px = st.handover_jump_max_px.max(jump);
+        st.handover_check_max_px = st.handover_check_max_px.max((jump - on_purpose).max(0.0));
     }
 
     /// Walking aboard's work numbers (harness `HandoverJump`, `AboardShare`).

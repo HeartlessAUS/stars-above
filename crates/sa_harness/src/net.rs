@@ -149,6 +149,44 @@ impl Guests {
         out
     }
 
+    /// Spike 1 M3 run 5b (E-0023): what keeps the guests from being merely behind (empty = each is only waiting for
+    /// chunks on their way, none for more than `max_ticks`; see `Check::GuestsBehind`).
+    pub fn behind(&self, host: &Session, max_ticks: u64) -> Vec<String> {
+        let now = host.tick_count();
+        let mut out = Vec::new();
+        for (i, g) in self.list.iter().enumerate() {
+            let Some(g) = g else {
+                continue;
+            };
+            let n = i + 1;
+            let status = g.guest_status().unwrap_or_default();
+            if let Some(why) = status.problem {
+                out.push(format!("client {n} isn't in the game: {why}"));
+                continue;
+            }
+            if !status.welcomed {
+                out.push(format!("client {n} hasn't been welcomed yet"));
+                continue;
+            }
+            for c in chunks_differing(g, host) {
+                match host.chunk_waiting_since(n as u32, c) {
+                    Some(since) if now - since <= max_ticks => {}
+                    Some(since) => out.push(format!(
+                        "client {n}: chunk {c:?} has waited {} ticks",
+                        now - since
+                    )),
+                    None => out.push(format!(
+                        "client {n}: chunk {c:?} differs and nothing is on its way"
+                    )),
+                }
+            }
+            if let Some(why) = pieces_missing(g, host) {
+                out.push(format!("client {n}'s pieces differ: {why}"));
+            }
+        }
+        out
+    }
+
     /// Does client `c` know where `player` is? (Client 0 is the host: the server knows everyone.)
     pub fn sees(&self, host: &Session, c: u32, player: u32) -> bool {
         let who = if c == 0 { Some(host) } else { self.get(c) };
@@ -222,6 +260,26 @@ fn chunks_differing(guest: &Session, host: &Session) -> Vec<(i64, i64)> {
         .flat_map(|cy| (0..size.chunks_x as i64).map(move |cx| (cx, cy)))
         .filter(|&(cx, cy)| guest.world.chunk_cells(cx, cy) != host.world.chunk_cells(cx, cy))
         .collect()
+}
+
+/// Run 5b (E-0023): does the guest have every piece the server has, with the same pixels? (Poses may lag a few
+/// ticks.) None if so, else what differs.
+fn pieces_missing(guest: &Session, host: &Session) -> Option<String> {
+    let server = host.server_pieces();
+    if server.len() != guest.pieces.len() {
+        return Some(format!(
+            "{} pieces on the client, {} on the server",
+            guest.pieces.len(),
+            server.len()
+        ));
+    }
+    let bad = (server.values()).find(|sp| {
+        !guest
+            .pieces
+            .get(&sp.id)
+            .is_some_and(|cp| cp.cells == sp.bitmap.cells)
+    });
+    bad.map(|sp| format!("piece {}'s pixels differ", sp.id))
 }
 
 /// Does the guest have exactly the server's pieces (ids, pixels, poses)? None if so, else what differs.

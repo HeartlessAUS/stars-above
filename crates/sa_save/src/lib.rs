@@ -21,6 +21,11 @@
 //!   in a save: the server lands them first (M4 slices 3–4).
 //! - `!sky` (Spike 1 bridge): the sky's chunks that changed, in a critical section written only when the sky holds
 //!   something (`sky.rs`).
+//! - `aboard` (Spike 1 M3): players standing aboard ships, in the ship's frame (`aboard.rs`).
+//! - `!floating` (Spike 1 M3 slice F2): ships' rooms and room water, critical, written only when an older build would
+//!   lose something (`floating.rs`).
+//! - `crumbs` (background walls part B): each player's collected tally and the mining crumbs waiting to pack,
+//!   optional, written only when used (`crumbs.rs`).
 //!
 //! **Old saves keep loading.** The file starts with a format version; each section has its own version too. A save
 //! from a newer game says so plainly instead of crashing, and a section this game doesn't know (Spike 1's water
@@ -33,17 +38,23 @@
 //! a save that fails to load is moved aside under a clear name, never deleted).
 
 mod aboard;
+mod background; // background walls (G-0039): the critical `!background` section
+mod crumbs; // background walls part B (G-0039): the optional `crumbs` section (collected tallies)
 mod file;
+mod floating; // Spike 1 M3 slice F2: the critical `!floating` section (rooms and room water)
 mod format;
 mod ships;
 mod sky; // Spike 1 bridge K3: the critical `!sky` section
 mod unloadable;
 
 pub use aboard::{AboardPlayerSave, AboardSection};
+pub use background::{BackChunkSave, BackgroundSection, ShipBackSave};
+pub use crumbs::{CollectedSave, CrumbsSection};
 pub use file::{
     MAX_BACKUPS, SaveFileInfo, backup_path, file_info, read_last, read_save, recover_temp,
     remove_save_files, save_path, valid_name, write_last, write_save,
 };
+pub use floating::{FloatingSection, ShipRoomsSave, from_runs, runs_of};
 pub use format::{
     BodySave, ChunkSave, FORMAT_VERSION, LoadedSave, MAGIC, MotionSave, PieceSave, PiecesSection,
     PlayerSave, SaveError, SaveFile, SaveInfo, SimSection, WorldSection, sections_in,

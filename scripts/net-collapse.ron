@@ -8,6 +8,9 @@
     scenario: "collapse-lab",
     clients: 2,
     steps: [
+        // Measured with crumbs collected within 12 px of you; the game default became your mining reach (48 px,
+        // Hearty 22 Dec), which collects the dug crumbs this script counts or needs, so it keeps 12.
+        Debug(Set(key: "crumbs.collect_radius_px", value: Float(12.0))),
         Debug(CrumbFadeS(0.0)),         // crumbs never fade, so every pixel can be counted
         Debug(GuestSpawn(ScenarioStart)),
         Wait(1),                        // the spawn setting applies on the first tick; then the guest joins

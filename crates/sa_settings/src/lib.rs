@@ -24,7 +24,9 @@
 //! - `menu.rs` (scenario menu, G-0029): category Scenario menu: its key (F1), pausing, what the number keys do, the
 //!   favourites and recent lists (the only `List` settings).
 
-mod dev; // report key (G-0026): the recorder, the gameplay log, the detectors
+mod background;
+mod dev; // report key (G-0026): the recorder, the gameplay log, the detectors // background walls (G-0039): what right click does, back wall brightness
+pub use background::RIGHT_CLICK_CHOICES;
 mod display; // fix run 4 (G-0034, E-0014): frame cap, even game clock, the "uneven frames" log note
 mod groundwork; // Spike 1 M0 (G-0020)
 mod look; // visual bench (G-0028): the Look category, window drawing only
@@ -35,9 +37,11 @@ mod recover; // outside review SV-06: reading a damaged settings file line by li
 mod reporting; // fix run 5: crash report cap, smaller screenshots, log layout, stutter auto-reports
 mod saves;
 mod ships;
+mod sim; // G-0037: the world's own thread, its queue, the "fell behind" log note
 mod space; // Spike 1 M1 run 2 (G-0022)
 pub use space::SPACE_ZOOM_MINS;
-mod water; // Spike 1 M2 (G-0023)
+mod dumby;
+mod water; // Spike 1 M2 (G-0023) // Dumby (bench/dumby): the sandboxed tester window's report folder, cap, stuck detector
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -598,6 +602,9 @@ pub fn spike0_defs() -> Vec<SettingDef> {
     .chain(menu::menu_defs()) // scenario menu (G-0029)
     .chain(display::display_defs()) // fix run 4 (G-0034): frame pacing
     .chain(reporting::reporting_defs()) // fix run 5: sturdier bug reports
+    .chain(sim::sim_defs()) // G-0037: the world ticks on its own thread
+    .chain(background::background_defs()) // background walls (G-0039): right click, back wall look
+    .chain(dumby::dumby_defs()) // Dumby (bench/dumby): the sandboxed tester window
     .collect()
 }
 

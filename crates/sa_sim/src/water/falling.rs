@@ -69,6 +69,15 @@ impl Falling {
         self.ticks.is_empty()
     }
 
+    /// Which pixels of one chunk row have a counter: bit lx is pixel (x0 + lx, y), `x0` a chunk's left edge (run 5b,
+    /// for skipping still rows in `motion.rs`). 0 = none of them.
+    pub fn row_bits(&self, x0: i64, y: i64) -> u64 {
+        if self.ticks.is_empty() {
+            return 0;
+        }
+        self.has.row_bits(x0, y)
+    }
+
     /// The counter of the pixel at (x, y): ticks it has fallen (0 = none). `x` is wrapped by the bit set.
     pub fn ticks_at(&self, x: i64, y: i64, width: i64) -> u8 {
         if self.ticks.is_empty() || !self.has.contains(x, y) {

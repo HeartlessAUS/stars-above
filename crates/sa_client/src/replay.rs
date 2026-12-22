@@ -155,19 +155,43 @@ impl Replay {
     pub fn step(&mut self, s: &mut Session) -> Result<bool, String> {
         loop {
             match self.cursor.next() {
-                None => return Ok(false),
+                None => {
+                    s.finish_ticks(); // G-0037: thread mode's last tick(s) land before the verdict reads the end
+                    self.compare_applied(s);
+                    return Ok(false);
+                }
                 Some(Err(e)) => return Err(e),
                 Some(Ok(ReplayItem::Event(e))) => {
                     if let Some(w) = s.replay_event(&e, self.outbox.as_deref()) {
                         self.warnings.push(w);
                     }
+                    self.compare_applied(s); // an event brings the server home: the ticks before it were applied
                 }
                 Some(Ok(ReplayItem::Tick(msgs))) => {
                     s.replay_tick(msgs);
-                    self.compare(s);
+                    if s.sim_thread_on() {
+                        self.compare_applied(s);
+                    } else {
+                        self.compare(s);
+                    }
                     self.ticks += 1;
                     return Ok(true);
                 }
+            }
+        }
+    }
+
+    /// G-0037: with the simulation thread on (an agent window with `--realtime`), the ticks are applied one behind,
+    /// so each applied tick's own check hash is compared with the recording's for that tick. Plain mode: nothing.
+    fn compare_applied(&mut self, s: &mut Session) {
+        let start = self.rec.start.tick;
+        for (tick, got) in s.take_applied_checks() {
+            let Some(i) = tick.checked_sub(start + 1) else {
+                continue;
+            };
+            if self.rec.check(i).is_some_and(|want| want != got) && self.first_difference.is_none()
+            {
+                self.first_difference = Some(tick);
             }
         }
     }

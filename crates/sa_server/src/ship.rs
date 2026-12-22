@@ -81,6 +81,26 @@ pub struct Ship {
     pub id: u32,
     pub seat: (f64, f64),
     pub thruster: (f64, f64),
+    /// Spike 1 M3 run 5a (E1): has it a seat and a thruster? A boat has neither: nobody can board it (no seat to
+    /// reach) or drive it. Without one, its spot above is the picture's centre.
+    pub has_seat: bool,
+    pub has_thruster: bool,
+}
+
+impl Ship {
+    /// Run 5a (E1): a ship brought back from a save's `ships` section (which keeps only the two spots: its frozen v1
+    /// shape). A missing seat or thruster was written as the picture's centre, (0, 0), which no real seat ever is
+    /// (a seat box's middle is 6 px into its block across, the centre's x a multiple of 4) and a real thruster only
+    /// is with a T whose bottom edge's middle is the picture's exact centre: so (0, 0) reads back as "none".
+    pub(crate) fn from_save(id: u32, seat: (f64, f64), thruster: (f64, f64)) -> Ship {
+        Ship {
+            id,
+            seat,
+            thruster,
+            has_seat: seat != (0.0, 0.0),
+            has_thruster: thruster != (0.0, 0.0),
+        }
+    }
 }
 
 /// A player riding a ship: their whole player (out of the world while riding) and which ship.
@@ -106,6 +126,9 @@ pub struct ShipStats {
     /// Times a crate thrown out through the hull was put back in its hold (`ship/crates.rs`: a safety net that
     /// should never fire in ordinary flying).
     pub crates_put_back: u64,
+    /// Fix run 7 (E-0030): the server tick of the last refused exit (no room to get out), so the flight HUD can say
+    /// so for a moment (0 = never).
+    pub refused_at_tick: u64,
 }
 
 /// Every ship, every crate and every rider (see the file header).
@@ -193,8 +216,8 @@ impl Ships {
             let Some(p) = pieces.get(&s.id) else {
                 continue;
             };
-            if self.rider_of(s.id).is_some() {
-                continue;
+            if self.rider_of(s.id).is_some() || !s.has_seat {
+                continue; // taken, or (run 5a) a boat with no seat
             }
             let seat = to_world(p.pose, s.seat);
             let d = shortest_dx(centre.0, seat.0, width).hypot(seat.1 - centre.1);
@@ -236,6 +259,8 @@ impl Server {
                 id,
                 seat: shape.seat,
                 thruster: shape.thruster,
+                has_seat: shape.has_seat,
+                has_thruster: shape.has_thruster,
             },
         );
         let mut crate_id = None;
@@ -384,6 +409,7 @@ impl Server {
         };
         if aboard.is_none() && beside.is_none() {
             self.ships.stats.exits_refused += 1;
+            self.ships.stats.refused_at_tick = self.tick;
             if let Some(p) = self.crumble.pieces().get(&ship)
                 && !self.tuning.can_leave_at(p.pose.y)
             {
@@ -435,7 +461,39 @@ impl Server {
                 }
             }
         }
-        None
+        self.nearest_exit_near_seat(s, p, &mask)
+    }
+
+    /// Fix run 7 (E-0030): when none of `exit_spot`'s three spots is free (a ship landed in a sand pile, tilted), the
+    /// nearest free spot for a player box round the seat, level with it or ABOVE it (world up) and to either side,
+    /// within `floating.aboard.exit_search_px` px; never below the seat. None: no room, so the rider stays seated
+    /// (counted in `exits_refused`, and the flight HUD says so).
+    ///
+    /// WHY never below: Hearty's E-0030 sent the player 237 px from the seat, down into the ground under the ship;
+    /// getting out should never move you far, and never down through what the ship is resting on.
+    fn nearest_exit_near_seat(
+        &self,
+        s: &Ship,
+        p: &Piece,
+        mask: &sa_sim::PixelMask,
+    ) -> Option<(f64, f64)> {
+        let reach = self.tuning.floating.aboard.exit_search_px.max(0);
+        let (hw, hh) = (PLAYER_W as f64 / 2.0, PLAYER_H as f64 / 2.0);
+        let (cx, cy) = to_world(p.pose, s.seat);
+        let (x0, y0) = ((cx - hw).round(), (cy - hh).round());
+        let height = self.world.size().height_px() as f64;
+        let mut spots: Vec<(i64, i64)> = (-reach..=0)
+            .flat_map(|dy| (-reach..=reach).map(move |dx| (dx, dy)))
+            .filter(|&(dx, dy)| dx * dx + dy * dy <= reach * reach)
+            .collect();
+        // Nearest first; then the higher; then the left (a fixed order, so every run picks the same spot).
+        spots.sort_by_key(|&(dx, dy)| (dx * dx + dy * dy, dy, dx));
+        spots.into_iter().find_map(|(dx, dy)| {
+            let (x, y) = (x0 + dx as f64, y0 + dy as f64);
+            let inside = self.tuning.can_leave_at(y) && y + PLAYER_H as f64 <= height;
+            (inside && !box_blocked(&self.world, x, y) && !box_in_piece(mask, x, y))
+                .then_some((x, y))
+        })
     }
 
     /// Step 3 of the tick (see the file header): every ship's push and turn for the coming physics step, spin damping
@@ -534,8 +592,8 @@ fn drive_for(
     weight: f64,
     width: f64,
 ) -> (Drive, bool) {
-    let Some(input) = input else {
-        return (Drive::default(), false);
+    let Some(input) = input.filter(|_| s.has_thruster) else {
+        return (Drive::default(), false); // no rider, or (run 5a) nothing to drive it with
     };
     let pose = p.pose;
     // The ship's own "up" in the world (y down): straight up (0, −1) turned clockwise by the ship's angle.

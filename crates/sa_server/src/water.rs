@@ -162,6 +162,47 @@ pub(crate) struct Body<'a> {
     /// Fix run 3 (I-0144, `water.flows_past_px`): how many px nearer the space behind the moving body counts (fix run
     /// 2 built in the player's width, 10).
     pub flows_past_px: i64,
+    /// Fix run 10a (E-0051/E-0065, `water.push_max_rise_px`; [`sea_ceiling`]): the highest world row a pushed water
+    /// pixel may land on: the sea's surface round the box less the rise. None = no limit (the rule before 10a).
+    pub sea_ceiling: Option<i64>,
+}
+
+/// Fix run 10a (E-0051, E-0065): the highest world row water pushed out of the box with its top-left pixel at
+/// `corner` may land on: the sea's surface round the box (the middle of 16 columns 4-96 px out on both sides,
+/// `floating::sea_surface_near`) less `rise` px. None = no limit: `rise` below 0, no sea round the box (dry land),
+/// or water narrower than the push reaches (`reach` px out on both sides has no open water: a pool; a quay on one
+/// side of the harbour still leaves the sea on the other).
+///
+/// WHY: the push sends water up its column through the water to the first air. Deep under the sea that was the
+/// surface straight above the player, and each pixel more went on top of the last: a pillar right over a swimmer or
+/// a player standing on a sunk ship, up to the push's 64 px reach (Hearty's reports). Real water a body displaces
+/// raises the whole surface round it a little; it never stands in a column. WHY not in a pool: a pool narrower than
+/// the reach has nowhere wide to spread to, its mound levels out at once anyway, and getting out of a shallow pool
+/// (`shallow-pool-exit`, `water-exit-jump`) was measured on the old push.
+pub(crate) fn sea_ceiling(
+    world: &World,
+    table: &MaterialTable,
+    pieces: Option<&PixelMask>,
+    corner: (i64, i64),
+    (rise, reach): (i64, i64),
+) -> Option<i64> {
+    if rise < 0 {
+        return None;
+    }
+    let lut = sa_sim::water::liquid_lut(table);
+    let none = PixelMask::new(world.size());
+    let mask = pieces.unwrap_or(&none);
+    let (x, y) = corner;
+    let bounds = (x, y, x + PLAYER_W, y + PLAYER_H);
+    let sea = crate::floating::sea_surface_open(world, &lut, mask, bounds)?;
+    let open =
+        |cx: i64| crate::floating::sea_top_at(world, &lut, mask, cx, y + PLAYER_H - 1).is_some();
+    if !open(x - reach) && !open(x + PLAYER_W - 1 + reach) {
+        return None; // a pool, not the sea
+    }
+    // Only a box that reaches down into the sea: water in a box above it (a waterfall onto a player on the beach)
+    // isn't the sea's, and its old homes are right where they are.
+    (y + PLAYER_H > sea).then_some(sea - rise)
 }
 
 /// Push every water pixel out of the `body`'s box, each to the nearest free spot outside it within `body.reach`
@@ -191,8 +232,11 @@ pub(crate) fn displace(
                 continue;
             }
             // `move_cell` (Spike 1 M0): the room is always air inside the world, but if it ever weren't, the water
-            // stays where it is instead of being lost.
-            if let Some((tx, ty)) = finder.nearest_room(world, table, (x, y))
+            // stays where it is instead of being lost. Fix run 10a: a pixel whose nearest room was above the sea's
+            // ceiling goes onto the sea's surface beside the box instead ([`RoomFinder::surface_room`]).
+            let room = finder.nearest_room(world, table, (x, y));
+            let room = room.or_else(|| finder.surface_room(world, table));
+            if let Some((tx, ty)) = room
                 && world.move_cell((x, y), (tx, ty))
             {
                 touched.push((x, y));
@@ -219,6 +263,12 @@ struct RoomFinder<'a> {
     top: i64,
     /// Lines with no room, per direction (up, down, left, right) and per column (up, down) or row (left, right).
     full: [[bool; PLAYER_H as usize]; 4],
+    /// Fix run 10a: the ceiling has turned a room down during this push (a line it closed stays closed, so later
+    /// pixels on that line never see the ceiling themselves; this remembers it for them).
+    capped: bool,
+    /// Fix run 10a: how far out (px) [`RoomFinder::surface_room`] looks next, left and right of the box. Columns
+    /// nearer than this were full to the ceiling, and pushing only fills air, so they stay full for this push.
+    spread: [i64; 2],
 }
 
 impl<'a> RoomFinder<'a> {
@@ -229,6 +279,8 @@ impl<'a> RoomFinder<'a> {
             height: world.size().height_px(),
             top: world.top_px(),
             full: [[false; PLAYER_H as usize]; 4],
+            capped: false,
+            spread: [1, 1],
         }
     }
 
@@ -291,6 +343,14 @@ impl<'a> RoomFinder<'a> {
                 }
                 let c = world.get_cell(px, py);
                 if c == 0 {
+                    let on_water = is_liquid(table, world.get_cell(px, py + 1));
+                    if on_water && self.body.sea_ceiling.is_some_and(|ceiling| py < ceiling) {
+                        // Fix run 10a: air on top of water above the sea's surface + the rise is no home (the pixel
+                        // would stand there on the last one, a pillar); nor is anything further this way, which is
+                        // only higher or the same row.
+                        self.capped = true;
+                        break;
+                    }
                     best = Some(((px, py), first + k));
                     no_room = false;
                     break;
@@ -304,6 +364,68 @@ impl<'a> RoomFinder<'a> {
             }
         }
         best.map(|(p, _)| p)
+    }
+
+    /// Fix run 10a (E-0051/E-0065): a home on the sea's surface beside the box, for a pixel with no nearer room once
+    /// the ceiling has turned a room down during this push (None otherwise, or none found): the nearest
+    /// column out from either side of the box (at most `reach` px; the side behind a body moving sideways first)
+    /// whose water's top leaves an air spot at or under the ceiling. So the sea round the body rises a pixel at a
+    /// time, as real water a body sinks into does, instead of a column standing on it.
+    fn surface_room(&mut self, world: &World, table: &MaterialTable) -> Option<(i64, i64)> {
+        let ceiling = self.body.sea_ceiling.filter(|_| self.capped)?;
+        let (x0, _) = self.body.corner;
+        let order = if self.body.moved.0 < 0 {
+            [1, 0]
+        } else {
+            [0, 1]
+        }; // 0 = left; moving left, right is behind
+        let most = self.body.reach.min(self.width / 2);
+        while self.spread.iter().any(|&d| d <= most) {
+            for side in order {
+                let d = self.spread[side];
+                if d > most {
+                    continue;
+                }
+                let x = if side == 0 {
+                    x0 - d
+                } else {
+                    x0 + PLAYER_W - 1 + d
+                };
+                if let Some(y) = self.surface_spot(world, table, x, ceiling) {
+                    return Some((x, y));
+                }
+                self.spread[side] += 1;
+            }
+        }
+        None
+    }
+
+    /// The air spot on top of the water in column `x`, read down from row `ceiling` (at most `reach` px): None if
+    /// the column is already full to the ceiling, or what's under the air isn't water (ground, a piece), or the way
+    /// down is blocked by a piece or another player's box.
+    fn surface_spot(
+        &self,
+        world: &World,
+        table: &MaterialTable,
+        x: i64,
+        ceiling: i64,
+    ) -> Option<i64> {
+        let piece = |y: i64| self.body.pieces.is_some_and(|m| m.contains(x, y));
+        let free = |y: i64| {
+            y >= self.top
+                && y < self.height - 1
+                && world.get_cell(x, y) == 0
+                && !piece(y)
+                && !self.in_other_box(x, y)
+        };
+        if !free(ceiling) {
+            return None;
+        }
+        let mut y = ceiling;
+        while y < ceiling + self.body.reach && free(y + 1) {
+            y += 1;
+        }
+        (is_liquid(table, world.get_cell(x, y + 1)) && !piece(y + 1)).then_some(y)
     }
 }
 
@@ -373,6 +495,7 @@ mod tests {
             pieces: None,
             flows_past: true,
             flows_past_px: PLAYER_W,
+            sea_ceiling: None,
         };
         displace(w, table, &body, touched)
     }
@@ -400,6 +523,7 @@ mod tests {
                 pieces: None,
                 flows_past,
                 flows_past_px: PLAYER_W,
+                sea_ceiling: None,
             };
             assert_eq!(displace(&mut w, &table, &body, &mut Vec::new()), 18);
             assert_eq!(water_count(&w), before, "nothing made or lost");
@@ -441,6 +565,7 @@ mod tests {
             pieces: Some(&piece),
             flows_past: true,
             flows_past_px: PLAYER_W,
+            sea_ceiling: None,
         };
         displace(&mut w, &table, &body, &mut Vec::new());
         let inside = (70..80)
@@ -695,6 +820,7 @@ mod tests {
             pieces: None,
             flows_past: true,
             flows_past_px: PLAYER_W,
+            sea_ceiling: None,
         };
         displace(&mut w, &table, &body, &mut Vec::new());
         assert_eq!(water_in_box(&w, b.0, b.1), 0, "B stays dry");
@@ -734,5 +860,66 @@ mod tests {
             "nowhere to go"
         );
         assert_eq!(water_in_box(&w, x0, y0), 5, "so it stays where it was");
+    }
+
+    /// Fix run 10a (E-0051/E-0065): a box 20 px under the surface of a pool 80 px wide sinks a pixel. Without a
+    /// ceiling its water goes up its own columns through the water onto the surface right above it, each pixel on top
+    /// of the last: a block standing 20 px above the pool (Hearty's pillars). With the ceiling `sea_ceiling` reads
+    /// (the surface less 3 px) none of it is higher than 3 px above the surface; the rest spreads along the surface
+    /// beside the box; nothing is made or lost and the box is dry.
+    #[test]
+    fn water_pushed_deep_under_the_sea_never_stands_above_it() {
+        let table = MaterialTable::builtin();
+        let highest = |w: &World| {
+            (0..128)
+                .flat_map(|y| (0..128).map(move |x| (x, y)))
+                .filter(|&(x, y)| w.get_cell(x, y) == WATER)
+                .map(|(_, y)| y)
+                .min()
+        };
+        let mut w = pool(40);
+        push(&mut w, &table, (55, 60), (0, 1), &mut Vec::new());
+        assert!(
+            highest(&w).is_some_and(|y| y < 30),
+            "fail-first: without a ceiling the water stands above the pool: top row {:?}",
+            highest(&w)
+        );
+        let mut w = pool(40);
+        let before = water_count(&w);
+        let ceiling = sea_ceiling(&w, &table, None, (55, 60), (3, 30));
+        assert_eq!(ceiling, Some(37), "the pool's surface (row 40) less 3 px");
+        let body = Body {
+            corner: (55, 60),
+            moved: (0, 1),
+            reach: 64,
+            others: &[],
+            pieces: None,
+            flows_past: true,
+            flows_past_px: PLAYER_W,
+            sea_ceiling: ceiling,
+        };
+        displace(&mut w, &table, &body, &mut Vec::new());
+        assert_eq!(highest(&w), Some(37), "never above the surface + 3 px");
+        assert_eq!(water_in_box(&w, 55, 60), 0, "the box is dry");
+        assert_eq!(water_count(&w), before, "nothing made or lost");
+        let beside = (20..55)
+            .chain(65..100)
+            .filter(|&x| w.get_cell(x, 39) == WATER);
+        assert!(beside.count() > 20, "the surface beside the box rose");
+        assert_eq!(
+            sea_ceiling(&w, &table, None, (55, 60), (-1, 40)),
+            None,
+            "-1 = off: the old rule"
+        );
+        assert_eq!(
+            sea_ceiling(&w, &table, None, (55, 60), (3, 70)),
+            None,
+            "water narrower than the reach on both sides (a pool): the old rule"
+        );
+        assert_eq!(
+            sea_ceiling(&pool(40), &table, None, (25, 60), (3, 50)),
+            Some(37),
+            "a wall 50 px out on one side, open water on the other: the sea"
+        );
     }
 }

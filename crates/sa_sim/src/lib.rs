@@ -156,16 +156,21 @@ pub struct Obstacle {
 impl Obstacle {
     /// Is pixel (x, y) inside the box? `width` is the world's width (x wraps round the strip).
     pub fn contains(&self, x: i64, y: i64, width: i64) -> bool {
-        (x - self.x).rem_euclid(width) < self.w && y >= self.y && y < self.y + self.h
+        // Rows first (run 5b): two compares rule out most pixels before the wrapping division (the slow part).
+        y >= self.y && y < self.y + self.h && (x - self.x).rem_euclid(width) < self.w
     }
 
     /// Does the box overlap the rectangle x0..x1, y0..y1 (ends excluded)?
     pub fn overlaps(&self, x0: i64, y0: i64, x1: i64, y1: i64, width: i64) -> bool {
+        // Rows first (run 5b): the simulation asks this for nearly every water pixel, and most are on other rows,
+        // so the two wrapping divisions below are skipped for them. Same answer either way.
+        if !(y0 < self.y + self.h && y1 > self.y) {
+            return false;
+        }
         // Where the box starts, measured from the rectangle's left edge (wrapping), and the other way round.
         let box_from_rect = (self.x - x0).rem_euclid(width);
         let rect_from_box = (x0 - self.x).rem_euclid(width);
-        let horizontal = box_from_rect < x1 - x0 || rect_from_box < self.w;
-        horizontal && y0 < self.y + self.h && y1 > self.y
+        box_from_rect < x1 - x0 || rect_from_box < self.w
     }
 }
 
@@ -193,6 +198,9 @@ pub struct SimStats {
     pub step_us: u64,
     /// Chunks holding crumbs (checked every `crumb_check_ticks`).
     pub crumb_chunks: usize,
+    /// Spike 1 M3 run 5b: rows of still water skipped whole in the last step (`motion/still_rows.rs`). Exactly
+    /// repeatable; says how much of the step the shortcut saved.
+    pub still_rows: usize,
 }
 
 /// The simulation zone for the next step (Spike 1 M0, D2; idea I-0075): chunks near ANY player step every tick;
@@ -270,6 +278,18 @@ pub struct Sim {
     sky: sky::SkyPart,
     /// Numbers from the last step.
     pub stats: SimStats,
+    /// Spike 1 M3 run 5b: the pixel step's shortcuts (skipping rows of still water, `motion/still_rows.rs`; the
+    /// cached gap look, `motion/gap_cache.rs`). Always on in the game; they change no pixel, only the time. Tests
+    /// switch them off to prove that.
+    pub shortcuts: bool,
+    /// Mining crumbs (G-0039 part B): block cells (top-left pixel) ready to pack that hold mining crumbs, and the
+    /// tick each became ready. They pack once `pack_after_ticks` have passed (`crumbs.rs`). Saved by the server.
+    pack_waits: BTreeMap<(i64, i64), u64>,
+    /// Mining crumbs' rules, set by the server every tick from its `crumbs.*` settings ([`Sim::set_mining_crumb_rules`]):
+    /// ticks a cell of landed mining crumbs stays ready before it packs (0 = at once, the old rule), and whether
+    /// mining crumbs are kept from fading (A-bg2: while collection is on).
+    pack_after_ticks: u64,
+    keep_mining_crumbs: bool,
 }
 
 impl Sim {
@@ -293,6 +313,10 @@ impl Sim {
             currents: water::Currents::new(size),
             sky: sky::SkyPart::default(),
             stats: SimStats::default(),
+            shortcuts: true,
+            pack_waits: BTreeMap::new(),
+            pack_after_ticks: 0,
+            keep_mining_crumbs: false,
         }
     }
 
@@ -411,6 +435,45 @@ impl Sim {
         } else {
             self.fades.remove(x, y);
         }
+    }
+
+    /// Is the crumb at (x, y) one that mining made (G-0039 part B: every mined pixel drops one)? The same mark as
+    /// "may fade" ([`Sim::set_may_fade`]): it travels with the crumb as it falls and goes when it packs.
+    pub fn is_mining_crumb(&self, x: i64, y: i64) -> bool {
+        self.fades.contains(x, y)
+    }
+
+    /// Could pixels x0..x1 × y0..y1 hold a crumb? True if any chunk they touch is on the crumb pass's list. WHY:
+    /// collecting crumbs round a player (`sa_server` `collect.rs`) skips its pixel search when nothing is near.
+    pub fn crumbs_near(&self, x0: i64, y0: i64, x1: i64, y1: i64) -> bool {
+        let c = sa_world::CHUNK_PX;
+        (y0.div_euclid(c)..=(y1 - 1).div_euclid(c)).any(|cy| {
+            (x0.div_euclid(c)..=(x1 - 1).div_euclid(c)).any(|cx| {
+                self.index_of_pixel(cx * c, cy * c)
+                    .is_some_and(|i| self.crumb_chunks.contains(&i))
+            })
+        })
+    }
+
+    /// Mining crumbs' pack waits (G-0039 part B): (cell top-left x, y, the tick it became ready), for a save.
+    pub fn pack_waits(&self) -> Vec<(i64, i64, u64)> {
+        (self.pack_waits.iter())
+            .map(|(&(x, y), &t)| (x, y, t))
+            .collect()
+    }
+
+    /// Put a save's pack waits back.
+    pub fn set_pack_waits(&mut self, waits: &[(i64, i64, u64)]) {
+        self.pack_waits = waits.iter().map(|&(x, y, t)| ((x, y), t)).collect();
+    }
+
+    /// Mining crumbs' rules (G-0039 part B; the server sets them every tick from its `crumbs.*` settings): a cell of
+    /// landed mining crumbs packs only after `pack_after_ticks` (Hearty: "they settle after a while"; 0 = at once),
+    /// and with `keep` mining crumbs never fade (A-bg2: they wait to be packed or collected). WHY not in
+    /// [`SimTuning`]: that is saved and sent byte for byte; these are the server's `crumbs.*` settings, copied.
+    pub fn set_mining_crumb_rules(&mut self, pack_after_ticks: u64, keep: bool) {
+        self.pack_after_ticks = pack_after_ticks;
+        self.keep_mining_crumbs = keep;
     }
 
     /// Use these piece footprints from now on (the server sets them every tick after the physics step).

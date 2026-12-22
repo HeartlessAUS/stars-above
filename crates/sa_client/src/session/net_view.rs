@@ -57,6 +57,8 @@ pub struct GuestLink {
     pub(super) heat: std::collections::BTreeMap<u32, u8>,
     /// Spike 1 M3 run 4 (D6): ships' room maps and room water as last sent (`ShipRooms`, `RoomWater`; `room_view.rs`).
     pub(super) rooms: super::room_view::GuestRooms,
+    /// Background walls part B (G-0039): our own collected tally as last sent (`Collected`; `crumbs_view.rs`).
+    pub(super) collected: sa_net::Tally,
 }
 
 impl GuestLink {
@@ -76,6 +78,7 @@ impl GuestLink {
             seats: Vec::new(),
             heat: std::collections::BTreeMap::new(),
             rooms: Default::default(),
+            collected: Default::default(),
         }
     }
 
@@ -290,6 +293,18 @@ impl Session {
                 if let Some(g) = self.guest.as_mut() {
                     g.rooms.on_room_water(tick, ships);
                     g.rooms.retain(|id| pieces.contains(&id));
+                }
+            }
+            // Background walls (G-0039): a ship's mined back wall (`room_view.rs` draws its rooms without it).
+            ServerMsg::ShipBack { ship, holes } => {
+                if let Some(g) = self.guest.as_mut() {
+                    g.rooms.back_holes.insert(ship, holes);
+                }
+            }
+            // Background walls part B (G-0039): our own collected tally, whole.
+            ServerMsg::Collected(tally) => {
+                if let Some(g) = self.guest.as_mut() {
+                    g.collected = tally;
                 }
             }
             _ => {}

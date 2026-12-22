@@ -7,6 +7,9 @@
     description: "Spike 1 M2 (A2): on the sea's beach the player digs a hole into the shore below the waterline, so the sea pours in. The save holds only the few chunks that changed (the sea itself regenerates from the scenario text: no save change). Loading gives back exactly the saved moment, the client matches, and the water settles with nothing made or lost.",
     scenario: "sea",
     steps: [
+        // Background walls part B: the old mining (no crumbs). This script digs a hole for the sea to pour into; with
+        // mining crumbs on, the hole stays full of the dug block's crumbs and the sea can't come in.
+        Debug(Set(key: "mining.drops_crumbs", value: Bool(false))),
         Wait(60),
         Mark("digging"),
         // The shore just west of the start: the sea's edge is about 12 px west of the start corner, its surface 6 px

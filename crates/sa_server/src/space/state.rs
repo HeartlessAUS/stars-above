@@ -33,6 +33,9 @@ pub struct SpaceStats {
     /// The flown ship's heat now (0–1) and the most it has had (C5).
     pub flown_heat: f64,
     pub heat_peak: f64,
+    /// Fix run 7 (E-0033): the server tick the last piece went off as driftmail (0 = never), so the window can say so
+    /// for a moment ("debris lost in space" was driftmail working as designed, with nothing on screen to say it).
+    pub exported_at_tick: u64,
 }
 
 /// Everything slice C keeps between ticks (see the file header).

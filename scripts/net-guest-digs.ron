@@ -9,6 +9,9 @@
     scenario: "arena",
     clients: 2,
     steps: [
+        // Background walls part B: the old mining (no crumbs). This script is about the guest's digging and building
+        // reaching the host; a guest collecting mining crumbs is net-guest-collects.
+        Debug(Set(key: "mining.drops_crumbs", value: Bool(false))),
         Wait(120),                      // both land; the guest is welcomed and caught up
         WaitUntilAgree(120),
         Check(Players(min: 2, max: 2)),

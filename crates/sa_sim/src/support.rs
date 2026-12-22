@@ -72,6 +72,18 @@ pub struct SupportTuning {
     /// Most blocks the support search may look at in one tick; past that, the tick runs a full sweep instead.
     /// ⚠ Low = more full sweeps (each costs about as much as one search through the whole planet).
     pub search_budget: u32,
+    /// Background walls (G-0039, A-bg3): BUILT back-wall pixels (of 64) behind a block that make it an anchor (held
+    /// up by its back wall). 32 = half the block, like `hold_px`. 0 = back walls hold nothing. Natural back walls
+    /// never count (caves still collapse). The setting itself is `background.hold_px` in the server's tuning (appended
+    /// there, so saved tunings and the wire keep their old bytes); the server copies it here every tick. Never saved or
+    /// sent from here (`skip`).
+    #[serde(skip, default = "default_background_hold_px")]
+    pub background_hold_px: u32,
+}
+
+/// The default of [`SupportTuning::background_hold_px`] (A-bg3: half a block, like `hold_px`).
+fn default_background_hold_px() -> u32 {
+    32
 }
 
 impl Default for SupportTuning {
@@ -83,14 +95,20 @@ impl Default for SupportTuning {
             heap_holds: true,
             warn_px: 48,
             search_budget: 20_000,
+            background_hold_px: default_background_hold_px(),
         }
     }
 }
 
 impl SupportTuning {
     /// The numbers that decide kinds and links (changing any of them rebuilds everything and runs a full sweep).
-    fn rules(&self) -> (u32, u32, bool) {
-        (self.hold_px, self.touch_px, self.heap_holds)
+    fn rules(&self) -> (u32, u32, bool, u32) {
+        (
+            self.hold_px,
+            self.touch_px,
+            self.heap_holds,
+            self.background_hold_px,
+        )
     }
 }
 
@@ -181,6 +199,26 @@ struct BlockPixels {
     rock_edge: [u8; 4],
     /// The same for solid pixels (rock or heap).
     solid_edge: [u8; 4],
+    /// Background walls (G-0039): BUILT back-wall pixels behind this block (0 to 64). Enough of them make a block
+    /// with something in it an anchor (`background_hold_px`); natural back walls never count.
+    built_back: u8,
+}
+
+/// Background walls (G-0039): how many BUILT back-wall pixels are behind the block whose top-left is (x0, y0) inside
+/// a chunk's stored back-wall bytes (None = the chunk's back wall was never written: natural, none built).
+fn count_built_back(back: Option<&[u8]>, x0: usize, y0: usize) -> u8 {
+    let Some(back) = back else {
+        return 0;
+    };
+    let mut n = 0u8;
+    for dy in 0..8 {
+        let start = (y0 + dy) * CHUNK + x0;
+        n += back[start..start + 8]
+            .iter()
+            .filter(|&&b| sa_world::is_built(b))
+            .count() as u8;
+    }
+    n
 }
 
 /// Count the block whose top-left pixel is (x0, y0) inside a chunk's bytes.
@@ -215,9 +253,21 @@ fn count_block(cells: &[u8], x0: usize, y0: usize, classes: &[u8; 256]) -> Block
     p
 }
 
+/// Background walls (G-0039): a chunk's change stamp for the support counts: its pixels' counter in the low half and
+/// its back wall's in the high half, so building or mining a back wall recounts that chunk's blocks too. A world
+/// whose back walls never changed has the same stamps as before (high half 0).
+fn chunk_stamp(world: &World, cx: i64, cy: i64) -> u64 {
+    world.chunk_version(cx, cy) as u64 | (world.back_version(cx, cy) as u64) << 32
+}
+
 /// A block's kind under these numbers (see the file header).
 fn kind_of(p: &BlockPixels, bottom_row: bool, t: &SupportTuning) -> Kind {
-    if p.bedrock || bottom_row {
+    let filled = p.rock as u32 >= t.hold_px
+        || (t.heap_holds && (p.rock as u32 + p.heap as u32) >= t.hold_px);
+    // Background walls (G-0039, A-bg3): a block with enough BUILT back wall behind it is held by it (Hearty: "only
+    // background you build"). Only a block with something in it: an empty one has nothing to hold.
+    let backed = t.background_hold_px > 0 && p.built_back as u32 >= t.background_hold_px;
+    if p.bedrock || bottom_row || (backed && filled) {
         Kind::Anchor
     } else if p.rock as u32 >= t.hold_px {
         Kind::Strong
@@ -419,9 +469,10 @@ pub struct Support {
     kinds: Vec<Kind>,
     links: Vec<u8>,
     grounded: Vec<bool>,
-    /// Each chunk's change counter when its blocks were last counted (index: (cy + the band's chunk rows) × chunks_x +
-    /// cx, so the band's chunk rows come first).
-    versions: Vec<u32>,
+    /// Each chunk's change stamp when its blocks were last counted ([`chunk_stamp`]: its pixels' counter and, since
+    /// background walls, its back wall's) (index: (cy + the band's chunk rows) × chunks_x + cx, so the band's chunk
+    /// rows come first).
+    versions: Vec<u64>,
     /// The numbers the kinds and links were worked out with.
     tuning: SupportTuning,
     /// Spike 1 bridge L2 (`support/band.rs`): the edge of space's block row the server last gave (None = sky blocks
@@ -580,7 +631,7 @@ impl Support {
         let mut changed = Vec::new();
         for cy in self.chunk_rows() {
             for cx in 0..self.size.chunks_x as i64 {
-                if world.chunk_version(cx, cy) != self.versions[self.version_index(cx, cy)] {
+                if chunk_stamp(world, cx, cy) != self.versions[self.version_index(cx, cy)] {
                     self.recount_chunk(world, cx, cy, &mut changed);
                 }
             }
@@ -596,14 +647,16 @@ impl Support {
     /// Count the 64 blocks of one chunk, noting in `changed` every block whose counts differ from before.
     fn recount_chunk(&mut self, world: &World, cx: i64, cy: i64, changed: &mut Vec<usize>) {
         let ci = self.version_index(cx, cy);
-        self.versions[ci] = world.chunk_version(cx, cy);
+        self.versions[ci] = chunk_stamp(world, cx, cy);
         let cells = world.chunk_cells(cx, cy);
+        let back = world.back_stored(cx, cy); // background walls (G-0039): built back walls anchor blocks
         let per = BLOCKS_PER_CHUNK as usize;
         // The chunk's top block row on the grid (the band's rows come first: `off` of them).
         let row0 = (cy * BLOCKS_PER_CHUNK + self.grid.off as i64) as usize;
         for lby in 0..per {
             for lbx in 0..per {
-                let p = count_block(cells, lbx * 8, lby * 8, &self.classes);
+                let mut p = count_block(cells, lbx * 8, lby * 8, &self.classes);
+                p.built_back = count_built_back(back, lbx * 8, lby * 8);
                 let i = (row0 + lby) * self.grid.wb + cx as usize * per + lbx;
                 if p != self.pixels[i] {
                     self.pixels[i] = p;
@@ -1042,6 +1095,52 @@ mod tests {
         assert!(s.linked(1, 5, 0, 1) && s.linked(1, 6, 0, -1), "up and down");
         assert!(!s.linked(14, 5, 0, 1), "air below");
         assert!(!s.linked(14, 5, 1, 1), "not a neighbour");
+    }
+
+    /// Background walls (G-0039, A-bg3): a floating slab with a BUILT back wall behind one block hangs from it (that
+    /// block is an anchor); natural back walls hold nothing; mining the built back wall leaves the slab unsupported.
+    /// The incremental answer matches a fresh sweep after each back-wall change (back walls move the chunk's stamp).
+    #[test]
+    fn a_built_back_wall_holds_the_block_in_front_but_a_natural_one_does_not() {
+        let mut w = world(2, 2, true);
+        row(&mut w, 4, 3, 8, Material::Stone); // a slab hanging in the air
+        let n = w.size().width_px() as usize;
+        w.set_natural_back(sa_world::NaturalBack {
+            top: vec![0; n],
+            dirt_end: vec![0; n],
+            bedrock_top: vec![1000; n],
+        }); // natural stone back wall everywhere
+        let t = SupportTuning::default();
+        let mut s = Support::new(&w, &table(), &t);
+        assert_eq!(s.unsupported().len(), 5, "natural back walls hold nothing");
+        for y in 32..40 {
+            for x in 40..48 {
+                w.swap_back_cell(x, y, Material::Stone as u8 | sa_world::BUILT); // block (5, 4)
+            }
+        }
+        update_and_check(&mut s, &w, &t);
+        assert_eq!(s.kind(5, 4), Kind::Anchor);
+        assert_eq!(
+            s.unsupported_count(),
+            0,
+            "the slab hangs from the built back wall"
+        );
+        for y in 32..40 {
+            for x in 40..44 {
+                w.swap_back_cell(x, y, 0); // mine half of it: 32 built pixels left, still enough
+            }
+        }
+        update_and_check(&mut s, &w, &t);
+        assert_eq!(s.unsupported_count(), 0, "32 of 64 still holds (A-bg3)");
+        w.swap_back_cell(44, 32, 0); // one more: 31
+        update_and_check(&mut s, &w, &t);
+        assert_eq!(s.unsupported().len(), 5, "too little back wall left");
+        let off = SupportTuning {
+            background_hold_px: 0,
+            ..t
+        };
+        update_and_check(&mut s, &w, &off);
+        assert_eq!(s.unsupported().len(), 5, "0 = back walls hold nothing");
     }
 
     #[test]

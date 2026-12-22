@@ -1,0 +1,27 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. AimStart(x, y) is measured from the scenario's start corner, y down. Run it:
+//   cargo run -p sa_harness -- bg-boat-back-hole-floods            (no window, prints PASS/FAIL)
+//   agent window: see scripts/README.md
+#![enable(implicit_some)]
+(
+    title: "Harbour: mine a hole in the bow hold's back wall and the sea comes in",
+    description: "Background walls (G-0039; Hearty: 'a submerged cabin with a hole in its back wall floods through it'). From the harbour boat's bow deck the player holds right click (mine the back wall) on the bow hold below the deck, under the waterline: the hold's back wall is mined pixel by pixel (the hull in front is untouched) and the sea pours in through the hole behind the boat, as through a hole in the hull. Nothing made or lost on any tick.",
+    scenario: "harbour",
+    steps: [
+        Wait(600),                                            // the boats settle (10 s)
+        Hold(Left),
+        WaitUntil(MovedX(min: -9999, max: -250), 400),        // quay, stern deck, cabin, out onto the bow deck
+        Release(Left),
+        Wait(30),
+        Mark("mining"),
+        Check(ShipDug(min: 0, max: 0)),
+        AimStart(-258, 20),                                   // inside the bow hold, ship block (2, 6): under water
+        Hold(MineBack), Wait(120), Release(MineBack),
+        Check(ShipDug(min: 0, max: 0)),                       // the hull in front: untouched
+        Wait(60),
+        Check(RoomWater(room: 2, min: 1, max: 1344)),         // the bow hold: the sea is coming in through the back
+        Screenshot("the bow hold's back wall mined, the hold flooding"),
+        Check(WaterTotal),                                    // world + particles + room water, exact every tick
+        Check(MaterialTotal),
+    ],
+)

@@ -39,6 +39,8 @@ pub struct Watch {
     water_now: (u64, i64),
     /// The ledger at the last check (shown in `MaterialTotal`'s line, so a script shows what the tools did).
     ledger_now: Vec<i64>,
+    /// Background walls part B: what players collected at the last check (shown in `MaterialTotal`'s line).
+    collected_now: Vec<i64>,
 }
 
 impl Watch {
@@ -51,6 +53,7 @@ impl Watch {
         let w = Material::Water as usize;
         self.water_now = (r.totals[w], r.ledger[w]);
         self.ledger_now = r.ledger.clone();
+        self.collected_now = r.collected.clone();
         if self.first_break.is_none() && !r.mismatches.is_empty() {
             self.first_break = Some(format!("tick {tick}: {}", describe(&r.mismatches)));
         }
@@ -82,9 +85,10 @@ impl Watch {
             None => (
                 true,
                 format!(
-                    "MaterialTotal: every material's total − ledger = its start, on all {} ticks so far (tools: {})",
+                    "MaterialTotal: every material's total − ledger = its start, on all {} ticks so far (tools: {}{})",
                     self.ticks_checked,
-                    ledger_text(&self.ledger_now)
+                    ledger_text(&self.ledger_now),
+                    collected_text(&self.collected_now)
                 ),
             ),
             Some(e) => (false, format!("MaterialTotal: broke at {e}")),
@@ -116,6 +120,15 @@ impl Watch {
             (None, Some(e)) => Some(format!("Conservation (full scan): {e}")),
         }
     }
+}
+
+/// Background walls part B: "; collected: stone -64" (mining crumbs players collected), or "" when none (so every
+/// script from before reads as it did).
+fn collected_text(collected: &[i64]) -> String {
+    if collected.iter().all(|&n| n == 0) {
+        return String::new();
+    }
+    format!("; collected: {}", ledger_text(collected))
 }
 
 /// "stone +64, sand +12" (materials the tools changed; air aside), or "none".

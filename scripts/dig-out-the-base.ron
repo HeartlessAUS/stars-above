@@ -9,6 +9,9 @@
     description: "M4 slice 1 (G-0015): in the support lab the player mines the bottom block of a 6-block stone pillar. The 5 blocks above are then unsupported (red in F6), found by the support search alone (no full sweep, cost gate on block visits). Nothing falls yet (slice 2). The client's own answer matches the server's.",
     scenario: "support-lab",
     steps: [
+        // Measured with crumbs collected within 12 px of you; the game default became your mining reach (48 px,
+        // Hearty 22 Dec), which collects the dug crumbs this script counts or needs, so it keeps 12.
+        Debug(Set(key: "crumbs.collect_radius_px", value: Float(12.0))),
         Debug(BreakOff(false)),         // M4 slice 2: slice 1 detection test: the dug pillar stays (red) to be counted; collapse-tower is the same dig with falling
         Wait(300),                      // land; the lab's surroundings settle (generated sand under the cleared room falls)
         Check(OnGround(true)),

@@ -27,6 +27,8 @@ use crate::{sand, water};
 use sa_sim::PixelMask;
 use sa_world::{MaterialTable, World};
 
+/// The most px `unstick` lifts a box in one go (before fix run 7: always this, everywhere).
+pub(crate) const UNSTICK_MAX_PX: i64 = 256;
 /// Everything the player controller needs to know about what's round the box (see the file header). Positions are
 /// the box's top-left, in this terrain's own pixels (the planet's world pixels for [`WorldTerrain`]).
 pub(crate) trait Terrain {
@@ -35,6 +37,11 @@ pub(crate) trait Terrain {
     /// Is it blocked by the ground alone, not counting pieces? (`unstick` uses this: the server moves a player out
     /// of a piece itself, to the nearest free spot.)
     fn ground_blocked(&self, x: f64, y: f64) -> bool;
+    /// Fix run 7 (E-0037): the most px `unstick` may lift a box at (x, y) this tick (default: 256, at once). A ship's
+    /// frame lifts a box out of loose world ground (crumbs, sand) a few px a tick (`floating.aboard.unstick_px`).
+    fn unstick_limit_px(&self, _x: f64, _y: f64) -> i64 {
+        UNSTICK_MAX_PX
+    }
     /// Does the box at (x, y) overlap a piece?
     fn in_piece(&self, x: f64, y: f64) -> bool;
     /// Is pixel (x, y) part of a piece?

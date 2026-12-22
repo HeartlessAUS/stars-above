@@ -54,8 +54,8 @@ use sa_server::{
     SupportStats, TICK_DT,
 };
 use sa_world::{
-    BLOCK_PX, Behaviour, FIXED, LOOSE, Material, MaterialTable, PlanetRecipe, World, WorldSize,
-    generate_with, shortest_dx, wrap_x,
+    BLOCK_PX, BUILT, Behaviour, FIXED, LOOSE, Material, MaterialTable, PlanetRecipe, World,
+    WorldSize, generate_with, shortest_dx, wrap_x,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -195,6 +195,11 @@ pub struct Session {
     /// Report key run 2 (`session/log_notes.rs`): F5 changes, presets, saves, loads and reloads since someone last
     /// took them, for the gameplay log (at most `log_notes::KEEP`, oldest dropped).
     log_notes: Vec<(u64, String)>,
+    /// Fix run 10b (E-0061, `session/place_watch.rs`): which tool the place key used, for the log and detector #11.
+    place_watch: place_watch::PlaceWatch,
+    /// G-0037: the simulation thread, when the window's `sim.own_thread` is on and we play alone (`session/sim_play.rs`;
+    /// all empty in plain mode, which the harness always uses).
+    sim: sim_play::SimSide,
 }
 
 /// Report key run 2: the look after each tick in [`Session::update_watched`] (the session, the tick's time in µs).
@@ -246,12 +251,21 @@ mod flight;
 // Report key run 2: F5 changes, presets, saves and loads noted for the gameplay log; the game's watched update
 // (`session/log_notes.rs`).
 mod log_notes;
+mod place_watch; // fix run 10b (E-0061): the place key's tool in the gameplay log, detector #11
 // Spike 1 M3 run 4 (D6): ships' rooms and room water as this window knows them (`session/room_view.rs`).
-mod room_view;
+mod back_view;
+mod crumbs_view; // background walls part B (G-0039): the collected tally, F3 and report lines
+mod room_view; // background walls (G-0039): F3 and report lines
 pub use room_view::{GuestRooms, ShipRoomMap, water_key};
+// G-0037 (idea I-0153 step 1): the simulation thread itself (`session/sim_thread.rs`) and how the session uses it
+// (`session/sim_play.rs`).
+mod sim_play;
+mod sim_thread;
 pub use saves::{
     LoadReport, SaveOptions, SaveReport, StartPlan, last_save, start_plan, world_name,
 };
+pub use sim_play::{SimThreadOptions, SimThreadStats};
+use sim_thread::ServerRead;
 
 impl Session {
     /// Start with the named scenario. If it can't be loaded, use the built-in default and return the reason.
@@ -348,6 +362,8 @@ impl Session {
             start_point: None,
             recorder: None,
             log_notes: Vec::new(),
+            place_watch: Default::default(),
+            sim: Default::default(),
         }
     }
 
@@ -388,6 +404,7 @@ impl Session {
     /// Start hosting (M7): guests may join through the returned link from now on. `build` is this program's build
     /// name; a guest must say the same. Does nothing for a guest; already hosting keeps the old link.
     pub fn start_hosting(&mut self, build: &str) {
+        self.bring_server_home(); // G-0037: hosting runs in plain mode (the network ends live on this thread)
         let Some(server) = self.server.as_deref() else {
             return;
         };
@@ -410,9 +427,13 @@ impl Session {
         self.guest.as_deref_mut().map(|g| &mut g.join)
     }
 
-    /// The built-in server, if this session has one (not a guest).
-    fn srv(&self) -> Option<&Server> {
-        self.server.as_deref()
+    /// What this session reads from its built-in server (not a guest): the server itself in plain mode, or, while the
+    /// simulation thread owns it (G-0037), the copy of its numbers made after the last tick we applied.
+    fn srv(&self) -> Option<&dyn ServerRead> {
+        if let Some(s) = self.server.as_deref() {
+            return Some(s);
+        }
+        self.sim.view.as_deref().map(|v| v as &dyn ServerRead)
     }
 
     /// Generate the scenario's planet, build its structures, start a server for it, and put our player at the
@@ -477,9 +498,10 @@ impl Session {
     /// the SAVE's scenario, the untouched world a guest rebuilds; the server counts the saved chunks as changed
     /// since the start (`sa_server` `save.rs`), so the guest's catch-up sends them.
     pub(crate) fn install_server(&mut self, mut server: Server) {
-        if let Some(old) = &self.server {
-            server.tuning.net = old.tuning.net;
+        if let Some(old) = self.srv() {
+            server.tuning.net = old.tuning().net;
         }
+        self.drop_sim(); // G-0037: a simulation thread still running the old world stops (the next update starts one)
         server.set_recipe(Recipe {
             scenario_name: self.scenario_name.clone(),
             scenario: sa_scenarios::to_text(&self.scenario),
@@ -587,24 +609,29 @@ impl Session {
 
     /// What the sand simulation did in the last tick (F3 overlay, harness reports). Host only (a guest: zeros).
     pub fn sim_stats(&self) -> SimStats {
-        self.srv().map(Server::sim_stats).unwrap_or_default()
+        self.srv().map(ServerRead::sim_stats).unwrap_or_default()
     }
 
     /// The server's support check (M4 slice 1): what holds each block up. None while F5 "crumble" is off (and for a
     /// guest). Read straight from the built-in server, like [`Session::tuning`]; the F6 view works its own answer out
-    /// from our copy of the world instead ([`crate::support_view`]), and the harness checks the two agree.
+    /// from our copy of the world instead ([`crate::support_view`]), and the harness checks the two agree. G-0037:
+    /// also None while the simulation thread owns the server (too big to copy every tick; the harness never uses it).
     pub fn server_support(&self) -> Option<&Support> {
-        self.srv().and_then(Server::support)
+        self.server.as_deref().and_then(Server::support)
     }
 
     /// The support check's work numbers for the last tick (harness reports, the F5 "Crumble" tab). Host only.
     pub fn support_stats(&self) -> SupportStats {
-        self.srv().map(Server::support_stats).unwrap_or_default()
+        self.srv()
+            .map(ServerRead::support_stats)
+            .unwrap_or_default()
     }
 
     /// The chunks the sand simulation will look at next tick, as (cx, cy) (drawn by the F3 overlay). Host only.
     pub fn active_chunks(&self) -> Vec<(i64, i64)> {
-        self.srv().map(Server::active_chunks).unwrap_or_default()
+        self.srv()
+            .map(ServerRead::active_chunks)
+            .unwrap_or_default()
     }
 
     /// Send a developer command (debug panel) to the server. It applies on the next tick. A guest's goes to the
@@ -619,7 +646,7 @@ impl Session {
     /// The server's current feel numbers, for the debug panel to show. Read straight from the built-in server; a
     /// guest shows the host's, as last sent (M7 step C: `Tuning` messages; the defaults until the first arrives).
     pub fn tuning(&self) -> &sa_server::Tuning {
-        self.srv().map_or(&self.guest_tuning, |s| &s.tuning)
+        self.srv().map_or(&self.guest_tuning, |s| s.tuning())
     }
 
     /// Load scenario number `index` (0 = first in the list). Returns an error message if it can't.
@@ -667,14 +694,12 @@ impl Session {
     /// tick ends in the same state as draining once at the end (the messages are applied in the same order).
     fn update_with(&mut self, dt: f64, input: PlayerInput, mut watch: TickWatch) -> u32 {
         // Remember presses until a tick uses them; movement and aim simply follow the latest frame.
-        self.latched = PlayerInput {
-            jump: self.latched.jump || input.jump,
-            dig: self.latched.dig || input.dig,
-            place: self.latched.place || input.place,
-            interact: self.latched.interact || input.interact, // M5: E, get in / out
-            ..input
-        };
+        self.latched = latch_presses(self.latched, input);
         self.left_over = (self.left_over + dt).min(0.25); // after a long stall, don't try to catch up for ever
+        // G-0037: with the simulation thread, the due ticks go to it and the finished ones come back (`sim_play.rs`).
+        if self.sim_running() {
+            return self.update_threaded(input, &mut watch);
+        }
         let mut ticks = 0;
         while self.left_over >= TICK_DT {
             self.left_over -= TICK_DT;
@@ -704,6 +729,11 @@ impl Session {
     /// its input here: what the host sends back is applied by [`Session::net_receive`] once it has arrived (the
     /// harness moves the packets in between).
     pub fn step(&mut self, input: PlayerInput) {
+        if self.sim_running() {
+            // G-0037: an agent window with `--realtime` and the thread on; the harness never gets here.
+            self.step_threaded(input);
+            return;
+        }
         self.run_tick(input);
         if self.guest.is_none() {
             self.drain_messages();
@@ -738,6 +768,7 @@ impl Session {
         let msgs = self.link.drain_for_server();
         recording::on_tick(&mut self.recorder, &msgs); // report key: off (None) unless switched on
         log_notes::from_msgs(&mut self.log_notes, server.tick_count(), &msgs); // report key run 2: F5 changes
+        (self.place_watch).note(&mut self.log_notes, server.tick_count(), &msgs); // fix run 10b (E-0061)
         for m in msgs {
             server.handle(m);
         }
@@ -895,6 +926,8 @@ impl Session {
             | ServerMsg::Seats(_)
             | ServerMsg::ShipHeat(_)
             | ServerMsg::ShipRooms { .. }
+            | ServerMsg::ShipBack { .. } // background walls (G-0039): a ship's mined back wall
+            | ServerMsg::Collected(_) // part B: our own collected tally
             | ServerMsg::RoomWater { .. }) => self.guest_extra(m),
             // PlayerJoined: the new player shows up in the next `Players`. Chunk messages were applied above.
             _ => {}
@@ -903,7 +936,7 @@ impl Session {
 
     /// Where to draw piece `p`: blended between its last two poses like the player (x the short way round).
     pub fn piece_draw_pose(&self, p: &ClientPiece) -> PiecePose {
-        let a = self.left_over / TICK_DT;
+        let a = self.blend();
         let width = self.world.size().width_px() as f64;
         let dx = shortest_dx(p.prev.x, p.pose.x, width);
         PiecePose {
@@ -917,23 +950,31 @@ impl Session {
     /// The server's pieces, read straight from the built-in server (the harness compares them with ours, and its
     /// checks count their pixels). A guest has none of its own: empty.
     pub fn server_pieces(&self) -> &BTreeMap<u32, sa_server::Piece> {
-        self.srv().map_or(&NO_PIECES, Server::pieces)
+        self.srv().map_or(&NO_PIECES, ServerRead::pieces)
     }
 
     /// The pieces' work numbers for the last tick (F5 Crumble tab, harness reports). Host only.
     pub fn crumble_stats(&self) -> sa_server::CrumbleStats {
-        self.srv().map(Server::crumble_stats).unwrap_or_default()
+        self.srv()
+            .map(ServerRead::crumble_stats)
+            .unwrap_or_default()
     }
 
     /// What the server's water step did last tick (Spike 1 M2: bodies, rescans, levelling, falling). Zeros for a
     /// guest (the host keeps them).
     pub fn water_stats(&self) -> sa_server::WaterStats {
-        self.srv().map(Server::water_stats).unwrap_or_default()
+        self.srv().map(ServerRead::water_stats).unwrap_or_default()
     }
 
-    /// The server's surface springs (Spike 1 M2 run 2), to compare with this window's copy. None for a guest.
+    /// Where the server's last tick spent its time, part by part (Spike 1 M3 run 5b). Zeros for a guest.
+    pub fn tick_cost(&self) -> sa_server::TickCost {
+        self.srv().map(ServerRead::tick_cost).unwrap_or_default()
+    }
+
+    /// The server's surface springs (Spike 1 M2 run 2), to compare with this window's copy. None for a guest, and
+    /// (G-0037) while the simulation thread owns the server: the harness, which compares them, never uses the thread.
     pub fn server_springs(&self) -> Option<&sa_server::Springs> {
-        self.srv().map(Server::springs)
+        self.server.as_deref().map(Server::springs)
     }
 
     /// A player's outbox on the built-in server (M7): bytes per second, peak, total, waiting chunks. None if there's
@@ -944,29 +985,29 @@ impl Session {
 
     /// Every player with an outbox on the built-in server (0 = ours; guests 1, 2…). Empty for a guest.
     pub fn net_players(&self) -> Vec<PlayerId> {
-        self.srv().map(Server::client_ids).unwrap_or_default()
+        self.srv().map(ServerRead::client_ids).unwrap_or_default()
     }
 
     /// Player `id`'s waiting chunks and how long each has waited so far, in ticks (harness `NearChunksFresh`). Empty
     /// for a guest.
     pub fn net_chunk_waits(&self, id: PlayerId) -> Vec<((i64, i64), u64)> {
-        self.srv().map(|s| s.chunk_waits(id)).unwrap_or_default()
+        self.read(move |s| s.chunk_waits(id)).unwrap_or_default()
     }
 
     /// Player `id`'s waiting new pieces and poses: the chunk each piece is in and how long it has waited (harness
     /// `NearPiecesFresh`). Empty for a guest.
     pub fn net_piece_waits(&self, id: PlayerId) -> Vec<((i64, i64), u64)> {
-        self.srv().map(|s| s.piece_waits(id)).unwrap_or_default()
+        self.read(move |s| s.piece_waits(id)).unwrap_or_default()
     }
 
     /// Time the outboxes took in the last tick, all players (µs). Host only.
     pub fn net_us(&self) -> u64 {
-        self.srv().map(Server::net_us).unwrap_or(0)
+        self.srv().map(ServerRead::net_us).unwrap_or(0)
     }
 
     /// How many player boxes the server's physics world holds (M7 `net-leave`: none left behind). Host only.
     pub fn physics_player_boxes(&self) -> usize {
-        self.srv().map_or(0, Server::player_boxes)
+        self.srv().map_or(0, ServerRead::player_boxes)
     }
 
     /// The F3 overlay's network lines (M7): what the link to each player costs. Alone it's the local link (bytes
@@ -1008,7 +1049,7 @@ impl Session {
                     "Net: {hosting}P{id} {:.1} KB/s (peak {:.1}, budget {:.0}) | waiting: {} chunks, oldest {:.1} s{}",
                     kb(st.bytes_per_s),
                     kb(st.peak_per_s),
-                    kb(server.tuning.net.budget_bytes_per_s as u64),
+                    kb(server.tuning().net.budget_bytes_per_s as u64),
                     st.waiting_chunks,
                     st.oldest_wait as f64 * TICK_DT,
                     rtt(id)
@@ -1020,19 +1061,22 @@ impl Session {
 
     /// The particles' numbers (F5 Particles tab, harness reports; M4 slices 3–4). Host only (a guest: zeros).
     pub fn particle_stats(&self) -> sa_server::ParticleStats {
-        self.srv().map(Server::particle_stats).unwrap_or_default()
+        self.srv()
+            .map(ServerRead::particle_stats)
+            .unwrap_or_default()
     }
 
     /// How many particles are flying on the server right now (the harness's `Particles` check). A guest has no
     /// server: the particles in the last frame it got.
     pub fn server_particles(&self) -> usize {
         self.srv()
-            .map_or(self.particles.len(), |s| s.particles().len())
+            .map_or(self.particles.len(), |s| s.particle_count())
     }
 
     /// Land every flying particle at once (what a save does first, M6; the harness's `LandParticles` step). The
     /// chunks they land in reach our copy with the next tick's messages. A guest has no server: nothing to land.
     pub fn land_all_particles(&mut self) -> usize {
+        self.bring_server_home(); // G-0037: changes the server between ticks
         self.rec_event(crate::recorder::RecEvent::LandParticles); // report key
         self.server
             .as_deref_mut()
@@ -1051,45 +1095,50 @@ impl Session {
     /// Spike 1 M0 (A3): does every material's total, less what tools made and removed, still equal the start
     /// (`sa_server`'s `conservation.rs`)? None for a guest (no server, no ledger).
     pub fn conservation(&self) -> Option<sa_server::ConservationReport> {
-        self.srv().map(Server::conservation)
+        self.srv().map(ServerRead::conservation)
     }
 
     /// Spike 1 M0 (A3): do the server world's running material counts equal a full scan of every pixel? (Slow: the
-    /// harness asks every 120 ticks, F3's warning every 10 s.) A guest checks its own copy.
+    /// harness asks every 120 ticks, F3's warning every 10 s.) A guest checks its own copy. G-0037: with the
+    /// simulation thread on, this waits for the running tick (`Session::read`).
     pub fn counts_match_full_scan(&self) -> bool {
-        match self.srv() {
-            Some(s) => s.counts_match_full_scan(),
+        match self.read(Server::counts_match_full_scan) {
+            Some(same) => same,
             None => self.world.material_counts() == self.world.count_materials(),
         }
     }
 
     /// The server's fingerprint of its world AND pieces (runs repeat exactly when two runs give the same one). A
-    /// guest has no server: the fingerprint of its own world.
+    /// guest has no server: the fingerprint of its own world. (Thread mode: waits for the running tick.)
     pub fn server_full_fingerprint(&self) -> u64 {
-        self.srv()
-            .map_or_else(|| self.world.fingerprint(), Server::fingerprint)
+        (self.read(Server::fingerprint)).unwrap_or_else(|| self.world.fingerprint())
     }
 
     /// The server's world fingerprint. Equal to `self.world.fingerprint()` when our copy is in step with it. (A
-    /// guest has no server: its own world's.)
+    /// guest has no server: its own world's. Thread mode: waits for the running tick.)
     pub fn server_fingerprint(&self) -> u64 {
-        self.srv()
-            .map_or_else(|| self.world.fingerprint(), |s| s.world().fingerprint())
+        (self.read(|s| s.world().fingerprint())).unwrap_or_else(|| self.world.fingerprint())
     }
 
     /// Every piece's collider rectangles (four corners each, world pixels), for the collider debug drawing. Host only.
     pub fn piece_outlines(&self) -> Vec<[(f64, f64); 4]> {
-        self.srv().map(Server::piece_outlines).unwrap_or_default()
+        self.srv()
+            .map(ServerRead::piece_outlines)
+            .unwrap_or_default()
     }
 
-    /// Is block (bx, by) solid in the server's physics terrain? (Collider debug drawing; host only.)
+    /// Is block (bx, by) solid in the server's physics terrain? (Collider debug drawing; host only. G-0037: with the
+    /// simulation thread, asked a region at a time and kept for the tick: `sim_play.rs`.)
     pub fn physics_solid_block(&self, bx: i64, by: i64) -> bool {
-        self.srv().is_some_and(|s| s.physics_solid_block(bx, by))
+        match self.server.as_deref() {
+            Some(s) => s.physics_solid_block(bx, by),
+            None => self.sim_solid_block(bx, by),
+        }
     }
 
     /// The physics seam window's chunk column (collider debug drawing; host only).
     pub fn physics_seam_col(&self) -> Option<i64> {
-        self.srv().and_then(Server::physics_seam_col)
+        self.srv().and_then(ServerRead::physics_seam_col)
     }
 
     /// Chunks to redraw since the last call (inside the world only: the planet's rows and, since the bridge (K7), the
@@ -1111,13 +1160,20 @@ impl Session {
     /// Where to draw our player's box (top-left, world pixels): blended between the last two ticks. Across the
     /// wrap seam the blend uses the short way round.
     pub fn player_draw_pos(&self) -> (f64, f64) {
-        let a = self.left_over / TICK_DT;
+        let a = self.blend();
         let width = self.world.size().width_px() as f64;
         let dx = shortest_dx(self.prev.x, self.now.x, width);
         (
             (self.prev.x + dx * a).rem_euclid(width),
             self.prev.y + (self.now.y - self.prev.y) * a,
         )
+    }
+
+    /// How far drawing is between the last two ticks (0 = the older, 1 = the newer): the clock's time towards the next
+    /// tick. G-0037: held at 1, because with the simulation thread a tick can be due but not yet back (the world fell
+    /// behind); then things wait at the newest tick instead of moving past it. Plain mode never goes over 1.
+    fn blend(&self) -> f64 {
+        (self.left_over / TICK_DT).min(1.0)
     }
 
     /// The point our player would dig or place at, for an aim (both world pixels): the aim pulled in to reach.
@@ -1129,7 +1185,13 @@ impl Session {
 
     /// Server ticks so far (a guest: the host's tick in its last `Players` message).
     pub fn tick_count(&self) -> u64 {
-        self.srv().map_or(self.last_tick, Server::tick_count)
+        self.srv().map_or(self.last_tick, ServerRead::tick_count)
+    }
+
+    /// Spike 1 M3 run 5b (E-0023): hosting, since which tick chunk `c` has been waiting to go to guest `id` (None =
+    /// not waiting, or not hosting). The harness's `GuestsBehind` check.
+    pub fn chunk_waiting_since(&self, id: u32, c: (i64, i64)) -> Option<u64> {
+        self.read(move |s| s.chunk_waiting_since(id, c)).flatten()
     }
 
     /// Call every frame (while the "Reload data files" setting is on) with the seconds since the last frame. Once
@@ -1157,13 +1219,14 @@ impl Session {
     pub fn reload_materials(&mut self) -> Result<(), String> {
         self.materials_seen = modified(&self.materials_path);
         let name = file_name(&self.materials_path);
-        if self.server.is_none() {
+        if !self.has_server() {
             return Err(format!(
                 "{name} not reloaded: joined to a host, whose materials are used"
             ));
         }
         match read_materials(&self.materials_path) {
             Ok((table, warnings)) => {
+                self.bring_server_home(); // G-0037: the server's materials change between ticks
                 self.materials_failed = false;
                 self.on_builtin = false;
                 let motion_changed = !table.moves_like(&self.materials);
@@ -1303,6 +1366,24 @@ fn build(
             continue;
         };
         let cell = m as u8 | if st.loose { LOOSE } else { 0 } | if st.fixed { FIXED } else { 0 };
+        // Background walls (G-0039): `background: true` builds a BUILT back wall (air = no back wall), in the
+        // `Still` pass; the world in front is left as it is.
+        if st.background {
+            if which == Build::Still {
+                let back = if m == Material::Air {
+                    0
+                } else {
+                    m as u8 | BUILT
+                };
+                let (x0, y0, x1, y1) = st.rect_px();
+                for y in y0..y1 {
+                    for x in x0..x1 {
+                        world.swap_back_cell(origin.0 + x, origin.1 + y, back);
+                    }
+                }
+            }
+            continue;
+        }
         let moves = table.kind(cell) != Behaviour::Static;
         let wanted = match which {
             Build::Still => !moves,
@@ -1347,6 +1428,30 @@ pub fn scenario_from_args() -> Option<String> {
     None
 }
 
+/// Fix run 10b (E-0061): this frame's `input` merged into the presses still `waiting` for a tick. Presses (jump, dig,
+/// place, interact) are kept until a tick uses them; movement, aim and the chosen block follow the latest frame.
+///
+/// WHY the place TOOL stays with the press: the window picks the tool from the key's role while it is held (right
+/// click = mine the back wall) and goes back to the selected block tool once it's released. A click shorter than one
+/// tick (a 144 Hz screen draws 2-3 frames a tick) then reached the tick as "place, with the block tool": every quick
+/// right click placed the selected block (water in the sky, Hearty's E-0061). The press now keeps the tool it was
+/// pressed with until the tick has used it.
+pub fn latch_presses(waiting: PlayerInput, input: PlayerInput) -> PlayerInput {
+    let place_tool = if waiting.place && !input.place {
+        waiting.place_tool // released before the tick: the press's own tool
+    } else {
+        input.place_tool
+    };
+    PlayerInput {
+        jump: waiting.jump || input.jump,
+        dig: waiting.dig || input.dig,
+        place: waiting.place || input.place,
+        interact: waiting.interact || input.interact, // M5: E, get in / out
+        place_tool,
+        ..input
+    }
+}
+
 /// Blend a piece's angle from `prev` to `now` (radians) by `a` (0 = prev, 1 = now), turning the SHORT way round.
 /// WHY (review V-0010, L3): angles jump from +180° to −180° as a piece turns past upside down; blending the plain
 /// difference swung the drawing almost a whole turn the other way for one frame.
@@ -1368,6 +1473,30 @@ mod tests {
         assert!(half.cos() < -0.999, "half-way: {}°", half.to_degrees());
         let small = blend_angle(10f64.to_radians(), 20f64.to_radians(), 0.5);
         assert!((small.to_degrees() - 15.0).abs() < 1e-9);
+    }
+
+    /// Fix run 10b (E-0061): a right click released before the tick still reaches it as a back-wall mine, never as
+    /// a place with the selected block's tool.
+    #[test]
+    fn a_quick_click_keeps_the_tool_it_was_pressed_with() {
+        let press = PlayerInput {
+            place: true,
+            place_tool: sa_net::PlaceTool::MineBack,
+            ..Default::default()
+        };
+        let release = PlayerInput::default(); // the block tool again, nothing held
+        let tick = latch_presses(latch_presses(PlayerInput::default(), press), release);
+        assert!(tick.place);
+        assert_eq!(tick.place_tool, sa_net::PlaceTool::MineBack);
+        // Held on: the latest frame's tool (a key's role can change while held, e.g. a setting switched).
+        let held = latch_presses(
+            press,
+            PlayerInput {
+                place: true,
+                ..release
+            },
+        );
+        assert_eq!(held.place_tool, sa_net::PlaceTool::Block);
     }
 
     fn session() -> Session {
@@ -1415,7 +1544,7 @@ mod tests {
         );
         assert_eq!(
             s.world.fingerprint(),
-            s.srv().unwrap().world().fingerprint(),
+            s.server.as_deref().unwrap().world().fingerprint(),
             "and match the server exactly"
         );
         assert!(!s.take_redraw().is_empty());
@@ -1584,14 +1713,18 @@ mod tests {
         assert_eq!(s.reload_materials(), Ok(()));
         assert_eq!(s.materials.colour(Material::Sand), [1, 2, 3], "our copy");
         assert_eq!(
-            s.srv().unwrap().materials().colour(Material::Sand),
+            s.server
+                .as_deref()
+                .unwrap()
+                .materials()
+                .colour(Material::Sand),
             [1, 2, 3],
             "the server's copy"
         );
         assert_eq!(s.materials_version, 1, "pictures get redrawn");
         assert!(s.data_status.as_ref().unwrap().ok);
         assert_eq!(
-            s.srv().unwrap().active_chunk_count(),
+            s.server.as_deref().unwrap().active_chunk_count(),
             0,
             "a colour change wakes nothing"
         );
@@ -1599,7 +1732,10 @@ mod tests {
         let heavier = sand_coloured((1, 2, 3)).replacen("density: 1.6", "density: 2.5", 1);
         std::fs::write(&file, heavier).unwrap();
         assert_eq!(s.reload_materials(), Ok(()));
-        assert!(s.srv().unwrap().active_chunk_count() > 0, "the area woke");
+        assert!(
+            s.server.as_deref().unwrap().active_chunk_count() > 0,
+            "the area woke"
+        );
         assert!(s.data_status.unwrap().text.contains("woke"));
     }
 

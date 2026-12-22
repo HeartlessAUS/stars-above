@@ -196,10 +196,15 @@ impl WorldSaves {
 
     /// Once a frame: the autosave clock and the status line's countdown; Spike 1 M1 run 2: where driftmail goes.
     pub fn tick(&mut self, dt: f64, session: &mut Session, settings: &Settings) {
-        // Driftmail (I-0104): what flies off this world is written into `outbox/` next to `saves/`; off in agent and
-        // benchmark runs like saving (None: pieces past the line stay frozen there instead).
-        let outbox = self.enabled.then(|| self.outbox());
-        session.post_driftmail_to(outbox.as_deref());
+        // Driftmail (I-0104): what flies off this world is written into `outbox/` next to `saves/`. Only a window
+        // that saves posts it. WHY not "nowhere" when saving is off (E-0025, M3 run 6a): in an agent window the
+        // script's runner points driftmail at the script's own outbox every tick (as headless runs do), and posting
+        // "nowhere" here every frame flipped it on and off each frame (975 "driftmail on" + 974 "off" log events in
+        // 36 s, which pushed the real story out of F9 reports). A world starts with driftmail off, so a benchmark
+        // window, which posts nothing, keeps pieces past the line frozen there as before.
+        if self.enabled {
+            session.post_driftmail_to(Some(&self.outbox()));
+        }
         if let Some(s) = self.status.as_mut() {
             s.2 -= dt as f32;
             if s.2 <= 0.0 {
@@ -519,5 +524,30 @@ mod tests {
         sa_save::remove_save_files(&folder, "default");
         let _ = std::fs::remove_file(folder.join("last.txt"));
         let _ = std::fs::remove_dir(&folder);
+    }
+
+    /// E-0025 (M3 run 6a): a window that doesn't save (an agent script, a benchmark) leaves driftmail to whoever set
+    /// it. Before the fix, the script's runner pointing it at its outbox every tick and this posting "nowhere" every
+    /// frame logged "driftmail on" and "driftmail off" once a frame each.
+    #[test]
+    fn a_window_that_doesnt_save_leaves_driftmail_alone() {
+        let scenarios = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../scenarios");
+        let (mut session, _) = Session::start(scenarios, "default");
+        let settings = Settings::new(sa_settings::spike0_defs());
+        let mut saves = WorldSaves::new("test");
+        saves.enabled = false; // as with --agent or --bench-seconds
+        let outbox =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/agent/test-outbox");
+        session.take_log_notes();
+        for _ in 0..5 {
+            session.post_driftmail_to(Some(&outbox)); // the script's runner, every tick
+            saves.tick(1.0 / 60.0, &mut session, &settings); // the window, every frame
+        }
+        let notes: Vec<String> = session.take_log_notes().into_iter().map(|n| n.1).collect();
+        let driftmail = notes.iter().filter(|n| n.starts_with("driftmail")).count();
+        assert_eq!(
+            driftmail, 1,
+            "only the first 'on' is a real change: {notes:?}"
+        );
     }
 }

@@ -76,6 +76,7 @@ impl Server {
     /// without it a guest would draw riders and flames but no empty seat.
     fn seat_list(&self) -> Vec<(u32, f32, f32)> {
         (self.ships().iter())
+            .filter(|s| s.has_seat) // run 5a (E1): a boat has no seat to draw
             .map(|s| (s.id, s.seat.0 as f32, s.seat.1 as f32))
             .collect()
     }

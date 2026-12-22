@@ -1,0 +1,148 @@
+//! # The F5 Floating tab (Spike 1 M3 run 6a, plan G-0024 F1)
+//!
+//! **What it's for.** Every setting M3 added, in one place: the floating rules, walking aboard a ship, what floats
+//! and how it bobs, water inside ships (its weight and slosh), flooding through holes, digging holes in ships, and
+//! sinking. Each control is drawn from its settings-table row (`sa_server` `tuning_table/floating.rs`: label, range,
+//! (!) warning and help) and sends `DebugCmd::Set`, so the server stays the authority. The last lines say what the
+//! floating things did in the last tick.
+//!
+//! ```text
+//!   Floating tab ──Set "floating.…"──► server Tuning.floating (floating/tuning.rs) ──► buoyancy, aboard, flooding,
+//!                                                                                      digging, sinking (each tick)
+//!   last lines ◄── Session: floating_stats, flood_stats, ship_dig_stats, room_water_total, water_balance
+//! ```
+//!
+//! WHY its own file: `debug_panel.rs` is shared with other tracks; this tab only borrows the panel's row widgets.
+//! Before run 6a these rows sat under the Water tab's "More" list, in the order they were built; here they are
+//! grouped the way you'd look for them.
+
+use super::rows::row;
+use macroquad::ui::Ui;
+use sa_client::session::Session;
+use sa_net::DebugCmd;
+
+/// What the floating things did in the last tick (read from the built-in server; a guest reads zeros).
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Counts {
+    floating: sa_server::FloatingStats,
+    flood: sa_server::FloodStats,
+    dig: sa_server::ShipDigStats,
+    /// All the water inside every ship's rooms, pixels.
+    room_water: u64,
+    /// The world's water balance: 0 = no water made or lost (the conservation check).
+    balance: i64,
+}
+
+impl Counts {
+    /// Read this tick's numbers from the session.
+    pub(super) fn read(session: &Session) -> Counts {
+        Counts {
+            floating: session.floating_stats(),
+            flood: session.flood_stats(),
+            dig: session.ship_dig_stats(),
+            room_water: session.room_water_total(),
+            balance: session.water_balance(),
+        }
+    }
+}
+
+/// Draw the tab: the rules, then each group of rows, then the live counts.
+pub(super) fn section(ui: &mut Ui, t: &sa_server::Tuning, c: Counts, cmds: &mut Vec<DebugCmd>) {
+    // Which rules run at all (Spike 0 turns every row below off).
+    row(ui, t, "floating.model", cmds);
+    ui.separator();
+    floats_rows(ui, t, cmds);
+    ui.separator();
+    aboard_rows(ui, t, cmds);
+    ui.separator();
+    room_water_rows(ui, t, cmds);
+    ui.separator();
+    holes_rows(ui, t, cmds);
+    ui.separator();
+    counts(ui, c);
+}
+
+/// What floats and how: buoyancy, mass from each material, water drag, and when floating pieces settle.
+fn floats_rows(ui: &mut Ui, t: &sa_server::Tuning, cmds: &mut Vec<DebugCmd>) {
+    ui.label(None, "Floating");
+    row(ui, t, "floating.buoyancy", cmds);
+    row(ui, t, "floating.density_model", cmds);
+    row(ui, t, "floating.water_drag", cmds);
+    row(ui, t, "floating.settle_afloat", cmds);
+    row(ui, t, "floating.settle_on_ships", cmds);
+    row(ui, t, "floating.own_splash_px", cmds);
+    row(ui, t, "floating.own_splash_speed", cmds);
+    row(ui, t, "floating.water_out_beside", cmds); // fix run 8 (E-0041)
+    row(ui, t, "floating.beside_max_rise_px", cmds); // fix run 9 (E-0047/E-0051/E-0057)
+    row(ui, t, "floating.dug_holes_stay_outside", cmds); // fix run 9 (E-0029/E-0056)
+    row(ui, t, "floating.slope_buoyancy_px", cmds); // fix run 10a (E-0058)
+    row(ui, t, "floating.wall_less_rooms_go", cmds); // fix run 10a (E-0059)
+}
+
+/// Walking aboard a ship: its frame, how much of its motion you feel, getting off and out of the seat.
+fn aboard_rows(ui: &mut Ui, t: &sa_server::Tuning, cmds: &mut Vec<DebugCmd>) {
+    ui.label(None, "Walking aboard");
+    row(ui, t, "floating.aboard.frame", cmds);
+    row(ui, t, "floating.aboard.feel", cmds);
+    row(ui, t, "floating.aboard.feel_smoothing_s", cmds);
+    row(ui, t, "floating.aboard.jump_off", cmds);
+    row(ui, t, "floating.aboard.exit_mode", cmds);
+    row(ui, t, "floating.aboard.player_weight", cmds);
+    row(ui, t, "floating.aboard.player_weight_space", cmds);
+    row(ui, t, "floating.aboard.air_reach_px", cmds);
+    row(ui, t, "floating.aboard.leave_margin_px", cmds);
+    row(ui, t, "floating.aboard.push_water", cmds);
+    row(ui, t, "floating.aboard.snap_to_deck", cmds);
+    row(ui, t, "floating.aboard.enter_reach_px", cmds); // fix run 7 (E-0032)
+    row(ui, t, "floating.aboard.unstick_px", cmds); // fix run 7 (E-0037)
+    row(ui, t, "floating.aboard.exit_search_px", cmds); // fix run 7 (E-0030)
+}
+
+/// Water inside a ship's rooms: its weight, how it sloshes, and what it does in free fall.
+fn room_water_rows(ui: &mut Ui, t: &sa_server::Tuning, cmds: &mut Vec<DebugCmd>) {
+    ui.label(None, "Water inside ships");
+    row(ui, t, "floating.room_water_weight", cmds);
+    row(ui, t, "floating.slosh_lag_s", cmds);
+    row(ui, t, "floating.room_water_min_g", cmds);
+}
+
+/// Holes: how fast they leak, digging them, and whether a flooded ship sinks.
+fn holes_rows(ui: &mut Ui, t: &sa_server::Tuning, cmds: &mut Vec<DebugCmd>) {
+    ui.label(None, "Holes, flooding and sinking");
+    row(ui, t, "floating.leak_speed", cmds);
+    row(ui, t, "floating.leak_cap", cmds);
+    row(ui, t, "floating.leak_k", cmds);
+    row(ui, t, "floating.ships_diggable", cmds);
+    row(ui, t, "floating.dig_every_ticks", cmds);
+    row(ui, t, "floating.ships_can_sink", cmds);
+    row(ui, t, "floating.unsinkable_max_pct", cmds);
+    // Background walls part B (G-0039): how fast a hole mined in a ship's back wall floods, per pixel of hole.
+    row(ui, t, "floating.back_hole_rate", cmds);
+}
+
+/// What the floating things did in the last tick (three short lines so they fit the panel's width).
+fn counts(ui: &mut Ui, c: Counts) {
+    let f = c.floating;
+    ui.label(
+        None,
+        &format!(
+            "{} pieces touching water, {} afloat, {} woken | {} us",
+            f.in_water, f.afloat, f.woken, f.us
+        ),
+    );
+    let fl = c.flood;
+    ui.label(
+        None,
+        &format!(
+            "room water {} px | openings {} ({} flowing) | in {} out {} px",
+            c.room_water, fl.openings_checked, fl.openings_flowing, fl.in_px, fl.out_px
+        ),
+    );
+    ui.label(
+        None,
+        &format!(
+            "dug from ships {} px | water made or lost: {}",
+            c.dig.px, c.balance
+        ),
+    );
+}

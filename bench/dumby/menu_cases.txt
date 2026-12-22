@@ -1,0 +1,55 @@
+# Menu lines both parsers must agree on: the game's (apps/mq_client/src/dumby/command.rs, test
+# `the_shared_cases_match_the_python_menu`) and the driver's (bench/dumby/menu.py, test_menu.py).
+# Format: "ok <line>" or "err <line>". Longest action 600 ticks. Driver lines (view, label, quit) count as ok.
+ok walk_to -340
+ok walk_to 0
+ok walk left 60
+ok walk right 600
+ok jump
+ok jump 5
+ok dig_at 0 20
+ok dig_at -8 20 90
+ok place_at 16 0
+ok place_at 16 0 sand
+ok place_at 0 -8 water
+ok mine_back_at 0 -10
+ok mine_back_at 0 -10 45
+ok swim up 30
+ok swim down 30
+ok board
+ok leave
+ok thrust 40
+ok tilt left 10
+ok drop_block 12
+ok drop_block -12 gravel
+ok wait 30
+ok reset
+ok report that water went flying
+ok report "the boat spins"
+ok report
+ok view
+ok quit
+ok label model qwen3:8b
+ok   wait 30  
+ok dig_at +8 20
+err Wait 30
+err wait 30 please
+err wait thirty
+err wait 0
+err wait 601
+err walk up 10
+err walk right -5
+err dig_at 1.5 2
+err dig_at 300 0
+err dig_at 0
+err place_at 0 0 gold
+err swim sideways 10
+err board now
+err fly to mars
+err I will now walk left
+err walk_to 100001
+err label
+err jump 1 2
+err tilt right
+err `wait 30`
+err drop_block

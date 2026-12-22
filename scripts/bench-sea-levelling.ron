@@ -7,6 +7,9 @@
     description: "Spike 1 M2 (B3, a bench): in sea-wrap the whole planet is one body of water (about 2.57 million px, wrapping round). The player digs down from the sea floor into a dry chamber sealed under the start. The planet-wide body levels into it: the chamber fills, the leveller did the work, keeping the bodies up to date stays inside the repeatable rescan budget, and nothing is made or lost. The PASS line's water part shows the levelling time.",
     scenario: "sea-wrap",
     steps: [
+        // Measured with crumbs collected within 12 px of you; the game default became your mining reach (48 px,
+        // Hearty 22 Dec), which collects the dug crumbs this script counts or needs, so it keeps 12.
+        Debug(Set(key: "crumbs.collect_radius_px", value: Float(12.0))),
         Wait(60),
         Check(CountAround(what: Material("water"), dx: 0, dy: 48, rx: 39, ry: 23, min: 0, max: 0, from: Start)), // dry
         Check(Bodies(min: 1, max: 99)),
@@ -25,9 +28,11 @@
         Mark("opened"),
         Wait(900),
         // The chamber is x -40..39, y 24..71 (3,840 px): no air left in it. (Not "3,840 water": a few crumbs from the
-        // dig sink into it.)
+        // dig sink into it.) Re-measured in background walls part B (G-0039): every pixel the shaft's dig mines is now
+        // a crumb, and the shaft's crumbs sink into the chamber too: measured 3,705 water (135 px of crumbs), was
+        // 3,800..3,840 with only the dig's stray crumbs.
         Check(CountAround(what: Material("air"), dx: 0, dy: 48, rx: 40, ry: 24, min: 0, max: 0, from: Start)),
-        Check(CountAround(what: Material("water"), dx: 0, dy: 48, rx: 40, ry: 24, min: 3800, max: 3840, from: Start)),
+        Check(CountAround(what: Material("water"), dx: 0, dy: 48, rx: 40, ry: 24, min: 3680, max: 3720, from: Start)),
         Check(Levelled(min: 1, max: 999999)),
         // A repeatable cost gate (like ChunkSteps): measured 9,286 chunk rescans after the opening (M2 run 1); the
         // gate allows +13% before it fails, so a change that makes keeping the bodies up to date dearer shows here.

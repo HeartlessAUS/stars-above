@@ -39,6 +39,10 @@ pub struct BuildStamp {
     root: PathBuf,
     /// The newer commit found by the last check, if any.
     newer: Option<String>,
+    /// Fix run 9: the stamp missed a commit. HEAD moved to this (short) commit after the stamp was taken and before
+    /// the program file was written, so this build is probably from that commit, not `commit` (see
+    /// [`BuildStamp::check_stale_stamp`]). None = the stamp is right, or it can't be told.
+    pub stale: Option<String>,
     /// Seconds until the next check.
     next_check: f64,
 }
@@ -53,24 +57,51 @@ impl BuildStamp {
             git_dir: git_head::find_git_dir(project_root),
             root: project_root.to_path_buf(),
             newer: None,
+            stale: None,
             next_check: 0.0, // check on the first frame too
         }
     }
 
-    /// The stamp for the running program: the commit cargo stamped in, and the .exe's own date.
-    pub fn for_this_program(commit: &str, project_root: &Path) -> BuildStamp {
+    /// The stamp for the running program: the commit cargo stamped in, when it was stamped (`stamped_at`: seconds
+    /// since 1970, as text; empty or not a number = unknown) and the .exe's own date.
+    pub fn for_this_program(commit: &str, stamped_at: &str, project_root: &Path) -> BuildStamp {
         let built = std::env::current_exe()
             .and_then(std::fs::metadata)
             .and_then(|m| m.modified())
             .ok();
-        BuildStamp::new(commit, built, project_root)
+        let mut stamp = BuildStamp::new(commit, built, project_root);
+        stamp.check_stale_stamp(stamped_at.parse().ok());
+        stamp
     }
 
-    /// One line for the overlay and the console: `build 5014735, built 12 min ago`.
+    /// Fix run 9 (E-0054's fallback): did the stamp miss a commit? If HEAD's history shows it moving after the build
+    /// script stamped the commit (`stamped_at`, seconds since 1970) and before the program file was written, the
+    /// stamp is stale: remember the commit HEAD moved to ([`BuildStamp::stale`]). WHY: a stale stamp names the wrong
+    /// commit in every bug report without anyone noticing (nine of Hearty's reports said d32cd5f, from hours
+    /// earlier); this makes it visible in F3, the console and the reports, whatever made the stamp stale.
+    pub fn check_stale_stamp(&mut self, stamped_at: Option<u64>) {
+        let (Some(git), Some(stamped), Some(built)) = (&self.git_dir, stamped_at, self.built)
+        else {
+            return;
+        };
+        let Ok(built) = built.duration_since(SystemTime::UNIX_EPOCH) else {
+            return;
+        };
+        self.stale = git_head::moved_between(git, stamped, built.as_secs())
+            .map(|h| git_head::short(&h))
+            .filter(|h| *h != self.commit);
+    }
+
+    /// One line for the overlay and the console: `build 5014735, built 12 min ago`, plus a warning when the stamp is
+    /// stale (`build 5014735 (STALE STAMP: built after 3bf90fd), built 12 min ago`).
     pub fn line(&self, now: SystemTime) -> String {
+        let commit = match &self.stale {
+            Some(newer) => format!("{} (STALE STAMP: built after {newer})", self.commit),
+            None => self.commit.clone(),
+        };
         match self.built.and_then(|b| now.duration_since(b).ok()) {
-            Some(age) => format!("build {}, built {}", self.commit, age_text(age.as_secs())),
-            None => format!("build {}", self.commit),
+            Some(age) => format!("build {commit}, built {}", age_text(age.as_secs())),
+            None => format!("build {commit}"),
         }
     }
 
@@ -264,6 +295,36 @@ mod tests {
         fs::write(root.join(".git/refs/heads/main"), format!("{B}\n")).unwrap();
         s.check_now();
         assert_eq!(s.newer(), Some("89abcde"));
+    }
+
+    #[test]
+    fn a_stamp_that_missed_a_commit_says_so() {
+        // Fix run 9 (E-0054): stamped at second 1000 on commit A; HEAD moved to B at 2000; the program was written
+        // at 3000. The stamp missed B: the line says so. Stamped after the move (2500): all fine.
+        let root =
+            std::env::temp_dir().join(format!("sa-build-stamp-stale-{}", std::process::id()));
+        let git = root.join(".git");
+        fs::create_dir_all(git.join("logs")).unwrap();
+        fs::create_dir_all(git.join("refs/heads")).unwrap();
+        fs::write(git.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        fs::write(git.join("refs/heads/main"), format!("{B}\n")).unwrap();
+        fs::write(
+            git.join("logs/HEAD"),
+            format!("{A} {B} Example <example@example.com> 2000 +1100\tmerge: b\n"),
+        )
+        .unwrap();
+        let built = SystemTime::UNIX_EPOCH + Duration::from_secs(3000);
+        let mut s = BuildStamp::new(A, Some(built), &root);
+        s.check_stale_stamp(Some(1000));
+        assert_eq!(s.stale.as_deref(), Some("89abcde"));
+        assert_eq!(
+            s.line(built + Duration::from_secs(60)),
+            "build 0123456 (STALE STAMP: built after 89abcde), built 1 min ago"
+        );
+        s.check_stale_stamp(Some(2500));
+        assert_eq!(s.stale, None, "stamped after HEAD's last move");
+        s.check_stale_stamp(None);
+        assert_eq!(s.stale, None, "no stamp time: can't tell");
     }
 
     #[test]

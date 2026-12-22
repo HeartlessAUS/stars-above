@@ -1,0 +1,31 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Aim(x, y) is measured from the player's centre, y DOWN. Run it:
+//   cargo run -p sa_harness -- crumbs-collected            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "A block's worth of crumbs near you is pulled in and counted",
+    description: "Background walls part B (G-0039, I-0155; Hearty: 'if enough crumbs (the full amount of pixels in a block) is in a tiny range around the player, they get pulled towards the player and (for now) disappear'). The player mines the stone under its feet. Every mined pixel is a crumb beside the player's feet; once a block's worth (64) is within 12 px they fly into the player over 0.3 s and the player's collected tally goes up by one stone block. Nothing is made or lost: the conservation check counts them as 'collected'.",
+    scenario: "arena",
+    steps: [
+        Wait(60),
+        Check(Collected(min: 0, max: 0)),
+        Mark("mine"),
+        Aim(0, 16),                     // the stone under the player's feet
+        Hold(Dig),
+        // A block's worth has gathered: the crumbs are on their way in (drawn flying, every window sees them).
+        WaitUntil(CrumbsFlying(min: 1, max: 9999), 600),
+        Wait(12),                       // most of the way in (0.2 of 0.3 s)
+        Screenshot("pulling"),
+        WaitUntil(Collected(material: "stone", min: 1, max: 99), 60),
+        Release(Dig),
+        Wait(60),
+        Check(Collected(material: "stone", min: 1, max: 2)),
+        // Each block's worth is 64 crumbs: the tally keeps every pixel too.
+        Check(Collected(material: "stone", px: true, min: 64, max: 128)),
+        Check(CrumbsFlying(min: 0, max: 0)),
+        Check(MaterialTotal),
+        Check(ClientMatchesServer),
+        Check(FlightLogged("collected 1 stone block of crumbs")),
+        Screenshot("collected"),
+    ],
+)

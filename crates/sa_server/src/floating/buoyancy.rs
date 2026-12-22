@@ -61,13 +61,23 @@ impl FloatInfo {
 }
 
 /// The floating step's work numbers (F3, harness): pieces touching water now, how many of them are afloat, wakes
-/// because a waterline moved (since the start), and the last tick's time (µs).
+/// because a waterline moved (since the start), and the last tick's time (µs). Fix run 8: water pixels standing on
+/// floating ships' decks at the start of the tick (`floating/deck_water.rs`; flight log, `DeckWaterPeak`).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct FloatingStats {
     pub in_water: usize,
     pub afloat: usize,
     pub woken: u64,
     pub us: u64,
+    pub deck_water_px: u64,
+    /// Fix run 9: the tallest water standing above the sea right beside any floating body (px;
+    /// `floating/beside_ceiling.rs`; the flight log notes towers and plateaus). Fix run 10a: also thin pillars of
+    /// still water over or round floating bodies and round players (E-0051, E-0065).
+    pub water_above_sea_px: u64,
+    /// Fix run 10a (E-0058): the most whole turns any floating piece has made in one direction lately (its net turn,
+    /// fading over about 10 s, ÷ a full turn; `watch_turns`). A boat rocking on waves stays near 0; a block spinning
+    /// like a windmill climbs past 1 (the flight log and detector #12).
+    pub spin_turns: f64,
 }
 
 /// One piece's floating plan and what the harness and settling are told about it.
@@ -97,6 +107,7 @@ impl Server {
         self.room_water_lag(); // D3: the room water's lagged roll, the short way round (`floating/room_water.rs`)
         self.flood_rooms(); // run 4 (D4): water in and out through openings (`floating/flooding.rs`)
         self.room_water_loads(&mut plans); // D3: room water's weight (`floating/room_water.rs`)
+        self.hold_up_unsinkable(&mut plans); // run 5a (E2): with sinking off, at most 90% under (`floating/sinking.rs`)
         let afloat: BTreeSet<u32> = (infos.iter())
             .filter(|(_, i)| i.afloat)
             .map(|(id, _)| *id)
@@ -113,7 +124,45 @@ impl Server {
             afloat
         };
         self.crumble.set_afloat(no_settle);
+        // Fix run 8 (E-0041): the water these bodies push aside goes out beside them (`crumble/beside.rs`).
+        let beside = (self.floating.bodies.keys().copied())
+            .filter(|_| self.tuning.floating.water_out_beside)
+            .collect();
+        self.crumble.set_water_beside(beside);
+        // Fix run 9 (E-0047/E-0051): never above the sea round them (`floating/beside_ceiling.rs`).
+        let ceilings = self.beside_ceilings();
+        self.crumble.set_beside_ceilings(ceilings);
+        self.floating.float_stats.deck_water_px = self.deck_water_px(); // fix run 8 (`floating/deck_water.rs`)
+        self.floating.float_stats.water_above_sea_px = self.water_above_sea_px(); // fix run 9
+        self.floating.float_stats.spin_turns = self.watch_turns(); // fix run 10a (E-0058)
         self.floating.float_stats.us = started.elapsed().as_micros() as u64;
+    }
+
+    /// Fix run 10a (E-0058): every floating piece's net turn lately (see [`FloatingStats::spin_turns`]), and the most
+    /// whole turns any of them has made. Watching only: nothing here changes the game.
+    ///
+    /// ```text
+    ///   each tick: net = net × 0.9983 + (angle now − angle last tick, the short way round)
+    ///   a steady spin of w rad/s settles at net ≈ 10 × w  (so 0.63 rad/s, a turn every 10 s, reads 1 turn)
+    /// ```
+    fn watch_turns(&mut self) -> f64 {
+        const FADE: f64 = 1.0 - 1.0 / 600.0; // about 10 s at 60 ticks a second
+        let tau = std::f64::consts::TAU;
+        let mut turns = BTreeMap::new();
+        let mut most: f64 = 0.0;
+        for id in self.floating.bodies.keys() {
+            let Some(p) = self.crumble.pieces().get(id) else {
+                continue;
+            };
+            let angle = p.pose.angle;
+            let (last, net) = self.floating.turns.get(id).copied().unwrap_or((angle, 0.0));
+            let step = (angle - last + std::f64::consts::PI).rem_euclid(tau) - std::f64::consts::PI;
+            let net = net * FADE + step;
+            most = most.max(net.abs() / tau);
+            turns.insert(*id, (angle, net));
+        }
+        self.floating.turns = turns;
+        most
     }
 
     /// The pieces water can hold up: every piece but those frozen by a safety net (`BodyKind::floats`).
@@ -155,6 +204,13 @@ impl Server {
             share: under / total.max(1) as f64,
             drag_per_s: WATER_DRAG_PER_S * self.tuning.floating.water_drag,
             wake: moved,
+            // Fix run 10a (E-0058): on sloping water the push turns a small body as if square to the surface.
+            slope: if piece.bounds().2 - piece.bounds().0 <= self.tuning.floating.slope_buoyancy_px
+            {
+                wl.slope()
+            } else {
+                0.0
+            },
             ..FloatPlan::default()
         };
         let info = FloatInfo {
@@ -267,6 +323,86 @@ mod tests {
             }
         }
         b
+    }
+
+    /// Fix run 10a (E-0058, the windmill): a 16 × 16 planks block (density 0.7) under a waterline 4.5 px higher on
+    /// the left than on the right, 19 px apart (what the harbour's planks block read while it spun), started tilted
+    /// 17°. With the push straight up (slope 0 in the plan: before fix run 10a) it never rests and turns round and
+    /// round; with the slope in the plan it falls asleep within 10 s. Also on 2 and 8 px slopes and level water.
+    #[test]
+    fn a_small_block_on_sloping_water_comes_to_rest() {
+        let ride = |slope_px: f64, with_slope: bool| -> (bool, f64) {
+            let mut p = one_planks_block();
+            let b = block(16, 16, sa_world::Material::Crate as u8);
+            let kg = water_kg_per_px(
+                &MaterialTable::builtin(),
+                &b,
+                p.piece_motion(1).unwrap().mass,
+            );
+            let wl = Waterline {
+                left: Some(Side {
+                    x: 90,
+                    y: 100.0 - slope_px,
+                }),
+                right: Some(Side { x: 109, y: 100.0 }),
+            };
+            let (mut turned, mut last) = (0.0, 0.3);
+            for _ in 0..600 {
+                let (pose, _) = p.piece_pose(1).unwrap();
+                turned += (pose.angle - last).abs();
+                last = pose.angle;
+                let (under, centre, total) = under_water(&b, None, pose, &wl);
+                let plan = FloatPlan {
+                    displaced_kg: under * kg,
+                    centre,
+                    share: under / total as f64,
+                    drag_per_s: WATER_DRAG_PER_S,
+                    slope: if with_slope { wl.slope() } else { 0.0 },
+                    ..FloatPlan::default()
+                };
+                p.set_float_plans(BTreeMap::from([(1, plan)]));
+                p.step(1.0 / 60.0, 900.0);
+            }
+            (p.piece_pose(1).unwrap().1, turned)
+        };
+        let (asleep, turned) = ride(4.5, false);
+        assert!(
+            !asleep && turned > 6.0,
+            "fail-first: straight up, it spins ({turned:.1} rad in 10 s, asleep {asleep})"
+        );
+        for slope in [0.0, 2.0, 4.5, 8.0] {
+            let (asleep, turned) = ride(slope, true);
+            assert!(
+                asleep,
+                "slope {slope}: asleep after 10 s ({turned:.1} rad turned)"
+            );
+            assert!(turned < 2.0, "slope {slope}: turned {turned:.1} rad");
+        }
+    }
+
+    /// A 16 × 16 planks block (density 0.7, as `crumble.rs` scales it) tilted 0.3 rad at (100, 100) in an empty sky.
+    fn one_planks_block() -> crate::physics::Physics {
+        use sa_world::{Material, WorldSize};
+        let t = MaterialTable::builtin();
+        let size = WorldSize {
+            chunks_x: 4,
+            chunks_y: 8,
+        };
+        let w = World::new_filled(size, 0, Material::Air);
+        let mut p = crate::physics::Physics::new(&w, &t, 32);
+        let pose = Pose {
+            x: 100.0,
+            y: 100.0,
+            angle: 0.3,
+        };
+        p.add_piece(
+            1,
+            &block(16, 16, Material::Crate as u8),
+            pose,
+            32,
+            0.7 * 4.0,
+        );
+        p
     }
 
     /// A level 16 × 16 body whose bottom is 5.5 px under a flat waterline: 5.5 rows × 16 under, centred 2.75 px

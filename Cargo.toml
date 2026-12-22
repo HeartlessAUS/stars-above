@@ -47,6 +47,10 @@ rapier2d = "=0.36.1"
 # panics when a file can't be written. NOT a new crate: macroquad already builds this exact version (with png and
 # tga), so nothing new is downloaded or compiled. Licence: MIT OR Apache-2.0.
 image = { version = "=0.24.9", default-features = false, features = ["png"] }
+# Fix run 10b (I-0070): agent windows open behind your work (apps/mq_client/src/agent_window.rs). NOT a new crate:
+# macroquad's window layer (miniquad) already builds this exact version with these features on Windows, so nothing
+# new is downloaded or compiled. Licence: MIT OR Apache-2.0.
+winapi = { version = "=0.3.9", features = ["winuser", "windef"] }
 # postcard: things to compact bytes (MIT OR Apache-2.0; 2.0 is still a release candidate, so 1.2), without its
 # embedded-device extras. Used by M6 saves (G-0018: serde → postcard → lz4_flex) and M7's message bytes (G-0017).
 postcard = { version = "=1.2.0", default-features = false, features = ["use-std"] }

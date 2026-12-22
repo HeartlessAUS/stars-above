@@ -237,6 +237,22 @@ pub struct Tuning {
     /// The sky's world settings (`sky_tuning.rs`): what holds blocks up in the sky and how fast sand falls up there.
     /// A save from before run 3 loads with the defaults.
     pub sky: crate::sky_tuning::SkyTuning,
+    // ---- Spike 1 M3 run 5b (wrap-up finding 3, Q-0032 option 1; appended LAST before the unsaved `planet`) ----
+    /// A separate budget for "permanent" pieces: pieces afloat on water (they never settle, C4) and pieces in orbit
+    /// (they orbit for ever, Q-0030). Up to this many of them don't count toward `max_pieces`, so they can't stall
+    /// every collapse in the world; more than this many count as ordinary pieces again. 0 = the old way (every piece
+    /// counts). 0 to 2,000. A save from before run 5b loads with the default (100).
+    pub max_permanent_pieces: u32,
+    // ---- Background walls (G-0039; appended LAST before the unsaved `planet`) ----
+    /// The back walls' world settings (`background.rs`): how much BUILT back wall holds up the block in front. A save
+    /// from before background walls loads with the defaults.
+    pub background: crate::background::BackgroundTuning,
+    // ---- Background walls part B: mining crumbs (G-0039; appended LAST before the unsaved `planet`) ----
+    /// Mining's crumb switch (`collect.rs`): every mined pixel drops a crumb. A save from before part B loads with the
+    /// defaults.
+    pub mining: crate::collect::MiningTuning,
+    /// Collecting mining crumbs and when they settle (`collect.rs`).
+    pub crumbs: crate::collect::CrumbsTuning,
     /// The planet's shape (average ground, ring radius), from the world's size. NOT saved or sent (`serde(skip)`):
     /// the server sets it for every new or loaded world and a guest after decoding this struct
     /// ([`Tuning::set_planet`]). WHY here: so [`Tuning::gravity_px_at`] stays a function of the height alone.
@@ -430,6 +446,10 @@ impl Default for Tuning {
             space: SpaceTuning::default(),
             floating: FloatingTuning::default(),
             sky: crate::sky_tuning::SkyTuning::default(),
+            max_permanent_pieces: 100, // run 5b (Q-0032 option 1)
+            background: crate::background::BackgroundTuning::default(), // background walls (G-0039)
+            mining: crate::collect::MiningTuning::default(), // part B: mining crumbs
+            crumbs: crate::collect::CrumbsTuning::default(), // part B: collecting them
             planet: PlanetShape::default(),
         }
     }

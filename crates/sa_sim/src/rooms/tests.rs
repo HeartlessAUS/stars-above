@@ -119,6 +119,70 @@ fn a_hole_through_the_bulkhead_is_an_internal_opening() {
     assert!(!r.breached(2) && !r.breached(3));
 }
 
+/// Fix run 10a (E-0059): the boat's cabin (walls: its roof; doorways each side) with the whole roof dug away from
+/// outside is wall-less; dissolved, it has no pixels, the holds keep theirs and their numbers. With the roof whole, or
+/// with one roof block left, it isn't wall-less; a hold with a hole in its side never is.
+#[test]
+fn a_cabin_without_its_roof_is_wall_less_and_dissolves() {
+    let (w, h, k) = picture(&BOAT);
+    let mut r = ShipRooms::build(w, h, &k);
+    assert!(
+        r.wall_less().is_empty(),
+        "the whole boat: every room has walls"
+    );
+    r.dig_keeping_outside(&block(0, 6), true);
+    for bx in [6, 7, 9, 10] {
+        r.dig_keeping_outside(&block(bx, 0), true);
+    }
+    assert!(
+        r.wall_less().is_empty(),
+        "the middle roof block left over the cabin"
+    );
+    r.dig_keeping_outside(&block(8, 0), true);
+    assert_eq!(r.wall_less(), vec![1], "the cabin: only the deck under it");
+    r.dissolve(1);
+    assert_eq!(r.count(), 3, "room numbers stay");
+    let sizes: Vec<usize> = (1..=3).map(|i| r.cells(i).len()).collect();
+    assert_eq!(sizes, vec![0, 1344 + 64, 1344]);
+    assert_eq!(r.room_at(9 * 8, 2 * 8), 0, "the old cabin is outside space");
+    assert!(r.wall_less().is_empty(), "a gone room isn't listed again");
+}
+
+/// Fix run 9 (E-0029, E-0056): keeping outside, a hole dug in from outside through a room's ROOF joins no room (the
+/// cabin keeps its size and opens onto the hole); a hole in a side wall (the bow) or a bulkhead joins as before.
+#[test]
+fn a_hole_dug_in_from_outside_stays_outside() {
+    let (w, h, k) = picture(&BOAT);
+    let mut r = ShipRooms::build(w, h, &k);
+    r.dig_keeping_outside(&block(8, 0), true);
+    assert_eq!(
+        r.cells(1).len(),
+        576,
+        "the roof hole stayed outside the cabin"
+    );
+    assert!(r.breached(1));
+    let roof = (r.openings().iter()).filter(|o| o.to == Side::Outside && o.room == 1 && o.y == 8);
+    assert!(roof.count() >= 8, "the cabin opens onto the hole");
+    r.dig_keeping_outside(&block(0, 6), true);
+    assert_eq!(
+        r.cells(2).len(),
+        1344 + 64,
+        "a side-wall hole joins as before"
+    );
+    let mut rows = BOAT;
+    rows[5] = "W.......W.......W";
+    let (w, h, k) = picture(&rows);
+    let mut r = ShipRooms::build(w, h, &k);
+    let before = r.cells(2).len() + r.cells(3).len();
+    r.dig_keeping_outside(&block(8, 6), true);
+    assert_eq!(
+        r.cells(2).len() + r.cells(3).len(),
+        before + 64,
+        "the bulkhead hole joined the holds"
+    );
+    assert!(!r.breached(2) && !r.breached(3));
+}
+
 /// D3: the fill holds exactly `count` pixels, deepest first, the same in two copies at any angle; tilted, its middle
 /// moves to the low side.
 #[test]
@@ -358,6 +422,14 @@ proptest! {
             let mut rebuilt = rebuilt;
             rebuilt.refresh();
             prop_assert_eq!(r.openings(), rebuilt.openings(), "openings = from scratch");
+            // M3 F2 (saves): the rooms as a save keeps them (kinds + room map) come back exactly.
+            let saved = ShipRooms::from_saved(w, h, &r.kinds(), r.room_map()).expect("a save fits");
+            prop_assert_eq!(saved.room_map(), r.room_map(), "saved room map");
+            prop_assert_eq!(saved.openings(), r.openings(), "saved openings");
+            prop_assert_eq!(saved.count(), r.count(), "saved rooms");
+            let saved_br: Vec<bool> = (1..=rooms).map(|i| saved.breached(i)).collect();
+            let live_br: Vec<bool> = (1..=rooms).map(|i| r.breached(i)).collect();
+            prop_assert_eq!(saved_br, live_br, "saved breaches");
         }
     }
 }

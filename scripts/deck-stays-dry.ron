@@ -1,0 +1,26 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- deck-stays-dry            (no window, prints PASS/FAIL)
+//
+// Fix run 8 (E-0041, E-0034, Hearty: "ships deck cannot be clear of water"): the harbour at its defaults. Once the
+// drops have landed and their waves died down (20 s), the boats' decks and roofs stay dry for a whole minute: no
+// water stands on them above the
+// sea beside them. Before fix run 8 a resting boat's sub-pixel dip pushed the water under its keel straight up
+// through the hull onto its deck (crumble find_room), so a deck was never clear for long. Fixed by
+// `floating.water_out_beside` (on): that water goes out beside the hull instead (`crumble/beside.rs`).
+// `deck-wet-beside-off` keeps the old rule checked (the setting off: water does stand on the deck).
+#![enable(implicit_some)]
+(
+    title: "Harbour: a resting boat's deck stays dry for a minute",
+    description: "Fix run 8 (E-0041, E-0034): in the harbour at its defaults, from 20 s on (the drops have landed and their waves died down) no water stands on either boat's deck or roof above the sea beside it for 60 s, and the harbour boat stays dry inside. Water and material totals exact.",
+    scenario: "harbour",
+    steps: [
+        Wait(1200),                                           // the drops land and their waves die down (20 s)
+        Mark("settled"),
+        Wait(3600),                                           // a whole minute at rest
+        Check(DeckWaterPeak(min: 0, max: 0)),                 // no water ever stood on a deck
+        Check(AllShipsRoomWaterPeak(max: 0)),                 // and none got inside
+        Screenshot("dry decks after a minute"),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

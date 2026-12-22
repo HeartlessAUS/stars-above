@@ -1,4 +1,4 @@
-//! The **debug panel** (F5): change how the game feels while you play. Fifteen tabs:
+//! The **debug panel** (F5): change how the game feels while you play. Sixteen tabs:
 //! - **Movement**: gravity, step-up, run and jump speed.
 //! - **Mining**: the block-mining experiment (mode, order, speed, multi-block edge).
 //! - **Sand & water** (M3): pause / single step / speed of the simulation, fall and flow numbers, swimming, and the
@@ -35,6 +35,8 @@
 //! - **Look** (visual bench, G-0028, `debug_panel/look_tab.rs`): where moving things sit, how turning things look,
 //!   how the camera moves, stepped angles, and the four look presets. YOUR window's settings, never sent to the
 //!   server (drawing only).
+//! - **Floating** (Spike 1 M3 run 6a, G-0024 F1, `debug_panel/floating_tab.rs`): every floating, walking-aboard,
+//!   flooding, digging and sinking setting in one tab, and what the floating things did last tick.
 //!
 //! Every tuning change is sent to the server as a `DebugCmd` message (the same way a host will tune a multiplayer
 //! game), so what you feel is exactly what the server does. The tool choice is yours alone (each player picks their
@@ -62,12 +64,14 @@ use sa_client::session::{Role, Session};
 use sa_net::{DebugCmd, PlaceTool, RemoveTool};
 use sa_server::SupportStats;
 
+mod floating_tab; // Spike 1 M3 run 6a (F1)
 mod groundwork_tab; // Spike 1 M0
 mod look_tab; // visual bench (G-0028)
 mod particles_tab;
 pub(crate) mod rows; // Spike 1 bridge (G-0025 T4): every setting's widget, drawn from the settings table
 mod ship_tab; // M5
 mod space_tab; // Spike 1 M1 run 2
+mod tick_box; // fix run 8 (E-0043): tick boxes with a tick
 mod water_tab; // Spike 1 M2
 
 /// What this player's buttons do (F5 "Tools" tab). Sent with every input, so the server applies it.
@@ -111,8 +115,12 @@ const LABEL_W: f32 = 255.0;
 /// makes thirteen: THREE rows of five (105 px each again, room for 15), so M1's Space tab can join the third row
 /// without squeezing any label; the panel grew by one row (22 px) so the tabs' contents keep their room. Spike 1 M1
 /// run 2's Space tab (13) joins the third row as planned: fourteen tabs, the third row four wide. The visual bench's
-/// Look tab (14, G-0028) fills the third row's last place: fifteen tabs, three full rows of five.
-const TABS: [&str; 15] = [
+/// Look tab (14, G-0028) fills the third row's last place: fifteen tabs, three full rows of five. Spike 1 M3 run 6a's
+/// **Floating** tab (15) is appended after Look (append only: every tab keeps its number). Sixteen tabs would need a
+/// fourth row of five (22 px taken from every tab's content), so the rows go back to SIX a row (88 px each, as at
+/// twelve tabs): three rows of 6, 6 and 4, room for M4's Wind (16) and one more. The longest label, "Sand & water",
+/// is 84 px; "Floating" is 56 px.
+const TABS: [&str; 16] = [
     "Movement",
     "Mining",
     "Sand & water",
@@ -128,10 +136,25 @@ const TABS: [&str; 15] = [
     "Water",
     "Space",
     "Look",
+    "Floating",
 ];
 
-/// How many tabs go in each row (three rows since Spike 1 M2).
-const TABS_PER_ROW: usize = 5;
+/// How many tabs go in each row (three rows since Spike 1 M2; six a row since M3 run 6a's Floating tab).
+const TABS_PER_ROW: usize = 6;
+
+/// Fix run 7: the F5 panel open on tab `name` at start (`--panel <name>` on the command line, e.g. `--panel Look`),
+/// else None. WHY: agent screenshots can't show the panel (macroquad draws it after the screenshot), so an agent
+/// opens it this way and grabs the whole window from outside instead.
+pub(crate) fn tab_from_args() -> Option<u32> {
+    let args: Vec<String> = std::env::args().collect();
+    let name = args
+        .iter()
+        .position(|a| a == "--panel")
+        .and_then(|i| args.get(i + 1))?;
+    TABS.iter()
+        .position(|t| t.eq_ignore_ascii_case(name))
+        .map(|i| i as u32)
+}
 
 /// Top-right corner, clear of the F3 overlay on the left.
 fn panel_pos() -> Vec2 {
@@ -179,52 +202,61 @@ pub fn show(
         .label("Debug (F5)")
         .movable(false)
         .ui(&mut root_ui(), |ui| {
-            tab_rows(ui, tab);
-            // A guest has no server of its own: the sliders show the host's numbers (read-only), but every count the
-            // server keeps (support, pieces, particles, ships) reads 0 here. Say so once at the top of the tabs that
-            // show counts, rather than leave zeros that look like "nothing happened" (found after M5, 17 Dec).
-            if session.role() == Role::Guest && matches!(*tab, 6 | 8 | 10 | 12 | 13) {
-                ui.label(
-                    None,
-                    "Guest window: the counts below are kept by the host (0 here).",
-                );
-            }
-            match *tab {
-                0 => {
-                    gravity_section(ui, &t, &mut cmds);
-                    movement_section(ui, &t, &mut cmds);
+            // Fix run 8 (E-0043): tick boxes show a tick when on (`debug_panel/tick_box.rs`).
+            tick_box::with_tick_skin(ui, |ui| {
+                tab_rows(ui, tab);
+                // A guest has no server of its own: the sliders show the host's numbers (read-only), but every count the
+                // server keeps (support, pieces, particles, ships) reads 0 here. Say so once at the top of the tabs that
+                // show counts, rather than leave zeros that look like "nothing happened" (found after M5, 17 Dec).
+                if session.role() == Role::Guest && matches!(*tab, 6 | 8 | 10 | 12 | 13 | 15) {
+                    ui.label(
+                        None,
+                        "Guest window: the counts below are kept by the host (0 here).",
+                    );
                 }
-                1 => mining_section(ui, &t, &mut cmds),
-                2 => {
-                    if ui.button(None, "reload materials.ron") {
-                        reload = true;
+                match *tab {
+                    0 => {
+                        gravity_section(ui, &t, &mut cmds);
+                        movement_section(ui, &t, &mut cmds);
                     }
-                    sand_and_water_section(ui, &t, &mut cmds);
+                    1 => mining_section(ui, &t, &mut cmds),
+                    2 => {
+                        if ui.button(None, "reload materials.ron") {
+                            reload = true;
+                        }
+                        sand_and_water_section(ui, &t, &mut cmds);
+                    }
+                    3 => in_sand_section(ui, &t, &mut cmds),
+                    4 => crumbs_section(ui, &t, &mut cmds),
+                    5 => tools_section(ui, &t, tools, &mut cmds),
+                    6 => {
+                        crumble_section(ui, &t, support.unwrap_or_default(), &mut cmds);
+                        pieces_section(ui, &t, pieces, &mut tools.show_colliders, &mut cmds);
+                    }
+                    7 => world_action = world_section(ui, world),
+                    8 => particles_tab::section(ui, &t, pieces, particles, &mut cmds),
+                    9 => net_action = net.section(ui, &net_info, &t, &mut cmds),
+                    10 => ship_tab::section(ui, &t, session.ship_stats(), &mut cmds), // M5
+                    11 => groundwork_tab::section(ui, &t, session.sim_stats(), &mut cmds), // Spike 1 M0
+                    12 => water_tab::section(ui, &t, session.water_stats(), &mut cmds), // Spike 1 M2
+                    13 => {
+                        // Spike 1 M1 run 2
+                        let (stats, names) = space.clone().unwrap_or_default();
+                        preset_action = space_tab::section(ui, &t, stats, &names, &mut cmds);
+                    }
+                    14 => look_tab::section(ui, settings), // visual bench: window settings, nothing sent
+                    _ => floating_tab::section(
+                        ui,
+                        &t,
+                        floating_tab::Counts::read(session),
+                        &mut cmds,
+                    ), // M3 (15)
                 }
-                3 => in_sand_section(ui, &t, &mut cmds),
-                4 => crumbs_section(ui, &t, &mut cmds),
-                5 => tools_section(ui, &t, tools, &mut cmds),
-                6 => {
-                    crumble_section(ui, &t, support.unwrap_or_default(), &mut cmds);
-                    pieces_section(ui, &t, pieces, &mut tools.show_colliders, &mut cmds);
-                }
-                7 => world_action = world_section(ui, world),
-                8 => particles_tab::section(ui, &t, pieces, particles, &mut cmds),
-                9 => net_action = net.section(ui, &net_info, &t, &mut cmds),
-                10 => ship_tab::section(ui, &t, session.ship_stats(), &mut cmds), // M5
-                11 => groundwork_tab::section(ui, &t, session.sim_stats(), &mut cmds), // Spike 1 M0
-                12 => water_tab::section(ui, &t, session.water_stats(), &mut cmds), // Spike 1 M2
-                13 => {
-                    // Spike 1 M1 run 2
-                    let (stats, names) = space.clone().unwrap_or_default();
-                    preset_action = space_tab::section(ui, &t, stats, &names, &mut cmds);
-                }
-                _ => look_tab::section(ui, settings), // visual bench (14): window settings, nothing sent
-            }
-            // Spike 1 bridge (T4): this tab's settings with no hand-made place, then the last change's help.
-            let name = TABS[(*tab as usize).min(TABS.len() - 1)];
-            rows::more(ui, &t, name, &mut cmds);
-            rows::footer(ui, name);
+                // Spike 1 bridge (T4): this tab's settings with no hand-made place, then the last change's help.
+                let name = TABS[(*tab as usize).min(TABS.len() - 1)];
+                rows::more(ui, &t, name, &mut cmds);
+                rows::footer(ui, name);
+            });
         });
     for c in cmds {
         session.debug(c);
@@ -355,6 +387,19 @@ fn crumbs_section(ui: &mut Ui, t: &sa_server::Tuning, cmds: &mut Vec<DebugCmd>) 
     row(ui, t, "sim.crumb_check_ticks", cmds);
     // M4 slice 3: settle rubble and landed debris never fade. Labelled (!): off = the M3 rule, rubble can vanish.
     row(ui, t, "sim.only_mining_crumbs_fade", cmds);
+    // Background walls part B (G-0039): every mined pixel drops a crumb; a block's worth near you is collected.
+    mining_crumbs_rows(ui, t, cmds);
+}
+
+/// Background walls part B (G-0039, I-0155): mining crumbs and collecting them (`sa_server` `collect.rs`).
+fn mining_crumbs_rows(ui: &mut Ui, t: &sa_server::Tuning, cmds: &mut Vec<DebugCmd>) {
+    ui.separator();
+    row(ui, t, "mining.drops_crumbs", cmds);
+    row(ui, t, "crumbs.collect_px", cmds);
+    row(ui, t, "crumbs.collect_radius_px", cmds);
+    row(ui, t, "crumbs.collect_s", cmds);
+    row(ui, t, "crumbs.pack_after_s", cmds);
+    row(ui, t, "crumbs.collect_any", cmds);
 }
 
 /// The player's body in sand (M3b plan, G-0013). "Depth" = rows of loose sand pressing on the side you move
@@ -483,7 +528,12 @@ fn pieces_section(
     // V-0010 M3: what a piece covers and can't push out within 64 px goes to the nearest free spots found by one
     // search. Labelled (!): low = sand and water stay hidden inside big pieces.
     row_box(ui, t, "push_search_cells", cmds);
-    ui.checkbox(hash!(), "show colliders (debug drawing)", show_colliders);
+    tick_box::tick_box(
+        ui,
+        hash!(),
+        "show colliders (debug drawing)",
+        show_colliders,
+    );
     ui.label(
         None,
         &format!(

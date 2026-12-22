@@ -57,6 +57,10 @@ mod water_checks;
 mod space_checks;
 // Spike 1 M3: the walking-aboard checks (`FeetSlip`, `OnGroundShare`, `FeetMoved`…).
 mod floating_checks;
+// Background walls (G-0039): the `Background` check.
+mod back_checks;
+// Background walls part B (G-0039): the mining-crumb checks (`Collected`, `CrumbsDropped`, `CrumbsFlying`).
+mod crumb_checks;
 pub use floating_checks::FloatBody; // run 3: which body `Submerged` and `Bob` look at
 // Spike 1 bridge: the sky checks (`SkyChunks`; run 3 adds `OrbitingPieces`, `SupportBand`).
 mod sky_checks;
@@ -70,6 +74,8 @@ pub mod report_steps;
 pub mod to_script;
 // Fix run 5: `--to-script` adds its own script to publish.json's exclude list (recordings stay private).
 pub mod publish_guard;
+// Spike 1 M3 run 5b: where the ticks' time went over a run (`--replay`, `--cost`).
+pub mod tick_costs;
 
 // ------------------------------------------------------------------------------------------------------------
 // The script file
@@ -137,6 +143,11 @@ pub enum Key {
     /// A / D while riding with key controls: tilt the ship left / right.
     TiltLeft,
     TiltRight,
+    // ---- Background walls (G-0039) ----
+    /// Mine the back wall at the aim (right click's default job in a window, setting `edit.right_click`).
+    MineBack,
+    /// Build a back wall of the selected block at the aim (`edit.right_click` = place_background).
+    PlaceBack,
 }
 
 /// One step. Steps that take time (`Wait`, `WatchStill`) run ticks; every other step happens instantly.
@@ -245,6 +256,12 @@ pub enum Step {
     /// script's, as the number keys would). The window carries a command out at the start of its next frame, so put a
     /// `Wait(2)` before a `Screenshot`. Headless runs have no menu and ignore it.
     Menu(String),
+    /// Fix run 10b (E-0061; appended): a click shorter than one tick, the way a fast screen sends it. One tick runs
+    /// through the session's frame clock (`Session::update`) as two frames: the first with `key` down, the second
+    /// with it up again, so the press is remembered (latched) until the tick uses it. Plain `Hold`/`Release` steps
+    /// never show this, because the harness gives every tick its own frame. Host only (no guests).
+    /// Example: `Select("water"), Aim(0, -40), Tap(MineBack)`.
+    Tap(Key),
 }
 
 /// Things a script can check.
@@ -656,6 +673,86 @@ pub enum Check {
         max: u32,
         exact: bool,
     },
+    // ---- Spike 1 M3 run 5b (E-0023): guests a few ticks behind a world that never stops moving (`net.rs`) ----
+    /// Every guest is in the game, has every piece the server has (pixels exact; poses may lag), and every chunk its
+    /// copy has different from the server's is one the server knows is still on its way (waiting in that guest's
+    /// outbox) for at most `max_ticks`. WHY beside `ClientsAgree`: near a bobbing boat a few water pixels change every
+    /// tick for ever, and a guest gets a chunk at most every `net.chunk_gap` ticks, so the two worlds are never equal
+    /// on the same tick; this proves the guest is only that far behind and that everything it was sent is exact.
+    GuestsBehind { max_ticks: u64 },
+    // ---- Spike 1 M3 run 5a: digging ships and sinking (`floating_checks.rs`); the scenario's FIRST ship ----
+    /// Its rooms' opening pixels NOW (room pixels next to the outside, a doorway or another room, all rooms added
+    /// up): 0 for a sealed ship; a dug hole makes some.
+    Openings { min: u32, max: u32 },
+    /// Fix run 9 (E-0029/E-0056): how many pixels room `room` of the scenario's first ship has NOW (its size; a hole
+    /// dug in from outside no longer adds to it).
+    RoomSize { room: u16, min: u32, max: u32 },
+    /// It is sunk now (its highest pixel under the waterline beside it): `ShipSunk(true)`; with `WaitUntil` a script
+    /// measures how long a holed boat takes to go down.
+    ShipSunk(bool),
+    /// Pixels players dug out of ships' hulls since the last `Mark` (all ships).
+    ShipDug { min: u64, max: u64 },
+    /// The share of ticks since the last `Mark` player 0 was aboard a ship (in its own frame), percent.
+    AboardShare { min_pct: f64, max_pct: f64 },
+    /// The most of it that was under water on any tick since the last `Mark`, percent (sinking off: at most 90).
+    SubmergedPeak { min_pct: f64, max_pct: f64 },
+    /// Run 5a: the flight log holds an event whose text contains this (e.g. `FlightLogged("sunk")`): the story a bug
+    /// report would tell.
+    FlightLogged(String),
+    /// The most water in all rooms of ALL the scenario's ships added up, on any tick since the last `Mark` (the
+    /// harbour's sealed boat is its second ship: `AllShipsRoomWaterPeak(max: 0)` = no ship took a pixel).
+    AllShipsRoomWaterPeak { max: u32 },
+    /// Fix run 8 (E-0041, E-0034): the most water pixels standing on ALL floating ships' decks and roofs (above the
+    /// sea beside them; `floating/deck_water.rs`) on any tick since the last `Mark`: `DeckWaterPeak(min: 0, max: 0)`
+    /// = the decks stayed dry.
+    DeckWaterPeak { min: u64, max: u64 },
+    /// Fix run 9 (E-0047/E-0051/E-0057/E-0058): the tallest water standing above the sea right beside any floating
+    /// body (px; `floating/beside_ceiling.rs`) NOW: `WaterAboveSea(max: 8)` = no tower or plateau.
+    WaterAboveSea { max: u64 },
+    /// Fix run 9: the same, the most on any tick since the last `Mark`.
+    WaterAboveSeaPeak { max: u64 },
+    // ---- Background walls (G-0039; `back_checks.rs`) ----
+    /// Back-wall pixels in a rectangle `x, y` (top-left) `w × h`, in pixels from the scenario's start corner (y
+    /// down): at least `min`, at most `max`. `built: true` counts only BUILT back walls (the ones that hold up the
+    /// block in front). Example: `Background(x: 0, y: 8, w: 8, h: 8, min: 0, max: 0)` = that block's back wall is gone.
+    Background {
+        x: i64,
+        y: i64,
+        w: i64,
+        h: i64,
+        min: usize,
+        max: usize,
+        #[serde(default)]
+        built: bool,
+    },
+    // ---- Background walls part B: mining crumbs (G-0039; `crumb_checks.rs`) ----
+    /// Blocks' worth (or, `px: true`, pixels) of `material` ("" = all) in a player's collected tally: the host's own
+    /// (`client: 0`, the default) or guest `client`'s copy. Example: `Collected(material: "dirt", min: 1, max: 1)`.
+    Collected {
+        #[serde(default)]
+        client: u32,
+        #[serde(default)]
+        material: String,
+        min: u64,
+        max: u64,
+        #[serde(default)]
+        px: bool,
+    },
+    /// Crumbs mining dropped since the start, of `material` ("" = all), or with `back: true` those from back walls.
+    CrumbsDropped {
+        #[serde(default)]
+        material: String,
+        min: u64,
+        max: u64,
+        #[serde(default)]
+        back: bool,
+    },
+    /// Crumbs being pulled into a player right now.
+    CrumbsFlying { min: u32, max: u32 },
+    // ---- Fix run 10a (E-0051/E-0065; `floating_checks.rs`) ----
+    /// The most water stood above the sea round a floating body or a player on any tick since the last `Mark` was at
+    /// least `min` px: a guard script's proof that a switched-off bound lets pillars grow again.
+    WaterAboveSeaPeakAtLeast { min: u64 },
 }
 
 /// Which pixels a count looks for.
@@ -846,6 +943,8 @@ pub struct Runner {
     next: usize,
     /// Ticks left in the current `Wait` / `WatchStill`.
     ticks_left: u32,
+    /// Fix run 10b (E-0061): a `Tap(key)` waiting for its tick (that tick runs as a press frame and a release frame).
+    tap: Option<Key>,
     /// Height range seen during a `WatchStill`: (lowest y, highest y, tolerance).
     watching: Option<(f64, f64, f64)>,
     /// What each client is holding and pointing at (index = client; 0 = the host's own player), and which client
@@ -939,6 +1038,8 @@ pub struct Runner {
     recorder_settings: sa_client::recorder::RecorderSettings,
     /// Report key run 2: the last `FileReport`'s folder (`ReportWritten` checks it).
     last_report: Option<PathBuf>,
+    /// Spike 1 M3 run 5b: every tick's split by part (`tick_costs.rs`; `--replay` and `--cost` print it).
+    costs: tick_costs::CostLog,
 }
 
 impl Runner {
@@ -948,6 +1049,7 @@ impl Runner {
             script,
             next: 0,
             ticks_left: 0,
+            tap: None,
             watching: None,
             ctl: vec![Controls::default(); clients],
             driving: 0,
@@ -1004,6 +1106,7 @@ impl Runner {
             piece_depth_since_mark: 0,
             recorder_settings: Default::default(),
             last_report: None,
+            costs: Default::default(),
         }
     }
 
@@ -1134,8 +1237,14 @@ impl Runner {
         match run.replay.step(s) {
             Ok(true) => {
                 self.ticks += 1;
+                self.costs.push(s.tick_cost(), &s.sim_stats()); // run 5b: where the replayed tick's time went
                 self.watch.observe(s, self.ticks); // nothing made or lost, as on every scripted tick
                 self.watch_player(s, None); // the detectors look at replayed ticks too
+                if let Some(mark) = self.mark.as_mut() {
+                    // Fix run 10a: the floating checks' peaks (`WaterAboveSeaPeak`, `DeckWaterPeak`, ...) see
+                    // replayed ticks too, so a report's script can check them.
+                    floating_checks::observe(&mut mark.floating, s, false);
+                }
                 Some(Advance::Ticked)
             }
             Ok(false) => {
@@ -1325,6 +1434,11 @@ impl Runner {
                 }
             }
             Step::Menu(cmd) => self.view.menu.push(cmd), // scenario menu (G-0029): the window acts on it
+            Step::Tap(k) if self.ctl.len() == 1 => {
+                self.tap = Some(k);
+                self.ticks_left = 1; // the tap's tick (see `tap_frames`)
+            }
+            Step::Tap(_) => self.fail("Tap: only in one-client scripts".into()),
         }
         None
     }
@@ -1355,9 +1469,13 @@ impl Runner {
             .map(|c| self.input_of(c, self.guests.me(c as u32)))
             .collect();
         let started = Instant::now();
-        let host_time = self.guests.tick(s, input, &guest_inputs);
+        let host_time = match self.tap.take() {
+            Some(k) => self.tap_frames(s, k, input),
+            None => self.guests.tick(s, input, &guest_inputs),
+        };
         self.tick_times.push(started.elapsed());
         self.host_tick_times.push(host_time);
+        self.costs.push(s.tick_cost(), &s.sim_stats()); // run 5b: where this tick's time went
         let sim = s.sim_stats();
         self.sim_times.push(sim.step_us);
         self.max_active_chunks = self.max_active_chunks.max(sim.active_chunks);
@@ -1413,6 +1531,27 @@ impl Runner {
             *lo = lo.min(y);
             *hi = hi.max(y);
         }
+    }
+
+    /// Fix run 10b (E-0061): the `Tap(key)` tick as a fast screen sends it. Frame 1 (0.4 of a tick) has `key` down,
+    /// frame 2 (the rest of the tick) has it up again; the second frame runs the tick through the session's own frame
+    /// clock, so the press is latched exactly as in the game window. Returns the time taken. With the world's own
+    /// thread (an agent window), the tick is waited for so the script sees it like any other tick.
+    fn tap_frames(&mut self, s: &mut Session, key: Key, released: PlayerInput) -> Duration {
+        self.ctl[0].held.push(key);
+        let pressed = self.input_for(s.me());
+        self.ctl[0].held.pop();
+        let dt = sa_server::TICK_DT;
+        let started = Instant::now();
+        s.update(dt * 0.4, pressed);
+        // WHY a hair over the rest of the tick: the two frames must add up to one whole tick on the session's clock;
+        // the 1 µs left over would take ~16,000 taps to add up to an extra tick.
+        let ran = s.update(dt * 0.6 + 1e-6, released);
+        s.finish_ticks();
+        if ran > 1 {
+            self.fail(format!("Tap: {ran} ticks ran instead of 1"));
+        }
+        started.elapsed()
     }
 
     /// Report key (G-0026 step 3): after every tick (scripted or replayed), the detectors and the gameplay log look at
@@ -1503,15 +1642,24 @@ impl Runner {
             Aim::World(x, y) => (x, y),
             Aim::FromStart(dx, dy) => (self.origin.0 as f64 + dx, self.origin.1 as f64 + dy),
         };
+        // Background walls (G-0039): the place key's other jobs (setting `edit.right_click` in a window) are place
+        // tools, held with their own script keys.
+        let place_tool = if down(Key::MineBack) {
+            PlaceTool::MineBack
+        } else if down(Key::PlaceBack) {
+            PlaceTool::PlaceBack
+        } else {
+            ctl.place_tool
+        };
         PlayerInput {
             move_x: down(Key::Right) as i8 - down(Key::Left) as i8,
             jump: down(Key::Jump),
             aim_x,
             aim_y,
             dig: down(Key::Dig),
-            place: down(Key::Place),
+            place: down(Key::Place) || down(Key::MineBack) || down(Key::PlaceBack),
             place_material: ctl.material,
-            place_tool: ctl.place_tool,
+            place_tool,
             remove_tool: ctl.remove_tool,
             // M5: ships.
             interact: down(Key::Interact),
@@ -1856,6 +2004,21 @@ impl Runner {
                     ),
                 )
             }
+            Check::GuestsBehind { max_ticks } => {
+                let behind = self.guests.behind(s, *max_ticks);
+                (
+                    behind.is_empty(),
+                    format!(
+                        "GuestsBehind {max_ticks}: {}",
+                        if behind.is_empty() {
+                            "every guest has the server's world, but for chunks on their way"
+                                .to_string()
+                        } else {
+                            behind.join("; ")
+                        }
+                    ),
+                )
+            }
             Check::BytesPerSecond { client, max } => {
                 let peak = net::peak_window(self.bytes_since_mark(*client));
                 (
@@ -2084,7 +2247,32 @@ impl Runner {
             | Check::Bob { .. }
             | Check::RoomWater { .. }
             | Check::RoomWaterPeak { .. }
-            | Check::RoomWaterLagPeak { .. }) => floating_checks::check(c, s, &mark, &since),
+            | Check::RoomWaterLagPeak { .. }
+            | Check::Openings { .. }
+            | Check::RoomSize { .. }
+            | Check::ShipSunk(_)
+            | Check::ShipDug { .. }
+            | Check::AboardShare { .. }
+            | Check::SubmergedPeak { .. }
+            | Check::AllShipsRoomWaterPeak { .. }
+            | Check::DeckWaterPeak { .. }
+            | Check::WaterAboveSea { .. }
+            | Check::WaterAboveSeaPeak { .. }
+            | Check::WaterAboveSeaPeakAtLeast { .. }) => {
+                floating_checks::check(c, s, &mark, &since)
+            }
+            // Background walls (G-0039): back-wall pixels in a rectangle (`back_checks.rs`).
+            c @ Check::Background { .. } => back_checks::check(c, s, self.origin),
+            // Background walls part B: mining crumbs dropped, flying in and collected (`crumb_checks.rs`).
+            c @ (Check::Collected { .. }
+            | Check::CrumbsDropped { .. }
+            | Check::CrumbsFlying { .. }) => {
+                let who = match c {
+                    Check::Collected { client, .. } if *client > 0 => self.guests.get(*client),
+                    _ => Some(s),
+                };
+                crumb_checks::check(c, s, who)
+            }
             // Spike 1 bridge: the sky as stored world (`sky_checks.rs`).
             c @ (Check::SkyChunks { .. }
             | Check::OrbitingPieces { .. }
@@ -2106,6 +2294,23 @@ impl Runner {
                     format!(
                         "PieceDepthPeak {min}..{max}: a piece reached {n} px into the box at most {since}"
                     ),
+                )
+            }
+            Check::FlightLogged(text) => {
+                let events = self.flight.events();
+                let hit = events.iter().find(|e| e.what.contains(text.as_str()));
+                (
+                    hit.is_some(),
+                    match hit {
+                        Some(e) => {
+                            format!("FlightLogged({text:?}): at tick {}: {}", e.tick, e.what)
+                        }
+                        None => format!(
+                            "FlightLogged({text:?}): not among {} flight log events (most: {})",
+                            events.len(),
+                            most_common_events(events)
+                        ),
+                    },
                 )
             }
             Check::Suspicious { max } => {
@@ -2290,6 +2495,7 @@ impl Runner {
             suspicious: (self.detectors.events.iter())
                 .map(|e| format!("tick {}: {}", e.tick, e.text))
                 .collect(), // report key (step 3)
+            cost: self.costs.text(),                      // run 5b
         }
     }
 }
@@ -2311,6 +2517,26 @@ fn mark_now(s: &Session, name: &str) -> Mark {
         space: space_checks::mark(s),
         floating: floating_checks::mark(s),
     }
+}
+
+/// Run 5a (`FlightLogged`'s failure text): the three commonest kinds of flight log event (their first three words)
+/// with their counts, so a log flooded by one kind of event says which.
+fn most_common_events(
+    events: &std::collections::VecDeque<sa_client::flight_log::LogEvent>,
+) -> String {
+    let mut counts: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    for e in events {
+        let kind: Vec<&str> = e.what.split_whitespace().take(3).collect();
+        *counts.entry(kind.join(" ")).or_default() += 1;
+    }
+    let mut list: Vec<(String, usize)> = counts.into_iter().collect();
+    list.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+    let top: Vec<String> = list
+        .iter()
+        .take(3)
+        .map(|(k, n)| format!("{n} × '{k}'"))
+        .collect();
+    top.join(", ")
 }
 
 /// Does the player's box overlap any piece's footprint (the server's pieces)? A rider never does (M5): their box is
@@ -2524,6 +2750,9 @@ pub struct Report {
     /// Report key (G-0026 step 3): every suspicious event the detectors named in the run (tick and sentence). Shown at
     /// the end of the PASS line only when there are any, so an ordinary run's line is exactly as before.
     pub suspicious: Vec<String>,
+    /// Spike 1 M3 run 5b: where the server's ticks spent their time, part by part (`tick_costs.rs`): a small table,
+    /// not on the PASS line (timings vary run to run). `--replay` and `--cost` print it.
+    pub cost: String,
 }
 
 impl Report {
@@ -2792,6 +3021,15 @@ mod tests {
     fn the_suspicious_check_counts_detector_events_since_the_mark() {
         let (scripts, scenarios) = dirs();
         let mut script = load(&scripts, "sky-try-it").unwrap();
+        // Background walls part B: the old mining (no crumbs). The nudges this test counts come from the player
+        // standing in the hole sky-try-it digs; with mining crumbs on, the hole stays full of crumbs.
+        script.steps.insert(
+            0,
+            Step::Debug(DebugCmd::Set {
+                key: "mining.drops_crumbs".into(),
+                value: sa_net::TuneValue::Bool(false),
+            }),
+        );
         script.steps.push(Step::Check(Check::Suspicious { max: 0 }));
         script.steps.push(Step::Check(Check::NeverInsideSolid));
         script.steps.push(Step::Mark("after".into()));

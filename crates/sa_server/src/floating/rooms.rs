@@ -11,9 +11,10 @@
 //!                             └─► its room pixels as a picture ──► Crumble::set_room_cells (the mask)
 //! ```
 //!
-//! A ship loaded from a save gets its rooms found again from its picture; its doorways aren't in the frozen ships
-//! section, so a loaded ship's doorways count as plain empty space until slice F's own `!floating` save section
-//! keeps them (a doorway-free ship, such as the M5 tiny ship, loads exactly).
+//! A ship loaded from a save gets its rooms found again from its picture; then (Spike 1 M3 F2) the save's
+//! `!floating` section, when it has one, puts back its rooms exactly as they were (doorways, dug holes) with their
+//! water (`floating/snapshot.rs`). A ship the section leaves out (dry, no doorways or holes) loads exactly from its
+//! picture.
 
 use crate::Server;
 use crate::piece::Bitmap;

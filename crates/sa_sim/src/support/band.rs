@@ -56,10 +56,25 @@ pub(super) fn top_chunk_row(line: i64) -> i64 {
 
 /// The band the support grid should have now: `Some(line)` if a line is set, it's above y = 0, and the world has a
 /// stored sky chunk in the band's chunk rows; else None (no band).
+///
+/// Spike 1 M3 run 5b (wrap-up finding 4): the band reaches no higher than one chunk row of air above the highest
+/// stored sky chunk. Above that the sky is air (an unstored chunk reads as all air), so a taller band only adds air
+/// to count and sweep: at the edge of space slider's top (8,000 px) a rebuild took ~190 ms instead of ~25 ms, every
+/// time the slider moved. The capped band uses a stand-in line whose lid row is in that air row, so every block gets
+/// exactly the kind and support it had (the band's proptest checks it against the uncapped reference), and moving
+/// the edge of space anywhere above the stored sky changes nothing and rebuilds nothing.
 pub(super) fn band_wanted(line: Option<i64>, world: &World) -> Option<i64> {
     let line = line.filter(|&l| l < 0)?;
     let lowest = world.sky().lowest_row()?;
-    (lowest >= top_chunk_row(line)).then_some(line)
+    if lowest < top_chunk_row(line) {
+        return None;
+    }
+    let air_row = world.sky().highest_row()? - 1; // the chunk row of air just above the highest stored one
+    Some(if top_chunk_row(line) < air_row {
+        air_row * BLOCKS_PER_CHUNK + 1 // the stand-in line: its lid is the air row's first block row
+    } else {
+        line
+    })
 }
 
 /// How many chunk rows above y = 0 a band for `line` covers (0 without a band).

@@ -21,6 +21,11 @@
 //!    makes in the simulation's `fades` set, the bit moves with the crumb as it falls, and only marked crumbs can
 //!    fade. Rubble from a piece settling back into pixels, debris particles that landed, crumbs a piece crushed and
 //!    poured crumbs are never marked: they only pack. WHY: they are the world's own rock, and nothing may be lost.
+//! 4. **Mining crumbs** (background walls part B, plan G-0039): with `mining.drops_crumbs` on, EVERY mined pixel stays
+//!    where it was cut as a marked crumb (`sa_server` `edit.rs`). A cell holding marked crumbs packs only after it has
+//!    stayed ready for the server's pack wait ([`pack_wait_over`], `Sim::set_mining_crumb_rules`), and while
+//!    collection is on marked crumbs never fade: they wait to be packed or collected (assumption A-bg2). A loose crumb
+//!    never holds a stray island up ([`holds`]).
 
 use crate::{Obstacle, PixelMask, Sim, SimTuning};
 use sa_world::{
@@ -74,7 +79,7 @@ pub(crate) fn loosen_strays(
 /// If (x, y) is solid and part of an island of at most `crumb_max_px` solid pixels (touching no bedrock), return
 /// the island's pixels. Otherwise None.
 fn small_island(world: &World, t: &SimTuning, x: i64, y: i64) -> Option<Vec<(i64, i64)>> {
-    if !world.get(x, y).is_solid() {
+    if !holds(world, x, y) {
         return None;
     }
     let width = world.size().width_px();
@@ -106,12 +111,21 @@ fn small_island(world: &World, t: &SimTuning, x: i64, y: i64) -> Option<Vec<(i64
         }
         for (dx, dy) in sides {
             let (nx, ny) = (px + dx, py + dy);
-            if world.get(nx, ny).is_solid() && seen.insert(key(nx, ny)) {
+            if holds(world, nx, ny) && seen.insert(key(nx, ny)) {
                 queue.push_back((nx, ny));
             }
         }
     }
     Some(island)
+}
+
+/// Can pixel (x, y) hold its neighbours up: is it solid and NOT a loose crumb? WHY not a crumb (G-0039 part B):
+/// every mined pixel now stays where it was cut as a loose crumb, and a crumb holds nothing up (it falls like sand);
+/// counted as solid it would join the stray island next to it and make it too big to fall, leaving it hanging in the
+/// air once the crumbs fell away.
+fn holds(world: &World, x: i64, y: i64) -> bool {
+    let c = world.get_cell(x, y);
+    Material::from_u8(c).is_solid() && !is_loose(c)
 }
 
 /// See the file header, step 3. Returns the chunks that changed.
@@ -149,6 +163,7 @@ pub(crate) fn crumb_pass(
                 };
                 let landed = cell.landed_crumbs(&ground, &mut any_left);
                 if landed.is_empty() {
+                    sim.pack_waits.remove(&(x0, y0)); // nothing landed here now: no wait carries over
                     continue;
                 }
                 let player_inside = obstacles
@@ -156,30 +171,73 @@ pub(crate) fn crumb_pass(
                     .any(|o| o.overlaps(x0, y0, x0 + BLOCK_PX, y0 + BLOCK_PX, width));
                 match most_common(&landed) {
                     (id, n) if n >= t.pack_px && !player_inside => {
+                        // Mining crumbs (G-0039 part B): a cell holding them waits a while before it packs.
+                        if !pack_wait_over(sim, (x0, y0), &landed, tick) {
+                            continue;
+                        }
                         if t.pack_fills_cell {
                             cell.pack(world, table, id, sim, &mut changed)
                         } else {
                             firm(world, &landed, sim, &mut changed)
                         }
                     }
-                    _ => fade(
-                        world,
-                        table,
-                        &landed,
-                        fade_chance,
-                        tick,
-                        t,
-                        sim,
-                        &mut changed,
-                    ),
+                    _ => {
+                        sim.pack_waits.remove(&(x0, y0)); // not ready (any more): a wait starts again later
+                        fade(
+                            world,
+                            table,
+                            &landed,
+                            fade_chance,
+                            tick,
+                            t,
+                            sim,
+                            &mut changed,
+                        )
+                    }
                 }
             }
         }
         if !any_left {
             sim.crumb_chunks.remove(&i);
+            forget_waits_in(sim, (cx, cy));
         }
     }
     changed
+}
+
+/// Mining crumbs (background walls part B, plan G-0039 step 10; Hearty: "if enough crumbs land in the same area, they
+/// settle after a while"). May the block cell at `at` (top-left pixel), ready to pack now, pack? Cells without a
+/// mining crumb, or with `pack_after_ticks` 0, pack at once (the old rule, so rubble packs as before). A cell with
+/// mining crumbs packs only once it has stayed ready for `pack_after_ticks`. WHY wait: every mined pixel now stays
+/// where it was cut as a crumb, so a block being mined is a cell full of landed crumbs: packing at once would firm it
+/// again under the player's cursor, and a block mined at arm's length would set before the player could walk over
+/// and collect it.
+fn pack_wait_over(sim: &mut Sim, at: (i64, i64), landed: &[(i64, i64, u8)], tick: u64) -> bool {
+    let mining = landed.iter().any(|&(x, y, _)| sim.fades.contains(x, y));
+    if sim.pack_after_ticks == 0 || !mining {
+        sim.pack_waits.remove(&at);
+        return true;
+    }
+    let since = *sim.pack_waits.entry(at).or_insert(tick);
+    if tick.saturating_sub(since) >= sim.pack_after_ticks {
+        sim.pack_waits.remove(&at);
+        return true;
+    }
+    false
+}
+
+/// Forget the pack waits of chunk (cx, cy): it holds no crumb any more.
+fn forget_waits_in(sim: &mut Sim, (cx, cy): (i64, i64)) {
+    if sim.pack_waits.is_empty() {
+        return;
+    }
+    let width = sim.chunks_x * CHUNK_PX;
+    sim.pack_waits.retain(|&(x, y), _| {
+        (
+            x.rem_euclid(width).div_euclid(CHUNK_PX),
+            y.div_euclid(CHUNK_PX),
+        ) != (cx, cy)
+    });
 }
 
 /// Drop every "may fade" mark on a pixel that isn't loose any more (outside review WS-03, rule 1: a mark only ever
@@ -334,7 +392,9 @@ fn fade(
     changed: &mut BTreeSet<(i64, i64)>,
 ) {
     for &(x, y, c) in landed {
-        let may_fade = !t.only_mining_crumbs_fade || sim.fades.contains(x, y);
+        let mining = sim.fades.contains(x, y);
+        let may_fade =
+            (!t.only_mining_crumbs_fade || mining) && !(sim.keep_mining_crumbs && mining); // A-bg2 (G-0039 part B): kept while they can be collected
         if may_fade
             && table.get(Material::from_u8(c)).crumbs_fade
             && hash01(tick ^ FADE_SALT, x, y) < chance
@@ -614,5 +674,79 @@ mod tests {
         };
         run(&mut sim, &mut w, &old, 601..1201);
         assert_eq!(count(&w, 0, 0, 256, 240, |c| c == stone), 0);
+    }
+
+    /// G-0039 part B (Hearty: "they settle after a while"): a cell of landed MINING crumbs waits `pack_after_ticks`
+    /// before it packs; the same crumbs unmarked (rubble) pack at the first pass, as before.
+    #[test]
+    fn mining_crumbs_wait_before_packing_and_rubble_does_not() {
+        let table = MaterialTable::builtin();
+        let t = SimTuning::default();
+        let heap = |marked: bool| {
+            let mut w = floor_world();
+            fill(&mut w, 104, 233, 112, 240, DIRT | LOOSE); // 56 landed crumbs in cell 104..112 × 232..240
+            let mut sim = Sim::new(w.size());
+            sim.set_mining_crumb_rules(120, true);
+            for y in 233..240 {
+                for x in 104..112 {
+                    sim.set_may_fade(x, y, marked);
+                }
+            }
+            sim.crumb_chunks
+                .insert(sim.index_of_pixel(104, 233).unwrap());
+            (w, sim)
+        };
+        let (mut w, mut sim) = heap(true);
+        let loose = |w: &World| count(w, 104, 232, 112, 240, is_loose);
+        sim.crumb_pass(&mut w, &table, &t, &[], 30);
+        assert_eq!(loose(&w), 56, "ready, but it waits");
+        assert_eq!(sim.pack_waits(), vec![(104, 232, 30)]);
+        sim.crumb_pass(&mut w, &table, &t, &[], 120);
+        assert_eq!(loose(&w), 56, "still waiting after 90 ticks");
+        sim.crumb_pass(&mut w, &table, &t, &[], 150);
+        assert_eq!(loose(&w), 0, "packed once 120 ticks had passed");
+        assert!(sim.pack_waits().is_empty());
+        let (mut w, mut sim) = heap(false);
+        sim.crumb_pass(&mut w, &table, &t, &[], 30);
+        assert_eq!(loose(&w), 0, "rubble packs at once");
+    }
+
+    /// A-bg2 (G-0039 part B): while collection is on, mining crumbs never fade; with it off they fade as before.
+    #[test]
+    fn kept_mining_crumbs_never_fade() {
+        let table = MaterialTable::builtin();
+        let scatter = |w: &mut World, sim: &mut Sim| {
+            for x in (20..240).step_by(10) {
+                w.set_cell(x, 239, DIRT | LOOSE);
+                sim.set_may_fade(x, 239, true);
+            }
+            sim.crumb_chunks.extend((0..4).map(|cx| 3 * 4 + cx));
+        };
+        for (keep, left) in [(true, 22), (false, 0)] {
+            let t = SimTuning {
+                crumb_fade_s: 1.0,
+                ..SimTuning::default()
+            };
+            let mut w = floor_world();
+            let mut sim = Sim::new(w.size());
+            sim.set_mining_crumb_rules(0, keep);
+            scatter(&mut w, &mut sim);
+            for tick in (30..601).step_by(30) {
+                sim.crumb_pass(&mut w, &table, &t, &[], tick);
+            }
+            assert_eq!(count(&w, 0, 0, 256, 256, is_loose), left, "keep {keep}");
+        }
+    }
+
+    /// G-0039 part B: a loose crumb holds nothing up, so a stray pixel beside freshly cut crumbs still falls.
+    #[test]
+    fn a_stray_beside_crumbs_still_falls() {
+        let mut w = floor_world();
+        fill(&mut w, 100, 100, 108, 108, DIRT | LOOSE); // a mined block: every pixel a crumb where it was cut
+        w.set_cell(108, 104, DIRT); // one firm pixel left on its right side
+        let t = SimTuning::default();
+        let mut sim = Sim::new(w.size());
+        sim.loosen_strays(&mut w, &MaterialTable::builtin(), &t, &[(107, 104)]);
+        assert!(is_loose(w.get_cell(108, 104)), "the stray falls too");
     }
 }

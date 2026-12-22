@@ -42,12 +42,55 @@ impl Detectors {
         need_s: u32,
         line: &str,
     ) -> Option<Suspicion> {
+        if limit_ms <= 0.0 {
+            self.frames = FrameSpread::default();
+            return None;
+        }
+        let words = format!("frame times spread over {limit_ms:.0} ms");
+        self.judge_second(tick, spread_ms > limit_ms, spread_ms, need_s, &words, line)
+    }
+
+    /// Fix run 10b (E-0048): [`Detectors::frame_second`] with the window's rule (`dev.uneven_frames_rule`; None = off):
+    /// by default a second is uneven when more than `dev.uneven_frames_missed` refreshes showed no new frame, not when
+    /// the frame-start spread is wide (which a steady V-sync screen shows whenever ~1 frame in 100 is slow).
+    pub fn frame_second_by(
+        &mut self,
+        tick: u64,
+        second: &crate::frame_pacing::FrameSummary,
+        rule: Option<crate::frame_pacing::UnevenRule>,
+        need_s: u32,
+    ) -> Option<Suspicion> {
+        let Some(rule) = rule else {
+            self.frames = FrameSpread::default();
+            return None;
+        };
+        let uneven = rule.uneven(second);
+        self.judge_second(
+            tick,
+            uneven,
+            second.spread_ms,
+            need_s,
+            &rule.words(),
+            &second.line(),
+        )
+    }
+
+    /// The run-counting part shared by both rules (see the file header).
+    fn judge_second(
+        &mut self,
+        tick: u64,
+        uneven: bool,
+        spread_ms: f64,
+        need_s: u32,
+        rule_words: &str,
+        line: &str,
+    ) -> Option<Suspicion> {
         let w = &mut self.frames;
-        if limit_ms <= 0.0 || need_s == 0 {
+        if need_s == 0 {
             *w = FrameSpread::default();
             return None;
         }
-        if spread_ms > limit_ms {
+        if uneven {
             w.uneven_run += 1;
             w.even_run = 0;
         } else {
@@ -68,7 +111,7 @@ impl Detectors {
                 seconds: need_s,
             },
             text: format!(
-                "uneven frames for {need_s} s in a row (frame times spread over {limit_ms:.0} ms every second): {line}"
+                "uneven frames for {need_s} s in a row ({rule_words} every second): {line}"
             ),
         };
         self.events.push(e.clone());
@@ -135,5 +178,55 @@ mod tests {
         let mut d = Detectors::default();
         assert!((0..20).all(|i| d.frame_second(i, 50.0, 8.0, 0, "x").is_none()));
         assert!((0..20).all(|i| d.frame_second(i, 50.0, 0.0, 3, "x").is_none()));
+    }
+
+    /// Fix run 10b (E-0048, E-0060, E-0063, E-0064): the harbour's auto-reports at a steady 143-144 fps (a slow frame
+    /// now and then, caught up by a quick one) are NOT uneven by the missed-refresh rule, while a second that really
+    /// drops pictures (E-0062: 126 fps on a 144 Hz screen) still is, and the old spread rule still fires on both.
+    #[test]
+    fn missed_refreshes_tell_a_steady_screen_from_a_stuttering_one() {
+        use crate::frame_pacing::{FrameRow, FrameSummary, UnevenRule};
+        let second = |walls: &[f64]| {
+            let rows: Vec<FrameRow> = (walls.iter())
+                .map(|&w| FrameRow {
+                    frame_ms: w,
+                    ..FrameRow::default()
+                })
+                .collect();
+            FrameSummary::of(&rows)
+                .unwrap()
+                .with_refresh(1000.0 / 144.0)
+        };
+        // 144 frame starts in a second: mostly a refresh apart, two slow frames each caught up by a quick one.
+        let mut steady = vec![1000.0 / 144.0; 140];
+        steady.extend([13.0, 1000.0 / 72.0 - 13.0, 13.0, 1000.0 / 72.0 - 13.0]);
+        let steady = second(&steady);
+        assert!(steady.spread_ms > 8.0, "the old rule's false alarm");
+        assert_eq!(steady.missed, Some(0));
+        // 126 frames over a second: 18 refreshes showed the old picture again.
+        let stutter = second(&[1000.0 / 126.0; 126]);
+        assert_eq!(stutter.missed, Some(18));
+        let missed = UnevenRule::from_settings("missed_refreshes", 3, 8.0);
+        let spread = UnevenRule::from_settings("spread", 3, 8.0);
+        let mut d = Detectors::default();
+        assert!((0..20).all(|t| d.frame_second_by(t, &steady, missed, 3).is_none()));
+        let mut d = Detectors::default();
+        let fires: Vec<_> = (0..5)
+            .filter_map(|t| d.frame_second_by(t, &stutter, missed, 3))
+            .collect();
+        assert_eq!(fires.len(), 1);
+        assert!(
+            fires[0]
+                .text
+                .contains("more than 3 refreshes missed every second"),
+            "{}",
+            fires[0].text
+        );
+        let mut d = Detectors::default();
+        assert!((0..5).any(|t| d.frame_second_by(t, &steady, spread, 3).is_some()));
+        assert!(
+            UnevenRule::from_settings("missed_refreshes", 3, 0.0).is_none(),
+            "0 ms = off"
+        );
     }
 }

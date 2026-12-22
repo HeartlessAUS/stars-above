@@ -1,0 +1,51 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- harbour-try-it           (no window, prints PASS/FAIL)
+// In the agent window (screenshots in target/agent/shots/harbour-try-it/):
+//   cargo run --profile play -p mq_client -- --agent --script harbour-try-it
+//
+// Spike 1 M3 run 5a (E4, plan G-0024): Hearty's try-it for the harbour as one script. 1: the planks block floats
+// and the stone sinks. 2: walk along the quay onto the boat and through its cabin to the bow deck. 3: dig out the
+// bow's hull below the waterline. 4: STAY on the bow while it floods, lists and goes down under you (the sinks script
+// walks away instead): you end up swimming. The detectors must stay quiet the whole way (a sinking ship isn't a
+// player "inside a piece"), and the flight log tells the story (digging into the ship, its share under water by
+// tenths, sunk).
+#![enable(implicit_some)]
+(
+    title: "Harbour try-it: drops, walk aboard, dig the bow, ride it down",
+    description: "Spike 1 M3 run 5a (E4): the harbour try-it in one go: the planks float and the stone sinks, you walk along the quay through the boat's cabin to its bow, dig the bow's hull below the waterline and stay on board while it floods, lists toward the bow and sinks under you within 60 s. No detector fires; nothing made or lost.",
+    scenario: "harbour",
+    steps: [
+        Wait(120),
+        Screenshot("1 the planks and the stone dropping into the harbour"),
+        Wait(480),
+        Check(Submerged(body: Piece(0), min_pct: 60, max_pct: 80)),
+        Hold(Left),
+        WaitUntil(MovedX(min: -9999, max: -200), 400),        // in the cabin
+        Release(Left),
+        Wait(10),
+        Screenshot("2 in the boat's cabin"),
+        Hold(Left),
+        WaitUntil(MovedX(min: -9999, max: -250), 200),        // out onto the bow deck
+        Release(Left),
+        Wait(30),
+        Mark("dig"),
+        AimStart(-276, 15),
+        Hold(Dig), Wait(60), Release(Dig),
+        Check(ShipDug(min: 32, max: 128)),                    // most of a block (standing on the bow shifts the aim)
+        Wait(40),
+        Check(FlightLogged("digging into ship")),             // the flight log tells the story (checked here: in
+        Check(FlightLogged("stopped digging a ship")),        // the agent window it fills up fast, see below)
+        Wait(500),
+        Screenshot("4 the bow going down under you"),
+        WaitUntil(ShipSunk(true), 3000),                      // within 60 s of the dig
+        Wait(120),
+        Screenshot("5 sunk, you swimming"),
+        Check(Suspicious(max: 0)),
+        // Measured 21 Dec: in the agent window 'driftmail on' / 'driftmail off' is logged about every tick (window
+        // only; reported), which pushes the dig's events out of the 2,000 kept: hence the dig checks above.
+        Check(FlightLogged("% under water")),
+        Check(FlightLogged(" sunk (")),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

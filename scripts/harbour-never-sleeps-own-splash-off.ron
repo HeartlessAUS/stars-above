@@ -1,0 +1,30 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- harbour-never-sleeps-own-splash-off
+//
+// Spike 1 M3 run 6a (E-0026): the harbour with `floating.own_splash_px` at 0 (the default, and the game before run
+// 6a; set here anyway so the script keeps meaning this if the default changes). A
+// resting boat's sub-pixel bob pushes whole water pixels up through its hull onto its deck; they run off its ends,
+// land beside it fast enough to kick the surface springs, and the waves rock the boat again, for ever. Measured
+// (crates/sa_harness/tests/harbour_sleep.rs): after 40 s one boat is still awake and 50-130 springs are moving.
+// This script keeps that checked, so the setting is shown to be what lets `harbour-drops` fall asleep (as
+// `buoyancy-off` and `water-weight-off` do for theirs). If this starts falling asleep too, the loop has been broken
+// somewhere else: then the setting may no longer be needed.
+// Fix run 8 (E-0041) broke the loop at its root (`floating.water_out_beside`, on: the water goes out beside the hull,
+// not up onto the deck), so with the defaults the harbour now falls asleep by ~17 s. This script turns that setting
+// off too, so it still shows the game before run 6a.
+#![enable(implicit_some)]
+(
+    title: "Harbour with the own-splash setting off: it never falls asleep (the game before run 6a)",
+    description: "Spike 1 M3 run 6a (E-0026): with floating.own_splash_px at 0 and (fix run 8) floating.water_out_beside off, the harbour's resting boats keep rocking on their own splash: at 40 s at least one piece is awake and surface springs are moving. Water and material totals stay exact.",
+    scenario: "harbour",
+    steps: [
+        Debug(Set(key: "floating.own_splash_px", value: Int(0))),
+        Debug(Set(key: "floating.water_out_beside", value: Bool(false))), // fix run 8: the old rule (water onto decks)
+        Mark("start"),
+        Wait(2400),                                           // 40 s
+        Check(PiecesAwake(min: 1, max: 4)),                   // a boat still rocking on its own splash
+        Check(Springs(min: 1, max: 1000)),                    // and the sea's surface still moving
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

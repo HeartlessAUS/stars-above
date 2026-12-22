@@ -9,6 +9,11 @@
     description: "I-0059: the crumbs from crumbs-fall, with the fade time set to 1 s (F5 Crumbs tab): after 10 s none are left.",
     scenario: "crumbs-ledge",
     steps: [
+        // Background walls part B: the old mining (no crumbs) and no collecting. This script is about the stray nub
+        // that mining leaves fading; while collecting is on, mining crumbs never fade (A-bg2: they wait to be
+        // collected or packed), so collecting is off here (crumbs.collect_px 0).
+        Debug(Set(key: "mining.drops_crumbs", value: Bool(false))),
+        Debug(Set(key: "crumbs.collect_px", value: Int(0))),
         Debug(BreakOff(false)),         // M4 slice 2: the ledge floats (scenario made before M4): with break-off it falls as a piece when mined next to; this script is about crumbs
         Debug(CrumbFadeS(1.0)),
         Wait(60),

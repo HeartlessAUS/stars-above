@@ -25,6 +25,7 @@
 
 use macroquad::prelude::*;
 use sa_client::look::pixel_turn::{self, Sprite};
+use sa_client::look::turn_fast; // fix run 10b (E-0048)
 use sa_client::look::{Look, Turn, next_preset, words};
 use sa_settings::{Settings, Value};
 use std::collections::HashMap;
@@ -40,21 +41,54 @@ pub fn look_from(s: &Settings) -> Look {
     )
 }
 
-/// Everything the F5 Look tab can change (the look, and since fix run 4 the frame-pacing settings), so `main.rs` can
-/// tell whether the settings file needs saving after the panel ran.
-pub fn window_state(s: &Settings) -> (Look, [bool; 2], i64, i64, String) {
+/// Everything the F5 Look tab can change (the look, and since fix run 4 the frame-pacing settings; fix run 7 the
+/// Performance rows: world thread on/off, ticks waiting, stutter auto-report; M3 run 6a the air pockets), so
+/// `main.rs` can tell whether the settings file needs saving after the panel ran.
+pub fn window_state(s: &Settings) -> (Look, [bool; 3], [i64; 4], [String; 2], i64, u64) {
     (
         look_from(s),
-        [s.bool("display.vsync"), s.bool("display.spread_pictures")],
-        s.int("display.max_fps"),
-        s.int("display.smooth_frames"),
-        s.choice("look.ship_gaps").to_string(),
+        [
+            s.bool("display.vsync"),
+            s.bool("display.spread_pictures"),
+            s.bool("sim.own_thread"),
+        ],
+        [
+            s.int("display.max_fps"),
+            s.int("display.smooth_frames"),
+            s.int("sim.max_queued_ticks"),
+            s.int("dev.uneven_frames_report_s"),
+        ],
+        [
+            s.choice("look.ship_gaps").to_string(),
+            s.choice("edit.right_click").to_string(), // background walls (G-0039)
+        ],
+        s.int("look.air_pocket_px"),                // M3 run 6a (E-0021)
+        s.float("look.background_shade").to_bits(), // background walls (G-0039); bits so the tuple stays Eq
     )
 }
 
 /// Fix run 4 (E-0011): `look.ship_gaps` is "filled" (ships' rooms backdrop and the underlay under floating pieces).
-pub fn gaps_filled(s: &Settings) -> bool {
-    s.choice("look.ship_gaps") != "see_through"
+/// M3 run 6a (E-0021): with `look.air_pocket_px`, how near a floating piece air pockets in the water are drawn as
+/// water (0 when the gaps aren't filled).
+pub fn gaps_filled(s: &Settings) -> GapLook {
+    let filled = s.choice("look.ship_gaps") != "see_through";
+    GapLook {
+        filled,
+        air_pocket_px: if filled {
+            s.int("look.air_pocket_px").max(0)
+        } else {
+            0
+        },
+    }
+}
+
+/// How the window fills the gaps between floating things and the water (`world_view.rs` `PieceLayer::sync`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GapLook {
+    /// `look.ship_gaps` = filled: ships' rooms in a dark backdrop and the underlay under floating pieces.
+    pub filled: bool,
+    /// M3 run 6a (E-0021): air pockets this close to a floating piece are drawn as water (0 = off).
+    pub air_pocket_px: i64,
 }
 
 /// Write `look` into the four settings (the F5 Look tab and the preset key share this).
@@ -174,6 +208,8 @@ pub struct TurnedCache {
     frame: u64,
     /// Turned pictures built this frame (the F3 line and the speed check can show it).
     pub built_this_frame: usize,
+    /// Fix run 10b (E-0048): threads that share a RotSprite turn (`graphics.turn_threads`; 0 or 1 = this thread).
+    pub threads: usize,
 }
 
 impl TurnedCache {
@@ -203,7 +239,10 @@ impl TurnedCache {
         let k = (key, turn, index, steps);
         if !self.turned.contains_key(&k) {
             let angle = index as f64 * std::f64::consts::TAU / steps as f64;
+            let t = std::time::Instant::now(); // fix run 10b (E-0048): the turn's own time, for the speed CSV
             let sprite = self.turn_source(key, make, turn, angle);
+            let us = t.elapsed().as_micros() as u64;
+            crate::speed_log::note_part(crate::speed_log::Part::TurnCpuUs, us);
             self.insert(k, sprite);
         }
         let t = self.turned.get_mut(&k).expect("inserted above");
@@ -234,12 +273,14 @@ impl TurnedCache {
         let src = self.sources.get_mut(&key).expect("inserted above");
         src.last_used = self.frame;
         self.built_this_frame += 1;
+        // Fix run 10b (E-0048): `turn_fast` gives exactly `pixel_turn`'s pixels in less time (rows in parallel).
+        let threads = self.threads.max(1);
         match turn {
             Turn::RotSprite => {
                 let big = src
                     .big
-                    .get_or_insert_with(|| pixel_turn::upscale8(&src.sprite));
-                pixel_turn::rotsprite_from_big(big, src.sprite.w, src.sprite.h, angle)
+                    .get_or_insert_with(|| turn_fast::upscale8(&src.sprite, threads));
+                turn_fast::rotsprite_from_big(big, src.sprite.w, src.sprite.h, angle, threads)
             }
             _ => pixel_turn::rotate_nearest(&src.sprite, angle),
         }

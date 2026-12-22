@@ -40,6 +40,8 @@ pub struct SplashRule {
     pub speed: f64,
     /// Drops fly at this share of the body's speed.
     pub throw_share: f64,
+    /// Fix run 9 (E-0050): a lone drip (no water among its 8 neighbours) flies at most this fast (px/s; 0 = no limit).
+    pub lone_top: f64,
     /// Seeds the dice (the tick, or anything else that changes between splashes).
     pub seed: u64,
     /// Spike 1 (review GP-04): only water within this many water pixels of the surface above it flies (None = any
@@ -58,6 +60,7 @@ impl SplashRule {
             share: t.splash.share(),
             speed: t.splash_speed,
             throw_share: t.splash_throw_share,
+            lone_top: t.lone_drip_speed,
             seed,
             depth_px: None,
         }
@@ -182,10 +185,37 @@ pub fn from_player_box(
             world.set_cell(x, y, 0);
             touched.push((x, y));
             let (vx, vy) = rule.velocity(v, centre, (x, y), out.len());
+            let (vx, vy) = rule.lone_drip_cap(world, table, (x, y), (vx, vy));
             out.push(Particle::new(cell, x as f64 + 0.5, y as f64 + 0.5, vx, vy));
         }
     }
     out
+}
+
+impl SplashRule {
+    /// Fix run 9 (E-0050): a drop thrown from a lone water pixel (none of its 8 neighbours is water: a drip lying on
+    /// the ground) flies at most `lone_top` px/s, same direction. Water from a pool keeps its full speed. WHY: a drip
+    /// got the same kick as a body of water, so landing or jumping beside one flung it high into the air.
+    fn lone_drip_cap(
+        &self,
+        world: &World,
+        table: &MaterialTable,
+        (x, y): (i64, i64),
+        (vx, vy): (f64, f64),
+    ) -> (f64, f64) {
+        let speed = vx.hypot(vy);
+        if self.lone_top <= 0.0 || speed <= self.lone_top {
+            return (vx, vy);
+        }
+        let wet =
+            |dx: i64, dy: i64| table.kind(world.get_cell(x + dx, y + dy)) == Behaviour::Liquid;
+        let lone = !(-1..=1).any(|dy| (-1..=1).any(|dx| (dx, dy) != (0, 0) && wet(dx, dy)));
+        if !lone {
+            return (vx, vy);
+        }
+        let k = self.lone_top / speed;
+        (vx * k, vy * k)
+    }
 }
 
 #[cfg(test)]
@@ -200,6 +230,37 @@ mod tests {
             ..ParticleTuning::default()
         };
         SplashRule::new(&t, 42)
+    }
+
+    /// Fix run 9 (E-0050): a lone drip (no water beside it) flies at most `lone_drip_speed`, the same way; water with
+    /// a neighbour keeps the full splash speed; 0 = no limit.
+    #[test]
+    fn a_lone_drip_flies_no_faster_than_its_cap() {
+        let table = MaterialTable::builtin();
+        let mut w = World::new_filled(
+            WorldSize {
+                chunks_x: 2,
+                chunks_y: 2,
+            },
+            0,
+            Material::Air,
+        );
+        w.set(10, 10, Material::Water); // lone
+        w.set(20, 10, Material::Water); // with a neighbour
+        w.set(21, 10, Material::Water);
+        let r = rule(SplashAmount::Medium);
+        let (vx, vy) = r.lone_drip_cap(&w, &table, (10, 10), (-300.0, -400.0));
+        assert!((vx.hypot(vy) - 120.0).abs() < 1e-9, "capped to 120");
+        assert!((vx / vy - 0.75).abs() < 1e-9, "same direction");
+        assert_eq!(
+            r.lone_drip_cap(&w, &table, (20, 10), (-300.0, -400.0)),
+            (-300.0, -400.0)
+        );
+        let off = SplashRule { lone_top: 0.0, ..r };
+        assert_eq!(
+            off.lone_drip_cap(&w, &table, (10, 10), (-300.0, -400.0)),
+            (-300.0, -400.0)
+        );
     }
 
     #[test]

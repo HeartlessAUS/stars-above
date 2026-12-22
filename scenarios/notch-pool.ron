@@ -1,0 +1,32 @@
+// A dev scenario: how a test session starts. Edit freely; every field is optional.
+// Fields: title, description, seed, start_block_x, start_block_y (blocks from the top; leave out = on the
+// ground), zoom (0.25, 0.5, 1, 2, 3, 4, 6, 8), gravity (in g, 1.0 = Earth), structures (M3).
+// x, y, w, h in BLOCKS (8 px) from the start block: x = 0 is start_block_x, y = 0 is the ground's top block row there.
+// Start it with:  run.cmd --scenario notch-pool
+//
+// NOTCH POOL (fix run 9, E-0049; Hearty: "water still blocked by player, needs to flow \"around\""). A pool 16 px
+// deep on a stone floor; you start standing at its left edge, in the mouth of a dry notch 16 px wide dug into the
+// pool's side. Your box is solid to water (pools rise round you), so before fix run 9 the water stopped at you like
+// a wall and the notch behind you stayed dry. Now it flows round you into the notch until both sides are level
+// (`water.flows_round_px`). Script: water-round-player.
+//
+//      |  notch  |you|~~~~~~~~~~~~ pool ~~~~~~~~~~~~|
+//      |.........| P |~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~|
+//      ==================================================  stone floor
+#![enable(implicit_some)]
+(
+    title: "Notch pool (water flows round a standing player)",
+    category: "Water",
+    tags: ["spike-1", "fix-run-9"],
+    description: "A pool 16 px deep; you stand at its left edge in the mouth of a dry notch 16 px wide. The water should go round you into the notch, not stop at you like a wall.",
+    seed: 1,
+    start_block_x: 512,
+    zoom: 4,
+    structures: [
+        (material: "air", x: -40, y: -40, w: 80, h: 40),     // clear the sky
+        (material: "stone", x: -40, y: 0, w: 80, h: 4),      // a flat stone floor
+        (material: "stone", x: -3, y: -4, w: 1, h: 4),       // the notch's far wall: px -24..-16
+        (material: "stone", x: 12, y: -4, w: 1, h: 4),       // the pool's right wall: px 96..104
+        (material: "water", x: 2, y: -2, w: 10, h: 2),       // the pool, 16 px deep: px 16..96
+    ],
+)

@@ -1,0 +1,35 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- sinking-off-floats       (no window, prints PASS/FAIL)
+//
+// Spike 1 M3 run 5a (E2/E4, plan G-0024, Q-0027): the `sinks` script with F5 Floating's "ships can sink (!)" OFF.
+// The same hole in the bow below the waterline floods the boat and it lists toward the bow, but it never goes more
+// than 90% under (`floating.unsinkable_max_pct`, default 90: near it the water pushes up harder, `floating/sinking.rs`)
+// and is never sunk, for 60 s after the dig.
+#![enable(implicit_some)]
+(
+    title: "Harbour, ships can't sink: the holed boat floods and lists but never goes under",
+    description: "Spike 1 M3 run 5a (E2/E4, Q-0027): with 'ships can sink' off, the hole dug in the bow below the waterline floods the boat and lists it toward the bow by at least 5 degrees, but for 60 s it is never more than 90% under water and never sunk. Nothing made or lost.",
+    scenario: "harbour",
+    steps: [
+        Debug(Set(key: "floating.ships_can_sink", value: Bool(false))),
+        Wait(600),                                            // the boats settle (10 s)
+        Hold(Left),
+        WaitUntil(MovedX(min: -9999, max: -250), 400),        // quay, stern deck, cabin, out onto the bow deck
+        Release(Left),
+        Wait(30),
+        Mark("dig"),
+        AimStart(-276, 15),                                   // the bow's outer wall, ship block (0, 6): under water
+        Hold(Dig), Wait(60), Release(Dig),
+        Check(ShipDug(min: 64, max: 128)),
+        Hold(Right), Wait(240), Release(Right),               // back to the quay
+        Wait(3300),                                           // 60 s since the dig started
+        Screenshot("flooded, listing, still afloat"),
+        Check(RoomWater(room: 2, min: 600, max: 1472)),       // the bow hold took a lot of water (the hole adds to it)
+        Check(ShipTilt(min: -90, max: -5)),                   // listing toward the bow
+        Check(SubmergedPeak(min_pct: 50, max_pct: 90)),       // never more than 90% under (every tick since the dig)
+        Check(ShipSunk(false)),
+        Check(Suspicious(max: 0)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

@@ -1,0 +1,23 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- deck-wet-beside-off
+//
+// Fix run 8 (E-0041): `deck-stays-dry` with `floating.water_out_beside` off (the game before fix run 8). A resting
+// boat's sub-pixel dip pushes the water under its keel up through the hull onto its deck, so water stands on a deck
+// during the minute. This keeps the setting shown to be what keeps decks dry (as `harbour-never-sleeps-own-splash-off`
+// does for run 6a's setting). If this starts staying dry too, something else has broken the loop.
+#![enable(implicit_some)]
+(
+    title: "Harbour with displaced water allowed up through hulls: decks get wet (the game before fix run 8)",
+    description: "Fix run 8 (E-0041): with floating.water_out_beside off, water a resting boat's dip pushes aside climbs through its hull, so within the minute after the drops land some water stands on a deck. Water and material totals stay exact.",
+    scenario: "harbour",
+    steps: [
+        Debug(Set(key: "floating.water_out_beside", value: Bool(false))),
+        Wait(1200),
+        Mark("settled"),
+        Wait(3600),
+        Check(DeckWaterPeak(min: 1, max: 100000)),            // water did stand on a deck
+        Check(FlightLogged("water on a floating ship's deck")), // and a bug report's flight log says so
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

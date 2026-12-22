@@ -12,9 +12,8 @@
 //!   last lines: bodies, rescans, levelling, falling, waves and currents in the last tick (server WaterStats)
 //! ```
 //!
-//! M3's `floating.model` row also belongs to this tab; it has no hand-made place yet, so it shows under "More".
 //! WHY its own file: `debug_panel.rs` is shared with other tracks (M1 adds its Space tab); this tab only borrows the
-//! panel's row widgets.
+//! panel's row widgets. (M3's floating rows sat under this tab's "More" until M3 run 6a's Floating tab.)
 
 use super::rows::row;
 use macroquad::ui::Ui;

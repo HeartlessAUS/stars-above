@@ -89,7 +89,7 @@ fn swimming() -> Vec<TuningRow> {
 fn held_sand() -> Vec<TuningRow> {
     vec![
         TuningRow::switch("sand_buries_player", |t| &mut t.sand_buries_player)
-            .label("sand buries you (you must dig out)")
+            .label("sand buries you (dig out)")
             .help(
                 "Off (default): sand never traps you; your feet push it aside and you can always struggle up. On: sand \
                  acts like rock to your body, so you dig yourself out.",
@@ -100,7 +100,7 @@ fn held_sand() -> Vec<TuningRow> {
             .help("On: placed sand and gravel fall like loose sand. Off: placed powder stays put.")
             .legacy("PlacedSandFalls"),
         TuningRow::switch("held_sand", |t| &mut t.held_sand)
-            .label("generated sand is fixed until disturbed")
+            .label("generated sand fixed till moved")
             .help(
                 "On: the planet's own sand is held like rock until a change comes near it. Switching it off lets every \
                  held pixel go at once (caves' sand ceilings fall); on again affects only new worlds.",
@@ -108,12 +108,12 @@ fn held_sand() -> Vec<TuningRow> {
             .legacy("HeldSand")
             .after(After::LetGoHeldSand),
         TuningRow::int("disturb_px", 0, 64, |t| &mut t.disturb_px)
-            .label("disturb distance px (!) big = more falls")
+            .label("disturb reach px (!) big = falls")
             .help("How close (px, diagonals included) a change must come to held sand to let it go. 8 = one block.")
             .risk("big = digging near a sand pocket brings much more of it down at once")
             .legacy("DisturbPx"),
         TuningRow::switch("held_spreads", |t| &mut t.held_spreads)
-            .label("loosening spreads with falling sand (!)")
+            .label("loosening spreads with sand (!)")
             .help("Off (default): falling sand doesn't let more held sand go, so a dig drops only the sand near it.")
             .risk("on: every moving pixel counts as a change, so one dig can bring down a whole sand pocket")
             .legacy("HeldSpreads"),

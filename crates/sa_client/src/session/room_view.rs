@@ -38,6 +38,8 @@ pub struct GuestRooms {
     pub water: BTreeMap<u32, RoomWaterNews>,
     /// The host's tick of the latest `RoomWater` (the harness's `SeesRoomWater`; F3).
     pub water_tick: u64,
+    /// Background walls (G-0039): each ship's mined back-wall pixels (`ServerMsg::ShipBack`).
+    pub back_holes: BTreeMap<u32, Vec<(u16, u16)>>,
 }
 
 impl GuestRooms {
@@ -122,8 +124,25 @@ impl Session {
         }
     }
 
-    /// The redraw key of ship `id`'s room water ([`water_key`]; 0 = none).
+    /// The redraw key of ship `id`'s room water ([`water_key`]; 0 = none). Background walls (G-0039): mixed with its
+    /// mined back wall, so a new hole redraws the picture too.
     pub fn room_water_key(&self, id: u32) -> u64 {
+        self.room_water_key_only(id)
+            ^ (self.ship_back_hole_count(id) as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+    }
+
+    /// How many back-wall pixels of ship `id` are mined, as this window knows it.
+    pub fn ship_back_hole_count(&self, id: u32) -> usize {
+        match self.srv() {
+            Some(s) => s.ship_back_hole_count(id),
+            None => (self.guest.as_ref())
+                .and_then(|g| g.rooms.back_holes.get(&id))
+                .map_or(0, Vec::len),
+        }
+    }
+
+    /// The redraw key of ship `id`'s room water alone ([`water_key`]; 0 = none).
+    fn room_water_key_only(&self, id: u32) -> u64 {
         match self.srv() {
             Some(s) => {
                 let down = s.room_water_down(id).map_or((0, 256), |(_, d)| d);

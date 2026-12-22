@@ -35,6 +35,7 @@ fn honest_fps_counts_frames_where_the_old_average_of_one_over_time_skyrocketed()
             frame_ms: m,
             game_ms: m,
             ticks: 0,
+            ..FrameRow::default()
         })
         .collect();
     let s = FrameSummary::of(&rows).expect("frames");
@@ -113,6 +114,7 @@ fn the_summary_keeps_only_the_last_seconds() {
             frame_ms: 100.0,
             game_ms: 100.0,
             ticks: 6,
+            ..FrameRow::default()
         });
     }
     for _ in 0..50 {
@@ -120,6 +122,7 @@ fn the_summary_keeps_only_the_last_seconds() {
             frame_ms: 10.0,
             game_ms: 10.0,
             ticks: 1,
+            ..FrameRow::default()
         });
     }
     let s = stats.summary(0.25).expect("frames");
@@ -171,6 +174,7 @@ fn uneven_frames_are_noted_at_most_every_ten_seconds() {
             frame_ms: m,
             game_ms: m,
             ticks: 0,
+            ..FrameRow::default()
         });
         if let Some(text) = watch.frame(m / 1000.0, &stats, 8.0) {
             notes.push((i, text));
@@ -187,8 +191,75 @@ fn uneven_frames_are_noted_at_most_every_ten_seconds() {
             frame_ms: 6.94,
             game_ms: 6.94,
             ticks: 0,
+            ..FrameRow::default()
         });
         assert!(w2.frame(0.00694, &calm, 8.0).is_none());
         assert!(w3.frame(0.00694, &stats, 0.0).is_none());
     }
+}
+
+/// Run `seconds` of frames through the window's whole chain (frame starts → record → once-a-second watch → the
+/// uneven-frames detector #9 at 8 ms / 10 s) and return how many auto-report events it made. `start_gap_ms(i)` =
+/// the time between frame i's start and the previous one's; `work_ms(i)` = frame i's own work. Fix run 7, E-0038.
+fn detector_events(
+    seconds: usize,
+    start_gap_ms: impl Fn(usize) -> f64,
+    work_ms: impl Fn(usize) -> f64,
+) -> usize {
+    let mut starts = FrameStarts::default();
+    let mut stats = FrameStats::default();
+    let mut watch = UnevenWatch::default();
+    let mut d = crate::detectors::Detectors::default();
+    let mut now = 0.0;
+    let mut events = 0;
+    let mut i = 0;
+    while now < seconds as f64 {
+        now += start_gap_ms(i) / 1000.0;
+        let wall = starts.start(now, 0.00694);
+        stats.push(FrameRow {
+            frame_ms: wall * 1000.0,
+            work_ms: work_ms(i),
+            game_ms: 6.94,
+            ticks: (i % 5 < 2) as u32,
+        });
+        watch.frame(wall, &stats, 8.0);
+        if let Some(s) = watch.take_second()
+            && d.frame_second(i as u64, s.spread_ms, 8.0, 10, &s.line())
+                .is_some()
+        {
+            events += 1;
+        }
+        i += 1;
+    }
+    events
+}
+
+/// E-0038: Hearty's 144 Hz screen with frames STARTING every 6.94 ms while their work alternates 1 ms / 13 ms (the
+/// macroquad frame time that used to feed the detector) is smooth: no auto-report in 30 s. Real stutter (frames that
+/// really start 1 ms then 13 ms apart) still reports, so the detector still does its job.
+#[test]
+fn even_frame_starts_with_alternating_work_make_no_stutter_report() {
+    let alternating = |i: usize| if i.is_multiple_of(2) { 1.0 } else { 13.0 };
+    assert_eq!(detector_events(30, |_| 6.94, alternating), 0);
+    assert_eq!(detector_events(30, alternating, |_| 1.0), 1);
+    // The work is still on the line, so a slow window shows up in reports as work, not as stutter.
+    let rows: Vec<FrameRow> = (0..144)
+        .map(|i| FrameRow {
+            frame_ms: 6.94,
+            work_ms: alternating(i),
+            ..FrameRow::default()
+        })
+        .collect();
+    let line = FrameSummary::of(&rows).expect("frames").line();
+    assert!(line.contains("spread 0.0"), "{line}");
+    assert!(line.contains("work ms p50 13.0 / p99 13.0"), "{line}");
+}
+
+#[test]
+fn frame_starts_measure_the_gap_and_cap_a_stall() {
+    let mut s = FrameStarts::default();
+    assert_eq!(s.start(10.0, 0.007), 0.007); // the first frame: the fallback
+    assert!((s.start(10.010, 0.5) - 0.010).abs() < 1e-9);
+    assert_eq!(s.started_at(), Some(10.010));
+    assert_eq!(s.start(20.0, 0.0), MAX_FRAME_S); // a 10 s window drag counts as one capped frame
 }

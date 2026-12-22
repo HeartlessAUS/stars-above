@@ -20,10 +20,13 @@
 //! Every move swaps two pixel bytes (so material is never created or lost), marks the destination as "moved this
 //! step" and wakes the chunks around both ends.
 
+mod gap_cache;
 mod liquid; // every water rule (the water-lite boundary, G-0014)
+mod still_rows; // run 5b: skipping rows of water that can only stay put (same result, less time) // run 5b: the surface's gap look through cached "is it water?" bits (same result, less time)
 
 use crate::{MIN_GRAVITY_G, Obstacle, Sim, SimTuning};
 use sa_world::{Behaviour, CHUNK, CHUNK_PX, MaterialTable, World, is_loose, noise::hash01};
+use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::time::Instant;
 
@@ -71,11 +74,13 @@ pub(crate) fn step(
         current: 0,
         g: t.gravity_g.max(MIN_GRAVITY_G),
         liquid_rows: HashMap::new(),
+        still_rows: 0,
+        gap_rows: RefCell::new(None),
     };
     for &i in &list {
         pass.chunk(i);
     }
-    let (changed, moved_px) = (pass.changed, pass.moved_px);
+    let (changed, moved_px, still_rows) = (pass.changed, pass.moved_px, pass.still_rows);
     // Spike 1 M2 (C1): a fall counter whose pixel isn't water any more (a player, a piece or a tool moved it) goes.
     if sim.water.speeds_up() {
         sim.falling.prune(world, table);
@@ -91,6 +96,7 @@ pub(crate) fn step(
         moved_px,
         step_us: started.elapsed().as_micros() as u64,
         crumb_chunks: sim.crumb_chunks.len(),
+        still_rows,
     };
     changed
 }
@@ -114,6 +120,11 @@ struct Pass<'a> {
     /// Per chunk (list index), one bit per pixel row: does that row hold any liquid? Filled in as water's row wakes
     /// ask (see `liquid.rs`), and forgotten after the step.
     liquid_rows: HashMap<usize, u64>,
+    /// Run 5b: rows of still water skipped whole this step (`still_rows.rs`; `SimStats::still_rows`).
+    still_rows: usize,
+    /// Run 5b: the row the surface's gap look reads, as "is it water?" bits (`gap_cache.rs`). A RefCell because the
+    /// look is asked from `&self` code; every write in the step keeps it true (`swap`).
+    gap_rows: RefCell<Option<gap_cache::RowBits>>,
 }
 
 impl Pass<'_> {
@@ -132,6 +143,11 @@ impl Pass<'_> {
             // Most rows hold only still things (rock, air): a quick look at the raw bytes skips them.
             let row = &self.world.chunk_cells(cx, cy)[ly * CHUNK..(ly + 1) * CHUNK];
             if row.iter().all(|&c| self.table.kind(c) == Behaviour::Static) {
+                continue;
+            }
+            // Run 5b (E-0016): a row of water that can only stay put is skipped whole (`motion/still_rows.rs`).
+            if planet && self.row_stays_put(cx, cy, ly) {
+                self.still_rows += 1;
                 continue;
             }
             let left_to_right = (self.tick + ly as u64).is_multiple_of(2);
@@ -305,6 +321,8 @@ impl Pass<'_> {
         let b = self.world.get_cell(x2, y2);
         self.world.set_cell(x, y, b);
         self.world.set_cell(x2, y2, a);
+        self.gap_note_write(x, y, b); // run 5b: the gap look's cached row stays true (`gap_cache.rs`)
+        self.gap_note_write(x2, y2, a);
         self.moved_px += 1;
         self.mark_moved(x2, y2);
         if b != 0 {

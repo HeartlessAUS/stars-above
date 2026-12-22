@@ -9,6 +9,9 @@
     description: "Spike 1 M2 (B0): the plan's experiment before choosing the default levelling speed. The plug of the u-bend is dug with levelling off and the moment saved; then the same moment levels at slow, medium and fast (loading the save between them), with screenshots 0.5, 1, 2 and 4 s after levelling starts. Look at the shots for pixels popping (single pixels appearing or vanishing away from the two surfaces). Every rate moves water, ends with the arms closer than they started, and loses nothing.",
     scenario: "u-bend",
     steps: [
+        // Background walls part B: the old mining (no crumbs). This script digs the plug to open the bend; with mining
+        // crumbs on, the plug stays full of its own crumbs and the water can't get through.
+        Debug(Set(key: "mining.drops_crumbs", value: Bool(false))),
         Debug(Water(Levelling(Off))),
         Wait(60),
         AimStart(36, 28),                      // the plug (see u-bend-levels)

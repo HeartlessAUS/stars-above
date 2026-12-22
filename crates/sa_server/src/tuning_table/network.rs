@@ -17,12 +17,12 @@ fn budget() -> Vec<TuningRow> {
     let (lo, hi) = (NET_BUDGET_MIN_KB * 1000, NET_BUDGET_MAX_KB * 1000);
     vec![
         TuningRow::uint("net.budget_bytes_per_s", lo, hi, |t| &mut t.net.budget_bytes_per_s)
-            .label("budget KB/s per guest (!) >100 misses target")
+            .label("guest KB/s (!) >100 misses target")
             .help("Bytes per second each guest may be sent (the F5 slider shows KB/s; the old command took KB).")
             .risk("above 100,000 misses the Spike 0 target; below ~40,000 far changes arrive seconds late")
             .legacy("NetBudget"),
         TuningRow::uint("net.chunk_gap", 1, 30, |t| &mut t.net.chunk_gap)
-            .label("chunk resent at most every N ticks (!) 1 = 3x bytes")
+            .label("chunk resend gap (!) 1 = 3x bytes")
             .help("A chunk goes to a guest at most every this many ticks; one that changes while it waits is sent once.")
             .risk("1 = the smoothest sand for guests, about 3 times the bytes")
             .legacy("ChunkGap"),
@@ -31,12 +31,12 @@ fn budget() -> Vec<TuningRow> {
             .help("Chunks and pieces this many chunks from a player count as near: their priority grows faster.")
             .legacy("NearRadius"),
         TuningRow::uint("net.pose_gap", 1, 10, |t| &mut t.net.pose_gap)
-            .label("piece poses every N ticks (!) high = jerky")
+            .label("piece pose gap (!) high = jerky")
             .help("A piece's pose goes to a guest at most every this many ticks.")
             .risk("higher = jerkier pieces")
             .legacy("PoseGap"),
         TuningRow::float("net.burst_share", 0.0, 0.5, |t| &mut t.net.burst_share)
-            .label("burst share (!) more = splashes crowd")
+            .label("burst share (!) more = crowding")
             .help("The share of the budget particle frames may use.")
             .risk("more = splashes crowd out world changes")
             .legacy("BurstShare"),
@@ -46,7 +46,7 @@ fn budget() -> Vec<TuningRow> {
             .risk("above 2 is untested (D-0008: may lag or desync)")
             .legacy("MaxPlayers"),
         TuningRow::uint("net.stats_every", 10, 600, |t| &mut t.net.stats_every)
-            .label("host numbers to guests every N ticks (!) low = bytes")
+            .label("host numbers gap (!) low = bytes")
             .help("How often each guest is sent the host's numbers for its F3, in ticks (60 = once a second).")
             .risk("low = more bytes for numbers nobody reads that fast")
             .legacy("StatsEvery"),
@@ -73,7 +73,7 @@ fn joining() -> Vec<TuningRow> {
             .help("Debug: the host's own view gets the guests' budget and gaps too, to feel what a guest sees.")
             .legacy("BudgetOwnView"),
         TuningRow::switch("net.guests_can_debug", |t| &mut t.net.guests_can_debug)
-            .label("guests can use F5 (!) they change your game")
+            .label("guests can use F5 (!)")
             .help("Guests may change the game with F5 (default off).")
             .risk("on = a guest changes the host's game")
             .legacy("GuestsCanDebug"),

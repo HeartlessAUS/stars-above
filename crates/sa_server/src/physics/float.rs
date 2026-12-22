@@ -51,6 +51,10 @@ pub struct FloatPlan {
     /// this tick, each a force at a point. Empty for now (nothing fills it yet): the hook is built so wind needs no
     /// change here.
     pub extra: Vec<PointForce>,
+    /// Fix run 10a (E-0058): the water surface's slope beside the piece (dy/dx, px per px, y DOWN; 0 = level, or
+    /// `floating.slope_buoyancy_px` 0, or the body wider than that). The push then turns the piece as if square to
+    /// that surface: see [`slope_point`].
+    pub slope: f64,
 }
 
 /// Run 4 (design gap 8(4)): one push on a floating piece for a tick: `force_n` newtons (x right, y DOWN, as
@@ -91,6 +95,8 @@ impl Physics {
             if m <= 0.0 {
                 continue;
             }
+            // Fix run 10a (E-0058): on sloping water, where the push turns the piece (see `slope_point`).
+            let at = slope_point(at, rb.center_of_mass(), plan.slope);
             let up = plan.displaced_kg * gravity_at(plan.centre.1) / PX_PER_M; // N
             rb.add_force_at_point(Vector::new(0.0, up as f32), at, false);
             // D3: room water's weight, down at the middle of the filled pixels (`floating/room_water.rs`).
@@ -130,6 +136,30 @@ impl Physics {
             self.ring.add_expected(*id, dv);
         }
     }
+}
+
+/// Fix run 10a (E-0058): where the water's straight-up push goes so it turns a body as a push square to a sloping
+/// surface would (Rapier metres, y UP; `com` the body's centre of mass, `slope_px` the surface's dy/dx in the world's
+/// y-DOWN pixels). Level water (0): `centre` itself.
+///
+/// ```text
+///    water higher on the left          the push square to the surface goes through the centre of what's under
+///     ~~~~~~~~~__                      (c), leaning right; straight up, its turn is the same where the line
+///        ┌──c──~~~~~___                 through c along that lean meets the height of the centre of mass (g):
+///        │  ╲  g        ~~~           shift c right by (c.y − g.y) × the slope (Rapier's y up: × −slope_px)
+/// ```
+///
+/// WHY: water stands level unless something holds it up, and then it pushes square to its surface (Archimedes in a
+/// tilted "down"). Straight up at the middle of what's under a sloping line, the push always sat on the deep side, so
+/// a small square block (any angle as good as another) was turned the same way at every angle: it spun for ever
+/// while the slope lasted. Turned square to the surface, the block comes to rest along the slope instead. Only the
+/// turn changes: the push stays straight up (a sideways part would push bodies off every wave, a new behaviour).
+fn slope_point(centre: Vector, com: Vector, slope_px: f64) -> Vector {
+    if slope_px == 0.0 {
+        return centre;
+    }
+    let s = -slope_px as f32; // y up
+    Vector::new(centre.x + (centre.y - com.y) * s, centre.y)
 }
 
 #[cfg(test)]

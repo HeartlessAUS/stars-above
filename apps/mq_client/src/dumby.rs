@@ -1,0 +1,300 @@
+//! # Dumby: the sandboxed tester that plays the real game window (stage 0 bot, stage 1 local model)
+//!
+//! **What it is.** Hearty's idea (named after Iron Man's bot): a tester that "drives a real game … like a real human
+//! would" and "just needs to see something wrong and basically press the big red button". The brain lives outside
+//! the game, in `bench/dumby/dumby.py` (a random bot, or a local model through Ollama); this file is the game
+//! window's side: a **localhost command channel** that takes one menu line at a time, holds the keys that action
+//! needs for its ticks, and answers with a short **text view** of what's around.
+//!
+//! ```text
+//!  stars-above-mq --agent --dumby 7810 --scenario harbour --settings target/dumby/settings.ron
+//!
+//!  dumby.py ──"walk right 60"──► channel.rs ──► command.rs (strict menu) ──► action.rs (keys per tick)
+//!     ▲                                                                          │ (the game ticks in real time:
+//!     │                                                                          ▼  recorder, gameplay log, detectors)
+//!     └──"ok walk | held 60 ticks" + view.rs (text view) + "end" ◄── done after its ticks
+//!  "report …" ──► report.rs (the real F9 report, after the draw) ──► target/dumby/reports/<date>/  (sandbox.rs)
+//!  every frame ──► stuck.rs ("Dumby stuck" detector) ──► an auto-report in the sandbox
+//! ```
+//!
+//! **The rules it keeps** (Hearty: "strict rules, no file editing, no code editing"):
+//! - off unless the game is started with `--dumby <port>` (every other window and every harness script is untouched);
+//! - listens on 127.0.0.1 only, ports 7810-7819 (`channel.rs`); lines are only ever parsed into the menu;
+//! - reports go only into `target/dumby/reports/<date>/` (`sandbox.rs`, checked before every write), capped per night;
+//! - with `--agent` (as the driver starts it) the window never saves the world and has its own settings file.
+//!
+//! **Where it hooks in.** One call in `main.rs`'s frame (`drive`: Dumby's keys replace the keyboard's), one
+//! condition where the window starts (`on`: a Dumby window starts a normal real-time game, not a script), and the
+//! report key's hooks (`report/dumby_hooks.rs`). Its state lives here, in a thread-local, so `main.rs`'s `Game` needs
+//! no new field (other work edits `main.rs` at the same time; the merge stays one line each).
+
+mod action;
+mod channel;
+pub mod command;
+pub mod sandbox;
+mod stuck;
+mod view;
+
+use crate::Game;
+use action::{Here, Running};
+use command::Command;
+use macroquad::prelude::{get_time, request_new_screen_size};
+use sa_client::detectors::{Suspicion, SuspicionKind};
+use sa_net::PlayerInput;
+use std::cell::RefCell;
+use std::collections::VecDeque;
+
+thread_local! {
+    /// The Dumby window's state (None until the first frame, and always None without `--dumby`).
+    static STATE: RefCell<Option<Dumby>> = const { RefCell::new(None) };
+    /// Who is driving ("bot", "model qwen3:8b"), for every report's "dumby:" line. Apart from `STATE` so the report
+    /// hooks can read it while `drive` is running.
+    static LABEL: RefCell<String> = RefCell::new("driver not named yet".into());
+}
+
+/// Is this a Dumby window (`--dumby <port>` on the command line)?
+pub fn on() -> bool {
+    port_from_args().is_some()
+}
+
+/// Who is driving, as the driver named it (`label …`).
+pub fn label() -> String {
+    LABEL.with_borrow(|l| l.clone())
+}
+
+/// `--dumby <port>` or `--dumby=<port>`.
+fn port_from_args() -> Option<String> {
+    let args: Vec<String> = std::env::args().collect();
+    args.iter().enumerate().find_map(|(i, a)| {
+        if a == "--dumby" {
+            args.get(i + 1).cloned()
+        } else {
+            a.strip_prefix("--dumby=").map(str::to_string)
+        }
+    })
+}
+
+/// THE hook in `main.rs`'s frame: in a Dumby window, run the channel and the current action and return Dumby's keys
+/// instead of `keyboard`'s; anywhere else, return `keyboard` unchanged.
+pub fn drive(g: &mut Game, keyboard: PlayerInput) -> PlayerInput {
+    if !on() {
+        return keyboard;
+    }
+    STATE.with_borrow_mut(|st| {
+        if st.is_none() {
+            *st = Some(Dumby::start(g));
+        }
+        st.as_mut().map_or(keyboard, |d| d.frame(g))
+    })
+}
+
+/// Everything a Dumby window keeps between frames.
+struct Dumby {
+    channel: channel::Channel,
+    /// Lines received but not started yet (the driver sends one at a time; this only matters if it doesn't).
+    queue: VecDeque<String>,
+    running: Option<Running>,
+    /// A report press waiting for its folder (written after the draw).
+    reporting: bool,
+    /// The scenario `reset` loads again.
+    focus: String,
+    resets: u32,
+    started_s: f64,
+    stuck: stuck::Stuck,
+    max_ticks: u32,
+}
+
+impl Dumby {
+    /// Open the channel (or quit with the reason: a Dumby window nobody can drive is useless) and shrink the window.
+    fn start(g: &mut Game) -> Dumby {
+        let port = port_from_args().unwrap_or_default();
+        let channel = match port.parse().map_err(|_| format!("'{port}' isn't a port")) {
+            Ok(p) => channel::Channel::open(p),
+            Err(e) => Err(e),
+        };
+        let channel = channel.unwrap_or_else(|e| {
+            eprintln!("dumby: {e}");
+            std::process::exit(2);
+        });
+        let w = g.settings.int("dev.dumby_window_width").clamp(320, 1920) as f32;
+        request_new_screen_size(w, (w * 9.0 / 16.0).round());
+        println!("dumby: listening on 127.0.0.1:{port}");
+        let tick = g.session.tick_count();
+        let focus = g.session.scenario_name.clone();
+        (g.report).note(tick, format!("dumby window: listening, focus {focus}"));
+        Dumby {
+            channel,
+            queue: VecDeque::new(),
+            running: None,
+            reporting: false,
+            focus,
+            resets: 0,
+            started_s: get_time(),
+            stuck: stuck::Stuck::default(),
+            max_ticks: g.settings.int("dev.dumby_max_action_ticks").clamp(60, 3600) as u32,
+        }
+    }
+
+    /// One frame: new lines, the running action (finished? reply), the next line, the stuck detector; Dumby's keys.
+    fn frame(&mut self, g: &mut Game) -> PlayerInput {
+        self.queue.extend(self.channel.poll());
+        let here = here(g);
+        self.watch_stuck(g, &here);
+        self.finish_report(g);
+        if let Some(note) = self.running.as_ref().and_then(|r| r.finished(&here)) {
+            let r = self.running.take().expect("checked above");
+            let verb = r.cmd.verb();
+            (g.report).note(here.tick, format!("dumby {verb} done: {note}"));
+            self.reply_ok(g, verb, &note);
+        }
+        while self.running.is_none() && !self.reporting {
+            let Some(line) = self.queue.pop_front() else {
+                break;
+            };
+            self.begin(g, &line, &here);
+        }
+        match self.running.as_mut() {
+            Some(r) => r.input(&here),
+            None => idle(&here),
+        }
+    }
+
+    /// Start one line: parse it strictly, log it, and either run it at once (reset, view, label, report, quit) or
+    /// make it the running action.
+    fn begin(&mut self, g: &mut Game, line: &str, here: &Here) {
+        let cmd = match command::parse(line, self.max_ticks) {
+            Ok(c) => c,
+            Err(e) => {
+                (g.report).note(here.tick, format!("dumby refused: {e}"));
+                self.channel.reply(&format!("error {e}"));
+                return;
+            }
+        };
+        if !matches!(cmd, Command::View) {
+            (g.report).note(here.tick, format!("dumby {}: {}", cmd.verb(), line.trim()));
+        }
+        match cmd {
+            Command::View => self.reply_ok(g, "view", ""),
+            Command::Label { text } => {
+                LABEL.with_borrow_mut(|l| *l = text.clone());
+                self.reply_ok(g, "label", &text);
+            }
+            Command::Reset => {
+                self.reset(g);
+                self.reply_ok(g, "reset", &format!("loaded {} again", self.focus));
+            }
+            Command::Report { words } => {
+                g.report.dumby_press(format!("[dumby {}] {words}", label()));
+                self.reporting = true;
+            }
+            Command::Quit => {
+                self.channel.reply("ok quit");
+                g.session.leave_game();
+                std::process::exit(0);
+            }
+            cmd => self.running = Some(Running::start(cmd, here, self.max_ticks)),
+        }
+    }
+
+    /// The reset button: the focus scenario again, fresh (the recorder starts again from the load; the detectors
+    /// see a new world and forget the old one). Camera and seeded settings at once, as the scenario menu does.
+    fn reset(&mut self, g: &mut Game) {
+        if let Err(e) = g.session.load_named(&self.focus) {
+            eprintln!("dumby reset: {e}");
+        }
+        crate::camera_to_new_world(&mut g.cam, &mut g.seen_generation, &g.session);
+        (g.seed).frame(&g.settings, &mut g.session, false);
+        self.resets += 1;
+        self.stuck.forget();
+    }
+
+    /// A report press that has been written (or refused) since the last frame: reply.
+    fn finish_report(&mut self, g: &mut Game) {
+        if !self.reporting {
+            return;
+        }
+        if let Some(result) = g.report.dumby_take_result() {
+            self.reporting = false;
+            match result {
+                Ok(folder) => self.reply_ok(g, "report", &format!("saved {folder}")),
+                Err(e) => self.channel.reply(&format!("error report not saved: {e}")),
+            }
+        }
+    }
+
+    /// The "Dumby stuck" detector, once a frame (`stuck.rs`).
+    fn watch_stuck(&mut self, g: &mut Game, here: &Here) {
+        let limit = g.settings.int("dev.dumby_stuck_s").max(0) as f64;
+        let px = g.settings.float("dev.dumby_stuck_px");
+        let Some((seconds, moved)) = self.stuck.observe(here.centre, get_time(), limit, px) else {
+            return;
+        };
+        let text = format!(
+            "Dumby's player stayed within {px:.0} px of one place for {seconds:.0} s (moved {moved:.0} px; last action: {})",
+            self.running.as_ref().map_or("none", |r| r.cmd.verb())
+        );
+        let kind = SuspicionKind::DumbyStuck {
+            seconds: seconds as u32,
+            px: moved,
+        };
+        let tick = here.tick;
+        g.report.dumby_suspicion(Suspicion { tick, kind, text });
+    }
+
+    /// "ok <verb> | <note>", the text view, "end".
+    fn reply_ok(&mut self, g: &Game, verb: &str, note: &str) {
+        let extras = view::Extras {
+            resets: self.resets,
+            seconds: get_time() - self.started_s,
+            events: recent_events(g),
+            suspicion: g.report.last_suspicion(),
+            start: g.session.start_position(),
+        };
+        let head = if note.is_empty() {
+            format!("ok {verb}")
+        } else {
+            format!("ok {verb} | {note}")
+        };
+        let text = format!("{head}\n{}", view::view(&g.session, &extras));
+        self.channel.reply(&text);
+    }
+}
+
+/// The last 5 gameplay-log events worth a tester's eye. WHY the filter: a fresh world logs a burst of "F5 change"
+/// lines (the seeded settings), and Dumby's own action lines are already known to the driver; both would push the
+/// game's own news (landings, swims, pieces settling) out of the view.
+fn recent_events(g: &Game) -> Vec<String> {
+    let all = g.report.recent_events(60);
+    let worth: Vec<String> = all
+        .into_iter()
+        .filter(|e| {
+            !e.contains(": F5 change") && !e.contains(": F# change") && !e.contains(": dumby ")
+        })
+        .collect();
+    let skip = worth.len().saturating_sub(5);
+    worth.into_iter().skip(skip).collect()
+}
+
+/// Where the player is this frame (for the running action and the stuck detector).
+fn here(g: &Game) -> Here {
+    let (px, py) = g.session.player_draw_pos();
+    Here {
+        centre: (
+            px + sa_server::PLAYER_W as f64 / 2.0,
+            py + sa_server::PLAYER_H as f64 / 2.0,
+        ),
+        start: g.session.start_position(),
+        width: g.session.world.size().width_px() as f64,
+        tick: g.session.tick_count(),
+        riding: g.session.me().riding.is_some(),
+    }
+}
+
+/// No action running: no keys, aim at the player (so the cursor sits on them).
+fn idle(here: &Here) -> PlayerInput {
+    PlayerInput {
+        aim_x: here.centre.0,
+        aim_y: here.centre.1,
+        ..Default::default()
+    }
+}

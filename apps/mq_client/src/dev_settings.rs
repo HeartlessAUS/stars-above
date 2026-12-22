@@ -24,6 +24,10 @@ pub fn detectors(s: &Settings) -> DetectorSettings {
         deck_sink_px: s.float("dev.deck_sink_px"),
         handover_jump_px: s.float("dev.handover_jump_px"),
         aboard_lost_px: s.float("dev.aboard_lost_px"),
+        // Fix run 10a (detector #12): the flight log's tower height, held this many ticks.
+        water_tower_px: s.int("dev.water_tower_px").max(1) as u64,
+        water_tower_ticks: s.int("dev.water_tower_ticks").max(1) as u32,
+        float_spin_turns: s.float("dev.float_spin_turns").max(0.1), // fix run 10a (#13)
     }
 }
 
@@ -32,11 +36,16 @@ pub fn report_append_s(s: &Settings) -> f64 {
     s.float("dev.report_append_s").max(0.0)
 }
 
-/// `dev.flight_log_seconds` and `dev.flight_log_events`.
+/// `dev.flight_log_seconds`, `dev.flight_log_events`, and (M3 run 6a, E-0025) the cap per kind of event and its
+/// window (seconds → ticks, 60 a second).
 pub fn flight_log(s: &Settings) -> FlightLogSettings {
     FlightLogSettings {
         seconds: s.int("dev.flight_log_seconds").max(1) as u32,
         events: s.int("dev.flight_log_events").max(1) as usize,
+        kind_cap: s.int("dev.flight_log_kind_cap").max(0) as usize,
+        kind_window_ticks: s.int("dev.flight_log_kind_window_s").max(1) as u64 * 60,
+        water_tower_px: s.int("dev.water_tower_px").max(1) as u64, // fix run 9
+        spin_turns: s.float("dev.float_spin_turns").max(0.1),      // fix run 10a (E-0058)
     }
 }
 

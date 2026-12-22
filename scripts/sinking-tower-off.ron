@@ -1,0 +1,29 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- sinking-tower-off       (no window, prints PASS/FAIL)
+//
+// Fix run 9's guard for `floating.beside_max_rise_px` (E-0047/E-0051): with the ceiling off (-1) the game is exactly
+// fix run 8, and `sinking-no-tower`'s sinking raises the towers again (785 water pixels 60-100 px above the quay when
+// the boat is sunk, measured). If this ever stops failing the old way, the switch no longer switches.
+#![enable(implicit_some)]
+(
+    title: "Guard: with the beside ceiling off, a sinking boat raises towers of water again",
+    description: "Fix run 9: floating.beside_max_rise_px -1 (no ceiling, as fix run 8 left it); the harbour boat is dug below the waterline and sinks; by the time it's sunk, hundreds of water pixels stand 60-100 px above the quay (the towers E-0047/E-0051 saw). Nothing made or lost.",
+    scenario: "harbour",
+    steps: [
+        Debug(Set(key: "floating.beside_max_rise_px", value: Int(-1))),
+        // Fix run 10a: the blocks' old rule, as in `sinks` (why: see there): with the new one the boat rests on the
+        // harbour floor with its stern out and never counts as sunk.
+        Debug(Set(key: "floating.slope_buoyancy_px", value: Int(0))),
+        Wait(600),
+        Hold(Left),
+        WaitUntil(MovedX(min: -9999, max: -250), 400),
+        Release(Left),
+        Wait(30),
+        AimStart(-276, 15),
+        Hold(Dig), Wait(60), Release(Dig),
+        WaitUntil(ShipSunk(true), 3000),
+        Check(CountAround(what: Material("water"), dx: -250, dy: -80, rx: 250, ry: 20, min: 300, max: 99999, from: Start)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

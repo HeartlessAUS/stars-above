@@ -73,6 +73,22 @@ mod flooding;
 pub use flooding::{FloodStats, ONE_G_PX, RoomFlow};
 // Run 4 (D6): telling guests about ships' rooms and their water (`floating/room_news.rs`).
 mod room_news;
+// Spike 1 M3 run 5b (F2): ships' rooms and room water in saves (`!floating`, `floating/snapshot.rs`).
+mod snapshot;
+// Run 5a (E0): digging holes in ships' hulls (`floating/dig.rs`).
+mod dig;
+pub use dig::ShipDigStats;
+// Run 5a (E2): sinking, and the switch that stops it (`floating/sinking.rs`).
+mod sinking;
+// Run 6a (E-0026): a slow floating body's own splash makes no waves, so a resting harbour falls asleep
+// (`floating/own_splash.rs`).
+mod own_splash;
+// Fix run 8 (E-0041, E-0034): water standing on floating ships' decks, for logs and checks (`floating/deck_water.rs`).
+mod deck_water;
+// Fix run 9 (E-0047, E-0051): how high a floating body's pushed-aside water may go (`floating/beside_ceiling.rs`).
+mod beside_ceiling;
+// Fix run 10a (E-0051/E-0065): the player's push reads the same sea surface (`water.rs` `sea_ceiling`).
+pub(crate) use beside_ceiling::{sea_surface_open, sea_top_at};
 
 use crate::Server;
 use sa_net::FloatingCmd;
@@ -101,6 +117,9 @@ pub(crate) struct FloatingState {
     bodies: BTreeMap<u32, buoyancy::FloatInfo>,
     last_waterline: BTreeMap<u32, f64>,
     float_stats: buoyancy::FloatingStats,
+    /// Fix run 10a (E-0058): each floating piece's angle last tick and its recent net turn (radians, signed, fading
+    /// over about 10 s), for the flight log and detector #12 (`floating/buoyancy.rs` `watch_turns`). Watching only.
+    turns: BTreeMap<u32, (f64, f64)>,
     /// Slice D (D1): each ship's rooms, by piece id (`floating/rooms.rs`).
     rooms: BTreeMap<u32, sa_sim::rooms::ShipRooms>,
     /// Slice D (D3): each ship's room water, by piece id (`floating/room_water.rs`).
@@ -109,6 +128,13 @@ pub(crate) struct FloatingState {
     flood: flooding::FloodState,
     /// Run 4 (D6): what the guests were last told about each ship's rooms and room water (`floating/room_news.rs`).
     news: room_news::RoomNewsState,
+    /// Run 5a (E0): each player's dig into a ship in progress, and digging ships' numbers (`floating/dig.rs`).
+    digs: BTreeMap<sa_net::PlayerId, dig::ShipDig>,
+    dig_stats: dig::ShipDigStats,
+    /// Fix run 7 (E-0032): players who have just left a ship through one of its openings, by player: the ship. They
+    /// can't come aboard it through an opening again until they've moved out of the opening's reach (the hysteresis
+    /// that stops a swimmer dropping out of a hole from being handed back and forth every tick).
+    left_through: BTreeMap<sa_net::PlayerId, u32>,
 }
 
 impl Server {

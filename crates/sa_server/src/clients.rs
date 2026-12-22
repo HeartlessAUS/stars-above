@@ -317,6 +317,9 @@ pub struct ClientView {
     boost: BTreeMap<u32, f64>,
     /// Spike 1 M2 run 2 (D3): wave kicks not sent yet, oldest first (`ServerMsg::Waves`, see [`ClientView::send_waves`]).
     wave_news: Vec<(u64, Vec<sa_net::WaveKick>)>,
+    /// Background walls (G-0039): each chunk's back-wall counter as this client last got it (`ServerMsg::ChunkBack`).
+    /// A chunk missing here and stored on the server is sent once when its chunk is next handled.
+    back_had: HashMap<(i64, i64), u32>,
     #[cfg(test)]
     pub(crate) breaks: Break,
 }
@@ -353,6 +356,7 @@ impl ClientView {
             },
             boost: BTreeMap::new(),
             wave_news: Vec::new(),
+            back_had: HashMap::new(),
             #[cfg(test)]
             breaks: Break::None,
         }
@@ -432,6 +436,16 @@ impl ClientView {
         }
     }
 
+    /// Spike 1 M3 run 5b (E-0023): since which tick chunk `c` has been waiting to go to this client, if it is (it
+    /// changed after the client's copy was sent). The harness's `GuestsBehind` check: a chunk the client has wrong
+    /// must be one of these, and not for long.
+    pub fn chunk_waiting_since(&self, c: (i64, i64)) -> Option<u64> {
+        if !self.waiting.contains(&Item::Chunk(c.0, c.1)) {
+            return None;
+        }
+        self.chunk_since.get(&c).copied()
+    }
+
     /// A late joiner (or a resync): these chunks and pieces wait as if they had just changed.
     pub fn catch_up(
         &mut self,
@@ -465,6 +479,7 @@ impl ClientView {
     /// chunk of the world whole.
     pub fn resync(&mut self, tick: u64, size: WorldSize) {
         self.copies.clear();
+        self.back_had.clear(); // background walls: every stored back wall goes again too
         for cy in 0..size.chunks_y as i64 {
             for cx in 0..size.chunks_x as i64 {
                 self.wait_chunk((cx, cy), tick);
@@ -738,7 +753,18 @@ impl ClientView {
             return; // too soon: keeps waiting, and climbing
         }
         let cells = world.chunk_cells(c.0, c.1);
+        // Background walls (G-0039): the chunk's back wall goes too if this client's copy is older.
+        let back = self.back_message(c, world);
         if self.copies.get(&c).is_some_and(|old| old[..] == *cells) {
+            if let Some((msg, version)) = back {
+                let len = codec::encoded_len(&msg);
+                if !room(Channel::World, len) {
+                    return; // keeps waiting
+                }
+                self.back_had.insert(c, version);
+                self.spend(budgeted, len);
+                out.push(msg, len);
+            }
             self.forget_chunk(c); // changed and changed back: the client already has it
             return;
         }
@@ -766,6 +792,34 @@ impl ClientView {
         self.forget_chunk(c);
         self.spend(budgeted, len);
         out.push(msg, len);
+        // Background walls (G-0039): right after its chunk, the back wall if this client's copy is older (a full
+        // link just leaves it for the chunk's next news: `back_had` still says the client lacks it).
+        if let Some((msg, version)) = back {
+            let len = codec::encoded_len(&msg);
+            if room(Channel::World, len) {
+                self.back_had.insert(c, version);
+                self.spend(budgeted, len);
+                out.push(msg, len);
+            } else {
+                self.wait_chunk(c, tick);
+            }
+        }
+    }
+
+    /// Background walls (G-0039): the `ChunkBack` for chunk `c` and the counter it carries, if the server stores a
+    /// back wall for that chunk and this client's copy is older (or it never got one).
+    fn back_message(&self, c: (i64, i64), world: &World) -> Option<(ServerMsg, u32)> {
+        let cells = world.back_stored(c.0, c.1)?;
+        let version = world.back_version(c.0, c.1);
+        if self.back_had.get(&c) == Some(&version) {
+            return None;
+        }
+        let msg = ServerMsg::ChunkBack {
+            cx: c.0,
+            cy: c.1,
+            data: rle::encode(cells),
+        };
+        Some((msg, version))
     }
 
     /// The message for chunk `c`: the whole chunk packed, or a packed XOR delta against the client's copy if that's
@@ -1145,6 +1199,13 @@ impl Clients {
 /// Apply a chunk message to a client's copy of the world (the receiving end of [`ClientView`]). Returns the chunk it
 /// changed, or None for any other message, or a broken one (which changes nothing).
 pub fn apply_chunk(world: &mut World, m: &ServerMsg) -> Option<(i64, i64)> {
+    // Background walls (G-0039): a chunk's back wall, whole.
+    if let ServerMsg::ChunkBack { cx, cy, data } = m {
+        let cells = rle::decode(data).ok()?;
+        return world
+            .set_back_chunk_cells(*cx, *cy, &cells)
+            .then_some((*cx, *cy));
+    }
     let (cx, cy, cells) = match m {
         ServerMsg::ChunkRle { cx, cy, data } => (*cx, *cy, rle::decode(data).ok()?),
         ServerMsg::ChunkDelta { cx, cy, data } => {

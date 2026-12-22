@@ -252,6 +252,24 @@ mod tests {
                     counts: vec![0, 1344, 37],
                 }],
             },
+            // Background walls (G-0039): a chunk's back wall.
+            ServerMsg::ChunkBack {
+                cx: 12,
+                cy: 9,
+                data: rle::encode(&[3; 4096]),
+            },
+            ServerMsg::ShipBack {
+                ship: 3,
+                holes: vec![(20, 41), (21, 41)],
+            },
+            // Background walls part B (G-0039): a guest's collected tally.
+            ServerMsg::Collected(crate::Tally {
+                rows: vec![crate::TallyRow {
+                    material: 2,
+                    blocks: 3,
+                    px: 192,
+                }],
+            }),
         ]
     }
 
@@ -269,13 +287,16 @@ mod tests {
         }
         assert_eq!(
             (PROTOCOL_VERSION, h),
-            (16, WIRE_HASH_16),
+            (20, WIRE_HASH_20),
             "the wire changed: move PROTOCOL_VERSION and re-measure (new hash {h:#018x})"
         );
     }
 
-    /// The wire hash measured for protocol version 16 (see the test above).
-    const WIRE_HASH_16: u64 = 0x82d4_6c84_36bd_16ba;
+    /// The wire hash measured for protocol version 20 (background walls part B: `ServerMsg::Collected` appended to the
+    /// sample above). 19 measured 0xb9c5_fc2d_8c8b_f984 (background walls: `ChunkBack` and `ShipBack` appended); 18
+    /// measured 0x82d4_6c84_36bd_16ba (run 5b: the same as 16's; 18 moved for the `Tuning` bytes, which this sample
+    /// carries as opaque bytes).
+    const WIRE_HASH_20: u64 = 0x3aa6_4469_d9ff_2ba5;
 
     #[test]
     fn every_server_message_round_trips_and_encoded_len_is_exact() {

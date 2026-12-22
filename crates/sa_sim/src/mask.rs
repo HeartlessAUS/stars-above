@@ -184,6 +184,22 @@ impl PixelMask {
         (y0..y1).any(|y| (x0..x1).any(|x| self.contains(x, y)))
     }
 
+    /// One chunk row's 64 bits at once: bit lx is pixel (x0 + lx, y), where `x0` is a chunk's left edge (a multiple
+    /// of 64). 0 if none of them is in the mask. Spike 1 M3 run 5b: the simulation asks this once per row instead of
+    /// 64 times per pixel ([`PixelMask::contains`]), to skip rows of still water (`motion.rs`).
+    pub fn row_bits(&self, x0: i64, y: i64) -> u64 {
+        if self.count == 0 {
+            return 0;
+        }
+        match self.locate(x0, y) {
+            Some((o, _, ly)) => match self.entry(o) {
+                0 => 0,
+                k => self.bits[k as usize - 1][ly],
+            },
+            None => 0,
+        }
+    }
+
     /// Every chunk (cx, cy) that holds at least one pixel of the mask (cy < 0: in the sky), sorted by (cx, cy).
     pub fn chunks(&self) -> Vec<(i64, i64)> {
         let mut out: Vec<(i64, i64)> = self.owners.iter().map(|&o| self.chunk_at(o)).collect();

@@ -231,7 +231,7 @@ fn float_box(
 /// A tick box; the new value if it was clicked.
 fn tick_box(ui: &mut Ui, id: u64, label: &str, now: bool) -> Option<TuneValue> {
     let mut v = now;
-    ui.checkbox(id, label, &mut v);
+    super::tick_box::tick_box(ui, id, label, &mut v);
     (v != now).then_some(TuneValue::Bool(v))
 }
 

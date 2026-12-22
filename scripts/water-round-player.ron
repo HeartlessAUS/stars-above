@@ -1,0 +1,28 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- water-round-player       (no window, prints PASS/FAIL)
+//
+// Fix run 9 (E-0049; Hearty: "water still blocked by player, needs to flow \"around\""). The notch-pool scenario: you
+// stand still at a pool's edge in the mouth of a dry notch. Water flows round you into the notch, a few pixels a
+// tick (`water.flows_round_px`), until both sides are level; nothing is made or lost. Fail-first: with the setting
+// at 0 (as before fix run 9) the notch stays dry (`water-round-player-off`).
+#![enable(implicit_some)]
+(
+    title: "Water flows round a player standing at a pool's edge into the dry notch behind them",
+    description: "Fix run 9 (E-0049): notch-pool, stand still for 5 s. The notch behind you (16 px wide, dry at the start) fills to the pool's level: water in its bottom rows, the two sides level within 2 px; you stay on the ground the whole time; nothing made or lost.",
+    scenario: "notch-pool",
+    steps: [
+        Wait(60),                                             // you land; a few splash drops may reach the notch
+        Screenshot("the start: the notch behind you dry"),
+        Mark("stand"),
+        Wait(300),
+        Screenshot("the water has gone round you into the notch"),
+        // The notch's bottom rows (px -15..-1 from the start, 7 rows): measured 91 px; 30 with the rule off (only
+        // splash drops from landing).
+        Check(CountAround(what: Material("water"), dx: -8, dy: -4, rx: 7, ry: 3, min: 60, max: 999, from: Start)),
+        Check(Level(what: Material("water"), dx: -8, dy: -12, rx: 7, ry: 11, max_diff: 2, from: Start)),
+        Check(OnGroundShare(min_pct: 100)),
+        Check(Suspicious(max: 0)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

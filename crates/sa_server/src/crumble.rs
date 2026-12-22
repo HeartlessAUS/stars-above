@@ -64,6 +64,10 @@ mod bodies;
 mod rooms_mask;
 // What a piece is and what it may do (Spike 1 M3 A4): `crumble/kind.rs`.
 mod kind;
+// Spike 1 M3 run 5b (finding 3, Q-0032 option 1): floating and orbiting pieces' own budget.
+mod budget;
+// Fix run 8 (E-0041): water a floating body pushes aside goes out beside it, never up through it.
+mod beside;
 pub use kind::BodyKind;
 
 pub(crate) use settle::Motion;
@@ -198,6 +202,9 @@ pub struct CrumbleStats {
     /// have been at once.
     pub settle_waiting: usize,
     pub max_settle_waiting: usize,
+    /// Spike 1 M3 run 5b (finding 3): pieces afloat or orbiting at the last break-off check, counted only when the
+    /// piece limit was in reach (else 0; `crumble/budget.rs`).
+    pub permanent: usize,
 }
 
 /// Everything about falling pieces (see the file header).
@@ -255,10 +262,19 @@ pub struct Crumble {
     /// Spike 1 M3 (C4): the pieces floating on water this tick, which may not settle into blocks (the server's
     /// floating step sets it before the physics step, `floating/buoyancy.rs`; `crumble/kind.rs`).
     afloat: BTreeSet<u32>,
+    /// Spike 1 M3 run 5b (finding 3): pieces afloat or orbiting, counted before break-off near the limit
+    /// (`crumble/budget.rs`); up to `max_permanent_pieces` of them don't count toward `max_pieces`.
+    permanent: usize,
     /// Spike 1 M3 (D2): each ship's room pixels, in the mask beside its hull while Spike 1's floating is on
     /// (`crumble/rooms_mask.rs`); `rooms_on` is noted at the start of every step.
     rooms: BTreeMap<u32, rooms_mask::RoomShape>,
     rooms_on: bool,
+    /// Fix run 8 (E-0041): the floating bodies whose pushed-aside water goes out beside them, never up through them
+    /// (`crumble/beside.rs`; the server's floating step sets it before the physics step).
+    water_beside: BTreeSet<u32>,
+    /// Fix run 9 (E-0047/E-0051): for each of those bodies, the highest world row its pushed-aside water may go to
+    /// (`crumble/beside.rs`; none = no limit).
+    beside_ceiling: BTreeMap<u32, i64>,
     pub stats: CrumbleStats,
 }
 
@@ -290,8 +306,11 @@ impl Crumble {
             places: Places::new(world.size().width_px() as f64),
             per_material: t.floating.per_material(),
             afloat: BTreeSet::new(),
+            permanent: 0,
             rooms: BTreeMap::new(),
             rooms_on: t.floating.rooms_on(),
+            water_beside: BTreeSet::new(),
+            beside_ceiling: BTreeMap::new(),
             stats: CrumbleStats::default(),
         };
         if t.support.on && t.break_off {
@@ -602,9 +621,12 @@ impl Crumble {
         let mut overlap = 0;
         let mut pushed = 0;
         let mut stuck: Vec<(i64, i64, u8)> = Vec::new();
+        let mut stuck_beside: BTreeMap<Option<i64>, Vec<(i64, i64, u8)>> = BTreeMap::new(); // fix run 8 / 9
         let mut drops: Vec<Particle> = Vec::new();
         for p in self.pieces.values().filter(|p| p.moved) {
             let v = (p.motion.vx, p.motion.vy);
+            let floats = self.water_beside.contains(&p.id); // fix run 8: its water goes out beside it
+            let ceiling = self.beside_ceiling.get(&p.id).copied(); // fix run 9: never above its sea
             // Spike 1 M3 (D2): a ship's room pixels push water out too (`crumble/rooms_mask.rs`).
             let rooms = self.rooms.get(&p.id).map_or(&[][..], |r| r.footprint());
             for &(x, y) in p.footprint.iter().chain(rooms) {
@@ -650,6 +672,13 @@ impl Crumble {
                     continue;
                 }
                 // `move_cell` (Spike 1 M0): moves the byte as it is now (crushed above: LOOSE) or refuses.
+                // Fix run 8: water a floating body covers skips the quick rule (its nearest spot was straight up
+                // through the hull) and goes to the surface beside the body (`crumble/beside.rs`).
+                if floats && table.kind(cell) == Behaviour::Liquid {
+                    self.disturbed.push((x, y));
+                    stuck_beside.entry(ceiling).or_default().push((x, y, cell));
+                    continue;
+                }
                 if let Some((tx, ty)) = find_room(world, table, &self.mask, &boxes, x, y)
                     && world.move_cell((x, y), (tx, ty))
                 {
@@ -665,16 +694,23 @@ impl Crumble {
                 }
             }
         }
-        if !stuck.is_empty() {
+        let lists = std::iter::once((&stuck, false, None))
+            .chain(stuck_beside.iter().map(|(c, l)| (l, true, *c)));
+        for (list, beside, ceiling) in lists {
+            if list.is_empty() {
+                continue;
+            }
             pushed += displace::push_far(
                 world,
                 table,
                 &self.mask,
                 &boxes,
-                &stuck,
+                list,
                 search_cells,
                 sim,
                 dirty,
+                beside,
+                ceiling,
             );
         }
         self.stats.pushed_px += pushed;
@@ -696,7 +732,10 @@ impl Crumble {
         let mut out = BTreeSet::new();
         for (i, v) in self.versions.planet.iter_mut().enumerate() {
             let (cx, cy) = (i as i64 % cxs, i as i64 / cxs);
-            let now = world.chunk_version(cx, cy);
+            // Background walls (G-0039): a back-wall change counts too (a mined built back wall can leave the block in
+            // front unsupported). Mixed in so a chunk whose back wall never changed has exactly its old counter.
+            let now = (world.chunk_version(cx, cy))
+                .wrapping_add(world.back_version(cx, cy).wrapping_mul(0x9e37_79b1));
             if now != *v {
                 *v = now;
                 out.insert((cx, cy));
@@ -784,9 +823,11 @@ impl Crumble {
         // WHY skip (review V-0010, M4): with the piece limit reached nothing can break off, and grouping thousands of
         // waiting blocks into islands every tick cost over a millisecond, for ever. Group again only when something
         // could have changed: a newly unsupported block, a waiting block held up again, a piece gone, the limit
-        // moved. The waiting blocks keep counting their grace time meanwhile.
-        let full = self.pieces.len() >= t.max_pieces as usize;
-        let state = (self.pieces.len(), t.max_pieces, self.waiting.len());
+        // moved. The waiting blocks keep counting their grace time meanwhile. Run 5b (finding 3): "pieces" here are the
+        // ones that count toward the limit (`crumble/budget.rs`: floating and orbiting pieces have their own budget).
+        let counted = self.counted_pieces(t);
+        let full = counted >= t.max_pieces as usize;
+        let state = (counted, t.max_pieces, self.waiting.len());
         if full && found.is_empty() && self.full_state == Some(state) {
             for v in self.waiting.values_mut() {
                 *v += 1;
@@ -817,7 +858,7 @@ impl Crumble {
         }
         // 3. Islands whose every block has waited the grace time break off, while there's room.
         for island in islands {
-            if self.pieces.len() >= t.max_pieces as usize {
+            if self.counted_pieces(t) >= t.max_pieces as usize {
                 break;
             }
             let ready = island.iter().all(|&(bx, by)| {

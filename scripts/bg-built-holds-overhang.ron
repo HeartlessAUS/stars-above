@@ -1,0 +1,35 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Aim(x, y) is measured from the player's centre, y DOWN; AimStart(x, y) and `from: Start` from
+// the scenario's start corner (where its structures are measured from). Run it:
+//   cargo run -p sa_harness -- bg-built-holds-overhang            (no window, prints PASS/FAIL)
+//   agent window: see scripts/README.md
+#![enable(implicit_some)]
+(
+    title: "A built back wall holds an arm up; without one it falls",
+    description: "Background walls (G-0039, A-bg3: a block with 32 or more BUILT back-wall pixels behind it is an anchor). In the back-wall lab the player digs out the foot of both pillars. The right arm's end block has a built back wall: the arm and what's left of its pillar hang from it. The left arm has none and breaks off as one piece. Nothing made or lost.",
+    scenario: "back-lab",
+    steps: [
+        // The slice 2 world (pieces stay pieces once they land; no chips), as the collapse scripts use.
+        Debug(Particles(Settle(false))),
+        Debug(Particles(ChipMaxPx(0))),
+        Debug(CrumbFadeS(0.0)),
+        Wait(60),
+        Check(OnGround(true)),
+        Check(Background(x: 64, y: -48, w: 8, h: 8, min: 64, max: 64, built: true)),   // arm A's end: backed
+        Check(Background(x: -80, y: -48, w: 8, h: 8, min: 0, max: 0)),                 // arm B's end: nothing
+        Check(Unsupported(dx: 0, dy: -24, rx: 90, ry: 24, min: 0, max: 0, from: Start)),
+        AimStart(36, -4), Hold(Dig), Wait(120), Release(Dig),    // pillar A's foot (4, -1)
+        AimStart(-44, -4), Hold(Dig), Wait(120), Release(Dig),   // pillar B's foot (-6, -1)
+        Check(BrokenOff(min: 1, max: 1)),                       // only B (since the start)
+        Mark("falling"),                                         // pixels are conserved once the digging stops
+        Wait(180),
+        // Arm A (x 33..71, y -47..-41: 39 × 7 = 273 px) is still in the grid, held by its back wall.
+        Check(CountAround(what: Firm("stone"), dx: 52, dy: -44, rx: 19, ry: 3, min: 260, max: 273, from: Start)),
+        // Arm B left the grid.
+        Check(CountAround(what: Firm("stone"), dx: -60, dy: -44, rx: 19, ry: 3, min: 0, max: 0, from: Start)),
+        Check(Unsupported(dx: 52, dy: -24, rx: 24, ry: 24, min: 0, max: 0, from: Start)),
+        Check(PixelsConserved),
+        Check(ClientMatchesServer),
+        Screenshot("the backed arm hangs, the other fell"),
+    ],
+)

@@ -8,7 +8,7 @@
 //! |---|---|---|---|
 //! | ticks | every tick | position, speed, on the ground, facing, riding, aboard (ship, u, v), outside push, wet rows, swimming, the pixel under the feet, inside solid / inside a piece (fix run 3: and how deep the piece reaches) | `dev.flight_log_seconds` (60 s) |
 //! | world | 10× a second | pieces within 256 px (at most 16, nearest first: id, pose, speed, spin, asleep, kind), the flown ship's submerged %, flying particles, awake chunks | the same seconds |
-//! | events | when they happen | get in / out of a ship (and, fix run 1, where getting out put you: aboard at (u, v) or on the planet), exits refused, walking-aboard handovers and their jump, crates put back, players pushed out of pieces, crushing, pieces broken off / settled / lost, chips and splashes, landings (with the speed), into / out of water, a new world, slow ticks, every suspicious event | `dev.flight_log_events` (2,000) |
+//! | events | when they happen | get in / out of a ship (and, fix run 1, where getting out put you: aboard at (u, v) or on the planet), exits refused, walking-aboard handovers and their jump, crates put back, players pushed out of pieces, crushing, pieces broken off / settled / lost, chips and splashes, landings (with the speed), into / out of water, a new world, slow ticks, every suspicious event | `dev.flight_log_events` (2,000); at most `dev.flight_log_kind_cap` (30) of one kind in `dev.flight_log_kind_window_s` (10 s), the rest counted in one line (M3 run 6a, `flight_log/kind_cap.rs`) |
 //!
 //! Events are found by watching the server's own running counters (`ShipStats`, `AboardStats`, `CrumbleStats`), so
 //! they cost nothing to detect. [`facts`] also builds the detectors' view of the tick (`detectors.rs`), so the log and
@@ -20,10 +20,12 @@
 
 use crate::detectors::{AboardAt, ShipFacts, TickFacts};
 use crate::session::Session;
-use sa_server::{PLAYER_H, PLAYER_W, to_local};
+use sa_server::{PLAYER_H, PLAYER_W, TickCost, to_local};
 use sa_world::shortest_dx;
 use serde::Serialize;
 use std::collections::VecDeque;
+
+pub mod kind_cap; // M3 run 6a (E-0025): a cap per kind of event
 
 /// How far (px) from the player a piece is logged, and how many at most.
 const NEAR_PX: f64 = 256.0;
@@ -32,6 +34,8 @@ const NEAR_MAX: usize = 16;
 const WORLD_EVERY: u64 = 6;
 /// A tick slower than this (µs) is logged as an event (one 60 Hz frame).
 const SLOW_TICK_US: u64 = 16_667;
+/// Run 5b: how many ticks of the server's split the log keeps for the report's line (10 s).
+const COST_TICKS: usize = 600;
 /// Fix run 5: how deep the report's one-row-a-line layout stays 'pretty' (1 = the log's three lists, 2 = each row of
 /// them; everything inside a row goes on that row's line).
 const ROW_DEPTH: usize = 2;
@@ -43,6 +47,17 @@ pub struct FlightLogSettings {
     pub seconds: u32,
     /// `dev.flight_log_events`: how many events it keeps, oldest dropped first (default 2,000).
     pub events: usize,
+    /// M3 run 6a (E-0025): `dev.flight_log_kind_cap`, the most events of one kind kept per window (default 30; 0 = no
+    /// cap), so one chatty event can't push everything else out ([`kind_cap`]).
+    pub kind_cap: usize,
+    /// M3 run 6a: `dev.flight_log_kind_window_s` as ticks, the window that cap counts over (default 600 = 10 s).
+    pub kind_window_ticks: u64,
+    /// Fix run 9: `dev.water_tower_px`, how high (px) water must stand above the sea beside a floating body for the
+    /// log to note it (default 24).
+    pub water_tower_px: u64,
+    /// Fix run 10a (E-0058): `dev.float_spin_turns`, how many whole turns one way lately a floating piece must make
+    /// for the log to note it spinning (default 1; the same line as detector #12).
+    pub spin_turns: f64,
 }
 
 impl Default for FlightLogSettings {
@@ -50,6 +65,10 @@ impl Default for FlightLogSettings {
         FlightLogSettings {
             seconds: 60,
             events: 2000,
+            kind_cap: 30,
+            kind_window_ticks: 600,
+            water_tower_px: 24,
+            spin_turns: 1.0,
         }
     }
 }
@@ -93,6 +112,15 @@ pub struct TickRow {
     /// nothing made or lost).
     pub flood_px: (u32, u32, u32),
     pub water_balance: i64,
+    /// Fix run 8 (E-0041, E-0034): water pixels standing on floating ships' decks and roofs, above the sea beside them
+    /// (`sa_server` `floating/deck_water.rs`; 0 on a guest's window). A resting boat keeps this at 0.
+    pub deck_water_px: u64,
+    /// Fix run 9 (E-0047/E-0051/E-0057/E-0058): the tallest water standing above the sea right beside any floating
+    /// body (px; `sa_server` `floating/beside_ceiling.rs`; 0 on a guest's window). Towers and plateaus show here.
+    pub water_above_sea_px: u64,
+    /// Fix run 10a (E-0058): the most whole turns any floating piece has made one way lately (`FloatingStats::
+    /// spin_turns`; a rocking boat ~0, a windmill past 1; 0 on a guest's window).
+    pub float_spin_turns: f64,
 }
 
 /// Run 4 (D4): one room of a ship near the player, 10× a second: its water and size (px), what came in and went out
@@ -134,6 +162,9 @@ pub struct WorldRow {
     pub flown_submerged_pct: Option<f64>,
     pub flying_particles: usize,
     pub awake_chunks: usize,
+    /// Run 5b (E-0016): the slowest server tick since the last row (about 6 ticks), and where its time went, e.g.
+    /// "7.1 ms: sim 3.8 ms, water 1.4 ms, news 0.3 ms" ("" on a guest's window, whose server is the host's).
+    pub tick_cost: String,
     /// Run 4 (D4): every room of the ships among `pieces` (empty when none has rooms).
     pub rooms: Vec<RoomRow>,
 }
@@ -153,11 +184,13 @@ struct Counters {
     vy: f64,
     swimming: bool,
     ship: [u64; 4],
-    aboard: [u64; 3],
+    aboard: [u64; 4],
     handover_jump: f64,
     crumble: [u64; 7],
     /// Fix run 2 (E-0007): falling water is touching the player (it carries them down).
     under_falling: bool,
+    /// Fix run 7 (E-0033): pieces sent off as driftmail past the lost-above line, and their pixels.
+    driftmail: [u64; 2],
 }
 
 /// The rolling gameplay log (see the file header).
@@ -171,6 +204,73 @@ pub struct FlightLog {
     /// Run 4 (D4): each ship room's openings and breach last tick, (ship, room) → (openings, breached), so a hole
     /// appearing (or mending) is an event.
     openings: std::collections::BTreeMap<(u32, u16), (u32, bool)>,
+    /// Run 5b (E-0016): the last 10 s of the server's tick split (for the report's "server ticks" line), and the
+    /// slowest tick since the last world row.
+    costs: VecDeque<TickCost>,
+    worst_cost: TickCost,
+    /// Run 5a (E0/E2): digging into ships and sinking, for their events ([`ShipWatch`]).
+    ships: ShipWatch,
+    /// M3 run 6a (E-0025): how many events of each kind came in this window ([`kind_cap`]).
+    kinds: kind_cap::KindCap,
+    /// Background walls (G-0039): mining and building back walls, for their events ([`BackWatch`]).
+    backs: BackWatch,
+    /// Background walls part B (G-0039): mining crumbs dropped and collected, for their events ([`CrumbWatch`]).
+    crumbs: CrumbWatch,
+}
+
+/// Background walls part B (G-0039): what the log remembers about mining crumbs between ticks: our tally last tick,
+/// the crumbs dropped per material last tick and when the current dig began (None: none dropping), and the tick the
+/// last crumb dropped.
+#[derive(Clone, Debug, Default)]
+struct CrumbWatch {
+    tally: sa_net::Tally,
+    dropped: Vec<u64>,
+    began: Option<Vec<u64>>,
+    last_drop: u64,
+}
+
+/// "412 (dirt 380, stone 32)": the crumbs dropped between `from` and `now` (per material id). Saturating: the numbers
+/// start again from 0 when a world is loaded.
+fn dropped_words(from: &[u64], now: &[u64]) -> String {
+    let parts: Vec<String> = (now.iter().zip(from).enumerate())
+        .filter(|(_, (n, f))| n > f)
+        .map(|(m, (n, f))| format!("{} {}", sa_world::Material::from_u8(m as u8).name(), n - f))
+        .collect();
+    let total: u64 = now
+        .iter()
+        .zip(from)
+        .map(|(n, f)| n.saturating_sub(*f))
+        .sum();
+    format!("{total} ({})", parts.join(", "))
+}
+
+/// Background walls (G-0039): what the log remembers about back walls between ticks, so mining one (start and stop,
+/// with how many pixels) and building one are events: last tick's totals (world mined, world built, ship mined), the
+/// totals when the current mining began (None: nobody mining), and the tick anything was last mined.
+#[derive(Clone, Debug, Default)]
+struct BackWatch {
+    last: (u64, u64, u64),
+    began: Option<(u64, u64)>,
+    last_mined: u64,
+}
+
+/// Run 5a (E0/E2): what the log remembers about ships between ticks so digging into one and one sinking are events:
+/// the ship-dig numbers last tick, the pixels when the current dig began (None: nobody digging a ship) and the
+/// tick of the last cut, and each ship's deepest tenth under water logged so far and whether it was sunk.
+#[derive(Clone, Debug, Default)]
+struct ShipWatch {
+    dug_last: sa_server::ShipDigStats,
+    dig_began: Option<u64>,
+    last_cut: u64,
+    under: std::collections::BTreeMap<u32, (u8, bool)>,
+    /// Fix run 8 (E-0041): since which tick water has stood on a floating ship's deck (None: the decks are dry).
+    deck_wet_since: Option<u64>,
+    /// Fix run 9: since which tick water has stood high above the sea beside a floating body, and the tallest so far.
+    tower_since: Option<u64>,
+    tower_top: u64,
+    /// Fix run 10a (E-0058): since which tick a floating piece has been turning round and round, and the most turns.
+    spin_since: Option<u64>,
+    spin_top: f64,
 }
 
 /// What [`FlightLog::to_ron`] writes.
@@ -192,6 +292,13 @@ impl FlightLog {
 
     /// Log the tick that just ran. `facts` is this tick's [`facts`]; `tick_us` how long it took, if measured.
     pub fn observe(&mut self, s: &Session, facts: &TickFacts, tick_us: Option<u64>) {
+        // M3 run 6a (E-0025): kinds whose window ended say how many of them were left out.
+        for line in self
+            .kinds
+            .flush(facts.tick, self.settings.kind_window_ticks)
+        {
+            self.push_event(facts.tick, line);
+        }
         let row = tick_row(s, facts);
         let now = counters(s, &row);
         self.counter_events(facts.tick, &now);
@@ -206,22 +313,63 @@ impl FlightLog {
             self.note(facts.tick, format!("got out: now {place}"));
         }
         if let Some(us) = tick_us.filter(|&us| us > SLOW_TICK_US) {
+            // Run 5b: with where the server's part of it went, so the event explains itself.
             self.note(
                 facts.tick,
-                format!("slow tick: {:.1} ms", us as f64 / 1000.0),
+                format!(
+                    "slow tick: {:.1} ms (server: {})",
+                    us as f64 / 1000.0,
+                    s.tick_cost().top_text(3)
+                ),
             );
         }
+        self.note_cost(s.tick_cost());
         self.last = Some(now);
         self.room_events(s, facts.tick);
+        self.dig_events(s, facts.tick);
+        self.back_events(s, facts.tick); // background walls (G-0039)
+        self.crumb_events(s, facts.tick); // part B: mining crumbs
+        self.sinking_events(s, facts.tick);
+        self.deck_water_events(row.deck_water_px, facts.tick);
+        self.water_tower_events(row.water_above_sea_px, facts.tick); // fix run 9
+        self.spin_events(row.float_spin_turns, facts.tick); // fix run 10a (E-0058)
         let keep = (self.settings.seconds as usize * 60).max(1);
         push_capped(&mut self.ticks, row, keep);
         if facts.tick.is_multiple_of(WORLD_EVERY) {
-            push_capped(
-                &mut self.world,
-                world_row(s, facts),
-                keep / WORLD_EVERY as usize + 1,
-            );
+            let mut world = world_row(s, facts);
+            world.tick_cost = cost_text(&std::mem::take(&mut self.worst_cost));
+            push_capped(&mut self.world, world, keep / WORLD_EVERY as usize + 1);
         }
+    }
+
+    /// Run 5b (E-0016): keep this tick's split (10 s of them) and the slowest since the last world row.
+    fn note_cost(&mut self, cost: TickCost) {
+        if cost.total_us >= self.worst_cost.total_us {
+            self.worst_cost = cost;
+        }
+        push_capped(&mut self.costs, cost, COST_TICKS);
+    }
+
+    /// Run 5b (E-0016): the bug report's line on the server's last 10 s of ticks, e.g. "server ticks (last 10 s):
+    /// p50 3.1 ms / p99 5.7 ms / worst 7.1 ms; the worst: sim 3.8 ms, water 1.4 ms, news 0.3 ms". None before any
+    /// tick was timed (a guest's window: its server is the host's).
+    pub fn tick_cost_line(&self) -> Option<String> {
+        let mut total: Vec<u32> = self.costs.iter().map(|c| c.total_us).collect();
+        if total.iter().all(|&t| t == 0) {
+            return None;
+        }
+        total.sort_unstable();
+        let at =
+            |p: f64| total[((p * total.len() as f64).ceil() as usize).clamp(1, total.len()) - 1];
+        let worst = self.costs.iter().max_by_key(|c| c.total_us)?;
+        Some(format!(
+            "server ticks (last {} s): p50 {:.1} ms / p99 {:.1} ms / worst {:.1} ms; the worst: {}",
+            self.costs.len().div_ceil(60),
+            at(0.5) as f64 / 1000.0,
+            at(0.99) as f64 / 1000.0,
+            worst.total_us as f64 / 1000.0,
+            worst.top_text(4)
+        ))
     }
 
     /// Run 4 (D4): an event when a ship room's openings change (a hole cut, a doorway) — with its water then.
@@ -247,8 +395,222 @@ impl FlightLog {
         }
     }
 
-    /// Add an event (the detectors' suspicious events, and anything the caller knows about).
+    /// Run 5a (E0): an event when someone starts digging into a ship (which ship, which block) and when they stop
+    /// (how many pixels came out). WHY not one per cut: a cut is every few ticks while the key is held.
+    fn dig_events(&mut self, s: &Session, tick: u64) {
+        let now = s.ship_dig_stats();
+        let was = std::mem::replace(&mut self.ships.dug_last, now);
+        if now.rooms_gone > was.rooms_gone {
+            // Fix run 10a (E-0059): a dig left a room with no walls; it stopped being a room (no dark room drawn).
+            let n = now.rooms_gone - was.rooms_gone;
+            self.note(
+                tick,
+                format!("{n} ship room(s) with no walls left stopped being rooms"),
+            );
+        }
+        if now.cuts > was.cuts {
+            self.ships.last_cut = tick;
+            if self.ships.dig_began.is_none() {
+                self.ships.dig_began = Some(was.px);
+                if let Some((id, bx, by)) = now.last {
+                    let what =
+                        format!("digging into ship {id}: block at ({bx}, {by}) in its frame");
+                    self.note(tick, what);
+                }
+            }
+        } else if let Some(from) = self.ships.dig_began {
+            // No cut for longer than the slowest cut interval (30 ticks): the dig has stopped.
+            if tick > self.ships.last_cut + 31 {
+                self.ships.dig_began = None;
+                let what = format!("stopped digging a ship: {} px dug out", now.px - from);
+                self.note(tick, what);
+            }
+        }
+    }
+
+    /// Background walls (G-0039): an event when someone starts mining a back wall (the world's or a ship's), when they
+    /// stop (how many pixels: the world's and ships'), and each block of back wall built. WHY not one per pixel:
+    /// mining takes many ticks while the key is held.
+    fn back_events(&mut self, s: &Session, tick: u64) {
+        let now = s.background_totals();
+        let was = std::mem::replace(&mut self.backs.last, now);
+        if now.0 > was.0 || now.2 > was.2 {
+            self.backs.last_mined = tick;
+            if self.backs.began.is_none() {
+                self.backs.began = Some((was.0, was.2));
+                let what = if now.2 > was.2 {
+                    "mining a ship's back wall".to_string()
+                } else {
+                    "mining the back wall".to_string()
+                };
+                self.note(tick, what);
+            }
+        } else if let Some((world, ship)) = self.backs.began
+            && tick > self.backs.last_mined + 31
+        {
+            self.backs.began = None;
+            let what = format!(
+                "stopped mining back walls: {} px of the world's, {} px of ships'",
+                now.0 - world,
+                now.2 - ship
+            );
+            self.note(tick, what);
+        }
+        if now.1 > was.1 {
+            self.note(tick, format!("built a back wall: {} px", now.1 - was.1));
+        }
+    }
+
+    /// Background walls part B (G-0039): an event each time we collect a block's worth of crumbs (which block, and the
+    /// tally after), and when a dig's crumbs stop dropping (how many, by material). WHY per dig, not per crumb: a
+    /// block is 64 crumbs.
+    fn crumb_events(&mut self, s: &Session, tick: u64) {
+        let tally = s.collected();
+        let was = std::mem::replace(&mut self.crumbs.tally, tally.clone());
+        for row in &tally.rows {
+            let more = row.blocks.saturating_sub(was.blocks_of(row.material));
+            if more > 0 {
+                let name = |m: u8| sa_world::Material::from_u8(m).name().to_string();
+                let what = format!(
+                    "collected {more} {} block{} of crumbs; tally: {}",
+                    name(row.material),
+                    if more == 1 { "" } else { "s" },
+                    tally.words(name)
+                );
+                self.note(tick, what);
+            }
+        }
+        let now = s.crumb_stats().dropped.to_vec();
+        let was = std::mem::replace(&mut self.crumbs.dropped, now.clone());
+        let was = if was.len() == now.len() {
+            was
+        } else {
+            vec![0; now.len()]
+        };
+        if now.iter().sum::<u64>() > was.iter().sum::<u64>() {
+            self.crumbs.last_drop = tick;
+            self.crumbs.began.get_or_insert(was);
+        } else if let Some(from) = self.crumbs.began.as_ref()
+            && tick > self.crumbs.last_drop + 31
+        {
+            let what = format!("mining dropped crumbs: {}", dropped_words(from, &now));
+            self.crumbs.began = None;
+            self.note(tick, what);
+        }
+    }
+
+    /// Run 5a (E2): an event when a ship goes deeper under water than it has been (by tenths, from 70%), and when it is
+    /// sunk or comes back up. WHY only deeper, from 70%: an ordinary boat floats 40-70% under and bobs across a tenth
+    /// many times a second; the story worth logging is a ship going down. Back under half, it can be logged again.
+    fn sinking_events(&mut self, s: &Session, tick: u64) {
+        let ids: Vec<u32> = s.server_ships().iter().map(|sh| sh.id).collect();
+        self.ships.under.retain(|id, _| ids.contains(id));
+        for id in ids {
+            let Some(info) = s.float_info(id) else {
+                continue;
+            };
+            let pct = info.submerged_pct();
+            let tenth = (pct / 10.0).floor().clamp(0.0, 10.0) as u8;
+            let sunk = s.ship_sunk(id).unwrap_or(false);
+            let (deepest, was_sunk) = self.ships.under.get(&id).copied().unwrap_or((6, sunk));
+            let deepest = if tenth < 5 { 6 } else { deepest };
+            if tenth > deepest {
+                self.note(tick, format!("ship {id}: {pct:.0}% under water"));
+            }
+            self.ships.under.insert(id, (deepest.max(tenth), sunk));
+            if sunk != was_sunk {
+                let what = if sunk {
+                    "sunk"
+                } else {
+                    "back up: no longer sunk"
+                };
+                self.note(tick, format!("ship {id} {what} ({pct:.0}% under)"));
+            }
+        }
+    }
+
+    /// Fix run 9 (E-0047, E-0051, E-0057, E-0058): an event when water first stands `dev.water_tower_px` or more above
+    /// the sea right beside a floating body (a tower or plateau of pushed-aside water, or a hull pouring out), with
+    /// the tallest it reached, when it's gone again. Bug reporting is a living feature: this keeps the fixed bug
+    /// visible.
+    fn water_tower_events(&mut self, px: u64, tick: u64) {
+        let high = px >= self.settings.water_tower_px;
+        match (high, self.ships.tower_since) {
+            (true, None) => {
+                self.ships.tower_since = Some(tick);
+                self.ships.tower_top = px;
+                self.note(
+                    tick,
+                    format!("water {px} px above the sea beside a floating body"),
+                );
+            }
+            (true, Some(_)) => self.ships.tower_top = self.ships.tower_top.max(px),
+            (false, Some(since)) => {
+                self.ships.tower_since = None;
+                let s = (tick - since) as f64 / 60.0;
+                let top = self.ships.tower_top;
+                self.note(tick, format!("no water above the sea beside floating bodies again (up to {top} px for {s:.1} s)"));
+            }
+            (false, None) => {}
+        }
+    }
+
+    /// Fix run 10a (E-0058, the windmill): an event when a floating piece has turned `dev.float_spin_turns` whole
+    /// turns one way lately (`FloatingStats::spin_turns`), and when it has stopped, with the most it reached. A boat
+    /// rocking on waves never reaches it; a report showing these means something spins a floating body again.
+    fn spin_events(&mut self, turns: f64, tick: u64) {
+        let spinning = turns >= self.settings.spin_turns;
+        match (spinning, self.ships.spin_since) {
+            (true, None) => {
+                (self.ships.spin_since, self.ships.spin_top) = (Some(tick), turns);
+                self.note(
+                    tick,
+                    format!("a floating piece keeps turning ({turns:.1} turns one way lately)"),
+                );
+            }
+            (true, Some(_)) => self.ships.spin_top = self.ships.spin_top.max(turns),
+            (false, Some(since)) if turns < self.settings.spin_turns / 2.0 => {
+                self.ships.spin_since = None;
+                let (s, top) = ((tick - since) as f64 / 60.0, self.ships.spin_top);
+                self.note(
+                    tick,
+                    format!("floating pieces turning no more (up to {top:.1} turns, for {s:.1} s)"),
+                );
+            }
+            _ => {}
+        }
+    }
+
+    /// Fix run 8 (E-0041, E-0034): an event when water starts standing on a floating ship's deck or roof (above the
+    /// sea beside it), and when the decks are dry again and for how long they were wet. A resting boat's deck should
+    /// stay dry since fix run 8; a report showing these at rest means water climbs aboard again (bug reporting is a
+    /// living feature: this keeps the fixed bug visible).
+    fn deck_water_events(&mut self, px: u64, tick: u64) {
+        match (px > 0, self.ships.deck_wet_since) {
+            (true, None) => {
+                self.ships.deck_wet_since = Some(tick);
+                self.note(tick, format!("water on a floating ship's deck: {px} px"));
+            }
+            (false, Some(since)) => {
+                self.ships.deck_wet_since = None;
+                let s = (tick - since) as f64 / 60.0;
+                self.note(tick, format!("ships' decks dry again (wet for {s:.1} s)"));
+            }
+            _ => {}
+        }
+    }
+
+    /// Add an event (the detectors' suspicious events, and anything the caller knows about). M3 run 6a (E-0025): at
+    /// most `kind_cap` of one kind per window go in ([`kind_cap`]); the rest are counted and summed up in one line.
     pub fn note(&mut self, tick: u64, what: String) {
+        let (cap, window) = (self.settings.kind_cap, self.settings.kind_window_ticks);
+        for line in self.kinds.admit(tick, what, cap, window) {
+            self.push_event(tick, line);
+        }
+    }
+
+    /// Put one line into the events ring (oldest dropped past `dev.flight_log_events`).
+    fn push_event(&mut self, tick: u64, what: String) {
         push_capped(
             &mut self.events,
             LogEvent { tick, what },
@@ -311,13 +673,14 @@ fn counter_changes(was: &Counters, now: &Counters) -> Vec<String> {
     const SHIP: [&str; 4] = [
         "got into a ship",
         "got out of a ship",
-        "E refused: no room beside the ship",
+        "E refused: no room to get out near the seat (stayed seated)", // fix run 7 (E-0030): the search is wider
         "a crate was put back in its hold",
     ];
-    const ABOARD: [&str; 3] = [
+    const ABOARD: [&str; 4] = [
         "walked aboard a ship",
         "walked off a ship",
         "had to stay aboard (no free spot)",
+        "came aboard through an opening (a hole or doorway)", // fix run 7 (E-0032): one of the walk-aboards
     ];
     const CRUMBLE: [&str; 7] = [
         "pushed out of a piece",
@@ -371,6 +734,14 @@ fn counter_changes(was: &Counters, now: &Counters) -> Vec<String> {
             .to_string(),
         );
     }
+    // Fix run 7 (E-0033): a piece gone past the lost-above line as driftmail (by design), said in the log.
+    if now.driftmail[0] > was.driftmail[0] {
+        out.push(format!(
+            "{} piece(s) ({} px) flew past the lost-above line and left as driftmail",
+            now.driftmail[0] - was.driftmail[0],
+            now.driftmail[1].saturating_sub(was.driftmail[1])
+        ));
+    }
     out
 }
 
@@ -383,7 +754,7 @@ fn counters(s: &Session, row: &TickRow) -> Counters {
         vy: row.vy,
         swimming: row.swimming,
         ship: [sh.boarded, sh.left, sh.exits_refused, sh.crates_put_back],
-        aboard: [ab.boarded, ab.left, ab.refused],
+        aboard: [ab.boarded, ab.left, ab.refused, ab.through_opening],
         handover_jump: ab.handover_jump_max_px,
         crumble: [
             cr.players_moved,
@@ -395,6 +766,10 @@ fn counters(s: &Session, row: &TickRow) -> Counters {
             cr.splashed_px,
         ],
         under_falling: row.falling_water > 0,
+        driftmail: {
+            let sp = s.space_stats();
+            [sp.exported, sp.exported_px]
+        },
     }
 }
 
@@ -432,6 +807,9 @@ fn tick_row(s: &Session, f: &TickFacts) -> TickRow {
             (st.in_px, st.out_px, st.between_px)
         },
         water_balance: f.water_balance,
+        deck_water_px: s.floating_stats().deck_water_px, // fix run 8 (E-0041)
+        water_above_sea_px: s.floating_stats().water_above_sea_px, // fix run 9
+        float_spin_turns: s.floating_stats().spin_turns, // fix run 10a (E-0058)
     }
 }
 
@@ -484,8 +862,17 @@ fn world_row(s: &Session, f: &TickFacts) -> WorldRow {
             .map(|i| i.submerged_pct()),
         flying_particles: s.server_particles(),
         awake_chunks: s.sim_stats().active_chunks,
+        tick_cost: String::new(), // filled by `observe` (the slowest tick since the last row)
         rooms,
     }
+}
+
+/// Run 5b (E-0016): "7.1 ms: sim 3.8 ms, water 1.4 ms, news 0.3 ms", or "" for a tick that wasn't timed (a guest).
+fn cost_text(c: &TickCost) -> String {
+    if c.total_us == 0 {
+        return String::new();
+    }
+    format!("{:.1} ms: {}", c.total_us as f64 / 1000.0, c.top_text(3))
 }
 
 /// Run 4 (D4): ship `id`'s rooms this tick, as the flight log keeps them ([`RoomRow`]).
@@ -553,9 +940,16 @@ pub fn facts_with(s: &Session, sink_px: f64) -> TickFacts {
         // Fix run 1: the test bench's `PutOnDeck` is a teleport on purpose, excused like a handover.
         handovers: ab.boarded + ab.left + sh.boarded + sh.left + ab.put_on_deck,
         aboard_handovers: ab.boarded + ab.left,
-        handover_jump_max_px: ab.handover_jump_max_px,
+        // Fix run 9 (E-0046/E-0052): the jump detector #5 judges, less the opening rule's lift on purpose.
+        handover_jump_max_px: ab.handover_check_max_px,
         width,
-        ships: ship_facts(s, (me.x, me.y), me.on_ground, width, sink_px),
+        ships: ship_facts(
+            s,
+            (me.x, me.y),
+            (me.on_ground, me.aboard.is_some()),
+            width,
+            sink_px,
+        ),
         // Run 4 (detector #10): water aboard.
         water_balance: s.water_balance(),
         room_water_px: s.room_water_total(),
@@ -563,6 +957,11 @@ pub fn facts_with(s: &Session, sink_px: f64) -> TickFacts {
             let st = s.flood_stats();
             (st.in_px, st.out_px)
         },
+        place_tool_switches: s.place_tool_switches(), // fix run 10b (detector #11)
+        // Fix run 10a (detector #12): pillars and towers of water above the sea.
+        water_above_sea_px: s.floating_stats().water_above_sea_px,
+        // Fix run 10a (detector #13): a floating piece spinning like a windmill.
+        float_spin_turns: s.floating_stats().spin_turns,
     }
 }
 
@@ -601,10 +1000,11 @@ fn depth_in_box(dx: i64, dy: i64) -> i64 {
 }
 
 /// Every ship within [`NEAR_PX`] of the player, with the player's feet in its own frame (see [`ShipFacts`]).
+/// `aboard`: the player is aboard a ship (their "up" is the ship's; otherwise the world's, fix run 7).
 fn ship_facts(
     s: &Session,
     (x, y): (f64, f64),
-    on_ground: bool,
+    (on_ground, aboard): (bool, bool),
     width: f64,
     sink: f64,
 ) -> Vec<ShipFacts> {
@@ -629,11 +1029,20 @@ fn ship_facts(
                     && (0..p.bitmap.h).contains(&cy)
                     && p.bitmap.cells[(cy * p.bitmap.w + cx) as usize] != 0
             };
+            // Fix run 7 (E-0028): "the pixel `sink` px above the feet" is above in the frame the player stands in:
+            // the ship's own for a player aboard, the WORLD's for anyone else. WHY: a player standing on the outside
+            // of a boat lying tipped on its side had the hull "above" their feet in the ship's frame (it's beside
+            // them in the world), so walking along the keel read as being inside the hull.
+            let above = if aboard {
+                (u, v - sink)
+            } else {
+                to_local(pose, (feet.0, feet.1 - sink), width)
+            };
             Some(ShipFacts {
                 id: sh.id,
                 feet: (u, v),
                 half,
-                feet_in_hull: solid(u, v - sink),
+                feet_in_hull: solid(above.0, above.1),
                 on_deck: on_ground && solid(u, v + 0.5),
             })
         })
@@ -646,6 +1055,57 @@ mod tests {
     use sa_net::{DebugCmd, PlayerInput};
     use std::path::PathBuf;
 
+    /// Fix run 7 (E-0033, E-0030): a piece leaving as driftmail past the lost-above line, and E finding no room to
+    /// get out, are each said in the gameplay log (so a report shows where debris went, and why you stayed in).
+    #[test]
+    fn driftmail_and_a_refused_exit_are_in_the_log() {
+        let was = Counters::default();
+        let now = Counters {
+            driftmail: [2, 340],
+            ship: [0, 0, 1, 0],
+            ..Counters::default()
+        };
+        let said = counter_changes(&was, &now);
+        assert!(
+            said.iter()
+                .any(|l| l
+                    == "2 piece(s) (340 px) flew past the lost-above line and left as driftmail"),
+            "{said:?}"
+        );
+        assert!(
+            said.iter()
+                .any(|l| l.contains("no room to get out near the seat")),
+            "{said:?}"
+        );
+        assert!(
+            counter_changes(&now, &now).is_empty(),
+            "nothing new: nothing said"
+        );
+    }
+
+    /// Run 5b (E-0016): the log keeps where the server's ticks went: every world row names its slowest tick's parts,
+    /// and the report's "server ticks" line sums up the last ticks (biggest parts first).
+    #[test]
+    fn the_log_says_where_the_ticks_went() {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../scenarios");
+        let (mut s, _) = Session::start(dir, "sea");
+        let mut log = FlightLog::new(FlightLogSettings::default());
+        assert_eq!(log.tick_cost_line(), None, "nothing timed yet");
+        for _ in 0..60 {
+            s.step(PlayerInput::default());
+            let f = facts(&s);
+            log.observe(&s, &f, None);
+        }
+        let line = log.tick_cost_line().expect("a line after 60 ticks");
+        assert!(line.starts_with("server ticks (last 1 s): p50 "), "{line}");
+        assert!(line.contains(" ms; the worst: "), "{line}");
+        let rows: Vec<&WorldRow> = log.world.iter().collect();
+        assert!(
+            !rows.is_empty() && rows.iter().all(|r| r.tick_cost.contains(" ms: ")),
+            "{rows:?}"
+        );
+    }
+
     /// Walk to the ship pad's ship, get in, thrust: the log keeps only its seconds, names the boarding and the
     /// landing as events, sees the ship and its crate nearby, and the detectors see the ship in its own frame.
     #[test]
@@ -656,6 +1116,7 @@ mod tests {
         let mut log = FlightLog::new(FlightLogSettings {
             seconds: 2,
             events: 50,
+            ..Default::default()
         });
         let mut saw_ship_near = false;
         for t in 0..400u64 {

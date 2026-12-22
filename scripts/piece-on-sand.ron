@@ -9,6 +9,9 @@
     description: "M4 slice 2 (G-0015): the player mines the top block of a short wall; the shelf hanging off it breaks off and falls 24 px onto a sand bed. It comes to rest ON the sand (A-0015: sand holds what rests on it; for physics a block with 32+ sand or rock pixels is solid). The sand isn't dug into or lost, every pixel is conserved, and the player is never inside the piece.",
     scenario: "shelf-over-sand",
     steps: [
+        // Measured with crumbs collected within 12 px of you; the game default became your mining reach (48 px,
+        // Hearty 22 Dec), which collects the dug crumbs this script counts or needs, so it keeps 12.
+        Debug(Set(key: "crumbs.collect_radius_px", value: Float(12.0))),
         // The slice 2 world (M4 slices 3–4 have their own scripts): pieces stay pieces once they land; no chips.
         Debug(Particles(Settle(false))),
         Debug(Particles(ChipMaxPx(0))),

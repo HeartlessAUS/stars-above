@@ -24,10 +24,12 @@
 //! a level piece, so it isn't "off" (nothing snapped, Starbound-like). Keeping it as its own choice lets the default
 //! be exactly today's look while `off` really is off.
 
+pub mod air_pocket; // M3 run 6a (E-0021): air pockets next to a floating piece drawn as the water they'll be
 pub mod attached; // fix run 4 (E-0015): a ship's seat and rider drawn on the hull's own pixel grid
 pub mod ground_first; // fix run 4 (E-0012): waves and splash drops never drawn over ground
 pub mod picture_stamp; // fix run 6 (E-0019): a new world redraws every cached piece picture
 pub mod pixel_turn; // pixel-locked and RotSprite turning (steps 3-4)
+pub mod turn_fast; // fix run 10b (E-0048): RotSprite with the same pixels in less time (rows in parallel)
 pub mod underlay; // fix run 4 (E-0011): what the world sees of a piece, drawn under its picture (no gaps)
 
 use std::f64::consts::TAU;

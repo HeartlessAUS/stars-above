@@ -7,6 +7,12 @@
     description: "Spike 1 M2 (B3): u-bend-levels built where the planet's strip joins up (the right arm is on the far side of x = 0). Bodies must link across the seam: after digging the plug both arms level within 10 s, nothing is made or lost, and everything goes to sleep.",
     scenario: "u-bend-seam",
     steps: [
+        // Background walls part B: the old mining (no crumbs). This script digs the plug to open the bend; with mining
+        // crumbs on, the plug stays full of its own crumbs and the water can't get through. Collecting off too: while
+        // it is on, the dig's few stray crumbs never fade (A-bg2) and lie in the bend, so the arms level by plain flow
+        // instead of by the leveller this script measures.
+        Debug(Set(key: "mining.drops_crumbs", value: Bool(false))),
+        Debug(Set(key: "crumbs.collect_px", value: Int(0))),
         Wait(60),
         Check(ActiveChunks(min: 0, max: 0)),
         Check(SurfaceDiff(a: (-40, 56, 7, 55), b: (40, 56, 7, 55), min: 24, max: 24, from: Start)),

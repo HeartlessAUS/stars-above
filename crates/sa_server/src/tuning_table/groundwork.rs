@@ -13,13 +13,13 @@ pub(super) fn rows() -> Vec<TuningRow> {
             .legacy("PlaceIntoLiquid")
             .yours("editing.place_into_liquid"),
         TuningRow::uint("zone.radius_tiles", 1, 16, |t| &mut t.zone.radius_tiles)
-            .label("zone size (512 px tiles) (!) small = slow sand")
+            .label("zone size, tiles (!) small = slow")
             .help("How far round each player (in 512 px tiles) the world is simulated every tick; the rest less often.")
             .risk("small = sand and water away from players move slowly")
             .legacy("ZoneRadius")
             .yours("performance.zone_radius"),
         choice_row!("zone.far", FarChunks, zone.far)
-            .label("far chunks (!) asleep = sand hangs")
+            .label("far chunks (!) asleep = hangs")
             .help("How often chunks outside every player's zone are simulated (default every 4th tick).")
             .risk("asleep = sand and water far away hang in the air until someone comes near")
             .legacy("FarChunks")

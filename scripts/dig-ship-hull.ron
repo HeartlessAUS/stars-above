@@ -1,0 +1,31 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- dig-ship-hull            (no window, prints PASS/FAIL)
+//
+// Spike 1 M3 run 5a (E0, plan G-0024): digging a ship's hull like a block. On aboard-pad the tiny ship stands parked
+// on the floor 6 blocks to the right. You stand at the start and aim at the middle of its left wall's middle block
+// (ship block (0, 2): hull metal) and hold dig. The block is mined in the SHIP's own grid at hull's mining speed
+// (80 px/s × 0.5 = 40 px a second: 64 px in about 1.6 s), exactly one block's 64 pixels leave the ship through the
+// ledger (a tool), the world behind it isn't touched, and the hole opens the cockpit (an opening). Before run 5a
+// digging at a ship did nothing to it.
+#![enable(implicit_some)]
+(
+    title: "Digging a parked ship's hull mines one block out of it",
+    description: "Spike 1 M3 run 5a (E0): aim at the tiny ship's left wall and hold dig: one 8 x 8 block of hull (64 px) is mined out of the ship in about 1.6 s, through the ledger, the world isn't dug, and the hole is an opening into the cockpit.",
+    scenario: "aboard-pad",
+    steps: [
+        Wait(30),
+        Check(Openings(min: 0, max: 0)),                      // sealed to start with
+        Check(PiecePixels(min: 1536, max: 1536)),             // the ship (23 hull blocks) and its crate (1 block)
+        Mark("dig"),
+        AimStart(52, -20),                                    // the middle of ship block (0, 2): its left wall
+        Hold(Dig), Wait(150), Release(Dig),                   // 2.5 s: more than enough for 64 hull pixels
+        Wait(10),
+        Screenshot("a hole in the tiny ship's wall"),
+        Check(ShipDug(min: 64, max: 64)),                     // exactly one block
+        Check(PiecePixels(min: 1472, max: 1472)),
+        Check(Openings(min: 1, max: 9999)),                   // the hole opens the cockpit
+        Check(WorldUnchanged),                                // the world behind the hull wasn't dug
+        Check(MaterialTotal),                                 // the hull's pixels went through the ledger (a tool)
+        Check(WaterTotal),
+    ],
+)

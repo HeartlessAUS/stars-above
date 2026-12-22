@@ -26,6 +26,11 @@ impl Server {
     /// How many pieces are orbiting now: above the edge of space and moving sideways faster than half the circular
     /// speed at their height (see the file header). Frozen pieces (lost above) don't count.
     pub fn orbiting_pieces(&self) -> usize {
+        self.orbiting_ids().len()
+    }
+
+    /// The ids of the pieces orbiting now (see [`Server::orbiting_pieces`]; run 5b's piece budget reads them too).
+    pub(crate) fn orbiting_ids(&self) -> std::collections::BTreeSet<u32> {
         let ring = self.tuning.ring();
         let edge = self.tuning.space.atmosphere_top_px;
         (self.crumble.pieces().values())
@@ -34,7 +39,8 @@ impl Server {
                 let h = ring.height(p.pose.y);
                 h > edge && p.velocity().0.abs() > 0.5 * ring.circular_vx(h).abs()
             })
-            .count()
+            .map(|p| p.id)
+            .collect()
     }
 
     /// Make a loose rock of `w` × `h` px of `cell` with its top-left at world pixel `top_left`, as one falling piece

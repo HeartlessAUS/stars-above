@@ -1,0 +1,49 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- room-water-jump       (no window, prints PASS/FAIL)
+//
+// Fix run 9 (E-0045; Hearty: "water inside ship either does not let you float in it, or doesnt reset jump, maybe
+// both"). The float-boat settles; a tool cuts two blocks out of its deck over the bow hold (headroom to jump out
+// through) and pours knee-deep water into that hold (FillRoom). The test bench drops you onto the deck over the hole,
+// so you fall into the hold. Standing on the hold floor in that shallow water you are ON THE GROUND, and two jumps in a
+// row both rise up through the hole (the jump comes back at each landing). Then the hold is filled most of the way and
+// you float in it: holding jump keeps you up near the top instead of standing on the floor.
+#![enable(implicit_some)]
+(
+    title: "Shallow water in a ship's hold: you stand, land and jump in it; in deep room water you float",
+    description: "Fix run 9 (E-0045): float-boat, two deck blocks over the bow hold cut out and knee-deep water poured into the hold; dropped in through the hole you stand on the floor in the water (on the ground), and two jumps in a row both rise 20+ px. Then the hold is filled most of the way and holding jump floats you near its top. Aboard the whole time, never inside solid, nothing made or lost.",
+    scenario: "float-boat",
+    steps: [
+        Wait(600),                                            // 10 s: dropped in, settled level
+        Debug(Floating(OpenHole(ship: 0, bx: 2, by: 4))),     // two deck blocks over the bow hold
+        Debug(Floating(OpenHole(ship: 0, bx: 3, by: 4))),
+        Debug(Floating(FillRoom(ship: 0, room: 2, px: 220))), // knee deep (the hold is 56 x 24 px plus the hole)
+        Wait(30),
+        Debug(Floating(PutOnDeck(ship: 0, u: -36.0))),        // over the hole: falls into the hold
+        Wait(90),
+        Screenshot("knee deep in the bow hold"),
+        Mark("shallow"),
+        Wait(30),
+        Check(OnGroundShare(min_pct: 100)),                   // standing on the floor in shallow room water
+        Mark("jump 1"),
+        Hold(Jump), Wait(14), Release(Jump),
+        Wait(60),
+        Check(Peak(min: 20, max: 999)),                       // a real jump, up through the hole
+        Check(OnGround(true)),                                // landed again: the jump is back
+        Mark("jump 2"),
+        Hold(Jump), Wait(14), Release(Jump),
+        Wait(60),
+        Check(Peak(min: 20, max: 999)),                       // the second jump works too
+        Check(AboardShare(min_pct: 100, max_pct: 100)),
+        Mark("deep"),
+        Debug(Floating(FillRoom(ship: 0, room: 2, px: 900))), // most of the way up
+        Wait(30),
+        Hold(Jump), Wait(90),
+        Check(OnGroundShare(min_pct: 0)),
+        Screenshot("floating in the flooded hold"),
+        Release(Jump),
+        Check(Suspicious(max: 0)),
+        Check(NeverInsideSolid),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

@@ -1,0 +1,47 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- enter-through-hole       (no window, prints PASS/FAIL)
+//
+// Fix run 7 (E-0032, Hearty: "can not enter sinking ship from below, this also occurs when not flooded"). The
+// float-boat's test boat settles in the basin; a tool cuts two blocks out of its keel under the stern hold (a 16 px
+// hole), and the sea starts flooding the hold through it. You walk off the quay into the basin, sink to the bottom,
+// walk along it to under the hole and swim up: you come aboard at the hole and swim on up into the hold, and stay
+// aboard while you tread water in there. Then you let go of jump, sink back out through the hole into the sea and
+// are back in the world. Before fix run 7 a ship's room pixels were solid to a swimmer in the world and the only ways
+// aboard were standing on the hull or being wholly inside its outline, so you stopped with your head in the hole.
+// With `floating.aboard.enter_reach_px` at 0 (off) this script fails at the first WaitUntil: its fail-first proof.
+#![enable(implicit_some)]
+(
+    title: "Swim up through a hole in a boat's keel into its flooding hold, and back out the same way",
+    description: "Fix run 7 (E-0032): a 16 px hole cut in the float-boat's keel under the stern hold, which starts to flood. Walk into the basin, along the bottom to under the hole and swim up: you get aboard at the hole and swim up into the hold, aboard every tick while you're in there; let go and you sink back out through the hole into the sea. Nothing suspicious, never inside rock, nothing made or lost.",
+    scenario: "float-boat",
+    steps: [
+        Wait(600),                                            // 10 s: dropped in, settled level
+        Debug(Floating(OpenHole(ship: 0, bx: 11, by: 8))),    // two keel blocks under the stern hold
+        Debug(Floating(OpenHole(ship: 0, bx: 12, by: 8))),
+        Mark("walk"),
+        Hold(Right),
+        WaitUntil(MovedX(min: 219, max: 9999), 900),          // off the quay, down to the bottom, to under the hole
+        Release(Right),
+        Wait(60),                                             // sink to the bottom and stand still
+        Screenshot("under the hole in the keel"),
+        Mark("under"),
+        Check(AboardShare(min_pct: 0, max_pct: 0)),
+        Hold(Jump),
+        WaitUntil(AboardShare(min_pct: 1, max_pct: 100), 240), // aboard at the hole (before the fix: never)
+        Wait(60),
+        Screenshot("swum up into the hold"),
+        Mark("in the hold"),
+        Wait(60),
+        Check(AboardShare(min_pct: 100, max_pct: 100)),       // in the hold, aboard every tick
+        Check(RoomWater(room: 3, min: 1, max: 99999)),        // it is flooding (Hearty's case)
+        Release(Jump),
+        Mark("out"),
+        WaitUntil(AboardShare(min_pct: 0, max_pct: 99), 300), // sank back out through the hole: in the world again
+        Wait(60),
+        Screenshot("back out in the sea"),
+        Check(Suspicious(max: 0)),
+        Check(NeverInsideSolid),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

@@ -72,7 +72,10 @@ Play-testing with the report key then turned up bugs. Each became an **issue** (
 it with the F9 key, a glitch detector caught it, or an agent found it. Issues were fixed in numbered **fix runs**
 ([G-0031](#g-0031) to [G-0036](#g-0036)): every bug starts as a script that fails, then gets its fix, then a one-line
 check Hearty can try. Two tools for choosing how the game looks and which scenario to load were built beside them
-([G-0028](#g-0028), [G-0029](#g-0029)).
+([G-0028](#g-0028), [G-0029](#g-0029)). Fix runs 7 to 10 carried on the same way (boarding a ship through a hole,
+water pillars, stutter, right click). Two bigger pieces of work came out of the same play-testing: the simulation
+thread, so a slow world tick can't delay a frame ([G-0037](#g-0037)), and background walls, a second layer behind the
+world ([G-0039](#g-0039)).
 
 ## Index
 | Note | Kind | In one line |
@@ -99,6 +102,8 @@ check Hearty can try. Two tools for choosing how the game looks and which scenar
 | [G-0034](#g-0034) | plan | fix run 4: even frame pacing, ground over waves, no gaps between water and hull, ship seat drawn right |
 | [G-0035](#g-0035) | plan | fix run 5: sturdier bug reports (safe crash hook, smaller reports, nothing private leaks) |
 | [G-0036](#g-0036) | plan | fix run 6: boat and crate pictures mixed up after switching scenarios |
+| [G-0037](#g-0037) | plan | the simulation thread: the world ticks on its own thread so a slow tick never delays a frame |
+| [G-0039](#g-0039) | plan | background walls: a per-pixel layer behind the world, mined with right click, mining crumbs |
 | [V-0006](#v-0006) | review | the F5 panel clicked in a real window: four fixes |
 | [V-0007](#v-0007) | review | water-lite review: ten findings, mostly cost, all fixed |
 | [V-0010](#v-0010) | review | M4 scale review: twenty findings about falling pieces, all fixed |
@@ -120,8 +125,11 @@ check Hearty can try. Two tools for choosing how the game looks and which scenar
 | [Q-0022](#q-0022) | question | the sky: keep patching "above the top edge", or make it real world |
 | [Q-0023](#q-0023) | question | a save that won't load is kept for ever, not replaced |
 | [Q-0025](#q-0025) | question | how much the air slows a ship near the ground |
+| [Q-0027](#q-0027) | question | what "ships can sink: off" means: a holed ship floods but never goes over 90% under |
+| [Q-0028](#q-0028) | question | the tiny Spike 0 ship is too heavy to float: keep it honest, it sinks |
 | [Q-0029](#q-0029) | question | what holds blocks up in the sky |
 | [Q-0030](#q-0030) | question | wreckage left in orbit keeps orbiting |
+| [Q-0032](#q-0032) | question | a separate budget so floating and orbiting pieces can't block collapses |
 | [A-0015](#a-0015) | assumption | M4 defaults; sand and gravel hold up what rests on them |
 | [A-0017](#a-0017) | assumption | settling: grid snapping, rubble that never fades, splash defaults |
 | [A-0018](#a-0018) | assumption | Spike 1: the plan's twelve open choices take their defaults |
@@ -140,9 +148,11 @@ check Hearty can try. Two tools for choosing how the game looks and which scenar
 | [I-0059](#i-0059) | idea | crumbs: stray pixels fall, then pack into a block or fade |
 | [I-0062](#i-0062) | idea | full water, planned for Spike 1 |
 | [I-0067](#i-0067) | idea | generated sand hanging over caves |
+| [I-0070](#i-0070) | idea | agent windows open behind your work |
 | [I-0074](#i-0074) | idea | a budget for chunk picture rebuilds per frame |
 | [I-0075](#i-0075) | idea | the simulation zone: full speed near players, slower far away |
 | [I-0078](#i-0078) | idea | re-entry heat: hulls glow, and later shed pixels |
+| [I-0088](#i-0088) | idea | on-rails orbits: things in orbit cost nothing until you come near (not built yet) |
 | [I-0093](#i-0093) | idea | a stylised planet picture for the view from orbit |
 | [R-0007](#r-0007) | research | how pixel games do water, and three costed options |
 | [R-0008](#r-0008) | research | how other games handle support, break-off bodies and pixel particles |
@@ -166,9 +176,49 @@ check Hearty can try. Two tools for choosing how the game looks and which scenar
 | [E-0013](#e-0013) | issue | a player standing on a ship in space tilted it too much |
 | [E-0014](#e-0014) | issue | the sea: fps readings past 144 and stuttering frames |
 | [E-0015](#e-0015) | issue | pixel-perfect look: the seat didn't sit on a tilted ship |
+| [E-0016](#e-0016) | issue | the sea's physics tick took 5–11 ms: too slow for smooth 144 Hz |
 | [E-0018](#e-0018) | issue | aboard a ship the player's body didn't push water aside |
 | [E-0019](#e-0019) | issue | the boat's edges drawn in a different texture |
 | [E-0020](#e-0020) | issue | a small floating crate drawn as a shrunken boat |
+| [E-0021](#e-0021) | issue | a dark sliver under a boat for about a second after a sudden move |
+| [E-0022](#e-0022) | issue | getting out of the seat with water in the cabin put the player inside a piece |
+| [E-0023](#e-0023) | issue | a guest joining while the boat dropped never matched the host (a check problem, not a join bug) |
+| [E-0025](#e-0025) | issue | driftmail on/off logged every frame flooded the gameplay log |
+| [E-0026](#e-0026) | issue | the harbour never fell fully asleep |
+| [E-0028](#e-0028) | issue | an automatic "fell through the deck" report that was a false alarm |
+| [E-0029](#e-0029) | issue | a ship landed in sand drew a black shape beside its cabin |
+| [E-0030](#e-0030) | issue | getting out of a ship in sand put the player 237 px away |
+| [E-0032](#e-0032) | issue | you couldn't enter a ship through a hole from below |
+| [E-0033](#e-0033) | issue | debris flung into space vanished with no word (driftmail) |
+| [E-0034](#e-0034) | issue | water climbed floating pieces; a deck never stayed clear |
+| [E-0037](#e-0037) | issue | standing on crumbs under water popped the player up |
+| [E-0038](#e-0038) | issue | the stutter detector read a clock that alternates on steady frames |
+| [E-0039](#e-0039) | issue | float-boat: 7 ms of window work on tick frames (the underlay picture remade) |
+| [E-0040](#e-0040) | issue | the yellow status line drawn with most letters missing |
+| [E-0041](#e-0041) | issue | water pushed aside by a resting hull went up through it onto the deck |
+| [E-0043](#e-0043) | issue | the F5 tick boxes were only light or dark |
+| [E-0044](#e-0044) | issue | thin seam lines in the sky when zoomed out |
+| [E-0045](#e-0045) | issue | shallow water inside a ship: no jump back |
+| [E-0046](#e-0046) | issue | walking-aboard handovers of 2.3–2.5 px counted as jumps |
+| [E-0047](#e-0047) | issue | a tall spout of water beside a tipping boat |
+| [E-0048](#e-0048) | issue | uneven frames in the harbour: a false alarm and slow ship-picture turning |
+| [E-0049](#e-0049) | issue | water was blocked by a standing player instead of flowing round |
+| [E-0050](#e-0050) | issue | splashes threw single drips very high |
+| [E-0051](#e-0051) | issue | a sunk ship and a swimmer raised water pillars above the sea |
+| [E-0052](#e-0052) | issue | a 2.5 px handover report (a duplicate of E-0046) |
+| [E-0053](#e-0053) | issue | a block of water drawn under a boat flown out of the sea |
+| [E-0054](#e-0054) | issue | the build stamp was stale: reports named the wrong commit |
+| [E-0055](#e-0055) | issue | uneven frames in float-boat (handled with E-0048) |
+| [E-0056](#e-0056) | issue | the harbour boat's dark backdrop stuck up above the hull |
+| [E-0057](#e-0057) | issue | a floating crate rose on a growing tower of water |
+| [E-0058](#e-0058) | issue | a floating block spun for ever |
+| [E-0059](#e-0059) | issue | a cabin with its walls dug away still drew its dark room |
+| [E-0060](#e-0060) | issue | uneven frames in the harbour while a ship floods (a duplicate of E-0048) |
+| [E-0061](#e-0061) | issue | a quick right click placed water in the sky |
+| [E-0062](#e-0062) | issue | flying into space: slow support ticks and window work |
+| [E-0063](#e-0063) | issue | uneven frames in the harbour while digging (a duplicate of E-0048) |
+| [E-0064](#e-0064) | issue | uneven frames with a sunk ship (a duplicate of E-0048) |
+| [E-0065](#e-0065) | issue | more water pillars from a sinking ship and player movement (a duplicate of E-0051) |
 | E-0042, E-0099 | issue | not real notes: example ids used in comments and tests |
 
 ---
@@ -740,6 +790,108 @@ came back. Left: a dark sliver under the keel for about a second after a sudden 
 
 *Shaped:* `crates/sa_client/src/look/picture_stamp.rs`, `apps/mq_client/src/world_view.rs`.
 
+### G-0037
+**The simulation thread: the world ticks beside the drawing.**
+A 144 Hz screen gives the window 6.9 ms a frame, but a busy world tick (the sea levelling, ships flooding) took 5–11
+ms ([E-0016](#e-0016)). With the tick and the drawing on one thread, the frame that ran the tick was late, and you
+saw judder. Making the tick cheaper helped but could not remove that, so this plan moves the tick to its own thread.
+
+How the code already stood: single-player is multiplayer with one player. The session runs a real `Server` and talks to
+it only through messages, and the window keeps its own copy of the world. But about ten session files also read the
+server directly, and a thread cannot reach into a server while it ticks. Those reads were the real work.
+- **One thread owns the server** and ticks at 60 Hz. Inputs arrive tagged with their tick, as a guest's do, so the
+  order is fixed and the results never depend on timing.
+- **Every direct read goes one of three ways:** a small per-tick `ServerView` the thread publishes (about 50 reads),
+  a blocking "ask" for big or test-only reads (a full-world fingerprint), or bringing the server back to the window
+  thread for saves, loads, hosting and replay events. F5 changes ride the next tick's messages and never block.
+- **The harness and headless replays never use the thread**, so every script fingerprint is unchanged and F9 replays
+  stay exact. Seven unit tests compare threaded and plain ticks hash by hash; with the thread on, a replay of
+  [E-0014](#e-0014) matched all 5,174 ticks.
+- The window draws **one tick behind** the newest tick it asked for, so the blend between ticks stays smooth. The
+  price: what you see is about 17 ms later than your keys.
+
+Measured at 144 Hz in a real window (medians of three alternating rounds; Hearty's eye decides what feels smooth):
+
+| Replay | Thread | Frame-start p99 | Late frames (over 7.5 ms) | Window work p99 |
+|---|---|---|---|---|
+| a heavy sea-levelling script (tick p99 15–22 ms) | off | 15.7 ms | 15.6% | 15.6 ms |
+| | **on** | **7.6 ms** | **1.2%** | 2.6 ms |
+| the [E-0014](#e-0014) sea (tick p99 about 4 ms after the speed work) | off / on | 7.7 / 7.8 ms | 1.4 / 1.6% | 4.4 / 2.6 ms |
+| a float-boat play-through | off / on | 7.65 / 7.79 ms | about 1.8% both | about 7 ms both (see [E-0039](#e-0039)) |
+
+The same run found two false trails: [E-0038](#e-0038) (the stutter detector read the wrong clock) and
+[E-0039](#e-0039) (about 7 ms of drawing work on tick frames, in the window, not the tick).
+
+Settings: `sim.own_thread` (on; ⚠ off brings back judder when ticks are slow), `sim.max_queued_ticks` (4, ⚠) and
+`dev.sim_behind_ticks` (2). F3 and F9 show a "Sim thread: on | tick … | N behind" line, the flight log notes when the
+world thread fell behind, and a crash on the thread writes the usual crash report and stops the window instead of
+hanging (a unit test covers it). No `unsafe` code and no new crates (standard `mpsc` channels).
+
+Left at the time: hosting still ran on the plain path; with the thread on, F5 Crumble's "unsupported" count showed
+nothing; agent-mode scripts run with `--realtime` don't show the gain (their checks read the server every tick); and
+old recordings no longer replay exactly, because behaviour had changed since they were made.
+
+*Shaped:* `crates/sa_client/src/session/sim_thread.rs`, `sim_play.rs`, `net_play.rs`, `saves.rs`, `ships.rs`,
+`space.rs` and `recording.rs`, `crates/sa_client/src/replay.rs`, `crates/sa_settings/src/sim.rs`,
+`apps/mq_client/src/sim_view.rs`, `agent.rs` and `main.rs`.
+
+### G-0039
+**Background walls: a second layer behind the world.**
+Hearty asked for background blocks so that water, air in space, wind and other things stay in or out of areas, and so
+that foreground support could later be built from the background. Right click becomes "mine the back wall" (a
+setting brings back the old "place a block"), with the same reach, and only once the foreground block in front is
+gone. The answers that shaped it:
+- A back wall that loses everything holding it up **stays put for now**; later, cut-off background will become a
+  falling foreground piece.
+- **Only background you build** holds up blocks in front. A cave's natural back wall does not, so digging still
+  collapses caves.
+- **Per pixel**, like the foreground: mined pixel by pixel, one crumb per pixel, the same look.
+- **Ships:** a submerged cabin with a hole in its back wall floods through it. Elsewhere water ignores background for
+  now.
+
+```mermaid
+flowchart TD
+  FG["Foreground pixels (today's world)"] --- BG["Background byte per pixel behind them (new layer, with a BUILT flag)"]
+  BG --> LOOK["drawn darker behind everything"]
+  BG --> MINE["right click mines it, only where the front pixel is gone"]
+  BG --> SUP["BUILT background holds up the block in front (a support anchor)"]
+  BG --> ROOM["ship rooms: a back-wall hole under water lets the sea in"]
+```
+
+**Part A, the layer.** A back wall behind every pixel, worked out from the seed (a dirt band, stone, bedrock; caves
+keep theirs; the sky has none), so **only changed back walls are stored, saved and sent**. It has its own
+conservation ledger (nothing made or lost). It is drawn darker (`look.background_shade`, 0.45) with a faint mortar
+line on built pieces. `edit.right_click` chooses `mine_background` (default), `place_block` (the old way) or
+`place_background` (builds a BUILT back wall, for testing before a hotbar exists). In saves it is an optional but
+critical `!background` section (a build without it refuses such a save); guests get `ChunkBack` and `ShipBack`
+messages (a protocol bump). **Support:** a block with at least `background.hold_px` (32, half a block) built
+back-wall pixels behind it counts as anchored; natural ones never do, back walls never fall, and a breaking piece
+leaves its back wall behind. **Ships:** every room pixel has a back wall, drawn as the dark room backdrop and mined
+in the ship's own grid. No existing script fingerprint changed.
+
+**Part B, mining crumbs.** Every pixel mined from the front or the back wall drops a crumb of its material
+(`mining.drops_crumbs`, on); back-wall crumbs land in front. Crumbs that land together pack after
+`crumbs.pack_after_s` (10 s) and never fade while collecting is on. When a block's worth (`crumbs.collect_px`, 64)
+is within `crumbs.collect_radius_px` of you, they are pulled in over `crumbs.collect_s` (0.3 s) and disappear into a
+per-player **collected tally** by material (shown in F3, logged, saved, and sent to guests). A later spike turns the
+tally into a weakly packed block in the inventory; the hook is `collect.rs` `bank_block()`. After a play-test the
+collect radius became about your mining reach (48 px) so crumbs fly to you as you mine, and loose crumbs are drawn
+lighter and speckled. A back-wall hole floods at `floating.back_hole_rate` (0.125 of a hull opening), measured to
+match a hull hole of the same size. Part B moved 41 digging script fingerprints (all crumbs); scripts about the old
+digging set `mining.drops_crumbs` off.
+
+Left at the time: digging a ship's hull or back wall drops no crumbs (ship coordinates), and a cause for
+[E-0029](#e-0029) was found here but fixed in a later run.
+
+*Shaped:* `crates/sa_world/src/background.rs` and `generate.rs`, `crates/sa_server/src/background.rs`,
+`background/ships.rs`, `collect.rs`, `edit.rs`, `conservation.rs` and `floating/flooding.rs`,
+`crates/sa_sim/src/crumbs.rs` and `support.rs`, `crates/sa_save/src/background.rs` and `crumbs.rs`,
+`crates/sa_net/src/crumbs.rs`, `crates/sa_settings/src/background.rs`, `crates/sa_client/src/session/back_view.rs`
+and `crumbs_view.rs`, `crates/sa_harness/src/back_checks.rs` and `crumb_checks.rs`, `scenarios/back-lab.ron`, the
+`bg-mine-needs-front-clear`, `bg-built-holds-overhang`, `bg-natural-cave-still-collapses`, `bg-save-load`,
+`bg-boat-back-hole-floods`, `net-bg-guest-sees`, `mine-drops-crumbs`, `crumbs-collected` and
+`crumbs-pack-when-left` scripts.
+
 ---
 
 ## Reviews
@@ -1061,6 +1213,33 @@ every tilt, lean and distance range unchanged.
 *Shaped:* `crates/sa_server/src/physics/ring.rs`, `crates/sa_server/src/space/ship_drag_tests.rs`, the `ship-lift-off`,
 `crate-in-hold` and `ship-seam` scripts.
 
+### Q-0027
+**"Ships can sink: off": what should it mean?**
+Ships can sink by default, with an F5 switch. When the switch is **off**, what happens to a ship with a hole in it?
+1. **It still floods and lists, but never goes more than 90% under** (heavy ships are held up too). You see the
+   damage; you don't lose the ship.
+2. Holes don't leak at all when it's off. Simplest, but there is no flooding to see.
+
+Hearty picked **1** ("use recommendations for now"). The switch is `floating.ships_can_sink` (⚠, on by default) and
+the limit is `floating.unsinkable_max_pct` (90). With sinking off, a ship more than 5 points short of the limit gets
+extra lift that grows from nothing to exactly its weight, a ramp rather than a hard stop, which would bounce the ship
+up and down a pixel row for ever.
+
+*Shaped:* `crates/sa_server/src/floating/sinking.rs` and `tuning.rs`, the `sinking-off-floats` script (a hole below the
+waterline lists the boat by at least 5° but it is never more than 90% under for 60 s).
+
+### Q-0028
+**The tiny Spike 0 ship is too heavy to float: sink, or lighten it?**
+The little ship from Spike 0 is 23 metal blocks, 46 kg, but its outline can push aside only about 35 kg of water. With
+honest buoyancy it **sinks** if you land it on the sea. The new boat (wooden hull, stone keel) is built to float.
+1. **Keep it honest: it sinks.** Landing a spaceship on the sea should be a mistake you learn from.
+2. Lighten its hull so it floats low in the water.
+
+Hearty picked **1**. The tiny ship sinks on water and the boat is the thing that floats.
+
+*Shaped:* `crates/sa_server/src/floating/sinking.rs`: the unit test that drops the tiny ship in a stone tank of still
+water, checking that it sinks, and that with `floating.ships_can_sink` off ([Q-0027](#q-0027)) it stays afloat.
+
 ### Q-0029
 **Blocks in the sky: what holds them up?**
 Once the sky is real world ([Q-0022](#q-0022)), you can build up there.
@@ -1083,6 +1262,28 @@ When something breaks off in orbit, or you leave a crate up there, what happens 
 Hearty picked **1**.
 
 *Shaped:* `crates/sa_server/src/sky/wreck.rs`, `crates/sa_harness/src/sky_checks.rs`, the `wreck-keeps-orbiting` script.
+
+### Q-0032
+**When floating and orbiting pieces fill the 200-piece limit.**
+Two kinds of piece never leave the piece limit (`max_pieces`, 200): debris **floating** on water (it never settles)
+and wreckage **in orbit** (your pick in [Q-0030](#q-0030): it orbits for ever). Once they fill the limit, every new
+collapse anywhere waits for a free slot, so cliffs and ships stop crumbling. A harbour with sinking ships, or a ship
+breaking up in orbit, can reach it.
+1. **A separate budget for "permanent" pieces** (floating and orbiting; its own setting, default 100), so they can
+   never block collapses.
+2. Floating debris slowly waterlogs and sinks, and wreckage in a clean orbit "parks" on rails after a minute
+   ([I-0088](#i-0088)). ⚠ This would change Q-0030's "real for ever" unless it stays off by default.
+3. Just raise the limit. Simple, but it costs physics time and may only delay the stall.
+
+Hearty's answer: "both 1 and 2 are good approaches, and will both likely be needed in the future". So option 1 is
+built as the default (`max_permanent_pieces`, 100; 0 = every piece counts, the old way). Option 2 comes later, as
+settings that are off by default so Q-0030 holds unless you turn them on. The count only runs when the limit is near,
+so ordinary ticks don't pay for it and no fingerprint moved. More permanent pieces than the budget count as ordinary
+pieces again, so the total stays bounded at `max_pieces + max_permanent_pieces`.
+
+*Shaped:* `crates/sa_server/src/crumble/budget.rs`, `crates/sa_server/src/crumble.rs`, `tuning.rs` and
+`tuning_table/crumble.rs`, the `piece-budget-floating` script (fills the limit with floating pieces, then digs out a
+shelf, which must still fall).
 
 ---
 
@@ -1301,6 +1502,21 @@ ceilings. The generator's version went from 1 to 2 with this change.
 
 *Cited in:* `crates/sa_server/src/held.rs` and `tuning.rs`, `crates/sa_world/src/generate.rs` and `material.rs`.
 
+### I-0070
+**Agent windows open behind your work.**
+When an AI helper runs the game in agent mode (`--agent`, for scripts and replays), the window used to appear in front
+of whatever you were using and could catch a keypress meant for something else. Hearty asked for these windows to
+load behind everything else, and later asked for it again when agent windows were opening constantly, with a check
+that it doesn't affect the work. Built in fix run 10: any `--agent` window opens behind your windows and never
+holds the keyboard. `dev.agent_window_behind` (on; ⚠ the window can flash up for a moment while it opens). The code
+notes which window had the keyboard before the game's window existed, sends the game window to the bottom on its
+first frames and hands the keyboard back, and prints one line saying how long it held it (for example "held the
+keyboard 4 ms"). It goes behind rather than being minimised because a minimised window has no picture to draw into, so
+screenshots would come out empty; a covered window still draws in full. It is a small Windows-only module using
+`winapi`, which macroquad's window layer already builds, so no new crate. Other systems do nothing.
+
+*Shaped:* `apps/mq_client/src/agent_window.rs`, `main.rs` and `Cargo.toml`, `crates/sa_settings/src/dev.rs`.
+
 ### I-0074
 **A budget for chunk picture rebuilds.**
 The Spike 0 speed check found the heaviest frames (the first second of a huge sand fall) spent about 3.9 ms rebuilding
@@ -1337,6 +1553,26 @@ damage**. Hull damage and shedding pixels stay behind a ⚠ setting, to be decid
 Program, Spaceflight Simulator and Juno: New Origins.
 
 *Shaped:* `crates/sa_server/src/space/heat.rs`, the `reentry-glow` script.
+
+### I-0088
+**On-rails orbits: things in orbit cost nothing until you come near.**
+Kerbal Space Program's trick. A ship or piece in orbit with no player near it stops being stepped through physics each
+tick. The server stores its orbit (a few numbers) and works out where it is from the clock when someone needs it; when
+a player comes within range it goes back "off rails" into Rapier.
+- Busy skies (stations, debris fields, wrecks, other players' ships) become affordable, saves stay small, and guests
+  can work out rail positions themselves from the same numbers (no bytes on the network).
+- Settings it would need: a rail distance (how close before things wake), and a ⚠ "rails while thrusting" that stays
+  off, since a thrusting ship is never on rails.
+- Risk: the hand-over must not jump. A test would put a piece on rails for ten orbits and wake it within 1 px of where
+  real stepping would have put it.
+
+Hearty marked it as interested, and it was placed in Spike 2 (star-system gameplay: planets, moons and a star on set
+orbits), where it keeps that cheap. One planet in Spike 1 doesn't need it. A small version could come early as an
+**option**: wreckage in a clean orbit for 60 s parks on rails. It would be off by default, so
+[Q-0030](#q-0030)'s "real for ever" stands, and it is one answer to [Q-0032](#q-0032) (option 2 there). Nothing of it
+is built yet; the code only leaves room for it.
+
+*Cited in:* `crates/sa_server/src/crumble/budget.rs` (the note that wreckage parking is "not built").
 
 ### I-0093
 **A stylised planet picture for the view from orbit.**
@@ -1542,7 +1778,7 @@ After the first walk-and-dig play-test:
 
 Each issue below is a bug found in play-testing or by the game's own tools. The notes follow one pattern: what
 happened, the cause that was found, the fix, and a one-line check. Most were fixed in the fix runs
-([G-0031](#g-0031) to [G-0036](#g-0036)). Some scripts made from play recordings stay private; the recordings
+([G-0031](#g-0031) to [G-0036](#g-0036), then fix runs 7 to 10). Some scripts made from play recordings stay private; the recordings
 themselves are never published.
 
 ### E-0001
@@ -1703,6 +1939,27 @@ and tilt it: the seat and the seated player stay on the deck.
 
 *Shaped:* `crates/sa_client/src/look/attached.rs`, `apps/mq_client/src/ship_view.rs`.
 
+### E-0016
+**The sea's physics tick took 5–11 ms: too slow for smooth 144 Hz.**
+Found in fix run 4 while measuring [E-0014](#e-0014). In the sea scene one world tick took a median of 5.1 ms and a
+99th percentile of 10.7 ms. A 144 Hz refresh is 6.9 ms, so frames that ran a tick often missed a refresh, even after
+fix run 4's even clock: 23.5% of frames took over 1.5 refreshes. Fix run 4 could only fix the drawing side. Two ideas
+were weighed: make the water tick cheaper, or run the tick on its own thread. The first went in first (M3 run 5b), the
+second after it ([G-0037](#g-0037)).
+
+The speed-up is about 2.3 times with **exactly the same results**: every older script fingerprint is identical and a
+replay of [E-0014](#e-0014) matches all 5,174 ticks. Median 7.0 → 3.0 ms and p99 12.1 → 5.3 ms in the same test, under
+one 144 Hz refresh. It is five shortcuts in the pixel simulation that change no pixel, for example skipping a whole row
+of water that can only stay put (`motion/still_rows.rs`, with a test that it changes nothing step by step), and reading
+"how far is the gap above" from cached bits instead of walking up to 128 pixels (`gap_cache.rs`). Every server tick is
+now timed in 12 parts, shown in F9 reports ("server ticks (last 10 s)"), the gameplay log and the speed CSV. A
+stutter detector's first live report showed the same shape in `float-boat`, so it was never only the sea. What was left
+(drawing waiting for a tick) is what the simulation thread removes. Check: play the sea on a 144 Hz screen and swim by
+the waves; F9 shows a server ticks line with p99 about 5 ms.
+
+*Shaped:* `crates/sa_sim/src/motion.rs`, `motion/still_rows.rs` and `motion/liquid.rs`, `crates/sa_sim/src/regions.rs`,
+`crates/sa_client/src/flight_log.rs`, `apps/mq_client/src/speed_log.rs`.
+
 ### E-0018
 **Aboard a ship the player's body didn't push water aside.**
 Found by fix run 3 while fixing [E-0008](#e-0008). On land the player's body pushes water out of its space; aboard a
@@ -1737,9 +1994,567 @@ covers it. Check: play `float-boat`, then load `float-lab` with F1: the crate fl
 
 *Shaped:* `crates/sa_client/src/look/picture_stamp.rs`.
 
+### E-0021
+**A dark sliver under a boat for about a second after a sudden move.**
+Found in fix run 6 while checking the underlay ([E-0011](#e-0011)). After a debug "Tip", a dark, cave-coloured sliver
+showed under the keel for about a second while the boat righted itself, and a fast-falling crate could show a few
+dark pixels at its edge. The world was right: the pixels a hull has just left are air until the water flows back in,
+and the underlay is skipped for pieces moving more than 2 px a tick. The fix (M3 run 6a): the window draws
+those **air pockets** as the water they are about to become, under the piece and before the pieces are drawn. Only air
+that is reached from water, below the waterline and within `look.air_pocket_px` (8; 0 = off) of a floating piece is
+painted, so a dry cave, the sky and a ship's sealed rooms never are. ⚠ A real air gap near a floating thing (a
+tunnel dug under water) may look like water for a moment. Drawing only: the world is untouched. The
+`boat-tip-air-pockets` script takes pictures 2, 6, 15, 30 and 60 ticks after a tip. Check: tip or drop the boat on
+`float-boat`: no dark sliver under the hull while it swings back. A follow-up is [E-0053](#e-0053).
+
+*Shaped:* `crates/sa_client/src/look/air_pocket.rs`, `apps/mq_client/src/world_view.rs` and `look_view.rs`,
+`crates/sa_settings/src/display.rs`.
+
+### E-0022
+**With a little water in the cabin, getting out of the seat put the player inside a piece.**
+Found when the boat's drop started splashing about 5 px of water into its cabin through the doorways (correct). With
+that water under the seat, the `ship-exit-on-water` script spent 10 ticks inside a piece after standing up. For a
+while the script turned flooding off to get past it. The cause: standing in shallow room water, nothing ever
+"lands", so the feet rested up to 1 px into the deck and the upright box overlapped the hull. The fix:
+`floating.aboard.snap_to_deck` (on) snaps standing feet to the ship's pixel grid, as a landing already did. The
+script runs with flooding on again and checks the cabin really holds water. A related report, about jumping in room
+water, is [E-0045](#e-0045). Check: let the cabin take a little water, sit in the seat, press E: you step out cleanly
+onto the deck.
+
+*Shaped:* `crates/sa_server/src/floating/aboard_tick.rs` and `tuning.rs`, `crates/sa_server/src/tuning_table/floating.rs`,
+the `ship-exit-on-water` script.
+
+### E-0023
+**A guest joining while the boat was still dropping never agreed with the host.**
+A guest that joined `float-boat` one second in, while the boat was still dropping into the basin, never matched the
+host: 3–4 chunks differed for good. It looked like a join bug and wasn't. The bobbing boat's two ends change a few
+water pixels every tick for ever, and a guest gets each chunk at most every `net.chunk_gap` ticks, so the guest is
+always a tick or three behind there and an exact "same on this tick" check can never pass. Every change does reach
+the guest. The fix was a better check: `GuestsBehind(max_ticks)`, which passes when every chunk the guest differs on
+has been waiting no more than that long (the server now says since which tick a chunk has been waiting for a guest).
+The `net-join-during-drop` script joins during the drop and still agrees 10 s later with the boat bobbing. Nothing
+changed in what a player sees.
+
+*Shaped:* `crates/sa_harness/src/lib.rs` and `net.rs`, `crates/sa_server/src/clients.rs` and `lib.rs`,
+`crates/sa_client/src/session.rs`, the `net-join-during-drop` script.
+
+### E-0025
+**Driftmail on/off logged every frame flooded the gameplay log.**
+In an agent-mode window, "driftmail on" and "driftmail off" were each logged about once a frame (975 and 974 times in
+36 s in the harbour). The gameplay log keeps only 2,000 events, so these pushed the real story (digging, sinking, the
+detectors) out of an F9 report. The cause: a script's runner pointed driftmail at its own outbox every tick while the
+window, which doesn't save, posted "nowhere" every frame. The fix has two parts. A window that doesn't save now
+leaves driftmail alone. And a general guard: **a cap per kind of event** (`dev.flight_log_kind_cap`, 30 per window;
+0 = no cap), so any future chatty event is counted instead of listed. A "kind" is the event's text with numbers
+replaced by `#`, up to its first `:` or `(`. When a window ends, one line says how many were left out ("driftmail on:
+945 more in 10 s were left out"). Check: play the harbour for a minute, press F9: the log has no long run of driftmail
+lines.
+
+*Shaped:* `crates/sa_client/src/flight_log/kind_cap.rs` and `flight_log.rs`, `apps/mq_client/src/world_saves.rs` and
+`dev_settings.rs`, `crates/sa_settings/src/dev.rs`.
+
+### E-0026
+**The harbour never falls fully asleep.**
+After 60 s the harbour still had moving surface springs and one floating piece awake (which one depended on the order
+boats were listed in), so nothing ever fully rested and it cost tick time every tick. It was explained before it was
+fixed. A resting boat dips a fraction of a pixel, so its outline covers a new row of water. That water is pushed
+aside, and for a pixel under the middle of a wide hull the nearest free spot was straight *up*, through the hull,
+onto the deck. It ran off the deck's ends, landed fast beside the boat, kicked the wave springs, and the waves rocked
+the boat again. That is the loop of [E-0041](#e-0041). Which boat stays awake depends on list order only because the
+loop is chaotic. While that was being found, a workaround went in: `floating.own_splash_px` (0 = off, 16 = on):
+falling water that lands within that many px of a floating body moving slower than `floating.own_splash_speed` (30
+px/s) makes no wave kick. It is off by default, because at 16 a boat can rest about 1.4° tilted and seven older
+scripts change. The real fix is [E-0041](#e-0041) (fix run 8). Check: in the harbour, after 5–10 s the boats and the
+sea go completely still. A measurement test (`harbour_sleep`) isolates each link of the loop.
+
+*Shaped:* `crates/sa_server/src/floating/own_splash.rs` and `tuning.rs`, `crates/sa_server/src/water_waves.rs`,
+`crates/sa_server/src/crumble/beside.rs`, `crates/sa_harness/tests/harbour_sleep.rs`, the `harbour-drops` and
+`harbour-never-sleeps-own-splash-off` scripts.
+
+### E-0028
+**An automatic "fell through the deck" report that was a false alarm.**
+The game wrote this report itself, on `float-boat`: walking left at 100 px/s, the player's feet ended up inside the
+hull within 60 ticks of standing on the deck. It was a detector fault, not a fall. The boat lay tipped on its side in
+the drained basin, and the player walked off its deck onto the *outside* of its keel and along it. The detector looked
+for a hull pixel 2 px "above" the feet in the **ship's** frame, which on a boat on its side is *beside* the player in
+the world, so it said "inside its hull". The fix (fix run 7): a player who isn't aboard is checked with the world's
+up. It changes no behaviour, so a private play-test recording still replays exactly: the `walk-on-tipped-keel` script
+failed with one event before the fix and passes after. (Later fix runs changed how the boat settles, so the recording
+no longer re-creates that exact moment; the fix itself is unchanged.) Check: walk along the outside of a boat lying
+on its side: no "fell through a deck" report.
+
+*Shaped:* `crates/sa_client/src/flight_log.rs` (`ship_facts`), the `walk-on-tipped-keel` script.
+
+### E-0029
+**A ship landed in sand drew a black jagged shape beside its cabin.**
+Hearty's F9 report in `orbit-sandfall`: "sand and ships not playing nice". The ship had landed against a sand pile, and
+a black, jagged shape was drawn where sand was, as if the dark room colour followed the sand's outline. Replaying the
+report showed the shape is the **room map**: hull cells that were dug away or eaten, and open to the outside, still
+counted as room, so they were drawn in the dark room colour. The fix (fix run 9, together with
+[E-0056](#e-0056)): a hole dug into a ship from outside stays outside (`floating.dug_holes_stay_outside`, on): its
+pixels join no room (`ShipRooms::dig_keeping_outside`). The `dug-cabin-stays-outside` script cuts a block out of the
+harbour boat's cabin roof: the cabin keeps its 576 px (it was 640, the hole having joined it). Side-wall and floor
+holes still join the room, because making every hole "outside" stopped boats sinking; [E-0059](#e-0059) covers the
+rest. Same play-test session as [E-0030](#e-0030). Check: land the ship in the sand pile: no black shape beside the
+cabin.
+
+*Shaped:* `crates/sa_server/src/floating/dig.rs` and `tuning.rs`, `crates/sa_sim/src/rooms.rs`,
+`crates/sa_harness/src/lib.rs`, `apps/mq_client/src/debug_panel/floating_tab.rs`, the `dug-cabin-stays-outside` script.
+
+### E-0030
+**Getting out of a ship in sand put the player 237 px away.**
+An automatic report in `orbit-sandfall`, same session as [E-0029](#e-0029): pressing E with the ship in a sand pile
+moved the player 237 px from the seat (the limit is 92) and down into the ground. The exit search found none of its
+three usual spots free and then went far. The fix (fix run 7): when those spots are all blocked, look for the nearest
+free spot for a player box round the seat, level with it or **above** it (world up) and to either side, within
+`floating.aboard.exit_search_px` (32; 0–64). Never below the seat. If there is none, the rider stays seated, a line
+says "No room to get out" for 3 s on the flight HUD, and the gameplay log notes it ("E refused: no room to get out
+near the seat"). A unit test builds the tiny ship with every usual spot blocked. Check: land a ship in a sand pile and
+press E: you step out close by, or stay in with the message.
+
+*Shaped:* `crates/sa_server/src/ship/exit_aboard.rs` and `ship.rs`, `floating/tuning.rs`,
+`apps/mq_client/src/flight_hud.rs`, `crates/sa_client/src/flight_log.rs`.
+
+### E-0032
+**You couldn't enter a ship from below.**
+Hearty's F9 in the harbour: "can not enter sinking ship from below, this also occurs when not flooded". The boat was
+sunk and tilted, with a hold open at the bottom where it had broken, and the player swam up under it but didn't get
+in. Boarding only happened by standing on the deck (the walk-aboard handover), never by moving into a room through an
+opening from outside. The fix (fix run 7): a player in the world who gets within `floating.aboard.enter_reach_px` (2;
+0–8) of an **opening** of one of a ship's rooms (a dug hole, a doorway, a broken hull), from any side, swimming or
+walking, is handed aboard "with a small lift". A player who has just left through an opening is not handed straight
+back through it. The gameplay log says "came aboard through an opening". The `enter-through-hole` script guards it.
+The small lift is what [E-0046](#e-0046) later needed to allow for. Check: dig a hole in a floating boat's keel and
+swim up under it: you come aboard into the hold, and sink back out the same way.
+
+*Shaped:* `crates/sa_server/src/floating/aboard_tick.rs`, `tuning.rs`, `crates/sa_server/src/floating.rs`,
+`crates/sa_server/src/player/aboard.rs`, the `enter-through-hole` script.
+
+### E-0033
+**Debris launched in space disappeared.**
+Hearty's F9 in `deck-debris`, about 19,700 px up: debris taken into space on a ship and launched vanished from the
+screen. This was the design working, not a bug: a piece that flies past the **lost-above line** leaves the world on
+purpose as "driftmail" (written to a local file and counted as exported, so nothing is silently lost). The fault was
+that nothing said so. The fix (fix run 7) says it rather than keeping the debris: for 3 s after a piece is sent off, a
+line on screen says so, the gameplay log records the piece and its pixel count, and the server keeps the tick of the
+last one so the window can show it. Check: fling debris past the line in space: a "sent off as driftmail" line shows,
+and the F9 log says so.
+
+*Shaped:* `crates/sa_server/src/space/state.rs`, `apps/mq_client/src/flight_hud.rs` and `main.rs`,
+`crates/sa_client/src/flight_log.rs`.
+
+### E-0034
+**Water climbs floating pieces: a ship's deck never stayed clear of water.**
+Hearty's F9 in the harbour: "water climbs physics blocks, ships deck cannot be clear of water". Little bumps of water
+stood on the hull ends and the deck edge above the sea line. It is the same churn as [E-0026](#e-0026): water pushed
+up through a resting hull lands on its deck. The root fix is [E-0041](#e-0041) (fix run 8). This issue added the
+measuring: `floating/deck_water.rs` counts water pixels standing above the waterline on every floating ship's deck or
+roof, the gameplay log notes when water starts standing on a deck, and a harness check reads the most seen. The
+`deck-stays-dry` script: from 20 s on, no water stands on either boat's deck for 60 s. Check: wait 20 s by the boats in
+the harbour: the decks stay clear.
+
+*Shaped:* `crates/sa_server/src/floating/deck_water.rs` and `floating.rs`, `crates/sa_client/src/flight_log.rs`,
+`crates/sa_harness/src/lib.rs`, the `deck-stays-dry` script.
+
+### E-0037
+**Standing on crumbs under water popped the player up.**
+Hearty's F9 in the harbour: standing on a heap of crumbs under water, on top of the sunk boat, "teleports you up". A
+ship that settles can carry a player's box into the **world's** crumbs or sand (those aren't part of the ship), and
+the push-out lifted the player through the heap in one step. The fix (fix run 7): a player aboard is lifted out of the
+world's ground at most `floating.aboard.unstick_px` px a tick (3; up to 256 = at once, as before), so you rise out
+smoothly. On the planet the push-out is unchanged. The `crumbs-under-water` script guards it. Check: stand on the sunk
+harbour boat under a heap of crumbs: you rise out of them smoothly, no 30 px jump.
+
+*Shaped:* `crates/sa_server/src/player/aboard.rs`, `terrain.rs` and `player.rs`, `crates/sa_server/src/floating/tuning.rs`,
+the `crumbs-under-water` script.
+
+### E-0038
+**The stutter detector read a clock that alternates even when frames start evenly.**
+Found while measuring at 144 Hz for the simulation thread ([G-0037](#g-0037)). macroquad's `get_frame_time()` follows
+each frame's own work, so it alternates between about 1 ms and 13 ms when frames alternate between "ran a tick" and
+"didn't", even though the frames **start** every 6.94 ms. The stutter detector, the F3 fps line and the report's
+frames line all read it, so a steady 144 fps looked like a 15 ms "spread" that the screen never showed. Several
+automatic uneven-frames reports had this shape: frame p1 0.3–0.5 ms, p99 about 16 ms, 42% of frames running a tick, at
+a steady 144 fps. The fix (fix run 7): the frame numbers use the time between frame **starts** (from a steady clock),
+and "work ms", the window's own work per frame, is shown beside it. A unit test feeds alternating 1/13 ms work at
+steady starts and expects no report. This was the first half of the stutter story; [E-0048](#e-0048) is the second.
+
+*Shaped:* `crates/sa_client/src/frame_pacing.rs` (`FrameStarts`), `apps/mq_client/src/frame_pacing_view.rs`.
+
+### E-0039
+**Float-boat: frames that run a tick spent about 7 ms in the window, not in the tick.**
+Also found by the simulation-thread run ([G-0037](#g-0037)): with the thread on or off, frames that ran a tick spent
+about 7 ms of work in the **window** while the tick itself took about 1.3 ms. Fix run 7 added the measuring: the
+speed CSV got the window's parts (picture sync, world drawing) and `mark_*` milestone columns for each stage of a
+frame. That found it: the bobbing boat's **underlay** texture was made new every tick (about 6 ms). Fix run 7 reused
+it when the size matched (tick frames 6.4 → 1.8 ms of work). Fix run 8 did the rest: the texture only ever *grows*,
+and only its top-left w × h is used, so a boat that changes size as it tilts no longer remakes it. Check: watch the
+boats bob in the harbour or `float-boat` for 30 s: frame time stays even, no spikes on tick frames.
+
+*Shaped:* `apps/mq_client/src/world_view.rs` (the grow-only upload), `speed_log.rs`, `agent.rs` and `main.rs`.
+
+### E-0040
+**The yellow status line was drawn with most letters missing.**
+In a fresh play window, the yellow status line (the "Auto-report saved" notice) read "to r ort d ( r t d …". The letters
+that did show were exactly the ones in the hint drawn every frame since the start ("Block: dirt (Q/E)"), so every
+letter the window had never drawn at that size was blank. That points at the font's glyph cache: macroquad draws text
+from one picture of letters and adds each new letter, at each size, the first time it is drawn; when the picture is
+full it is remade twice as big while the frame's text is already queued against the old one. The exact frame order
+wasn't pinned down. The fix (fix run 8) is small and safe either way: before the first frame, every printable ASCII
+letter is put in the atlas at every size the game draws, so during play no letter is new and the atlas never grows
+(about a megabyte of graphics memory, once). The same run shortened the F5 Look tab's labels that ran past the
+33-letter label column and added a test that every row fits. Check: open F5 and look at every tab: no label cut off;
+after an auto-report the yellow message reads in full.
+
+*Shaped:* `apps/mq_client/src/font_cache.rs` and `main.rs`, `apps/mq_client/src/debug_panel/look_tab.rs`.
+
+### E-0041
+**Water pushed aside by a resting hull went up through it onto the deck.**
+Found while explaining [E-0026](#e-0026). The loop: a resting boat dips a fraction of a pixel, its outline covers a new
+row of water, and the shared quick rule for pushed-aside pixels (`find_room`) picked the nearest free spot, which for a
+pixel under the middle of a 136 px wide hull was straight **up**, through the hull. That water ran off the deck's ends,
+fell about 10 px, landed at 1 px or more a tick and kicked the wave springs; the waterline beside the boat moved, which
+woke and pushed the boat, and it began again. It is also the churn at the float-boat's ends, and the cause of
+[E-0034](#e-0034). The fix (fix run 8): water displaced by a **floating body** goes out *beside* it, never up through
+it (`floating.water_out_beside`, on; off gives exactly the game before). A far search starts from every such pixel, from
+both ends of the row in turn, through water and sideways or down through the hull, never a step up into one. It picks
+the nearest spots that rest on the world's water, so the sea rises a little as a thin layer along its surface rather
+than in a mound; searching from both ends stops a left-to-right queue giving one side more and resting the boat 2°
+tilted. Sand and crumbs a boat pushes on a beach still go the old way. Fail-first test: the old search sends some of
+the water under a wide hull up through it. Scripts: `deck-stays-dry` (decks dry for 60 s from 20 s on), `harbour-drops`
+(the whole harbour asleep), `deck-wet-beside-off` (the old behaviour). Fix run 9 then capped how high this water may
+rise ([E-0047](#e-0047)). Check: wait 20 s by the boats: decks stay dry and the sea goes still.
+
+*Shaped:* `crates/sa_server/src/crumble/beside.rs` and `displace.rs`, `crates/sa_server/src/crumble.rs`,
+`crates/sa_server/src/floating/buoyancy.rs`, `deck_water.rs` and `tuning.rs`, `crates/sa_harness/tests/harbour_sleep.rs`.
+
 ### E-0042 (example id)
 Not a real note. Comments and tests use it as a sample issue number, for example for a report folder renamed
 `E-0042-files/` (`crates/sa_client/src/replay.rs` and `report.rs`, `crates/sa_harness/src/to_script.rs`).
+
+### E-0043
+**The F5 tick boxes were only light or dark.**
+Hearty's report: "checkboxes are either light or dark, not really helpful as a checkbox to what it means", with a note
+that this panel will not survive into the finished game, so a low-effort fix is wanted. macroquad's tick box is a plain
+19 px square, light when on and dark when off, so nothing says which is which. The fix (fix run 8): one skin for the F5
+panel, with a tick box drawn from two small pictures made in code, and every tick box in the panel goes through one
+shared function. On shows a white tick on green; off is an empty dark box with a light outline. Check: F5 → Floating:
+boxes that are on show a white tick on green; off boxes are empty and dark.
+
+*Shaped:* `apps/mq_client/src/debug_panel/tick_box.rs` and `debug_panel.rs`.
+
+### E-0044
+**Thin seam lines in the sky when zoomed out.**
+Hearty's F9 over the harbour: "zoom grid lines can been seen in the sky", and then a correction: "the lines can be seen
+everywhere". Thin dark lines formed a grid in the lower sky (vertical about every chunk, one horizontal just above the
+sea). Classic tile seams: chunk pictures placed at fractional screen positions leave a sub-pixel gap, and the darker
+colour behind shows through. At zoom 0.32 a 512 px picture is 163.84 screen px wide, so rounding only the near corner
+left gaps. The fix (fix run 8): both corners of each picture land on whole screen pixels, with the far corner worked
+out exactly as the next picture's near corner, so neighbours meet with no gap. A fail-first test covers the zoom 0.32
+case. Check: in the harbour, zoom out 2–4 notches and look at the sky band: no grid lines.
+
+*Shaped:* `apps/mq_client/src/sky_view.rs` and `world_view.rs`.
+
+### E-0045
+**Shallow water inside a ship: you couldn't float and your jump didn't come back.**
+Hearty's F9 in `float-boat`: "water inside ship either does not let you float in it, or doesnt reset jump, maybe both".
+The report said "on the ground: false" while standing still on the hold floor in knee-deep room water, so the jump was
+never reset: in shallow room water the player was neither swimming (too shallow) nor landed. It is the same family as
+[E-0022](#e-0022), where the feet were snapped to the deck but standing in shallow room water still didn't count as
+landing. The `room-water-jump` script is the guard (fix run 9): it cuts two deck blocks over the bow hold, pours
+knee-deep water into it, drops the player in through the hole, and checks that they are **on the ground** on the
+floor in that water and that two jumps in a row both rise 20+ px, one at each landing. Then the hold is filled most of
+the way and holding jump keeps the player floating near the top. Check: in `float-boat`, stand in ankle-deep hold
+water and jump twice: you get the jump back.
+
+*Shaped:* the `room-water-jump` script (the player/ship code it exercises is in
+`crates/sa_server/src/player/aboard.rs`).
+
+### E-0046
+**Automatic reports: walking-aboard handovers moved the player 2.3–2.5 px.**
+Two automatic reports (`float-boat` and the harbour, the second logged as [E-0052](#e-0052)) said a walk-aboard
+handover moved the player 2.3 and 2.5 px, just over the detector's 2 px limit. Not a jump. Fix run 7's rule for boarding
+through an opening ([E-0032](#e-0032)) hands a box aboard "with a small lift" of up to the reach plus half a pixel, so
+a box stopped almost the full 2 px reach under an edge is lifted about 2.4–2.5 px by design. The fix (fix run 9) makes
+the detector count only the part of a handover the opening rule did *not* lift on purpose: the server keeps the
+biggest handover jump less that allowed lift (`AboardStats::handover_check_max_px`), and the flight log's detector
+reads it. A real 3 px jump still reports. Check: climb into the `float-boat` through a floor hole: no handover jump
+auto-report.
+
+*Shaped:* `crates/sa_server/src/floating/aboard_tick.rs`, `crates/sa_server/src/player/aboard.rs`,
+`crates/sa_client/src/flight_log.rs`.
+
+### E-0047
+**A tall spout of water stood above the sea beside a tipping boat.**
+Hearty's F9 in `float-boat`: "water going crazy, physics stuff probably". Beside the tipped, sinking boat a thin column
+of water stood maybe 150 px above the sea, with a shelf of water round its foot. The water pushed aside by the sinking
+hull was being sent straight up. Fix run 8's rule ([E-0041](#e-0041)) sends it beside the hull, but its search walks
+through water in every direction, so it also climbed any column already standing above the sea and put the next
+pixels on top. The fix (fix run 9): each floating body gets a **ceiling**, the sea's surface round it plus
+`floating.beside_max_rise_px` (3; -1 = no ceiling, exactly fix run 8). The surface is the middle value of the top water
+pixel in many columns sampled 4–96 px out on each side, so a tower or two among them can't move it (and not the water
+body's own "lowest open spot", which can be deep inside a sunk hull). Pixels that find no home under the ceiling go
+where fix run 8 put them, so nothing is lost. A new measurement of "water above the sea" feeds the flight log (an event
+when water stands `dev.water_tower_px`, 24, or more above it) and the harness. The `sinking-no-tower` script guards
+it; `sinking-tower-off` keeps the old behaviour measurable. Check: tip and sink the boat on `float-boat`: no tall spout
+stands beside it. The same cause was reported again in the harbour: [E-0051](#e-0051).
+
+*Shaped:* `crates/sa_server/src/floating/beside_ceiling.rs`, `crates/sa_server/src/crumble/beside.rs` and
+`displace.rs`, `crates/sa_server/src/floating/tuning.rs`, `crates/sa_client/src/flight_log.rs`,
+`crates/sa_settings/src/dev.rs`.
+
+### E-0048
+**Automatic reports: uneven frames for 10 s in a row in the harbour.**
+The first report with fix run 7's frame-start detector: frames started 1.4 to 12.2 ms apart and the window's own work
+reached 11.6 ms at about 143 fps. This one is real, not only the clock fault of [E-0038](#e-0038). Fix run 8 had
+already fixed the most likely cause ([E-0039](#e-0039): the boats' underlay picture remade as they tilt). Three more
+reports at 143–144 fps in the harbour came later, each with window work p99 of 13–17 ms (the harbour's earlier
+measure was 8.1 ms), so the window's work still spiked while ships flooded or sank:
+
+| Report | Doing | frame p1 / p50 / p99 ms | window work p50 / p99 ms |
+|---|---|---|---|
+| [E-0063](#e-0063) | digging the boat, a room flooding | 0.3 / 4.0 / 16.8 | 2.1 / 16.7 |
+| [E-0064](#e-0064) | boat sunk (fully under) | 2.5 / 6.9 / 13.4 | 1.4 / 12.9 |
+| [E-0060](#e-0060) | a second ship flooding, swimming | 0.1 / 6.9 / 14.3 | 1.8 / 13.4 |
+
+Fix run 10b found **two causes**.
+1. The detector judged the spread of frame starts, so a steady 144 fps with V-sync (a slow frame now and then, caught up
+   by a quick one) was called uneven. It now counts **missed refreshes**: a second is uneven when more than
+   `dev.uneven_frames_missed` (3 on a 144 Hz screen, about 2%) refreshes showed no new picture. The refresh is guessed
+   from the frames themselves. `dev.uneven_frames_rule` chooses `missed_refreshes` (default) or the old `spread`
+   (⚠ the old rule reports stutter on a steady screen whenever about one frame in a hundred is slow).
+2. The real slow frames: turning the bobbing or flooding boat's picture (the RotSprite look) on the window thread took
+   4–27 ms a turn. A faster turner gives **exactly the same pixels** (rows in parallel on `graphics.turn_threads`, 4;
+   no work for pixels that can't be hit; one colour when all 64 samples agree; a unit test demands identical pictures
+   at many angles and thread counts). One measured harbour case: frame-start p99 14.2 → 8.7 ms and late frames 24% →
+   4%; another 11.3 → 10.7 ms.
+
+Only **partly fixed**: 4–14 ms turns remain under load. Next ideas: turn pictures off the window thread, or keep the old
+picture until the new one is ready.
+
+*Shaped:* `crates/sa_client/src/detectors/frames.rs`, `frame_pacing.rs` and `look/turn_fast.rs`,
+`apps/mq_client/src/frame_pacing_view.rs`, `look_view.rs`, `speed_log.rs` and `report.rs`,
+`crates/sa_settings/src/display.rs`.
+
+### E-0049
+**Water was blocked by the player; it should flow round.**
+Hearty's F9 in `dive-pool`: "water still blocked by player, needs to flow 'around'". Standing in a notch at the pool's
+edge, the player's box acted as a wall and the notch behind stayed dry. Fix run 2's `water.flows_past` only helps a body
+that is *moving* (the water it walks into goes behind it), so a body standing still dammed the water for ever. The fix
+(fix run 9): each tick, for a player on the planet, the box's rows are looked at from the bottom up. Where the column
+just beside the box on one side holds water and the other side is empty, one water pixel moves straight across. At most
+`water.flows_round_px` (2) pixels a tick; 0 = the player dams water, as before. Only straight across, at the same row,
+so it can only even the two sides out, never lift water, and every pixel is moved, never made or lost. The `notch-pool`
+scenario and `water-round-player` script check that the notch fills to the pool's level and the player stays on the
+ground. Check: stand still at the water's edge in a dive pool or the notch pool: the water flows round you.
+
+*Shaped:* `crates/sa_server/src/water_round.rs`, `water_tuning.rs`, `player.rs` and `lib.rs`, `scenarios/notch-pool.ron`.
+
+### E-0050
+**Splashes threw single drips very high.**
+Hearty's F9 in `high-dive`: "single drips can rise quite high from splash effect when jumping near them". A lone drip
+on the ground got the same kick as a body of water, so landing or jumping beside one flung it far up. The fix (fix run
+9): a drop thrown from a **lone** water pixel (none of its 8 neighbours is water) flies at most
+`particles.lone_drip_speed` px/s (120, about 8 px high at 1 g; 0 = no limit, as before). Water from a pool keeps its
+full speed, so a big splash still looks right. Check: high dive: jump beside single drips and they hop a few pixels,
+not fly high.
+
+*Shaped:* `crates/sa_server/src/splash.rs` and `particle_tuning.rs`.
+
+### E-0051
+**A sunk ship moving about made spikes of water above the sea.**
+Hearty's F9 in the harbour: "sunk ship can cause water ripples above water when moving around". A thin spike of water
+about 50 px tall stood above the sea over the sunk, full boat. It had the same cause as [E-0047](#e-0047): displaced
+water sent up. Fix run 9's ceiling ([E-0047](#e-0047)) helped, but Hearty reopened it ("same issue, less intense now, but
+still noticable"), and [E-0065](#e-0065) added that the *player moving* in the water raises pillars too. The cause found
+(fix run 10a): the water **you** push aside was sent up its column to the first air, and deep under the sea that is the
+surface right above you, so every push stacked one more pixel: pillars up to 66 px over a swimmer or someone standing on
+a sunk ship. Now pushed water lands no higher than the open sea plus 3 px and spreads along the surface
+(`water.push_max_rise_px`, 3; -1 = the old way; ⚠). The "water above the sea" reading now sees thin pillars round
+players too (it had missed both reports): from 160 px above the sea down, the first thing met is still water, at most
+8 px wide with air both sides. A new detector fires when water stands `dev.water_tower_px` (24) px or more above the sea
+for 30 ticks in a row. Scripts: `pillar-push-guard`, `pillar-push-ride-down`, `pillar-over-sunk-ship`, `sinking-no-tower`.
+Check: in the harbour, dig the bow under, ride the boat down, stand on it sunk for 20 s and swim about: no water
+pillar rises over you.
+
+*Shaped:* `crates/sa_server/src/water.rs` and `water_tuning.rs`, `crates/sa_server/src/player.rs`,
+`crates/sa_server/src/floating/beside_ceiling.rs`, `buoyancy.rs` and `aboard_tick.rs`, `crates/sa_client/src/detectors.rs`,
+`crates/sa_settings/src/dev.rs`.
+
+### E-0052
+**Automatic report: a walking-aboard handover moved the player 2.5 px (harbour).**
+A second report of the same thing as [E-0046](#e-0046): the 2 px handover detector, just over its limit. Marked a
+duplicate and fixed with it (fix run 9).
+
+*Shaped:* the same code as [E-0046](#e-0046): `crates/sa_server/src/floating/aboard_tick.rs`,
+`player/aboard.rs`, `crates/sa_client/src/flight_log.rs`.
+
+### E-0053
+**A block of water was drawn under the boat after flying it out of the sea.**
+An F9 report with no words, in `float-boat`: flying the boat about 120 px above the sea, a flat rectangle of
+water-coloured pixels hung under its hull in mid-air. Nothing in the world was there; it was drawing. The air pockets of
+[E-0021](#e-0021) are painted in the neighbouring water's colour, and a boat flying over the sea with a thin stream of
+water pouring from its hold read as "in the water", so every air pixel under its waterline (the whole box under the
+hull) was painted as one flat block. The fix (fix run 9): any painted patch that reaches the picture's edge is
+un-painted. A real pocket is air the water closes round, beside or under a hull; air under the waterline that runs out
+to the edge of the search box is open air below the water's level, not a pocket. Check: fly a boat with a holed hold out
+of the sea: no block of water under it.
+
+*Shaped:* `crates/sa_client/src/look/air_pocket.rs`.
+
+### E-0054
+**The build stamp was stale: reports named the wrong commit.**
+Every F9 and automatic report says which commit the game was built from (`found_in`). Nine of Hearty's reports named a
+commit from hours earlier, though their own text showed newer code was in. The build stamp had not been refreshed when
+the code moved on. The exact reason wasn't pinned down, so the fix (fix run 9) is a **fallback that works whatever made
+the stamp stale**: the game reads the repository's own history, and if the branch moved to a newer commit after the
+stamp was made and before the program file was written, it remembers that commit. A stale stamp is then shown in F3, the
+console and every report ("STALE STAMP: built after …") instead of silently naming the wrong commit. A unit test builds
+that case (stamped at one time on commit A, branch moved to B later, program written after). Check: play after any
+update and press F9: `found_in` names the newest commit, or F3 says STALE STAMP. See also the build stamp idea
+([I-0055](#i-0055)).
+
+*Shaped:* `crates/sa_client/src/build_info.rs`, `apps/mq_client/src/report.rs`.
+
+### E-0055
+**Automatic report: uneven frames in `float-boat`.**
+Real uneven frames, not only the clock effect: window work p50 6.7 ms and p99 11.1 ms at 133 fps, on a build with fix
+run 8. It was sent to fix run 9 first and then handled with [E-0048](#e-0048) in fix run 10b: the same two causes (the
+detector judging the spread of frame starts, and the slow turning of a bobbing boat's picture on the window thread).
+Both are described there, including what is still open.
+
+*Shaped:* `crates/sa_settings/src/display.rs` (`dev.uneven_frames_rule`, `dev.uneven_frames_missed`,
+`graphics.turn_threads`), `crates/sa_client/src/detectors/frames.rs`.
+
+### E-0056
+**The harbour boat's dark backdrop stuck up above the hull.**
+Hearty's F9 in the harbour: "background issues in harbour, in this image, no background was mined with right click,
+either something is breaking the background, or the ship spawns broken". The boat's dark room backdrop rose in a jagged
+black shape well above the cabin, and the cabin roof planks looked missing. No hull was eaten: the **room map** took in
+cells open to the outside. A dug hull pixel that touches the outside was adopted into a room, so holes in the roof
+drew the dark room colour instead of sky. The same cause as [E-0029](#e-0029), and the same fix (fix run 9):
+`floating.dug_holes_stay_outside` (on). Roof holes stay outside. The `dug-cabin-stays-outside` script cuts a
+block from the cabin roof from outside and checks the cabin keeps its 576 px (it was 640). Check: in the harbour, dig a hole in
+the cabin roof from above: you see sky through it, not the dark room colour. Digging away *all* the cabin's walls was
+left for [E-0059](#e-0059).
+
+*Shaped:* `crates/sa_server/src/floating/dig.rs` and `tuning.rs`, `crates/sa_sim/src/rooms.rs`,
+`apps/mq_client/src/debug_panel/floating_tab.rs`, the `dug-cabin-stays-outside` script.
+
+### E-0057
+**A floating crate rose on a growing tower of water.**
+Hearty's F9 in the harbour: "god mode crate rises from the ocean.. its still going". The planks block floated up on a
+thin column of water maybe 300 px tall, with a flat shelf of water above sea level round its foot. A runaway in fix run
+8's "water goes beside the hull" rule ([E-0041](#e-0041)): its search also climbed any column already above the sea, so
+a small plank sank into its own pushed-aside water, rode up on it, and built a hollow tower a hundred pixels tall in
+seconds (a sinking boat raised the sea round the plank and started it). The fix (fix run 9) is the ceiling of
+[E-0047](#e-0047), `floating.beside_max_rise_px`. The `crate-no-water-tower` script replays a private play-test
+recording of digging the boat until it sinks: at the end no water stands 20–220 px above the quay (with the ceiling off
+the towers were thousands of pixels). Check: dig the boat until it sinks and wait 30 s: no column of water rises out of
+the sea.
+
+*Shaped:* `crates/sa_server/src/floating/beside_ceiling.rs`, `crates/sa_server/src/crumble/beside.rs`,
+`crates/sa_client/src/flight_log.rs`, the `crate-no-water-tower` script.
+
+### E-0058
+**A floating block spun for ever like a windmill.**
+Hearty's F9 in the harbour: "and now its got infinite rotateing like a windmill". The planks block kept turning on the
+water and never stopped, and water stood in a flat shelf above sea level round the boat. Fix run 9 removed the water
+plateau (the ceiling of [E-0047](#e-0047)), but the block still spun: only turning buoyancy off stopped it, so the
+buoyancy force fed the spin. The cause (fix run 10a): the water beside the block stood a little higher on one side, and
+buoyancy pushed straight up at a point that is always on the deep side, so it turned the block the same way at every
+angle. Now small bodies (up to `floating.slope_buoyancy_px`, 48 px) are pushed **square to the sloping surface**. The
+blocks come to rest **tilted about 45° on a corner**, which is how a square of about half water's density really
+floats. A new detector (`dev.float_spin_turns`, 1) reports a floating piece that turns that many whole turns one way
+lately; a rocking boat's sway doesn't fire it. The `floating-block-rests` script was an expected failure until this
+fix. Check: in the harbour, watch the small planks blocks for 20 s: they settle, maybe tilted on a corner, and stop
+turning.
+
+*Shaped:* `crates/sa_server/src/floating/buoyancy.rs`, `waterline.rs` and `tuning.rs`,
+`crates/sa_server/src/physics/float.rs`, `crates/sa_client/src/detectors.rs`, `crates/sa_settings/src/dev.rs`, the
+`floating-block-rests` script.
+
+### E-0059
+**A cabin with its walls dug away still drew its dark room rectangle.**
+Found in fix run 9 while replaying [E-0056](#e-0056): once every wall of the cabin is dug away, the room map still held
+the cabin's old room, drawn as a dark rectangle standing on the deck. Roof holes already stay outside; side-wall and
+floor holes still join the room, because making them all "outside" stopped boats sinking. The cause: rooms were never
+removed. The fix (fix run 10a): after a dig, a room with no hull beside or above it and no water in it **dissolves**
+(`floating.wall_less_rooms_go`, on). Holes below the waterline keep flooding, since a room with water in it stays. The
+`wall-less-cabin-no-room` script checks the cabin box vanishes while the holds stay. Check: in the harbour, dig away the
+boat cabin's whole roof from outside: the dark cabin box vanishes, the holds stay.
+
+*Shaped:* `crates/sa_server/src/floating/dig.rs` and `tuning.rs`, `crates/sa_sim/src/rooms.rs`, the
+`wall-less-cabin-no-room` script.
+
+### E-0060
+**Automatic report: uneven frames in the harbour while a ship floods.**
+One of three harbour reports at about 144 fps (frame p1 0.1 ms, p99 14.3 ms; window work p99 13.4 ms) that were
+marked duplicates of [E-0048](#e-0048). At a steady frame rate a slow frame now and then, caught up by a quick one, is
+not stutter (the clock fault of [E-0038](#e-0038) is the same shape), but here the window's own work really did spike,
+so it shares [E-0048](#e-0048)'s root. Handled in fix run 10b: see
+[E-0048](#e-0048) for the missed-refresh stutter rule and the faster picture turning.
+
+*Shaped:* `crates/sa_client/src/detectors/frames.rs`, `crates/sa_settings/src/display.rs`.
+
+### E-0061
+**Right click put water in the sky instead of mining the back wall.**
+Hearty's F9 in the harbour: "right click places water?" With water selected, a small square of water hung in open sky at
+the cursor and began to fall. Right click's default job is to mine the back wall ([G-0039](#g-0039)), and there is no back
+wall in the sky, so right click had taken the *place* path with the selected block. The cause (fix run 10b): at 144 Hz a
+quick right click can go down and up within **one game tick**. The press was kept, but the tool was taken from the last
+frame (place a block), so the tick placed your selected block. Now a press released before its tick keeps the tool it
+was pressed with. A new gameplay-log watcher notes the place key and its tool ("place key: mine the back wall"), and a
+detector fires when the tool changes while the key stays held. The `right-click-tap-sky` script is fail-first: 115
+water pixels in the sky before the fix. Check: in the harbour with water selected, quick right clicks in open sky place
+nothing; right click still mines the back wall.
+
+*Shaped:* `crates/sa_client/src/session.rs` (`latch_presses`), `session/place_watch.rs`, `recording.rs` and
+`sim_play.rs`, `crates/sa_client/src/detectors.rs` and `report/policy.rs`, the `right-click-tap-sky` script.
+
+### E-0062
+**Flying the float-boat into space: slow support ticks and 7 ms of window work.**
+An automatic uneven-frames report at 126 fps, with the boat flown to about 5,750 px (above the edge of space) at zoom 2.
+It held two separate things.
+1. **Slow ticks of 19–23 ms in the support pass** while the boat rose. Each new sky chunk row the rising boat reaches
+   rebuilds the whole support grid (11 rebuilds, about 20 ms each). **Not fixed here**: it goes to a later work
+   scheduler (build the band with a few rows of headroom, or spread the rebuild).
+2. **Window work of 7 ms with an almost empty screen.** It did not reproduce, because replays don't restore the camera
+   zoom. The faster ship-picture turning of fix run 10b ([E-0048](#e-0048)) cut this report's window work p99 from 12.7
+   to 5.6 ms anyway. Unlike the clock fault of [E-0038](#e-0038), this one stays "uneven" under the missed-refreshes
+   rule: 126 fps on a 144 Hz screen drops pictures.
+
+*Shaped:* `crates/sa_client/src/detectors/frames.rs`, `crates/sa_settings/src/display.rs`.
+
+### E-0063
+**Automatic report: uneven frames in the harbour while digging a ship.**
+A second duplicate of [E-0048](#e-0048): 143 fps, frame p1 0.3 ms and p99 16.8 ms, window work p99 16.7 ms while the
+player dug the boat and a room flooded. Same two causes and the same fix run 10b changes; a benchmark script
+(`bench/agent/window_ab.sh`) can replay a report like this one to compare before and after.
+
+*Shaped:* `crates/sa_client/src/look/turn_fast.rs`, `crates/sa_client/src/detectors/frames.rs`.
+
+### E-0064
+**Automatic report: uneven frames in the harbour with a sunk ship.**
+A third duplicate of [E-0048](#e-0048): 143 fps, frame p1 2.5 ms and p99 13.4 ms, window work p99 12.9 ms with the boat
+fully under water. After the faster picture turning, frame-start p99 on this report fell from 14.2 to 8.7 ms and late
+frames from 24% to 4%.
+
+*Shaped:* `crates/sa_client/src/look/turn_fast.rs`, `crates/sa_client/src/detectors/frames.rs`.
+
+### E-0065
+**More water pillars above the sea from a sinking ship and player movement.**
+Hearty's F9 in the harbour: "more large water pillars from ship sinking and player movement". A thin pillar about 100 px
+tall stood on the sea above the sunk, tipped boat while the player swam beside it. The same thing as
+[E-0051](#e-0051), marked a duplicate, but with a new part: the **player moving** in the water also raises pillars.
+The cause and fix (fix run 10a) are in [E-0051](#e-0051): the water you push aside now lands no higher than the open
+sea plus 3 px (`water.push_max_rise_px`), the same ceiling applies to a player standing on a sunk ship, and the
+"water above the sea" reading and detector now see pillars round players. Scripts: `pillar-over-sunk-ship`,
+`pillar-push-guard`, `pillar-push-ride-down`.
+
+*Shaped:* `crates/sa_server/src/water.rs`, `water_tuning.rs` and `player.rs`,
+`crates/sa_server/src/floating/aboard_tick.rs` (a player on a sunk ship never gets a pillar over them),
+`crates/sa_client/src/detectors.rs`.
 
 ### E-0099 (example id)
 Not a real note. A test in `crates/sa_harness/src/to_script.rs` uses it as a sample issue number for a report folder

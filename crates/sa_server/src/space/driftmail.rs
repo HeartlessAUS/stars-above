@@ -231,6 +231,7 @@ impl Server {
         }
         self.space.stats.exported += 1;
         self.space.stats.exported_px += gone.bitmap.count() as u64;
+        self.space.stats.exported_at_tick = self.tick;
     }
 
     /// Driftmail couldn't be written for piece `id`: it stays frozen at the line (counted, said once, never retried).

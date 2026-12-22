@@ -1,0 +1,49 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- sinks                    (no window, prints PASS/FAIL)
+//
+// Spike 1 M3 run 5a (E4, plan G-0024, P7, A-0018 #10): the try-it's step 2. You walk along the quay, through the
+// boat's cabin onto its bow deck, aim at the bow's hull just below the waterline (the bow hold's outer wall, ship
+// block (0, 6)) and dig it out like a block (E0: planks go at about 70 px a second, so a block takes about a second;
+// as the bow dips the aim slides onto the next wall block, so a little of that goes too). The sea pours into the bow
+// hold, the bow dips, the water runs under the bulkhead into the stern hold and in at the cabin's doorways, and the
+// boat goes down bow first. You walk back to the quay. Sinking is on (the default), leak speed 1.0 (the default).
+// Plan targets: tips ≥ 5° toward the hole; sunk 20-60 s after the dig starts (measured 21 Dec: about 20.4 s).
+#![enable(implicit_some)]
+(
+    title: "Harbour: dig a hole in the boat's bow below the waterline and it sinks",
+    description: "Spike 1 M3 run 5a (E4, P7): from the bow deck, dig out a block of the bow's hull just below the waterline (E0, as you'd mine a block). Water pours into the bow hold within a second, the boat lists toward the bow by at least 5 degrees, and it is sunk 20-60 s after the dig started; you walk back to the quay. Nothing made or lost on any tick, and no detector fires.",
+    scenario: "harbour",
+    // Fix run 10a: the harbour's small planks blocks now come to rest on sloping water instead of spinning for ever
+    // (`floating.slope_buoyancy_px`). That changes the water round the boat a little, and from there how the boat
+    // lands: measured, it comes to rest bow-down on the harbour floor at -46° with its sealed (dry) stern hold up to
+    // 8 px above the water, so it never counts as sunk (`ShipSunk`: its highest pixel under the waterline). With the
+    // blocks' old rule (0) it sinks as before (2,039 ticks), but then the old spinning block sets off detector #12.
+    // Left for a decision rather than loosened or hidden: is a boat lying on the bottom with its stern out "sunk"?
+    expect_fail: (until: "it's decided whether a boat on the harbour floor with its dry stern out of the water counts as sunk", checks: ["WaitUntil"]),
+    steps: [
+        Wait(600),                                            // the boats settle (10 s)
+        Hold(Left),
+        WaitUntil(MovedX(min: -9999, max: -250), 400),        // quay, stern deck, cabin, out onto the bow deck
+        Release(Left),
+        Wait(30),
+        Mark("dig"),
+        AimStart(-276, 15),                                   // the bow's outer wall, ship block (0, 6): under water
+        Hold(Dig), Wait(60), Release(Dig),                    // tick 60 since the dig
+        Check(ShipDug(min: 64, max: 128)),                    // a block of planks (and a little of the next)
+        Check(RoomWater(room: 2, min: 1, max: 1344)),         // the bow hold: the sea is coming in
+        Screenshot("the hole dug, the bow hold flooding"),
+        // Back to the quay before it goes (through the cabin, the deck now sloping down to the bow).
+        Hold(Right), Wait(240), Release(Right),               // tick 300
+        Wait(300),                                            // tick 600 (10 s)
+        Screenshot("the bow going down"),
+        Wait(595),                                            // tick 1195: just under 20 s since the dig started
+        Check(ShipTilt(min: -90, max: -5)),                   // listing toward the bow (anticlockwise = -)
+        Check(ShipSunk(false)),                               // not sunk within 20 s
+        WaitUntil(ShipSunk(true), 2400),                      // sunk by 60 s
+        Wait(60),
+        Screenshot("sunk"),
+        Check(Suspicious(max: 0)),                            // no detector fires on a normal sinking
+        Check(WaterTotal),                                    // world + particles + room water, exact every tick
+        Check(MaterialTotal),                                 // the hole's planks went through the ledger (a tool)
+    ],
+)

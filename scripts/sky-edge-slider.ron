@@ -1,0 +1,34 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- sky-edge-slider
+//
+// Spike 1 M3 run 5b (wrap-up finding 4): support's band (what holds blocks up in the air below the edge of space,
+// `sa_sim` `support/band.rs`) reaches no higher than the air above the highest stored sky chunk. In sky-lab the edge
+// of space goes to the slider's top (8,000 px): the band is 160 block rows (it was 928, ~190 ms to rebuild in the
+// dev build; now ~70 ms), and dragging the slider on (7,990, 6,000, 3,000 px: all above sky-lab's highest block)
+// rebuilds nothing at all (no full sweep). Back at the default 1,600 px it is the band it always was (128 rows).
+#![enable(implicit_some)]
+(
+    title: "Moving the edge of space high above the sky's blocks costs nothing",
+    description: "Spike 1 M3 run 5b (finding 4): in sky-lab, the edge of space moved to 8,000 px makes support's band only as tall as the air above sky-lab's highest block (160 rows, not 928); moving it on to 7,990, 6,000 and 3,000 px rebuilds nothing; back at 1,600 px the band is the default's 128 rows.",
+    scenario: "sky-lab",
+    steps: [
+        Wait(400),                                            // the rock drops onto the deck and settles in
+        Check(SupportBand(min_rows: 128, max_rows: 128)),     // the default edge of space (1,600 px)
+        Debug(Set(key: "space.atmosphere_top_px", value: Float(8000.0))),
+        Wait(5),
+        Check(SupportBand(min_rows: 160, max_rows: 160)),     // capped: the air row above the highest sky block
+        Mark("dragging"),
+        Debug(Set(key: "space.atmosphere_top_px", value: Float(7990.0))),
+        Wait(2),
+        Debug(Set(key: "space.atmosphere_top_px", value: Float(6000.0))),
+        Wait(2),
+        Debug(Set(key: "space.atmosphere_top_px", value: Float(3000.0))),
+        Wait(2),
+        Check(FullSweeps(min: 0, max: 0)),                    // nothing rebuilt while the edge stayed above the blocks
+        Check(SupportBand(min_rows: 160, max_rows: 160)),
+        Debug(Set(key: "space.atmosphere_top_px", value: Float(1600.0))),
+        Wait(5),
+        Check(SupportBand(min_rows: 128, max_rows: 128)),
+        Check(MaterialTotal),
+    ],
+)

@@ -33,11 +33,11 @@ fn settling() -> Vec<TuningRow> {
             .help("\"Slow\" also means turning slower than this (radians per second; 0.2 is about 11 degrees a second).")
             .legacy("Particles(RestSpin)"),
         TuningRow::float("particles.snap_angle_deg", 0.0, 45.0, |t| &mut t.particles.snap_angle_deg)
-            .label("snap to 90 deg within (deg; 0 = off)")
+            .label("snap to 90 deg within (0 = off)")
             .help("A settling piece tilted less than this many degrees from a quarter turn is turned to it exactly.")
             .legacy("Particles(SnapAngleDeg)"),
         TuningRow::switch("particles.snap_to_blocks", |t| &mut t.particles.snap_to_blocks)
-            .label("snap to the block grid (up to 4 px)")
+            .label("snap to block grid (up to 4 px)")
             .help("On: a settling piece square to the grid slides up to 4 px onto the block grid if that spot is free.")
             .legacy("Particles(SnapToBlocks)"),
         TuningRow::uint("particles.settle_px_per_tick", 0, 100_000, |t| &mut t.particles.settle_px_per_tick)
@@ -61,7 +61,7 @@ fn particles() -> Vec<TuningRow> {
             .help("How hard a landing must be to knock pixels off a piece (mass times speed lost). 0 = every landing chips.")
             .legacy("Particles(ChipImpulse)"),
         TuningRow::uint("particles.chip_max_px", 0, 256, |t| &mut t.particles.chip_max_px)
-            .label("most px one landing chips (0 = off)")
+            .label("px one landing chips (0 = off)")
             .help("The most pixels one hard landing knocks off (from the outline facing the hit). 0 = no chips.")
             .legacy("Particles(ChipMaxPx)"),
         TuningRow::switch("particles.crumbs_fly", |t| &mut t.particles.crumbs_fly)
@@ -96,8 +96,11 @@ fn splashes() -> Vec<TuningRow> {
             .help("A piece or player entering water faster than this (px/s) splashes. 300 is about falling 6 blocks at 1 g.")
             .legacy("Particles(SplashSpeed)"),
         TuningRow::float("particles.splash_throw_share", 0.0, 2.0, |t| &mut t.particles.splash_throw_share)
-            .label("splash throw (share of body speed)")
+            .label("splash throw (x body speed)")
             .help("Splash water flies at this share of the body's speed.")
             .legacy("Particles(SplashThrowShare)"),
+        TuningRow::float("particles.lone_drip_speed", 0.0, 2000.0, |t| &mut t.particles.lone_drip_speed)
+            .label("lone drip splash top (px/s)")
+            .help("A single drop of water lying on its own (no water beside it) that you splash flies at most this fast. 120 = about 8 px high. 0 = no limit: it flies as fast as water from a pool, which threw lone drips high into the air when you landed or jumped beside them."),
     ]
 }

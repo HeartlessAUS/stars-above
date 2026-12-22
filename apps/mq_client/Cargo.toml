@@ -23,3 +23,7 @@ physbench.workspace = true
 # M6: the F5 World tab shows the save file's size and age.
 sa_save.workspace = true
 image.workspace = true # fix run 5: the report's smaller screenshot (report_shot.rs)
+
+# Fix run 10b (I-0070): agent windows open behind your work (agent_window.rs; Windows only).
+[target.'cfg(windows)'.dependencies]
+winapi.workspace = true

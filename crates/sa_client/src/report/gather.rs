@@ -102,7 +102,7 @@ pub fn report_text(s: &Session, r: &Request) -> ReportText {
         scenario: s.scenario_name.clone(),
         tick: s.tick_count(),
         created: r.created.clone(),
-        where_lines: where_lines(s, &r.extra_where),
+        where_lines: where_lines(s, &r.extra_where, r.log),
         events: events
             .iter()
             .skip(skip)
@@ -113,8 +113,9 @@ pub fn report_text(s: &Session, r: &Request) -> ReportText {
     }
 }
 
-/// "Where and when": the scenario, the tick, and what the player was doing.
-fn where_lines(s: &Session, extra: &[String]) -> Vec<String> {
+/// "Where and when": the scenario, the tick, and what the player was doing; and (run 5b) where the server's ticks
+/// spent their time lately, so a stutter report explains itself.
+fn where_lines(s: &Session, extra: &[String], log: &FlightLog) -> Vec<String> {
     let me = s.me();
     let view = s.player_view().unwrap_or_default();
     let mut lines = vec![
@@ -135,8 +136,13 @@ fn where_lines(s: &Session, extra: &[String]) -> Vec<String> {
             "water: {} of 22 rows wet, swimming: {}",
             view.wet_rows, view.swimming
         ),
+        s.background_report_line((me.x, me.y)), // background walls (G-0039): back walls near the player
+        s.crumbs_report_line(),                 // part B: crumbs dropped and collected, by material
     ];
     lines.extend(extra.iter().cloned());
+    if let Some(line) = log.tick_cost_line() {
+        lines.push(line); // run 5b: "server ticks (last 10 s): p50 … / p99 … ms; the slowest: sim …, water …"
+    }
     lines
 }
 

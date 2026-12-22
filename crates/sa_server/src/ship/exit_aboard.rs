@@ -24,7 +24,7 @@ use crate::piece::Bitmap;
 use crate::place::Place;
 use crate::player::aboard::hull_in_box;
 use crate::player::{PLAYER_H, PLAYER_W, box_blocked};
-use crate::ship::{Ship, to_world};
+use crate::ship::Ship;
 use crate::{Server, tuning::Tuning};
 use sa_net::{AboardFrame, FloatingModel, SeatExit};
 use std::collections::{BTreeSet, VecDeque};
@@ -92,14 +92,16 @@ impl Server {
         {
             return None;
         }
-        // Rock: the upright world box standing on the spot's feet (as the world sees a player aboard, `place.rs`).
-        let feet = (spot.0 + PLAYER_W as f64 / 2.0, spot.1 + PLAYER_H as f64);
-        let (fx, fy) = to_world(p.pose, feet);
+        // Rock: the upright world box round the spot's middle, exactly as the ship's frame will test it once the
+        // player stands there (`player/aboard.rs` `world_box_corner`). Fix run 7 (E-0030): this used to test the
+        // upright box standing on the spot's FEET; on a ship lying tilted in a sand pile the two boxes differ, so a
+        // spot that looked free put the player inside the sand, and the unstick then carried them 245 px through it.
         let width = self.world.size().width_px() as f64;
-        let corner = (
-            (fx - PLAYER_W as f64 / 2.0).rem_euclid(width),
-            fy - PLAYER_H as f64,
-        );
+        let frame = crate::place::Frame {
+            pose: p.pose,
+            ..Default::default()
+        };
+        let corner = crate::player::aboard::world_box_corner(&frame, width, spot.0, spot.1);
         (!box_blocked(&self.world, corner.0, corner.1)).then_some(spot)
     }
 }
@@ -141,6 +143,8 @@ mod tests {
                 id: 0,
                 seat: s.seat,
                 thruster: s.thruster,
+                has_seat: true,
+                has_thruster: true,
             })
         };
         assert!(!hull_in_box(&boat.bitmap, seat(&boat).0, seat(&boat).1));
@@ -238,5 +242,87 @@ mod tests {
             Some(Place::Ship(ship))
         );
         assert_eq!(place_after_exit(SeatExit::Beside).0, Some(Place::Planet));
+    }
+
+    /// Fix run 7 (E-0030, Hearty's ship in a sand pile): with every usual spot beside the tiny ship blocked (here by
+    /// bedrock all round it), E leaves you seated (counted as refused) instead of sending you far away; with one
+    /// player-sized pocket of air up and to the left of the seat (within `floating.aboard.exit_search_px`), E puts you
+    /// there: close to the seat and not below it.
+    #[test]
+    fn a_buried_ship_lets_you_out_only_into_room_near_the_seat() {
+        use crate::tests::flat_world;
+        use sa_net::{ClientMsg, PlayerInput};
+        use sa_world::Material;
+        let mut s = Server::new(flat_world());
+        let plan = crate::ship::ShipPlan {
+            top_left: (200, 160),
+            with_crate: false,
+            layout: Vec::new(),
+        };
+        let (ship, _) = s.add_ship(&plan).unwrap();
+        s.add_player(0, 209.0, 160.0 - PLAYER_H as f64);
+        let tick = |s: &mut Server, interact: bool, n: u32| {
+            for _ in 0..n {
+                let input = PlayerInput {
+                    interact,
+                    ..PlayerInput::default()
+                };
+                s.handle(ClientMsg::Input(0, input));
+                s.tick();
+            }
+        };
+        tick(&mut s, false, 30);
+        tick(&mut s, true, 1);
+        tick(&mut s, false, 10);
+        assert_eq!(s.riding(0), Some(ship), "in the seat");
+        // The seat's box in the world (the ship stands level on the floor at y 200).
+        let sh = s.ships()[0];
+        let pose = s.crumble.pieces()[&ship].pose;
+        let (cx, cy) = crate::ship::to_world(pose, sh.seat);
+        let seat = (
+            (cx - PLAYER_W as f64 / 2.0).round(),
+            (cy - PLAYER_H as f64 / 2.0).round(),
+        );
+        let pocket = (seat.0 as i64 - 24, seat.1 as i64 - 8);
+        let in_pocket = |x: i64, y: i64| {
+            (pocket.0..pocket.0 + PLAYER_W).contains(&x)
+                && (pocket.1..pocket.1 + PLAYER_H).contains(&y)
+        };
+        let in_ship = |x: i64, y: i64| (200..256).contains(&x) && (160..200).contains(&y);
+        for y in 100..200 {
+            for x in 150..310 {
+                if !in_ship(x, y) && !in_pocket(x, y) {
+                    s.world.set(x, y, Material::Bedrock);
+                }
+            }
+        }
+        // The pocket filled too: nowhere to go, so you stay in the seat.
+        for y in pocket.1..pocket.1 + PLAYER_H {
+            for x in pocket.0..pocket.0 + PLAYER_W {
+                s.world.set(x, y, Material::Bedrock);
+            }
+        }
+        tick(&mut s, true, 1);
+        tick(&mut s, false, 1);
+        assert_eq!(s.riding(0), Some(ship), "no room: still seated");
+        assert_eq!(s.ship_stats().exits_refused, 1);
+        // Open the pocket: out into it, 25 px from the seat, not below it.
+        for y in pocket.1..pocket.1 + PLAYER_H {
+            for x in pocket.0..pocket.0 + PLAYER_W {
+                s.world.set(x, y, Material::Air);
+            }
+        }
+        tick(&mut s, true, 1);
+        assert_eq!(s.riding(0), None, "out");
+        let p = s.players().iter().find(|p| p.id == 0).copied().unwrap();
+        assert_eq!(s.player_place(0), Some(Place::Planet));
+        let far = (p.x - seat.0).hypot(p.y - seat.1);
+        assert!(far <= 32.0, "{far:.1} px from the seat");
+        assert!(
+            p.y <= seat.1 + 1.0,
+            "not below the seat: {} vs {}",
+            p.y,
+            seat.1
+        );
     }
 }

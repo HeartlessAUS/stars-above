@@ -50,7 +50,7 @@ pub fn piece_rgba(
             let block_tint =
                 (hash01(11, wx.div_euclid(BLOCK_PX), wy.div_euclid(BLOCK_PX)) * 13.0) as i32 - 6;
             let grain = (hash01(22, wx, wy) * 17.0) as i32 - 8;
-            let crumb = if is_loose(cell) { -14 } else { 0 };
+            let crumb = crumb_shade(cell, wx, wy); // loose crumbs lighter and speckled (Hearty, 22 Dec)
             let edge = if at(x, y - 1) == 0 {
                 28
             } else if at(x, y + 1) == 0 {
@@ -128,21 +128,7 @@ pub fn chunk_rgba(
     cx: i64,
     cy: i64,
 ) -> Vec<u8> {
-    let n = CHUNK_PX as usize;
-    let mut data = vec![0u8; n * n * 4];
-    let height_px = world.size().height_px();
-    for px in 0..CHUNK_PX {
-        let wx = cx * CHUNK_PX + px;
-        let ground = surface[wx as usize];
-        for py in 0..CHUNK_PX {
-            let wy = cy * CHUNK_PX + py;
-            let i = (py as usize * n + px as usize) * 4;
-            data[i..i + 3]
-                .copy_from_slice(&pixel_colour(world, materials, wx, wy, ground, height_px));
-            data[i + 3] = 255;
-        }
-    }
-    data
+    chunk_rgba_shaded(world, surface, materials, (cx, cy), BACK_SHADE)
 }
 
 /// Draw one SKY chunk's 64×64 pixels (RGBA, top row first) for its own small picture (Spike 1 bridge K7). Every
@@ -155,8 +141,8 @@ pub fn sky_chunk_rgba(world: &World, materials: &MaterialTable, cx: i64, cy: i64
     for py in 0..CHUNK_PX {
         for px in 0..CHUNK_PX {
             let (wx, wy) = (cx * CHUNK_PX + px, cy * CHUNK_PX + py);
-            if world.get_cell(wx, wy) == 0 {
-                continue; // air: see-through
+            if world.get_cell(wx, wy) == 0 && world.back_cell(wx, wy) == 0 {
+                continue; // air with nothing behind it: see-through
             }
             let i = (py as usize * n + px as usize) * 4;
             // `ground` only colours air, which never gets here.
@@ -175,25 +161,12 @@ pub fn tile_rgba(
     tx: i64,
     ty: i64,
 ) -> Vec<u8> {
-    let n = TILE_PX as usize;
-    let mut data = vec![0u8; n * n * 4];
-    let height_px = world.size().height_px();
-    for px in 0..TILE_PX {
-        let wx = tx * TILE_PX + px;
-        let ground = surface[wx as usize];
-        for py in 0..TILE_PX {
-            let wy = ty * TILE_PX + py;
-            let i = (py as usize * n + px as usize) * 4;
-            data[i..i + 3]
-                .copy_from_slice(&pixel_colour(world, materials, wx, wy, ground, height_px));
-            data[i + 3] = 255;
-        }
-    }
-    data
+    tile_rgba_shaded(world, surface, materials, (tx, ty), BACK_SHADE)
 }
 
-/// The colour of one world pixel. The pixel's flag bits only change the shade (crumbs are darker); the material
-/// (and so the colour) comes from the id bits alone.
+/// The colour of one world pixel. The pixel's flag bits only change the shade (loose crumbs are lighter and
+/// speckled); the material (and so the colour) comes from the id bits alone. Empty pixels show their back wall
+/// (background walls, G-0039) at the default shade; [`pixel_colour_shaded`] takes the F5 Look setting.
 pub fn pixel_colour(
     world: &World,
     materials: &MaterialTable,
@@ -202,14 +175,63 @@ pub fn pixel_colour(
     ground: i64,
     height_px: i64,
 ) -> [u8; 3] {
+    pixel_colour_shaded(world, materials, wx, wy, ground, height_px, BACK_SHADE)
+}
+
+/// The default darkening of back walls (setting `look.background_shade`): 0.45 = a back wall is 45% as bright as the
+/// same material in front.
+pub const BACK_SHADE: f64 = 0.45;
+
+/// How much lighter a loose crumb is drawn than solid ground of the same material (0-255 steps), and how much lighter
+/// again its speckled pixels are (about one in three). Was −14 (darker) before 22 Dec; Hearty asked for lighter and
+/// speckled so loose crumbs read as loose.
+pub const CRUMB_LIGHTER: i32 = 12;
+/// See [`CRUMB_LIGHTER`].
+pub const CRUMB_SPECKLE: i32 = 16;
+
+/// The extra brightness of one pixel `cell` at world (`wx`, `wy`): [`CRUMB_LIGHTER`] for a loose crumb, plus
+/// [`CRUMB_SPECKLE`] on about one crumb pixel in three; 0 for anything solid. Shared by the world's pictures and
+/// falling pieces' pictures, so a crumb looks the same wherever it is.
+fn crumb_shade(cell: u8, wx: i64, wy: i64) -> i32 {
+    if !is_loose(cell) {
+        return 0;
+    }
+    CRUMB_LIGHTER
+        + if hash01(33, wx, wy) < 0.33 {
+            CRUMB_SPECKLE
+        } else {
+            0
+        }
+}
+
+/// [`pixel_colour`] with back walls drawn at `back_shade` (0..1 of the material's brightness).
+///
+/// An empty pixel (air) shows what is behind it: its back wall, darker and with the same per-block tint and grain as
+/// the ground, so it reads as the same pixel world, only further away; or, with no back wall (mined, or never one,
+/// like the sky), the sky's colour, so a hole through the back wall shows the sky behind.
+pub fn pixel_colour_shaded(
+    world: &World,
+    materials: &MaterialTable,
+    wx: i64,
+    wy: i64,
+    ground: i64,
+    height_px: i64,
+    back_shade: f64,
+) -> [u8; 3] {
     let cell = world.get_cell(wx, wy);
     let m = Material::from_u8(cell);
     if m == Material::Air {
-        return if wy < ground {
+        let back = world.back_cell(wx, wy);
+        if back != 0 {
+            return back_colour(materials, back, wx, wy, back_shade);
+        }
+        // No back wall: the sky shows through (the old "cave darkness" only for a world with no back walls at all,
+        // so test benches made without generation look as before).
+        return if wy < ground || !world.natural_back().top.is_empty() {
             sky(wy, height_px)
         } else {
             [30, 24, 22]
-        }; // sky, or cave darkness
+        };
     }
     let [r, g, b] = materials.colour(m);
     let liquid = materials.kind(cell) == Behaviour::Liquid;
@@ -225,7 +247,7 @@ pub fn pixel_colour(
     } else {
         (hash01(22, wx, wy) * 17.0) as i32 - 8
     };
-    let crumb = if is_loose(cell) { -14 } else { 0 };
+    let crumb = crumb_shade(cell, wx, wy); // loose crumbs lighter and speckled (Hearty, 22 Dec)
     // Light top edge where ground meets air, dark under-edge (cave ceilings).
     let edge = if !world.get(wx, wy - 1).is_solid() {
         28
@@ -237,6 +259,71 @@ pub fn pixel_colour(
     let d = block_tint + grain + edge + crumb;
     let shade = |c: u8| (c as i32 + d).clamp(0, 255) as u8;
     [shade(r), shade(g), shade(b)]
+}
+
+/// The colour of a back wall pixel (background byte `back`, not 0): its material's colour with the same per-block
+/// tint and grain as the ground in front, times `shade`. A BUILT back wall gets a faint mortar line on its block's top
+/// and left edges, so built and natural back walls can be told apart at a glance.
+pub fn back_colour(materials: &MaterialTable, back: u8, wx: i64, wy: i64, shade: f64) -> [u8; 3] {
+    let [r, g, b] = materials.colour(Material::from_u8(back));
+    let block_tint =
+        (hash01(11, wx.div_euclid(BLOCK_PX), wy.div_euclid(BLOCK_PX)) * 13.0) as i32 - 6;
+    let grain = (hash01(22, wx, wy) * 17.0) as i32 - 8;
+    let mortar =
+        sa_world::is_built(back) && (wx.rem_euclid(BLOCK_PX) == 0 || wy.rem_euclid(BLOCK_PX) == 0);
+    let shade = shade.clamp(0.0, 1.0) * if mortar { 0.75 } else { 1.0 };
+    let f = |c: u8| ((c as i32 + block_tint + grain).clamp(0, 255) as f64 * shade).round() as u8;
+    [f(r), f(g), f(b)]
+}
+
+/// [`chunk_rgba`] with back walls at `back_shade` (setting `look.background_shade`).
+pub fn chunk_rgba_shaded(
+    world: &World,
+    surface: &[i64],
+    materials: &MaterialTable,
+    (cx, cy): (i64, i64),
+    back_shade: f64,
+) -> Vec<u8> {
+    let n = CHUNK_PX as usize;
+    let mut data = vec![0u8; n * n * 4];
+    let height_px = world.size().height_px();
+    for px in 0..CHUNK_PX {
+        let wx = cx * CHUNK_PX + px;
+        let ground = surface[wx as usize];
+        for py in 0..CHUNK_PX {
+            let wy = cy * CHUNK_PX + py;
+            let i = (py as usize * n + px as usize) * 4;
+            let c = pixel_colour_shaded(world, materials, wx, wy, ground, height_px, back_shade);
+            data[i..i + 3].copy_from_slice(&c);
+            data[i + 3] = 255;
+        }
+    }
+    data
+}
+
+/// [`tile_rgba`] with back walls at `back_shade` (setting `look.background_shade`).
+pub fn tile_rgba_shaded(
+    world: &World,
+    surface: &[i64],
+    materials: &MaterialTable,
+    (tx, ty): (i64, i64),
+    back_shade: f64,
+) -> Vec<u8> {
+    let n = TILE_PX as usize;
+    let mut data = vec![0u8; n * n * 4];
+    let height_px = world.size().height_px();
+    for px in 0..TILE_PX {
+        let wx = tx * TILE_PX + px;
+        let ground = surface[wx as usize];
+        for py in 0..TILE_PX {
+            let wy = ty * TILE_PX + py;
+            let i = (py as usize * n + px as usize) * 4;
+            let c = pixel_colour_shaded(world, materials, wx, wy, ground, height_px, back_shade);
+            data[i..i + 3].copy_from_slice(&c);
+            data[i + 3] = 255;
+        }
+    }
+    data
 }
 
 /// Sky colour: pale near the usual ground level, darkening as the air thins, reaching space-dark (the background)
@@ -362,11 +449,16 @@ mod tests {
         let crumb = pixel_colour(&world, &table, 20, 10, h, h);
         world.set(20, 10, Material::Dirt); // the same pixel, solid
         let dirt = pixel_colour(&world, &table, 20, 10, h, h);
+        // Loose crumbs are drawn lighter (and some speckled lighter again), Hearty 22 Dec.
         assert_eq!(
-            dirt.map(i32::from),
-            crumb.map(|c| c as i32 + 14),
-            "a crumb is its material's colour, a little darker"
+            crumb.map(i32::from),
+            dirt.map(
+                |c| (c as i32 + crumb_shade(Material::Dirt as u8 | sa_world::LOOSE, 20, 10))
+                    .min(255)
+            ),
+            "a crumb is its material's colour, a little lighter"
         );
+        assert!(crumb[0] > dirt[0], "lighter: {crumb:?} vs {dirt:?}");
     }
 
     #[test]

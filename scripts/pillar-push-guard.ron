@@ -1,0 +1,31 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- pillar-push-guard       (no window, prints PASS/FAIL)
+//
+// Fix run 10a's guard for `water.push_max_rise_px` (E-0051/E-0065): with the bound off (-1) the player's push is
+// exactly as before fix run 10a, and `pillar-push-ride-down`'s ride raises pillars of water on the sea again once the
+// boat has sunk and the player stands on it (measured 22 Dec, final code: while it sinks at most 19 px, the same as
+// with the bound on; then detector #11 fires at tick 1540 with a 56 px pillar held for 30 ticks). If this ever stops
+// raising them, the switch no longer switches.
+#![enable(implicit_some)]
+(
+    title: "Guard: with the push bound off, standing on a sunk boat raises pillars of water again",
+    description: "Fix run 10a: water.push_max_rise_px -1 (the push as before fix run 10a); the same ride as pillar-push-ride-down; standing on the sunk boat, water stands at least 50 px above the sea. Nothing made or lost.",
+    scenario: "harbour",
+    steps: [
+        Debug(Set(key: "water.push_max_rise_px", value: Int(-1))),
+        Wait(600),
+        Hold(Left),
+        WaitUntil(MovedX(min: -9999, max: -250), 400),
+        Release(Left),
+        Wait(30),
+        AimStart(-276, 15),
+        Hold(Dig), Wait(60), Release(Dig),
+        Mark("dug"),
+        WaitUntil(ShipSunk(true), 3000),
+        Mark("sunk"),
+        Wait(1200),
+        Check(WaterAboveSeaPeakAtLeast(min: 50)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

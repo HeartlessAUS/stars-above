@@ -1,0 +1,41 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- harbour-drops            (no window, prints PASS/FAIL)
+//
+// Spike 1 M3 run 5a (E3/E4, plan G-0024, P7): the harbour at the start. A planks block and a stone block drop into
+// the sea between the two boats: the planks float about 70% under, the stone sinks and settles on the sea floor
+// (it becomes pixels again, so 3 pieces are left: the two boats and the planks); the harbour boat floats level with
+// its deck above the water and no water in it (no hole yet), and from 10 s on the boat and the planks lie still.
+// Run 5a measured that the WHOLE harbour never fell asleep (E-0026). Run 6a found why (a resting boat's own splash
+// rocked it again for ever: `floating/own_splash.rs`) and fixed it behind `floating.own_splash_px` (off by default,
+// see that file for why); this script turns it on (16): every piece is asleep and every surface spring calm by 15 s
+// (measured: by 10 s). `harbour-never-sleeps-own-splash-off` keeps the default (0) checked.
+// Fix run 8 (E-0041) fixed the root instead: the water a resting boat pushes aside goes out beside it
+// (`floating.water_out_beside`, on), never onto its deck, so this script now plays the harbour at its DEFAULTS (no
+// own splash). Measured: every piece asleep and the surface calm by 5 s (`harbour_sleep.rs` `harbour_beside`), so
+// the 15 s checks stand as they were.
+#![enable(implicit_some)]
+(
+    title: "Harbour: the planks float, the stone sinks, the boat floats level and dry, and it all falls asleep",
+    description: "Spike 1 M3 run 5a (E3/E4, P7): in the harbour the dropped planks float 60-80% under and the stone sinks to the sea floor and settles; the harbour boat floats level (within 2 degrees) and dry, 40-70% under, and from 10 s on it and the planks bob less than 2 px. Fix run 8 (E-0041): at the defaults, by 15 s every piece is asleep and the sea's surface springs are calm. Water and material totals exact.",
+    scenario: "harbour",
+    steps: [
+        Wait(600),                                            // the drops land, the boats settle (10 s)
+        Mark("settled"),
+        Wait(300),
+        Check(Bob(body: Ship, min_px: 0, max_px: 2)),
+        Check(Bob(body: Piece(0), min_px: 0, max_px: 2)),
+        Check(Submerged(body: Piece(0), min_pct: 60, max_pct: 80)),   // the planks (0.7)
+        Check(Pieces(min: 3, max: 3)),                        // two boats and the planks: the stone has settled
+        Check(Submerged(body: Ship, min_pct: 40, max_pct: 70)),       // the harbour boat floats high
+        Check(ShipTilt(min: -2, max: 2)),
+        Check(ShipSunk(false)),
+        Check(RoomWater(room: 1, min: 0, max: 0)),
+        Check(RoomWater(room: 2, min: 0, max: 0)),
+        Check(RoomWater(room: 3, min: 0, max: 0)),
+        Check(PiecesAwake(min: 0, max: 0)),                   // run 6a / fix run 8 (E-0026): the whole harbour is asleep
+        Check(Springs(min: 0, max: 0)),                       // ... and the sea's surface is calm
+        Screenshot("the harbour at rest"),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

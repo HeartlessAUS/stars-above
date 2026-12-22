@@ -1,0 +1,42 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- pillar-push-ride-down       (no window, prints PASS/FAIL)
+//
+// Fix run 10a (E-0051/E-0065): Hearty's pillars of water standing on the sea came from the PLAYER's push. Riding a
+// sinking boat down (or standing on a sunk one), every pixel the boat sinks the player's box covers a new row of
+// water, and the push sent it up its column through the water to the first air: on top of the sea right above the
+// player, then on top of that, up to the push's 64 px reach. Now pushed water lands no higher than
+// `water.push_max_rise_px` (3) above the sea round the player (`water.rs` `sea_ceiling`); the rest goes onto the
+// surface beside them, so the sea rises evenly.
+//
+// The same ride as `sinking-tower-off` (walk out onto the harbour boat's deck, dig its bow below the waterline),
+// then stay aboard while it sinks, stand 20 s on the sunk boat and walk about on it. Measured 22 Dec (final code):
+// water above the sea at most 27 px while it sinks (single ticks of fix run 9's beside-the-body reading as the open
+// hull spills while the deck goes under; never held, so no detector event), at most 16 px on the sunk boat; no
+// detector #11 event. `pillar-push-guard` is the same ride with the bound off (a 56 px pillar, detector #11 fires).
+#![enable(implicit_some)]
+(
+    title: "Riding a sinking boat down pushes no pillar of water up above the sea",
+    description: "Fix run 10a: dig the harbour boat's bow and ride it down; stand on the sunk boat 20 s and walk about on it. Water stands at most 32 px above the sea for a moment while it sinks and 16 px after; no suspicious event; nothing made or lost.",
+    scenario: "harbour",
+    steps: [
+        Wait(600),
+        Hold(Left),
+        WaitUntil(MovedX(min: -9999, max: -250), 400),
+        Release(Left),
+        Wait(30),
+        AimStart(-276, 15),
+        Hold(Dig), Wait(60), Release(Dig),
+        Mark("dug"),
+        WaitUntil(ShipSunk(true), 3000),
+        Check(WaterAboveSeaPeak(max: 32)),
+        Check(Suspicious(max: 0)),
+        Mark("sunk"),
+        Wait(1200),
+        Hold(Right), Wait(40), Release(Right), Wait(200),
+        Hold(Left), Wait(40), Release(Left), Wait(200),
+        Check(WaterAboveSeaPeak(max: 16)),
+        Check(Suspicious(max: 0)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

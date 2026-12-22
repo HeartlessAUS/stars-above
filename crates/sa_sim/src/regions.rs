@@ -645,6 +645,12 @@ impl<R: Rule> Regions<R> {
         let mut report = RescanReport::default();
         let mut batch: Vec<(usize, Scan<R::Summary>)> = Vec::new();
         while let Some(&(ci, since)) = self.queue.front() {
+            // Run 5b (E-0016): a chunk that had members can't be a quick look, so once the cap is used up it waits
+            // whatever its scan says. Stop BEFORE scanning it (the old order scanned it and threw the scan away: a
+            // whole flood fill a tick wasted on the sea). Same chunks scanned, same results.
+            if report.counted >= cap && self.filled[ci] != 0 {
+                break;
+            }
             let (cx, cy) = self.coords(ci);
             let scan = scan_chunk(&self.rule, grid, cx, cy);
             let quick = scan.filled == 0 && self.filled[ci] == 0;

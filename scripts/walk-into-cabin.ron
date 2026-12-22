@@ -1,0 +1,45 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- walk-into-cabin          (no window, prints PASS/FAIL)
+//
+// Spike 1 M3 run 5a (E4, plan G-0024): the harbour boat's cabin has a doorway each side. You walk along the quay
+// onto the stern deck, in through the cabin's right doorway, across the cabin and out of its left doorway onto the
+// bow deck; then, with the cabin half full of water (FillRoom, a tool written in the ledger), back again the other
+// way, wading through it. You stay aboard all the way, never inside the hull or rock, and no handover or jump is
+// suspicious (the detectors: inside a piece, a handover jump, a position jump).
+#![enable(implicit_some)]
+(
+    title: "Harbour: through the boat's cabin and back, dry and then half full of water",
+    description: "Spike 1 M3 run 5a (E4): walk from the quay onto the boat, through its cabin (in at one doorway, out at the other) onto the bow deck; then with the cabin half full of water, back through it to the stern. Aboard the whole way, never inside solid ground or a piece, no suspicious event, nothing made or lost.",
+    scenario: "harbour",
+    steps: [
+        Wait(600),                                            // the boats settle (10 s)
+        Hold(Left),
+        WaitUntil(MovedX(min: -9999, max: -165), 300),        // onto the stern deck
+        Mark("aboard"),
+        WaitUntil(MovedX(min: -9999, max: -45), 120),         // through the right doorway into the cabin (since the mark)
+        Release(Left),
+        Wait(20),
+        Screenshot("in the cabin"),
+        Hold(Left),
+        WaitUntil(MovedX(min: -9999, max: -80), 120),         // out of the left doorway onto the bow deck
+        Release(Left),
+        Wait(30),
+        Check(AboardShare(min_pct: 100, max_pct: 100)),
+        Check(NeverInsideSolid),
+        Check(NeverInPiece),
+        Check(Suspicious(max: 0)),
+        Mark("wet cabin"),
+        Debug(Floating(FillRoom(ship: 0, room: 1, px: 288))), // the cabin (576 px) half full
+        Wait(60),
+        Hold(Right),
+        WaitUntil(MovedX(min: 75, max: 9999), 240),           // back through the wet cabin to the stern deck
+        Release(Right),
+        Wait(30),
+        Screenshot("back on the stern deck, the cabin half full"),
+        Check(AboardShare(min_pct: 100, max_pct: 100)),
+        Check(NeverInsideSolid),
+        Check(Suspicious(max: 0)),
+        Check(WaterTotal),                                    // the poured 288 px are on the ledger (a tool)
+        Check(MaterialTotal),
+    ],
+)

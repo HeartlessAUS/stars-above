@@ -249,6 +249,43 @@ impl ShipRooms {
         self.cells.len() as u16
     }
 
+    /// Spike 1 M3 F2 (saves): every picture pixel's kind as the rooms see it now ([`EMPTY`], [`HULL`] or [`DOOR`]),
+    /// row by row. With [`ShipRooms::room_map`] it is everything [`ShipRooms::from_saved`] needs to give these rooms
+    /// back exactly (dug holes and doorways included, which the ship's picture alone can't say).
+    pub fn kinds(&self) -> Vec<u8> {
+        let (w, h) = self.grid.size();
+        (0..h)
+            .flat_map(|y| (0..w).map(move |x| (x, y)))
+            .map(|(x, y)| self.grid.kind(x, y))
+            .collect()
+    }
+
+    /// Spike 1 M3 F2 (saves): rooms as a save kept them: the kinds ([`ShipRooms::kinds`]) and the room map
+    /// ([`ShipRooms::room_map`]) of a `w` × `h` picture. The live connectivity, openings and breaches are worked out
+    /// again from them, as after a dig. None if they don't fit together (wrong lengths, an unknown kind, a room pixel
+    /// that isn't empty space): the caller then finds the rooms from the picture instead.
+    pub fn from_saved(w: i64, h: i64, kinds: &[u8], room_of: &[u16]) -> Option<ShipRooms> {
+        let n = (w.max(0) * h.max(0)) as usize;
+        let fits = w > 0 && h > 0 && kinds.len() == n && room_of.len() == n;
+        let sane = (kinds.iter().zip(room_of)).all(|(&k, &r)| k <= DOOR && (r == 0 || k == EMPTY));
+        if !fits || !sane {
+            return None;
+        }
+        let grid = ShipGrid::new(w, h, kinds);
+        let live = Regions::build(RoomRule { doors_open: true }, &grid);
+        let mut r = ShipRooms {
+            grid,
+            room_of: room_of.to_vec(),
+            live,
+            cells: Vec::new(),
+            openings: Vec::new(),
+            breached: Vec::new(),
+            changes: 0,
+        };
+        r.refresh();
+        Some(r)
+    }
+
     /// The picture's size, px.
     pub fn size(&self) -> (i64, i64) {
         self.grid.size()
@@ -298,6 +335,16 @@ impl ShipRooms {
     /// Dig hull pixels (picture px; anything not hull is skipped): each joins the lowest-numbered room it touches, in
     /// rounds so a whole dug block joins (see the file header); then the live connectivity is rescanned.
     pub fn dig(&mut self, pixels: &[(i64, i64)]) {
+        self.dig_keeping_outside(pixels, false);
+    }
+
+    /// Fix run 9 (E-0029, E-0056): [`ShipRooms::dig`], but with `keep_outside` the dug pixels that reach the space
+    /// outside the ship (beyond its picture, or empty space in it that is no room), directly or through other pixels
+    /// of this same dig, stay outside: they join no room. WHY: a hole dug in from outside joined the room it reached,
+    /// so the room grew out to the open air; the dark room colour was then drawn where the cabin's roof and walls had
+    /// been, sticking up above the hull in a jagged shape, and the room's mask kept the sea out of the hole. The room
+    /// still opens where the hole meets it, so water flows in as before.
+    pub fn dig_keeping_outside(&mut self, pixels: &[(i64, i64)], keep_outside: bool) {
         let mut dug: Vec<(i64, i64)> = Vec::new();
         for &(x, y) in pixels {
             if self.grid.kind(x, y) == HULL {
@@ -305,10 +352,85 @@ impl ShipRooms {
                 dug.push((x, y));
             }
         }
+        if keep_outside {
+            let open = self.reaching_outside(&dug);
+            let now: std::collections::BTreeSet<(i64, i64)> = dug.iter().copied().collect();
+            dug.retain(|&(x, y)| !(open.contains(&(x, y)) && self.roof_of_a_room(x, y, &now)));
+        }
         self.adopt(&dug);
         self.changes += 1;
         self.live.note_changes(&self.grid, self.changes);
         self.live.rescan(&self.grid, usize::MAX, self.changes);
+        self.refresh();
+    }
+
+    /// Fix run 9: is picture pixel (x, y) part of a room's roof: straight below it, through hull (or pixels dug just
+    /// now, `now`) only, lies a room whose top row is below it? Only such pixels of a hole stay outside. WHY only
+    /// roofs: a hole in a hull's side or bottom joins the room as before, so flooding through it (and how fast a holed
+    /// boat sinks) doesn't change.
+    fn roof_of_a_room(&self, x: i64, y: i64, now: &std::collections::BTreeSet<(i64, i64)>) -> bool {
+        let h = self.grid.size().1;
+        for below in y + 1..h {
+            let room = self.room_at(x, below);
+            if room > 0 {
+                return self.cells(room).first().is_some_and(|c| c.1 > y);
+            }
+            if self.grid.kind(x, below) != HULL && !now.contains(&(x, below)) {
+                return false; // open space or a doorway first: not a roof
+            }
+        }
+        false
+    }
+
+    /// Fix run 9: of `dug` (just dug, now empty), the pixels that touch the outside space (beyond the picture, or an
+    /// empty pixel in no room that wasn't dug just now), and every pixel of `dug` joined to one of those through `dug`.
+    fn reaching_outside(&self, dug: &[(i64, i64)]) -> std::collections::BTreeSet<(i64, i64)> {
+        let now: std::collections::BTreeSet<(i64, i64)> = dug.iter().copied().collect();
+        let outside_space = |x: i64, y: i64| match self.grid.kind(x, y) {
+            OUTSIDE => true,
+            EMPTY => self.room_at(x, y) == 0 && !now.contains(&(x, y)),
+            _ => false,
+        };
+        let mut open: std::collections::BTreeSet<(i64, i64)> = (dug.iter().copied())
+            .filter(|&(x, y)| NEAR.iter().any(|(dx, dy)| outside_space(x + dx, y + dy)))
+            .collect();
+        let mut stack: Vec<(i64, i64)> = open.iter().copied().collect();
+        while let Some((x, y)) = stack.pop() {
+            for (dx, dy) in NEAR {
+                let n = (x + dx, y + dy);
+                if now.contains(&n) && open.insert(n) {
+                    stack.push(n);
+                }
+            }
+        }
+        open
+    }
+
+    /// Fix run 10a (E-0059): the rooms with no walls left: no hull beside or above any of their pixels (only the floor
+    /// under them; a doorway isn't a wall). A cabin whose roof is dug away, with a doorway on each side, is such a
+    /// "room": nothing round it would hold air or water in, yet it was drawn as a dark rectangle on the deck. Rooms
+    /// with no pixels (already gone) aren't listed.
+    pub fn wall_less(&self) -> Vec<u16> {
+        let walled = |&(x, y): &(i64, i64)| {
+            [(-1, 0), (1, 0), (0, -1)]
+                .iter()
+                .any(|(dx, dy)| self.grid.kind(x + dx, y + dy) == HULL)
+        };
+        (1..=self.count())
+            .filter(|&r| !self.cells(r).is_empty() && !self.cells(r).iter().any(walled))
+            .collect()
+    }
+
+    /// Fix run 10a (E-0059): room `room` stops being a room: its pixels join no room (they are outside space now).
+    /// Its id stays (rooms are numbered once; it simply has no pixels), so other rooms keep their numbers and their
+    /// water. The caller makes sure no room water is left in it (`floating/dig.rs`).
+    pub fn dissolve(&mut self, room: u16) {
+        if room == 0 {
+            return;
+        }
+        for r in self.room_of.iter_mut().filter(|r| **r == room) {
+            *r = 0;
+        }
         self.refresh();
     }
 

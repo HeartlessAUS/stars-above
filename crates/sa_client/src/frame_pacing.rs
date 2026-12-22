@@ -31,6 +31,9 @@
 //!    replay, the slow frames were the tick frames (the tick ~6.4 ms plus ~2.1 ms rebuilding water chunk pictures,
 //!    past the 6.9 ms of a 144 Hz refresh) while the frames between ticks took 0.3 ms. The frames between ticks
 //!    now rebuild the pictures.
+//! 5. **Fix run 7 (E-0038): frame numbers from frame STARTS** ([`FrameStarts`]). macroquad's frame time alternates
+//!    with each frame's work even when the screen shows a picture every refresh, so the fps, spread and stutter
+//!    detector now read the time between frame starts, with the window's own work beside it as "work ms".
 //!
 //! What the measurement found (agent window, `--realtime`, this PC's 144 Hz screen): V-sync DID hold the game at
 //! 142–144 fps; the "past 144" was F3's old average of 1/frame time (it read a median of 363 fps there, Hearty's F3
@@ -68,11 +71,50 @@ impl GameClock {
     }
 }
 
+/// When each frame started (fix run 7, E-0038), so the frame numbers measure what the screen shows.
+///
+/// WHY not macroquad's `get_frame_time()`: it is measured from the end of one frame's drawing to the end of the
+/// next, so a frame that does a 13 ms tick after a 1 ms one reads 13 ms then 1 ms even though both frames STARTED
+/// 6.9 ms apart and the screen showed one picture every refresh. The stutter detector, F3's frames line and the bug
+/// report's "frames" line read that alternation as a 12 ms spread (Hearty's "uneven frames" auto-reports at a steady
+/// 144 fps). The time between frame starts is what the eye sees; the work each frame did is kept beside it.
+///
+/// ```text
+///   frame start ──start(now)──► time since the last start (wall)  ──► FrameRow.frame_ms (fps, spread, detector)
+///   end of drawing ──now − start──► the frame's own work           ──► FrameRow.work_ms  ("work ms" on the line)
+/// ```
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FrameStarts {
+    /// When the last frame started (s, on the caller's clock), once one has.
+    last: Option<f64>,
+}
+
+impl FrameStarts {
+    /// Call once at the very start of a frame with the clock (`now_s`, s). Returns the time since the previous frame
+    /// started (s); the first frame has no previous start, so it gets `first_s` (the window passes macroquad's own
+    /// frame time). Capped at [`MAX_FRAME_S`] like the game clock, so a window drag doesn't fill a whole second.
+    pub fn start(&mut self, now_s: f64, first_s: f64) -> f64 {
+        let wall = self.last.map_or(first_s, |t| now_s - t);
+        self.last = Some(now_s);
+        wall.clamp(0.0, MAX_FRAME_S)
+    }
+
+    /// When the current frame started (s), once [`FrameStarts::start`] has been called.
+    pub fn started_at(&self) -> Option<f64> {
+        self.last
+    }
+}
+
 /// One frame's numbers (ms), kept by [`FrameStats`].
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct FrameRow {
-    /// The frame's own time (macroquad's frame time), ms.
+    /// Fix run 7 (E-0038): the time since the previous frame STARTED (what the screen's pace looks like), ms. The
+    /// fps, the percentiles, the spread and the uneven-frames detector all read this one. (Before fix run 7 this was
+    /// macroquad's frame time, which alternates with the work even when frames start evenly; see [`FrameStarts`].)
     pub frame_ms: f64,
+    /// Fix run 7: the window thread's own work this frame (frame start to the end of drawing), ms: what a slow frame
+    /// cost, apart from when it was shown. 0 where it wasn't measured.
+    pub work_ms: f64,
     /// The game clock's step this frame (after smoothing), ms.
     pub game_ms: f64,
     /// Server ticks run this frame (60 Hz ticks on a 144 Hz screen: mostly 0 and 1).
@@ -146,6 +188,105 @@ pub struct FrameSummary {
     pub game_spread_ms: f64,
     /// Frames that ran 0, 1, 2 and 3 or more ticks.
     pub ticks: [usize; 4],
+    /// Fix run 7 (E-0038): the window's own work per frame (`FrameRow::work_ms`), middle and slowest 1%, ms.
+    pub work_p50_ms: f64,
+    pub work_p99_ms: f64,
+    /// Fix run 10b (E-0048): refreshes that showed no new frame in these frames, once the refresh is known
+    /// ([`FrameSummary::with_refresh`]; None before). What the eye sees as a hitch, unlike the spread.
+    pub missed: Option<u32>,
+}
+
+impl FrameSummary {
+    /// Fix run 10b (E-0048): these numbers with the missed refreshes worked out for a screen that refreshes every
+    /// `refresh_ms` (0 or less = unknown: unchanged).
+    ///
+    /// WHY missed refreshes and not the spread: with V-sync the graphics driver keeps a frame or two queued, so one
+    /// slow frame (14 ms) followed by a quick one (0.1 ms) still fills both refreshes and the screen shows a new
+    /// picture every refresh. The spread (p99 − p1) calls that 14 ms of stutter; the harbour's auto-reports at a steady
+    /// 143-144 fps were this. A refresh with no new picture is what shows: the frames' total time, in whole
+    /// refreshes, minus the frames shown.
+    pub fn with_refresh(mut self, refresh_ms: f64) -> FrameSummary {
+        if refresh_ms > 0.0 && self.frames > 0 {
+            let total = self.avg_ms * self.frames as f64;
+            let slots = (total / refresh_ms + 0.5).floor() as i64;
+            self.missed = Some((slots - self.frames as i64).max(0) as u32);
+        }
+        self
+    }
+}
+
+/// Fix run 10b (E-0048): which rule calls a second of frames uneven (setting `dev.uneven_frames_rule`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum UnevenRule {
+    /// More than `per_s` refreshes in the second showed no new frame (the default).
+    Missed { per_s: u32 },
+    /// The old rule (fix runs 4-9): the frame-start spread (p99 − p1) over `limit_ms`. ⚠ It reports a steady
+    /// screen as uneven whenever about one frame in a hundred is slow.
+    Spread { limit_ms: f64 },
+}
+
+impl UnevenRule {
+    /// The rule from the settings' values: `choice` = `dev.uneven_frames_rule`, `per_s` = `dev.uneven_frames_missed`,
+    /// `limit_ms` = `dev.uneven_frames_ms` (0 = off for both, as before).
+    pub fn from_settings(choice: &str, per_s: i64, limit_ms: f64) -> Option<UnevenRule> {
+        if limit_ms <= 0.0 {
+            return None;
+        }
+        Some(match choice {
+            "spread" => UnevenRule::Spread { limit_ms },
+            _ => UnevenRule::Missed {
+                per_s: per_s.max(1) as u32,
+            },
+        })
+    }
+
+    /// Is this second uneven? A second whose missed refreshes aren't known yet (the refresh hasn't been measured)
+    /// falls back to the spread rule with the old 8 ms limit.
+    pub fn uneven(&self, s: &FrameSummary) -> bool {
+        match (*self, s.missed) {
+            (UnevenRule::Missed { per_s }, Some(m)) => m > per_s,
+            (UnevenRule::Missed { .. }, None) => s.spread_ms > 8.0,
+            (UnevenRule::Spread { limit_ms }, _) => s.spread_ms > limit_ms,
+        }
+    }
+
+    /// The rule in words, for the log and the detector's sentence ("more than 3 refreshes missed every second").
+    pub fn words(&self) -> String {
+        match self {
+            UnevenRule::Missed { per_s } => format!("more than {per_s} refreshes missed"),
+            UnevenRule::Spread { limit_ms } => format!("frame times spread over {limit_ms:.0} ms"),
+        }
+    }
+}
+
+/// Fix run 10b (E-0048): the screen's refresh time, guessed from the frames: the lowest middle frame time (p50) of any
+/// whole second so far. WHY: with V-sync a second that keeps up starts its frames exactly one refresh apart, so its
+/// p50 IS the refresh (6.94 ms at 144 Hz), while a slow second's p50 is longer; macroquad can't tell us the
+/// monitor's rate. Never below [`MIN_REFRESH_MS`] (a 360 Hz screen), so an uncapped window can't make it tiny.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct RefreshGuess {
+    best_ms: Option<f64>,
+}
+
+/// The shortest refresh [`RefreshGuess`] believes in (ms): a 360 Hz screen.
+pub const MIN_REFRESH_MS: f64 = 1000.0 / 360.0;
+/// Seconds with fewer frames than this don't count for the guess (a load, a window drag).
+pub const MIN_GUESS_FRAMES: usize = 30;
+
+impl RefreshGuess {
+    /// Take one whole second's numbers into the guess.
+    pub fn observe(&mut self, s: &FrameSummary) {
+        if s.frames < MIN_GUESS_FRAMES {
+            return;
+        }
+        let p50 = s.p50_ms.max(MIN_REFRESH_MS);
+        self.best_ms = Some(self.best_ms.map_or(p50, |b| b.min(p50)));
+    }
+
+    /// The refresh time so far (ms), or 0 before the first full second.
+    pub fn ms(&self) -> f64 {
+        self.best_ms.unwrap_or(0.0)
+    }
 }
 
 impl FrameSummary {
@@ -156,6 +297,7 @@ impl FrameSummary {
         }
         let frame: Vec<f64> = sorted(rows.iter().map(|r| r.frame_ms));
         let game: Vec<f64> = sorted(rows.iter().map(|r| r.game_ms));
+        let work: Vec<f64> = sorted(rows.iter().map(|r| r.work_ms));
         let total: f64 = frame.iter().sum();
         let mut ticks = [0; 4];
         for r in rows {
@@ -173,6 +315,9 @@ impl FrameSummary {
             spread_ms: p99 - p1,
             game_spread_ms: percentile(&game, 0.99) - percentile(&game, 0.01),
             ticks,
+            work_p50_ms: percentile(&work, 0.5),
+            work_p99_ms: percentile(&work, 0.99),
+            missed: None,
         })
     }
 
@@ -182,10 +327,15 @@ impl FrameSummary {
     }
 
     /// One line for F3, the speed log and bug reports: "144 fps | frame ms p1 6.5 / p50 6.9 / p99 7.4 / worst 13.9,
-    /// spread 0.9 | game step spread 0.1 | ticks a frame 0: 58%, 1: 42%, 2: 0%, 3+: 0%".
+    /// spread 0.9 | game step spread 0.1 | ticks a frame 0: 58%, 1: 42%, 2: 0%, 3+: 0% | work ms p50 1.2 / p99 9.0".
+    /// Fix run 7 (E-0038): "frame ms" is the time between frame starts; "work ms" is the window's own work per frame.
+    /// Fix run 10b (E-0048): "| missed refreshes N" at the end once the refresh is known ([`FrameSummary::with_refresh`]).
     pub fn line(&self) -> String {
+        let missed = self
+            .missed
+            .map_or(String::new(), |m| format!(" | missed refreshes {m}"));
         format!(
-            "{:.0} fps | frame ms p1 {:.1} / p50 {:.1} / p99 {:.1} / worst {:.1}, spread {:.1} | game step spread {:.1} | ticks a frame 0: {:.0}%, 1: {:.0}%, 2: {:.0}%, 3+: {:.0}%",
+            "{:.0} fps | frame ms p1 {:.1} / p50 {:.1} / p99 {:.1} / worst {:.1}, spread {:.1} | game step spread {:.1} | ticks a frame 0: {:.0}%, 1: {:.0}%, 2: {:.0}%, 3+: {:.0}% | work ms p50 {:.1} / p99 {:.1}{missed}",
             self.fps,
             self.p1_ms,
             self.p50_ms,
@@ -196,7 +346,9 @@ impl FrameSummary {
             self.tick_pct(0),
             self.tick_pct(1),
             self.tick_pct(2),
-            self.tick_pct(3)
+            self.tick_pct(3),
+            self.work_p50_ms,
+            self.work_p99_ms
         )
     }
 }
@@ -275,13 +427,16 @@ pub fn picture_budget(full: usize, ticked: bool, idle_share: f64, spread: bool) 
 
 /// When to note "uneven frames" in the gameplay log (setting `dev.uneven_frames_ms`): once a second of frames, if
 /// that second's spread is over the limit, and at most once every [`UNEVEN_NOTE_EVERY_S`] seconds. Fix run 5: it
-/// also keeps each second's numbers for the uneven-frames detector ([`UnevenWatch::take_second`]).
+/// also keeps each second's numbers for the uneven-frames detector ([`UnevenWatch::take_second`]). Fix run 10b
+/// (E-0048): it also guesses the screen's refresh ([`RefreshGuess`]) and judges by [`UnevenRule`].
 #[derive(Clone, Copy, Debug)]
 pub struct UnevenWatch {
     since_check: f64,
     since_note: f64,
     /// The last whole second's numbers, until [`UnevenWatch::take_second`] takes them.
     second: Option<FrameSummary>,
+    /// Fix run 10b: the screen's refresh, from the whole seconds so far.
+    refresh: RefreshGuess,
 }
 
 /// The quietest the "uneven frames" note gets (s): a stuttering scene notes it once every 10 s, not every second.
@@ -293,30 +448,56 @@ impl Default for UnevenWatch {
             since_check: 0.0,
             since_note: UNEVEN_NOTE_EVERY_S, // the first uneven second may be noted at once
             second: None,
+            refresh: RefreshGuess::default(),
         }
     }
 }
 
 impl UnevenWatch {
-    /// Call once a frame with its time (s), the record so far and the limit (ms, 0 = never). Returns the sentence
-    /// for the log when it's time to note it.
+    /// Call once a frame with the time since the previous frame started (s, fix run 7: not macroquad's frame time),
+    /// the record so far and the limit (ms, 0 = never). Returns the sentence for the log when it's time to note it.
+    /// (The spread rule of fix runs 4-9; the window calls [`UnevenWatch::frame_with`].)
     pub fn frame(&mut self, frame_s: f64, stats: &FrameStats, limit_ms: f64) -> Option<String> {
+        self.frame_with(
+            frame_s,
+            stats,
+            UnevenRule::from_settings("spread", 0, limit_ms),
+        )
+    }
+
+    /// [`UnevenWatch::frame`] with any rule (None = never note). Fix run 10b: each whole second also feeds the refresh
+    /// guess, and its numbers carry the missed refreshes.
+    pub fn frame_with(
+        &mut self,
+        frame_s: f64,
+        stats: &FrameStats,
+        rule: Option<UnevenRule>,
+    ) -> Option<String> {
         self.since_check += frame_s;
         self.since_note += frame_s;
-        if limit_ms <= 0.0 || self.since_check < 1.0 {
+        let rule = rule?;
+        if self.since_check < 1.0 {
             return None;
         }
         self.since_check = 0.0;
-        let s = stats.summary(1.0)?;
+        let raw = stats.summary(1.0)?;
+        self.refresh.observe(&raw);
+        let s = raw.with_refresh(self.refresh.ms());
         self.second = Some(s);
-        if s.spread_ms <= limit_ms || self.since_note < UNEVEN_NOTE_EVERY_S {
+        if !rule.uneven(&s) || self.since_note < UNEVEN_NOTE_EVERY_S {
             return None;
         }
         self.since_note = 0.0;
         Some(format!(
-            "uneven frames (spread over {limit_ms:.0} ms in the last second): {}",
+            "uneven frames ({} in the last second): {}",
+            rule.words(),
             s.line()
         ))
+    }
+
+    /// Fix run 10b: the screen's refresh time as guessed so far (ms; 0 before the first whole second).
+    pub fn refresh_ms(&self) -> f64 {
+        self.refresh.ms()
     }
 
     /// The numbers of the second just checked, once (None until the next check: once a second, and never while

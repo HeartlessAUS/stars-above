@@ -1,0 +1,29 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Aim(x, y) is measured from the player's centre, y DOWN. Run it:
+//   cargo run -p sa_harness -- mine-drops-crumbs            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "Mining drops a crumb for every pixel",
+    description: "Background walls part B (G-0039, I-0155): on the arena's stone floor the player mines a block out of collecting range (40 px to its right). Every mined pixel stays where it was cut as a loose stone crumb: the block becomes a heap of crumbs, nothing is made or lost, and nothing is collected (it is too far away).",
+    scenario: "arena",
+    steps: [
+        // Measured with crumbs collected within 12 px of you; the game default became your mining reach (48 px,
+        // Hearty 22 Dec), which collects the dug crumbs this script counts or needs, so it keeps 12.
+        Debug(Set(key: "crumbs.collect_radius_px", value: Float(12.0))),
+        Wait(60),
+        Check(CrumbsDropped(min: 0, max: 0)),
+        Mark("mine"),
+        AimStart(44, 12),               // the middle of the block 5 blocks right of the start, one block down
+        Hold(Dig), Wait(120), Screenshot("mining, crumbs where cut"), Wait(180), Release(Dig), // stone mines at about 20 px/s
+        Wait(30),
+        // Every stone pixel mined dropped a stone crumb. Measured 61 of the block's 64: the last few came loose by
+        // themselves (the crumb pass frees a stray pixel left among crumbs) before the tool reached them; with them
+        // the heap is 68 loose crumbs (some fringe chips).
+        Check(CrumbsDropped(material: "stone", min: 56, max: 80)),
+        Check(CountAround(what: Loose, dx: 44, dy: 12, rx: 6, ry: 6, min: 64, max: 80, from: Start)),
+        Check(Collected(min: 0, max: 0)),
+        Check(MaterialTotal),
+        Check(ClientMatchesServer),
+        Screenshot("crumbs"),
+    ],
+)

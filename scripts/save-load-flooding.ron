@@ -1,0 +1,40 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- save-load-flooding
+//
+// Spike 1 M3 run 5b (slice F2, plan G-0024): the float-boat mid-flood, saved and loaded. The plan's own script for
+// this is `save-load-harbour` (the harbour is track 5a's, run 5); this one needs only run 4's tools: OpenHole cuts the
+// bow hold's wall under the water (as `hole-floods`), and the test bench puts you on the cabin roof. Four seconds
+// later the hold is part full, water is still pouring in (flooding's part-pixels are in hand), the cabin's doorways
+// are a room the picture alone can't give, and you stand aboard while the boat lists. Save, play on 5 s, load:
+// everything is exactly as saved (pixels, pieces, you aboard, every material's total with the room water, the tick),
+// and the hold carries on filling from there.
+// MEASURED (headless): bow hold 256 px at the save (257 since run 5a merged); 600 ticks later 939 px without a load and 941 px after the load.
+// WHY not exactly the same: Rapier's contact memory (warm starting) isn't part of a save (since M6, `sa_server`
+// `save.rs`), so the boat's pose drifts by a hair after a load and the leak follows it; what is checked exactly is the
+// moment itself (SameAsSaved, with the room water in the material totals).
+#![enable(implicit_some)]
+(
+    title: "A flooding boat with you aboard comes back exactly from a save",
+    description: "Spike 1 M3 run 5b (F2): the float-boat with a hole in the bow hold, filling, you on the cabin roof. Saved after 4 s of flooding, played on, loaded: the same pixels, pieces, players, material totals (room water included) and tick; the hold holds the same water and carries on filling as without the load (within 2%); the water total is exact every tick.",
+    scenario: "float-boat",
+    steps: [
+        Wait(600),                                            // dropped in and settled
+        Debug(Floating(PutOnDeck(ship: 0, u: -16.0))),        // you, on the cabin roof
+        Wait(60),
+        Debug(Floating(OpenHole(ship: 0, bx: 0, by: 7))),     // the bow hold's outer wall, bottom block
+        Wait(240),                                            // 4 s of flooding
+        Check(RoomWater(room: 2, min: 256, max: 256)),        // re-measured after merging run 5a (OpenHole now cuts
+                                                              // through the dig path; snap_to_deck): 257, was 256;
+                                                              // fix run 8 (water pushed aside beside the hull): 256
+        Save("flooding"),
+        Wait(300),
+        Check(RoomWater(room: 2, min: 258, max: 1408)),       // still filling
+        Load("flooding"),
+        Check(SameAsSaved),                                   // room water is in the material totals
+        Check(RoomWater(room: 2, min: 256, max: 256)),        // exactly as at the save
+        Wait(600),
+        Check(RoomWater(room: 2, min: 920, max: 960)),        // as without the load (939), within 2%
+        Check(WaterTotal),
+        Check(Suspicious(max: 0)),                            // incl. detector #10 (water appearing aboard)
+    ],
+)

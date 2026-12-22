@@ -104,7 +104,11 @@ fn match_parity(n: usize, like: usize) -> usize {
 /// Where an output pixel's point (x, y), measured from the output's middle, came from in a picture `w` × `h`
 /// (source pixels, from its top-left): the turn undone. WHY these signs: turning clockwise by `a` (y down) maps
 /// (u, v) to (u·cos − v·sin, u·sin + v·cos), so undoing it is (x·cos + y·sin, −x·sin + y·cos).
-fn source_point((x, y): (f64, f64), (s, c): (f64, f64), (w, h): (f64, f64)) -> (f64, f64) {
+pub(crate) fn source_point(
+    (x, y): (f64, f64),
+    (s, c): (f64, f64),
+    (w, h): (f64, f64),
+) -> (f64, f64) {
     (x * c + y * s + w / 2.0, -x * s + y * c + h / 2.0)
 }
 
@@ -146,23 +150,7 @@ pub fn scale2x(src: &Sprite) -> Sprite {
     let mut out = Sprite::new(w * 2, h * 2);
     for y in 0..h as i64 {
         for x in 0..w as i64 {
-            let e = src.get(x, y);
-            let (b, d, f, hh) = (
-                src.get(x, y - 1),
-                src.get(x - 1, y),
-                src.get(x + 1, y),
-                src.get(x, y + 1),
-            );
-            let quad = if !similar(b, hh) && !similar(d, f) {
-                [
-                    if similar(d, b) { d } else { e },
-                    if similar(b, f) { f } else { e },
-                    if similar(d, hh) { d } else { e },
-                    if similar(hh, f) { f } else { e },
-                ]
-            } else {
-                [e; 4]
-            };
+            let quad = scale2x_pixel(src, x, y);
             let (ox, oy) = (x as usize * 2, y as usize * 2);
             out.px[oy * w * 2 + ox] = quad[0];
             out.px[oy * w * 2 + ox + 1] = quad[1];
@@ -171,6 +159,28 @@ pub fn scale2x(src: &Sprite) -> Sprite {
         }
     }
     out
+}
+
+/// Scale2x's rule for one source pixel (x, y): its 2 × 2 output, top-left, top-right, bottom-left, bottom-right.
+/// (Fix run 10b: split out of [`scale2x`] so `turn_fast.rs` uses exactly the same rule.)
+pub(crate) fn scale2x_pixel(src: &Sprite, x: i64, y: i64) -> [Rgba; 4] {
+    let e = src.get(x, y);
+    let (b, d, f, hh) = (
+        src.get(x, y - 1),
+        src.get(x - 1, y),
+        src.get(x + 1, y),
+        src.get(x, y + 1),
+    );
+    if !similar(b, hh) && !similar(d, f) {
+        [
+            if similar(d, b) { d } else { e },
+            if similar(b, f) { f } else { e },
+            if similar(d, hh) { d } else { e },
+            if similar(hh, f) { f } else { e },
+        ]
+    } else {
+        [e; 4]
+    }
 }
 
 /// RotSprite's first step: three Scale2x passes, 8 times bigger. Worth keeping per piece (it doesn't depend on the
@@ -217,7 +227,7 @@ pub fn rotsprite_from_big(big: &Sprite, w: usize, h: usize, angle: f64) -> Sprit
 
 /// The most common colour in `samples`; a tie goes to `samples[middle]`'s colour if it is one of the tied, else to
 /// the tied colour seen first.
-fn most_common(samples: &[Rgba], middle: usize) -> Rgba {
+pub(crate) fn most_common(samples: &[Rgba], middle: usize) -> Rgba {
     let mut counts: Vec<(Rgba, u32)> = Vec::with_capacity(8);
     for s in samples {
         match counts.iter_mut().find(|(c, _)| c == s) {

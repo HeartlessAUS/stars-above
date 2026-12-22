@@ -1,0 +1,43 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- piece-budget-floating
+//
+// Spike 1 M3 run 5b (wrap-up finding 3, Q-0032 option 1): floating pieces can't fill the piece limit for good. In the
+// float lab the limit is cut to ONE piece; the planks drop in and float (afloat pieces never settle, C4), so the
+// limit is full for ever. Then you build a two-block stone shelf out over the water from the quay's edge and dig its
+// root: the outer block must break off and fall. With 'budget for floating and orbiting pieces' at 0 (the old way)
+// the shelf waits in place for ever (red in F6): `piece-budget-floating-off` checks that (it is this script's
+// fail-first: before run 5b every build behaved like it).
+#![enable(implicit_some)]
+(
+    title: "Floating planks don't stop a shelf falling (the piece budget)",
+    description: "Spike 1 M3 run 5b (finding 3): with the piece limit cut to 1 and the planks afloat, a stone shelf over the water still breaks off when its root is dug, because floating and orbiting pieces have their own budget (default 100).",
+    scenario: "float-lab",
+    steps: [
+        Debug(MaxPieces(1)),                                  // the limit: one piece
+        Wait(900),                                            // the stone settles on the floor; the planks float
+        Check(Pieces(min: 1, max: 1)),                        // the planks: the limit is full
+        Select("stone"),
+        AimStart(36, 4),                                      // block (4, 0): the freeboard beside the quay's edge
+        Hold(Place),
+        Wait(2),
+        Release(Place),
+        Wait(10),
+        AimStart(44, 4),                                      // block (5, 0): the shelf's outer block
+        Hold(Place),
+        Wait(10),
+        Release(Place),
+        Wait(60),
+        Check(CountAround(what: Firm("stone"), dx: 36, dy: 4, rx: 3, ry: 3, min: 49, max: 49, from: Start)),
+        Check(CountAround(what: Firm("stone"), dx: 44, dy: 4, rx: 3, ry: 3, min: 49, max: 49, from: Start)),
+        Check(BrokenOff(min: 0, max: 0)),                     // the shelf holds on the quay
+        Mark("digging"),
+        AimStart(36, 4),                                      // dig the shelf's root
+        Hold(Dig),
+        Wait(60),
+        Release(Dig),
+        Wait(30),
+        Check(BrokenOff(min: 1, max: 1)),                     // the outer block fell: the planks didn't block it
+        Check(CountAround(what: Firm("stone"), dx: 44, dy: 4, rx: 3, ry: 3, min: 0, max: 0, from: Start)),
+        Check(WaterTotal),
+    ],
+)

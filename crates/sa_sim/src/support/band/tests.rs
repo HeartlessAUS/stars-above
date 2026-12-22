@@ -95,9 +95,10 @@ fn no_band_without_a_line_or_without_sky_blocks_below_it() {
     let none = support_with(&w, None);
     assert_eq!((none.band_line(), none.band_rows()), (None, 0));
     assert_eq!(none.kind(4, -5), Kind::Weak, "the sky isn't covered");
-    // Line at −60: the pillar's sky part (rows −20..0) is in the band's rows, so a band is made…
+    // Line at −60: the pillar's sky part (rows −20..0) is in the band's rows, so a band is made… (run 5b: reaching
+    // only to the air row above the highest stored sky chunk, row −3: a stand-in line at −31, its lid in row −4)
     let some = support_with(&w, Some(-60));
-    assert_eq!(some.band_line(), Some(-60));
+    assert_eq!(some.band_line(), Some(-31));
     // …and its planet part is exactly the planet-only answer.
     assert_eq!(some.grounded(), none.grounded());
     assert_eq!(some.kinds(), none.kinds());
@@ -120,9 +121,44 @@ fn moving_the_edge_rebuilds_the_band() {
     let sweeps = s.stats().full_sweeps;
     s.set_sky_line(Some(-40)); // the station is below the line now: nothing holds it
     s.update(&w, &table(), &SupportTuning::default());
-    assert_eq!(s.band_line(), Some(-40));
+    // Run 5b: the band stops at the air row above the station's chunk row (−4): the stand-in line −39.
+    assert_eq!(s.band_line(), Some(-39));
     assert_eq!(s.stats().full_sweeps, sweeps + 1);
     assert!(s.is_unsupported(6, -16) && s.is_unsupported(2, -26));
+    // Run 5b (finding 4): moving the edge again anywhere above the stored sky changes nothing and sweeps nothing.
+    for line in [-41, -64, -200, -1000] {
+        s.set_sky_line(Some(line));
+        s.update(&w, &table(), &SupportTuning::default());
+        assert_eq!(s.stats().full_sweeps, sweeps + 1, "line {line}");
+        assert_eq!(s.band_line(), Some(-39));
+    }
+}
+
+/// Spike 1 M3 run 5b (wrap-up finding 4): with the edge of space far above the stored sky, the capped band gives every
+/// block exactly the kind and support the full-height band gives (built here by hand at the real line).
+#[test]
+fn the_capped_band_answers_like_the_full_one() {
+    let mut w = world();
+    for bx in 2..12 {
+        w.fill_block(bx, -26, Material::Stone); // a station
+    }
+    column(&mut w, 6, -25, -15, Material::Stone);
+    column(&mut w, 14, -12, 15, Material::Stone); // a pillar from the planet
+    w.fill_block(15, -12, Material::Stone);
+    let t = SupportTuning::default();
+    let capped = support_with(&w, Some(-200));
+    let full = Support::build(&w, &table(), &t, Some(-200), Some(-200));
+    assert_eq!(capped.band_rows(), 40, "the band stops at the air row −5");
+    assert_eq!(full.band_rows(), 208);
+    for by in -40..16 {
+        for bx in 0..24 {
+            assert_eq!(
+                (capped.kind(bx, by), capped.is_grounded(bx, by)),
+                (full.kind(bx, by), full.is_grounded(bx, by)),
+                "block ({bx}, {by})"
+            );
+        }
+    }
 }
 
 // ---- The required proptest ----
@@ -311,7 +347,11 @@ proptest! {
             prop_assert_eq!(&s.links, &fresh.links, "links after step {} {:?}", k, o);
             prop_assert_eq!(&s.grounded, &fresh.grounded, "grounded after step {} {:?}", k, o);
             let (rows, want) = reference(&w, &t, line);
-            prop_assert_eq!(s.band_rows(), rows, "band rows after step {} {:?}", k, o);
+            // Run 5b (finding 4): the band reaches only to the air row above the highest stored sky chunk; the
+            // reference keeps the full height, and every block's answer must still match it (below).
+            let highest = w.sky_chunks().map(|(_, cy, _)| cy).min().unwrap_or(0);
+            let capped = if rows == 0 { 0 } else { rows.min((1 - highest) * BLOCKS_PER_CHUNK) };
+            prop_assert_eq!(s.band_rows(), capped, "band rows after step {} {:?}", k, o);
             for (&(bx, by), &(kind, grounded)) in &want {
                 prop_assert_eq!(
                     (s.kind(bx, by), s.is_grounded(bx, by)),

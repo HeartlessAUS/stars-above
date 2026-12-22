@@ -1,0 +1,28 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Aim(x, y) is measured from the player's centre, y DOWN. Run it:
+//   cargo run -p sa_harness -- right-click-tap-sky            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "A quick right click in open sky places nothing (E-0061)",
+    description: "Fix run 10b (E-0061; Hearty: 'right click places water?'). Right click's default job mines the back wall (setting edit.right_click). A click shorter than one tick (a fast screen sends a press frame and a release frame before the next tick) used to place the SELECTED block: the session remembered the press until the tick, but took the tool from the release frame, which is the selected block tool again. In open sky with water selected, every quick right click put a block of water in the air (the report's recording shows it after every right click). Now the press keeps its own tool: three quick right clicks in the sky change nothing, while a quick left-hand place click (Tap(Place)) still places a block, so the Tap step itself is proven to work.",
+    scenario: "harbour",
+    steps: [
+        Wait(30),
+        Select("water"),
+        Aim(0, -48),                      // open sky, well above the player's head
+        Mark("quick right clicks"),
+        Tap(MineBack), Wait(10),
+        Tap(MineBack), Wait(10),
+        Tap(MineBack), Wait(2),
+        // Nothing was made: no water appeared anywhere (a placed block is 64 px of new water).
+        Check(PixelsConserved),
+        Check(CountAround(what: Material("water"), dx: 0, dy: -48, rx: 16, ry: 40, min: 0, max: 0)),
+        Screenshot("no water in the sky"),
+        // The control: the place key's own quick click places one block of water in the same spot.
+        Mark("quick place click"),
+        Tap(Place), Wait(2),
+        Check(CountAround(what: Material("water"), dx: 0, dy: -48, rx: 16, ry: 40, min: 32, max: 64)),
+        Check(MaterialTotal),
+        Screenshot("the place key still places"),
+    ],
+)

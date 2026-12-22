@@ -17,7 +17,6 @@
 
 use crate::Server;
 use crate::piece::Pose;
-use sa_world::{ID_MASK, MATERIAL_IDS};
 
 impl Server {
     /// The `OpenHole` tool (see `sa_net::FloatingCmd::OpenHole`): cut block (`bx`, `by`) of ship number `n`'s picture
@@ -32,32 +31,17 @@ impl Server {
         let Some(piece) = self.crumble.pieces().get(&id) else {
             return;
         };
-        let mut bitmap = piece.bitmap.clone();
-        let mut cut: Vec<(i64, i64)> = Vec::new();
-        let mut ledger = [0i64; MATERIAL_IDS];
         let b = sa_world::BLOCK_PX;
-        for y in by * b..(by + 1) * b {
-            for x in bx * b..(bx + 1) * b {
-                let cell = bitmap.get(x, y);
-                if cell != 0 {
-                    ledger[(cell & ID_MASK) as usize] -= 1;
-                    bitmap.set(x, y, 0);
-                    cut.push((x, y));
-                }
-            }
-        }
+        let cut: Vec<(i64, i64)> = (by * b..(by + 1) * b)
+            .flat_map(|y| (bx * b..(bx + 1) * b).map(move |x| (x, y)))
+            .filter(|&(x, y)| piece.bitmap.get(x, y) != 0)
+            .collect();
         if cut.is_empty() {
             eprintln!("OpenHole: ship {n} has no hull in block ({bx}, {by})");
             return;
         }
-        self.note_ledger(&ledger);
-        let hold = self.tuning.support.hold_px;
-        self.crumble.cut_piece(id, bitmap, &self.materials, hold);
-        if let Some(rooms) = self.floating.rooms.get_mut(&id) {
-            rooms.dig(&cut);
-        }
-        self.refresh_room_mask(id);
-        self.room_map_changed(id); // D6: guests get the new room map (`room_news.rs`)
+        // Run 5a: the same cut as a player digging a ship (`floating/dig.rs`).
+        self.cut_ship_pixels(id, &cut);
     }
 
     /// The scenario's ship number `n` (0 = the first made): its piece id, if it exists.

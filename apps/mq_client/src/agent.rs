@@ -142,6 +142,8 @@ impl AgentRun {
             }
             ticked += self.step(session) as u32;
         }
+        session.sim_catch_up(); // G-0037 (`--realtime` with the world's own thread): show ticks that finished since
+        self.speed.mark(crate::speed_log::Mark::Ticked);
         ticked
     }
 
@@ -166,6 +168,7 @@ impl AgentRun {
             }
             Advance::Done => {
                 self.finished = true;
+                session.finish_ticks(); // G-0037: the world thread's last ticks land before the report reads the end
                 false
             }
         };
@@ -177,6 +180,17 @@ impl AgentRun {
     /// What the script is pressing and pointing at (for drawing the cursor).
     pub fn input(&self, session: &Session) -> PlayerInput {
         self.runner.input_for(session.me())
+    }
+
+    /// Fix run 7 (E-0039): the window's picture sync and world drawing times this frame, for the speed CSV.
+    pub fn window_parts(&mut self, sync: std::time::Duration, draw: std::time::Duration) {
+        self.speed.window_parts(sync, draw);
+        self.speed.mark(crate::speed_log::Mark::WorldDrawn);
+    }
+
+    /// Fix run 7 (E-0039): this frame reached milestone `m` (for the speed CSV's `mark_*` columns).
+    pub fn mark(&mut self, m: crate::speed_log::Mark) {
+        self.speed.mark(m);
     }
 
     /// What the script wants on screen: the F6 support view (`SupportView` steps).

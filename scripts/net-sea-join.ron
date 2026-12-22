@@ -23,7 +23,10 @@
         // 2,175..2,403 B.
         // Re-measured in fix run 2 (G-0032: two water settings appended to the Tuning every join carries, 9 B): dry
         // beach 2,388 B, this sea join 2,411 B. Same rule, dry ± 5%: 2,269..2,507 B.
-        Check(BytesTotal(client: 1, min: 2269, max: 2507)),
+        // Re-measured in background walls part B (G-0039: `Tuning.mining`, `Tuning.crumbs` and
+        // `floating.back_hole_rate` appended to the Tuning every join carries): dry beach 2,481 B, this sea join
+        // 2,514 B. Same rule, dry ± 5%: 2,357..2,605 B.
+        Check(BytesTotal(client: 1, min: 2357, max: 2605)),
         Check(WaterTotal),
         Check(ClientMatchesServer),
     ],

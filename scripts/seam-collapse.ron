@@ -9,6 +9,10 @@
     description: "M4 slice 2 (G-0015, D-0020 seam window): a 2 x 8 block tower stands across the planet's wrap seam (block columns 1023 and 0) on a one-block neck. The player mines the neck; the tower breaks off as ONE piece (not two halves), falls onto the floor and rests flat on it, on both sides of the seam. Nothing doubled or lost: every material's total is conserved, and the client's copy matches the server's.",
     scenario: "seam-tower",
     steps: [
+        // Background walls part B: the old mining (no crumbs). This script is about the tower breaking off when its
+        // neck is dug out; with mining crumbs on, the cut stays full of crumbs, which hold the tower up (a heap holds)
+        // until they are collected.
+        Debug(Set(key: "mining.drops_crumbs", value: Bool(false))),
         // The slice 2 world (M4 slices 3–4 have their own scripts): pieces stay pieces once they land; no chips.
         Debug(Particles(Settle(false))),
         Debug(Particles(ChipMaxPx(0))),

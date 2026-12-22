@@ -1,0 +1,30 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. AimStart(x, y) is measured from the scenario's start corner, y DOWN. Run it:
+//   cargo run -p sa_harness -- crumbs-pack-when-left            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "Mining crumbs left lying settle after a while (and never fade)",
+    description: "Background walls part B (G-0039; Hearty: 'crumbs that land together settle after a while'). The player mines a stone block out of collecting range and leaves the crumbs where they lie. For crumbs.pack_after_s (10 s) they stay loose (so a block being mined doesn't pack again under the cursor, and there is time to come and collect them); then the cell packs into firm stone where the crumbs lie. While collecting is on, mining crumbs never fade (A-bg2): no stone is lost.",
+    scenario: "arena",
+    steps: [
+        // Measured with crumbs collected within 12 px of you; the game default became your mining reach (48 px,
+        // Hearty 22 Dec), which collects the dug crumbs this script counts or needs, so it keeps 12.
+        Debug(Set(key: "crumbs.collect_radius_px", value: Float(12.0))),
+        Wait(60),
+        AimStart(44, 12),               // the block 5 blocks right of the start, one block down (out of reach of collecting)
+        Hold(Dig), Wait(240), Release(Dig),
+        // 5 s after the dig began: still a heap of loose crumbs.
+        Wait(60),
+        Check(CountAround(what: Loose, dx: 44, dy: 12, rx: 6, ry: 6, min: 64, max: 80, from: Start)),
+        Check(CountAround(what: Firm("stone"), dx: 44, dy: 12, rx: 3, ry: 3, min: 0, max: 0, from: Start)),
+        Mark("left"),
+        // 10 s after the last crumb landed: the cell has packed where the crumbs lie (at least pack_px, 48 of 64).
+        Wait(600),
+        Check(CountAround(what: Firm("stone"), dx: 44, dy: 12, rx: 3, ry: 3, min: 40, max: 49, from: Start)),
+        Check(CountAround(what: Material("stone"), dx: 44, dy: 12, rx: 6, ry: 6, min: 64, max: 169, from: Start)),
+        Check(Collected(min: 0, max: 0)),
+        Check(MaterialTotal),
+        Check(ClientMatchesServer),
+        Screenshot("packed"),
+    ],
+)

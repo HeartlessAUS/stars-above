@@ -21,7 +21,7 @@
 //! point (the scenario's text, or the bytes of the save just read) and change nothing the server does, so every
 //! harness script prints exactly its old fingerprint.
 
-use super::{RELOAD_WAKE_PX, Session};
+use super::{RELOAD_WAKE_PX, ServerRead, Session};
 use crate::recorder::{
     EndCheck, RecEvent, Recorder, RecorderSettings, Recording, Start, StartPoint, check_hash,
 };
@@ -41,7 +41,7 @@ impl Session {
             self.recorder = None;
             return Ok(());
         };
-        if self.server.is_none() {
+        if !self.has_server() {
             return Err("a guest has no server to record: the host records".into());
         }
         let start = self
@@ -68,7 +68,8 @@ impl Session {
     /// recorder is off. Recording carries on.
     pub fn recording(&self) -> Option<Recording> {
         let r = self.recorder.as_ref()?;
-        let end = self.srv().map(|s| EndCheck {
+        // G-0037: one question for both numbers, so they belong to the same tick (thread mode: the newest one).
+        let end = self.read(|s| EndCheck {
             tick: s.tick_count(),
             fingerprint: s.fingerprint(),
         });
@@ -86,16 +87,16 @@ impl Session {
         self.start_point.as_ref()
     }
 
-    /// The check hash of the server now (see [`check_hash`]); None for a guest.
+    /// The check hash of the server now (see [`check_hash`]); None for a guest. (Thread mode: the last applied tick's.)
     pub fn check_hash(&self) -> Option<u32> {
-        self.srv().map(check_hash)
+        self.srv().map(ServerRead::check_hash)
     }
 
     /// Hook: the old server's feel numbers as postcard bytes, read just before a new world replaces it (a new world
     /// keeps their network part, `install_server`). Empty when there's no server.
     pub(super) fn prior_tuning(&self) -> Vec<u8> {
         self.srv()
-            .map_or_else(Vec::new, |s| codec::to_bytes(&s.tuning))
+            .map_or_else(Vec::new, |s| codec::to_bytes(s.tuning()))
     }
 
     /// Hook at the end of [`Session::load`]: a fresh world from `self.scenario` is the new start point.
@@ -210,6 +211,16 @@ impl Session {
     /// Replay one recorded tick: its messages go straight to the server (in the recorded order) and the server ticks,
     /// as in `run_tick`; then our copy takes in the news, as in [`Session::step`].
     pub fn replay_tick(&mut self, msgs: Vec<ClientMsg>) {
+        // Fix run 10b (E-0061): a replay's place-key tools go into its gameplay log too (an old report shows detector
+        // #11 firing on the recorded bug).
+        let tick = self.tick_count();
+        (self.place_watch).note(&mut self.log_notes, tick, &msgs);
+        if self.sim_running() {
+            // G-0037: an agent window replaying with `--realtime` and the thread on (one tick behind; a replay compares
+            // `take_applied_checks`). Headless replays never get here.
+            self.replay_tick_threaded(msgs);
+            return;
+        }
         self.others.tick();
         let Some(server) = self.server.as_mut() else {
             return;
@@ -227,6 +238,7 @@ impl Session {
     /// Replay one recorded event (see [`RecEvent`]). Driftmail goes into `outbox` (a replay's own folder; None: the
     /// event can't be followed and a warning says so). Returns a warning, if any.
     pub fn replay_event(&mut self, e: &RecEvent, outbox: Option<&Path>) -> Option<String> {
+        self.bring_server_home(); // G-0037: events change the server between ticks
         match e {
             RecEvent::LandParticles => {
                 self.land_all_particles();

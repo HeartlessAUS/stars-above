@@ -13,6 +13,9 @@
 //!
 //! Spike 1 bridge K3 adds `f2-sky-lab.sav`: sky-lab (a platform 1,800 px up, the ship parked on it) with a dent dug
 //! into the platform, so the save holds the new critical `!sky` section. Written once, never rewritten, like F1.
+//!
+//! Spike 1 M3 run 5b (F2, the plan's SV-09) adds `f3-float-boat-flooding.sav`: the float-boat with a hole in its bow
+//! hold, 2 s into flooding, so the save holds the critical `!floating` section. Written once, never rewritten.
 
 use sa_client::session::{SaveOptions, Session};
 use sa_net::PlayerInput;
@@ -24,6 +27,8 @@ use std::path::{Path, PathBuf};
 const F1_FIXTURE: &str = "f1-pieces3-sim2-ships1-ship-pad";
 /// Spike 1 bridge K3: the first save holding the sky (`!sky` v1).
 const F2_FIXTURE: &str = "f2-sky-lab";
+/// Spike 1 M3 run 5b (F2): the first save holding ships' rooms and room water (`!floating` v1).
+const F3_FIXTURE: &str = "f3-float-boat-flooding";
 
 fn scenarios() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../scenarios")
@@ -217,6 +222,75 @@ fn write_the_f2_fixture() {
     };
     let file = s.save_file(&opts).unwrap();
     assert_holds_the_sky(&file);
+    let bytes = file.to_bytes().unwrap();
+    write_new(&path, &bytes);
+    println!("wrote {} ({} bytes)", path.display(), bytes.len());
+}
+
+/// Spike 1 M3 run 5b (F2, the plan's SV-09 fixture): the float-boat settled in its basin, a hole cut in the bow
+/// hold's wall, flooding for 2 s, so the save holds the critical `!floating` section (room water, a dug hole, water
+/// still flowing).
+fn float_boat_flooding() -> Session {
+    use sa_net::{DebugCmd, FloatingCmd};
+    let (mut s, problems) = Session::start(scenarios(), "float-boat");
+    assert!(problems.is_none(), "{problems:?}");
+    hold(&mut s, PlayerInput::default(), 600);
+    let hole = FloatingCmd::OpenHole {
+        ship: 0,
+        bx: 0,
+        by: 7,
+    };
+    s.debug(DebugCmd::Floating(hole));
+    hold(&mut s, PlayerInput::default(), 120);
+    s
+}
+
+/// The floating fixture must hold a ship's rooms with water in them.
+fn assert_holds_room_water(file: &SaveFile) {
+    let ship = file.floating.ships.first().expect("!floating: the boat");
+    assert!(ship.water.iter().sum::<u32>() > 0, "room water");
+    assert!(!ship.kinds.is_empty() && !ship.rooms.is_empty());
+}
+
+#[test]
+fn the_committed_floating_save_still_loads_and_plays_on() {
+    let dir = copy_of_fixture(F3_FIXTURE);
+    let bytes = std::fs::read(sa_save::save_path(&dir, F3_FIXTURE)).unwrap();
+    let (file, _) = SaveFile::from_bytes(&bytes).expect("the floating format must keep loading");
+    assert_holds_room_water(&file);
+    let (mut s, _) = Session::start(scenarios(), "default");
+    let loaded = s.load_save(&dir, F3_FIXTURE).unwrap();
+    assert!(
+        loaded.warnings.iter().all(|w| w.contains("generator")),
+        "{:?}",
+        loaded.warnings
+    );
+    assert_eq!(s.tick_count(), file.sim.tick);
+    let totals = s.material_totals(); // room water included (`Server::material_totals`)
+    hold(&mut s, PlayerInput::default(), 300);
+    assert_eq!(s.material_totals()[1..], totals[1..]);
+    sa_save::remove_save_files(&dir, F3_FIXTURE);
+    let _ = std::fs::remove_dir(&dir);
+}
+
+/// Not a check: writes the floating fixture (once; it refuses to overwrite it). Run with
+/// `cargo test -p sa_client --test frozen_saves -- --ignored write_the_f3_fixture`.
+#[test]
+#[ignore]
+fn write_the_f3_fixture() {
+    let path = sa_save::save_path(&fixtures(), F3_FIXTURE);
+    assert!(
+        !path.exists(),
+        "{} exists: never rewrite a fixture",
+        path.display()
+    );
+    let mut s = float_boat_flooding();
+    let opts = SaveOptions {
+        game_build: "fixture".into(),
+        ..SaveOptions::default()
+    };
+    let file = s.save_file(&opts).unwrap();
+    assert_holds_room_water(&file);
     let bytes = file.to_bytes().unwrap();
     write_new(&path, &bytes);
     println!("wrote {} ({} bytes)", path.display(), bytes.len());

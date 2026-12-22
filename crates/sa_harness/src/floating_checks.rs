@@ -75,14 +75,24 @@ struct Sample {
     body_y: [Option<f64>; 5],
     rooms: Vec<u32>,
     lag_off_deg: Option<f64>,
+    /// Run 5a: player 0 is in a ship's place (aboard), and the first ship's share under water (percent, None: dry).
+    aboard: bool,
+    ship_under: Option<f64>,
+    /// Run 5a: the water in every room of every ship, added up.
+    all_rooms: u32,
+    /// Fix run 8: water pixels standing on floating ships' decks (`FloatingStats::deck_water_px`).
+    deck_water: u64,
+    /// Fix run 9: the tallest water above the sea beside a floating body (`FloatingStats::water_above_sea_px`).
+    above_sea: u64,
 }
 
 /// What the floating checks remember from a `Mark` on: where the feet were in the ship's frame then, and one
-/// [`Sample`] for every tick since.
+/// [`Sample`] for every tick since; (run 5a) the pixels dug out of ships so far then.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct FloatMark {
     feet_at_mark: Option<(f64, f64)>,
     samples: Vec<Sample>,
+    dug_at_mark: u64,
 }
 
 /// Player 0's feet in the scenario's first ship's own frame now (None: no ship).
@@ -99,6 +109,7 @@ pub(crate) fn mark(s: &Session) -> FloatMark {
     FloatMark {
         feet_at_mark: feet_on_ship(s),
         samples: Vec::new(),
+        dug_at_mark: s.ship_dig_stats().px,
     }
 }
 
@@ -112,6 +123,15 @@ pub(crate) fn observe(mark: &mut FloatMark, s: &Session, moving: bool) {
         body_y: FOLLOWED.map(|b| body_y(s, b)),
         rooms: ship.map_or(Vec::new(), |id| s.room_water(id)),
         lag_off_deg: ship.and_then(|id| lag_off_deg(s, id)),
+        aboard: s.me().aboard.is_some(),
+        ship_under: ship
+            .and_then(|id| s.float_info(id))
+            .map(|i| i.submerged_pct()),
+        all_rooms: (s.server_ships().iter())
+            .map(|sh| s.room_water(sh.id).iter().sum::<u32>())
+            .sum(),
+        deck_water: s.floating_stats().deck_water_px,
+        above_sea: s.floating_stats().water_above_sea_px,
     });
 }
 
@@ -255,6 +275,115 @@ pub(crate) fn check(c: &Check, s: &Session, mark: &Mark, since: &str) -> (bool, 
                 ),
             )
         }
+        Check::Openings { min, max } => {
+            let Some(id) = body_id(s, FloatBody::Ship) else {
+                return (false, "Openings: no ship".into());
+            };
+            let n: u32 = s.room_flows(id).iter().map(|r| r.openings).sum();
+            (
+                (*min..=*max).contains(&n),
+                format!(
+                    "Openings {min}..{max}: the first ship's rooms have {n} opening pixels now"
+                ),
+            )
+        }
+        Check::RoomSize { room, min, max } => {
+            let Some(id) = body_id(s, FloatBody::Ship) else {
+                return (false, "RoomSize: no ship".into());
+            };
+            let flows = s.room_flows(id);
+            let n = flows.iter().find(|r| r.room == *room).map_or(0, |r| r.size);
+            (
+                (*min..=*max).contains(&n),
+                format!("RoomSize {min}..{max}: the first ship's room {room} has {n} pixels now"),
+            )
+        }
+        Check::ShipSunk(want) => {
+            let Some(id) = body_id(s, FloatBody::Ship) else {
+                return (false, "ShipSunk: no ship".into());
+            };
+            let sunk = s.ship_sunk(id).unwrap_or(false);
+            (
+                sunk == *want,
+                format!(
+                    "ShipSunk({want}): the first ship is {}sunk now",
+                    if sunk { "" } else { "not " }
+                ),
+            )
+        }
+        Check::ShipDug { min, max } => {
+            let n = s.ship_dig_stats().px - m.dug_at_mark;
+            (
+                (*min..=*max).contains(&n),
+                format!("ShipDug {min}..{max}: {n} pixels dug out of ships {since}"),
+            )
+        }
+        Check::AboardShare { min_pct, max_pct } => {
+            let pct = share(&m.samples, |x| x.aboard);
+            (
+                (*min_pct..=*max_pct).contains(&pct),
+                format!(
+                    "AboardShare {min_pct}..{max_pct}%: aboard a ship {pct:.1}% of {ticks} ticks {since}"
+                ),
+            )
+        }
+        Check::AllShipsRoomWaterPeak { max } => {
+            let peak = m.samples.iter().map(|x| x.all_rooms).max().unwrap_or(0);
+            (
+                peak <= *max,
+                format!(
+                    "AllShipsRoomWaterPeak max {max}: at most {peak} water pixels in all ships' rooms ({ticks} ticks {since})"
+                ),
+            )
+        }
+        Check::SubmergedPeak { min_pct, max_pct } => {
+            let peak = (m.samples.iter())
+                .filter_map(|x| x.ship_under)
+                .fold(0.0f64, f64::max);
+            (
+                (*min_pct..=*max_pct).contains(&peak),
+                format!(
+                    "SubmergedPeak {min_pct}..{max_pct}%: the first ship was at most {peak:.1}% under water ({ticks} ticks {since})"
+                ),
+            )
+        }
+        Check::DeckWaterPeak { min, max } => {
+            let peak = m.samples.iter().map(|x| x.deck_water).max().unwrap_or(0);
+            let wet = m.samples.iter().filter(|x| x.deck_water > 0).count();
+            (
+                (*min..=*max).contains(&peak),
+                format!(
+                    "DeckWaterPeak {min}..{max}: at most {peak} water pixels stood on the floating ships' decks; wet on {wet} of {ticks} ticks {since}"
+                ),
+            )
+        }
+        Check::WaterAboveSea { max } => {
+            let px = s.floating_stats().water_above_sea_px;
+            (
+                px <= *max,
+                format!(
+                    "WaterAboveSea ..{max}: water stands {px} px above the sea round a floating body or a player now"
+                ),
+            )
+        }
+        Check::WaterAboveSeaPeak { max } => {
+            let peak = m.samples.iter().map(|x| x.above_sea).max().unwrap_or(0);
+            (
+                peak <= *max,
+                format!(
+                    "WaterAboveSeaPeak ..{max}: water stood at most {peak} px above the sea round a floating body or a player {since}"
+                ),
+            )
+        }
+        Check::WaterAboveSeaPeakAtLeast { min } => {
+            let peak = m.samples.iter().map(|x| x.above_sea).max().unwrap_or(0);
+            (
+                peak >= *min,
+                format!(
+                    "WaterAboveSeaPeakAtLeast {min}..: water stood at most {peak} px above the sea round a floating body or a player {since}"
+                ),
+            )
+        }
         _ => (false, format!("{c:?} isn't a floating check")),
     }
 }
@@ -301,6 +430,11 @@ mod tests {
                 body_y: [None; 5],
                 rooms: Vec::new(),
                 lag_off_deg: None,
+                aboard: false,
+                ship_under: None,
+                all_rooms: 0,
+                deck_water: 0,
+                above_sea: 0,
             })
             .collect()
     }

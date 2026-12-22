@@ -9,6 +9,10 @@
     description: "M4 slices 2-3 (G-0015): in the collapse lab the player mines the one-block neck under a 2 x 8 block stone tower. The tower waits the grace time (0.1 s), breaks off as ONE piece (its rock leaves the grid), falls onto the floor and comes to rest. Slice 3: half a second later it SETTLES back into pixels (three shears, snapped to the block grid where it fits), the floor holds its blocks so it stands as ground again (a row that can't be held becomes rubble), and everything goes to sleep: 0 pieces, 0 particles, nothing breaks off again. Every material's pixel count (world + pieces + particles) stays exactly the same once the digging stops; the player is never inside the piece; nothing is left floating; the client sees exactly the server's world.",
     scenario: "collapse-lab",
     steps: [
+        // Background walls part B: the old mining (no crumbs). This script is about the tower breaking off when its
+        // base is dug out; with mining crumbs on, the cut stays full of crumbs, which hold the tower up (a heap holds)
+        // until they are collected.
+        Debug(Set(key: "mining.drops_crumbs", value: Bool(false))),
         Debug(CrumbFadeS(0.0)),         // crumbs never fade, so every pixel can be counted
         Wait(120),                      // land; the room settles
         Check(OnGround(true)),

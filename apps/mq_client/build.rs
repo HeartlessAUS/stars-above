@@ -26,6 +26,13 @@ fn main() {
         None => "unknown".into(),
     };
     println!("cargo:rustc-env=SA_BUILD_COMMIT={commit}");
+    // Fix run 9 (the stale stamp's fallback): when this script ran, in seconds since 1970. The game compares it with
+    // HEAD's history (`git_head::moved_between`): if HEAD moved after this and before the program file was written,
+    // this stamp missed a commit, and the F3 line and bug reports say so instead of naming the wrong commit quietly.
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    println!("cargo:rustc-env=SA_BUILD_STAMPED_AT={now}");
     // Fix run 4: an 8 MB main-thread stack on Windows (the MSVC default is 1 MB; Linux gives a main thread 8 MB). WHY:
     // a `Session` is about 35 KB, and the optimised build can keep several copies in one frame while a replay or a
     // scenario load swaps the session. An agent-window `--replay` of any report overflowed the 1 MB stack after a

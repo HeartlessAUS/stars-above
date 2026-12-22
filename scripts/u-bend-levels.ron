@@ -7,6 +7,12 @@
     description: "Spike 1 M2 (P6): in the u-bend scenario the player digs the stone plug in the right arm. Within 10 s both arms' water stands at the same height (to 2 px), the leveller did it, nothing was made or lost, and everything has gone to sleep. Fails on Spike 0's water (the arms stay 24 px apart): see u-bend-spike0.",
     scenario: "u-bend",
     steps: [
+        // Background walls part B: the old mining (no crumbs). This script digs the plug to open the bend; with mining
+        // crumbs on, the plug stays full of its own crumbs and the water can't get through. Collecting off too: while
+        // it is on, the dig's few stray crumbs never fade (A-bg2) and lie in the bend, so the arms level by plain flow
+        // instead of by the leveller this script measures.
+        Debug(Set(key: "mining.drops_crumbs", value: Bool(false))),
+        Debug(Set(key: "crumbs.collect_px", value: Int(0))),
         Wait(60),
         Check(ActiveChunks(min: 0, max: 0)),
         // Before: the left arm's water at 8 px, the right arm's under the plug at 32 px: 24 px apart.

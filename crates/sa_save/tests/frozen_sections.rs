@@ -20,8 +20,10 @@
 //! `cargo test -p sa_save --test frozen_sections -- --ignored write_missing_section_fixtures`.
 
 use sa_save::{
-    BodySave, ChunkSave, CrateSave, MotionSave, PieceSave, PiecesSection, PlayerSave, SaveFile,
-    SaveInfo, ShipSave, ShipsSection, SimSection, SkyChunkSave, SkySection, WorldSection,
+    BackChunkSave, BackgroundSection, BodySave, ChunkSave, CollectedSave, CrateSave, CrumbsSection,
+    FloatingSection, MotionSave, PieceSave, PiecesSection, PlayerSave, SaveFile, SaveInfo,
+    ShipBackSave, ShipRoomsSave, ShipSave, ShipsSection, SimSection, SkyChunkSave, SkySection,
+    WorldSection,
 };
 use std::path::PathBuf;
 
@@ -39,8 +41,15 @@ const WRITTEN: [(&str, u16); 8] = [
 ];
 
 /// Sections written only when they hold something, after [`WRITTEN`]'s (Spike 1 bridge K3: `!sky`, only when the
-/// sky holds something; an empty sky writes exactly [`WRITTEN`]).
-const WRITTEN_WHEN_USED: [(&str, u16); 1] = [("!sky", 1)];
+/// sky holds something; an empty sky writes exactly [`WRITTEN`]; Spike 1 M3 F2: `!floating`, only when a ship's
+/// rooms or room water hold something an older build would lose; background walls: `!background`, only when a back
+/// wall differs from the natural one; mining crumbs: `crumbs`, only when someone collected something).
+const WRITTEN_WHEN_USED: [(&str, u16); 4] = [
+    ("!sky", 1),
+    ("!floating", 1),
+    ("!background", 1),
+    ("crumbs", 1),
+];
 
 /// Where the committed section bytes live. A critical tag's `!` is left out of the file name (`sky-v1.bin`).
 fn fixture_path(tag: &str, version: u16) -> PathBuf {
@@ -63,6 +72,9 @@ fn samples() -> Vec<(&'static str, u16, Vec<u8>)> {
         ("tuning", 1, enc(&"(planet_g: 0.38)".to_string())),
         ("ships", 1, enc(&ships())),
         ("!sky", 1, enc(&sky())),
+        ("!floating", 1, enc(&floating())),
+        ("!background", 1, enc(&background())),
+        ("crumbs", 1, enc(&crumbs())),
     ]
 }
 
@@ -220,6 +232,49 @@ fn sky() -> SkySection {
     }
 }
 
+/// Spike 1 M3 F2: one ship with a doorway, two rooms, water in one and a part-pixel flowing.
+fn floating() -> FloatingSection {
+    FloatingSection {
+        ships: vec![ShipRoomsSave {
+            id: 6,
+            w: 3,
+            h: 2,
+            kinds: vec![(1, 2), (2, 1), (0, 3)],
+            rooms: vec![(0, 3), (1, 2), (2, 1)],
+            water: vec![1, 0],
+            lag_angle: 0.125,
+            changed: true,
+            carry: vec![(1, 0, -0.25), (2, 1, 0.5)],
+        }],
+    }
+}
+
+/// Background walls (G-0039): one changed back-wall chunk (a built stone pixel, a mined one, natural dirt).
+fn background() -> BackgroundSection {
+    BackgroundSection {
+        chunks: vec![BackChunkSave {
+            cx: 9,
+            cy: -3,
+            cells: vec![0x83, 0, 2],
+        }],
+        ships: vec![ShipBackSave {
+            ship: 2,
+            holes: vec![(17, 50)],
+        }],
+    }
+}
+
+/// Mining crumbs (G-0039 part B): one player's tally and one cell waiting to pack.
+fn crumbs() -> CrumbsSection {
+    CrumbsSection {
+        players: vec![CollectedSave {
+            id: 1,
+            rows: vec![(2, 3, 196), (3, 0, 4)],
+        }],
+        pack_waits: vec![(-8, 232, 900)],
+    }
+}
+
 /// What to do when a section's bytes changed (printed by the failing test).
 const HOW_TO_FIX: &str = "a save struct changed without a new section version: every save written since can't be read. \
 Undo the change, or write the section at a new version with a new struct and keep reading this one (src/format.rs \
@@ -296,6 +351,24 @@ fn the_frozen_bytes_decode_into_the_samples() {
         "{}",
         take("!sky", 1)
     );
+    assert_eq!(
+        postcard::from_bytes::<FloatingSection>(&read("!floating", 1)).ok(),
+        Some(floating()),
+        "{}",
+        take("!floating", 1)
+    );
+    assert_eq!(
+        postcard::from_bytes::<BackgroundSection>(&read("!background", 1)).ok(),
+        Some(background()),
+        "{}",
+        take("!background", 1)
+    );
+    assert_eq!(
+        postcard::from_bytes::<CrumbsSection>(&read("crumbs", 1)).ok(),
+        Some(crumbs()),
+        "{}",
+        take("crumbs", 1)
+    );
 }
 
 #[test]
@@ -322,6 +395,55 @@ fn a_save_holds_exactly_the_frozen_sections() {
 fn a_save_with_a_sky_holds_the_sky_section_last() {
     let file = SaveFile {
         sky: sky(),
+        ..SaveFile::default()
+    };
+    let now = sa_save::sections_in(&file.to_bytes().unwrap()).unwrap();
+    let frozen: Vec<(String, u16)> = (WRITTEN.iter().chain(&WRITTEN_WHEN_USED[..1]))
+        .map(|&(t, v)| (t.to_string(), v))
+        .collect();
+    assert_eq!(now, frozen);
+}
+
+/// Spike 1 M3 F2: a save holding the sky and room water has the frozen sections, then `!sky`, then `!floating`.
+#[test]
+fn a_save_with_room_water_holds_the_floating_section_last() {
+    let file = SaveFile {
+        sky: sky(),
+        floating: floating(),
+        ..SaveFile::default()
+    };
+    let now = sa_save::sections_in(&file.to_bytes().unwrap()).unwrap();
+    let frozen: Vec<(String, u16)> = (WRITTEN.iter().chain(&WRITTEN_WHEN_USED[..2]))
+        .map(|&(t, v)| (t.to_string(), v))
+        .collect();
+    assert_eq!(now, frozen);
+}
+
+/// Background walls (G-0039): a save holding the sky, room water and back walls has the frozen sections, then `!sky`,
+/// `!floating` and `!background`.
+#[test]
+fn a_save_with_back_walls_holds_the_background_section_last() {
+    let file = SaveFile {
+        sky: sky(),
+        floating: floating(),
+        background: background(),
+        ..SaveFile::default()
+    };
+    let now = sa_save::sections_in(&file.to_bytes().unwrap()).unwrap();
+    let frozen: Vec<(String, u16)> = (WRITTEN.iter().chain(&WRITTEN_WHEN_USED[..3]))
+        .map(|&(t, v)| (t.to_string(), v))
+        .collect();
+    assert_eq!(now, frozen);
+}
+
+/// Mining crumbs (G-0039 part B): a save holding everything optional has `crumbs` last.
+#[test]
+fn a_save_with_collected_crumbs_holds_the_crumbs_section_last() {
+    let file = SaveFile {
+        sky: sky(),
+        floating: floating(),
+        background: background(),
+        crumbs: crumbs(),
         ..SaveFile::default()
     };
     let now = sa_save::sections_in(&file.to_bytes().unwrap()).unwrap();

@@ -1,0 +1,44 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- walk-the-deck            (no window, prints PASS/FAIL)
+//
+// Spike 1 M3 run 5a (E4, plan G-0024, P8 in the harbour): you walk from the beach along the quay onto the harbour
+// boat's stern deck and stand there for 5 s while a second player runs the length of the boat (through its cabin)
+// and jumps off the bow into the sea, making waves. Standing on the deck you never slide along it (the deck carries
+// you in its own frame), stay on your feet and stay aboard the whole time.
+#![enable(implicit_some)]
+(
+    title: "Harbour: stand on the boat's deck while someone jumps into the sea beside it",
+    description: "Spike 1 M3 run 5a (E4, P8 in the harbour): walk along the quay onto the boat's stern deck and stand 5 s while a second player runs through the cabin and jumps off the bow into the sea: the feet slide under 1 px/s along the deck, you're on the ground at least 95% of the time and aboard all of it, never inside anything; nothing made or lost.",
+    scenario: "harbour",
+    clients: 2,
+    steps: [
+        Debug(GuestSpawn(ScenarioStart)),
+        Join(1),                                              // before the drops (E-0023: a join DURING them disagrees)
+        WaitUntilAgree(300),
+        Wait(600),                                            // the drops land, the boats settle (10 s)
+        // You: along the quay (its far end is 144 px left of the start) onto the stern deck, about 170 px out.
+        As(0),
+        Hold(Left),
+        WaitUntil(MovedX(min: -9999, max: -165), 300),
+        Release(Left),
+        Wait(30),
+        Mark("stand"),
+        // The guest: the length of the quay and the boat (through the cabin's doorways), then off the bow's end.
+        As(1),
+        Hold(Left),
+        Wait(240),
+        Hold(Jump),
+        Wait(40),
+        Release(Jump),
+        Release(Left),
+        Wait(20),                                             // 5 s standing in all
+        Screenshot("standing on the deck, the guest in the sea"),
+        Check(FeetSlip(max_px_s: 1.0)),
+        Check(OnGroundShare(min_pct: 95)),
+        Check(AboardShare(min_pct: 100, max_pct: 100)),
+        Check(NeverInsideSolid),
+        Check(Suspicious(max: 0)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

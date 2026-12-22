@@ -273,6 +273,10 @@ pub struct Structure {
     /// Make powder pixels (sand, gravel) stay put.
     #[serde(default)]
     pub fixed: bool,
+    /// Background walls (G-0039): build this as a BUILT back wall behind the world instead of in front ("air" =
+    /// take the back wall away). Built back walls hold up the blocks in front of them.
+    #[serde(default)]
+    pub background: bool,
 }
 
 impl Structure {

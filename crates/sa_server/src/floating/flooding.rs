@@ -192,6 +192,48 @@ pub(crate) fn opening_flows(inp: &FloodInput) -> Vec<OpeningFlow> {
     out
 }
 
+/// Background walls (G-0039; Hearty: "a submerged cabin with a hole in its back wall floods through it"): each mined
+/// back-wall pixel of a room (`holes`, the ship's picture) is an opening onto the sea BEHIND the ship, flowing by the
+/// same rule as a hole in the hull, scaled by `scale` (`floating.back_hole_rate`, part B: every back-wall hole pixel
+/// is an opening, where a hull hole opens only along its edge). The head outside is its depth under the waterline
+/// beside the ship (the sea behind is the same sea, so no "is water touching it" test); a draining pixel leaves
+/// sideways, toward the nearer end of the ship (the usual "first free spot outward, else on top of the water beside").
+pub(crate) fn back_hole_flows(
+    inp: &FloodInput,
+    holes: &[(i64, i64)],
+    scale: f64,
+) -> Vec<OpeningFlow> {
+    let rooms = inp.rooms;
+    let (w, h) = rooms.size();
+    let mut out = Vec::new();
+    for &(x, y) in holes {
+        let room = rooms.room_at(x, y);
+        if room == 0 {
+            continue; // not a room pixel any more (can't happen: rooms only grow); nothing to open
+        }
+        let n = inp.counts.get(room as usize - 1).copied().unwrap_or(0);
+        let inside = head_inside(rooms.surface(room, n, inp.down), x, y, inp.down);
+        let mid = (
+            x as f64 + 0.5 - w as f64 / 2.0,
+            y as f64 + 0.5 - h as f64 / 2.0,
+        );
+        let outside = head_outside(inp.waterline, to_world(inp.pose, mid)).max(0.0);
+        let rate = leak_rate(outside, inside, inp.k, inp.g) * scale.max(0.0);
+        if rate != 0.0 {
+            let way = if x < w / 2 { (-1, 0) } else { (1, 0) };
+            out.push(OpeningFlow {
+                room,
+                to: Side::Outside,
+                rate,
+                x,
+                y,
+                out: way,
+            });
+        }
+    }
+    out
+}
+
 /// Flooding's work numbers: this tick's (F3, the flight log) and since the start (harness).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct FloodStats {
@@ -272,7 +314,8 @@ impl Server {
         let down = water.map_or((0, 256), ShipWater::down);
         let waterline = self.waterline_of(bounds);
         let has_water = counts.iter().any(|&c| c > 0);
-        let flows = if k > 0.0 && (has_water || waterline.touches_water()) {
+        let back_holes = self.ship_back_holes(id); // background walls (G-0039): mined back-wall pixels
+        let flows: Vec<OpeningFlow> = if k > 0.0 && (has_water || waterline.touches_water()) {
             let (w, h) = rooms.size();
             let lut = liquid_lut(&self.materials);
             let mask = self.crumble.mask();
@@ -302,6 +345,14 @@ impl Server {
                 wet_outside: &wet_outside,
             };
             opening_flows(&input)
+                .into_iter()
+                // Background walls (G-0039): holes in the ship's back wall are openings to the sea behind it.
+                .chain(back_hole_flows(
+                    &input,
+                    &back_holes,
+                    self.tuning.floating.back_hole_rate,
+                ))
+                .collect()
         } else {
             Vec::new()
         };

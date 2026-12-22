@@ -121,6 +121,12 @@ impl Sky {
     pub fn lowest_row(&self) -> Option<i64> {
         self.index.keys().next_back().map(|&(cy, _)| cy)
     }
+
+    /// The highest chunk row (farthest from y = 0, the smallest cy) holding a stored sky chunk, if any. Spike 1 M3
+    /// run 5b: support's band reaches no higher than the air just above it (`sa_sim` `support/band.rs`).
+    pub fn highest_row(&self) -> Option<i64> {
+        self.index.keys().next().map(|&(cy, _)| cy)
+    }
 }
 
 /// Is every byte of `cells` air with no flags (what an unstored sky chunk reads as)?

@@ -1,0 +1,38 @@
+// A dev scenario: how a test session starts. Edit freely; every field is optional (see big-pool.ron for the list).
+// Start it with:  run.cmd --scenario back-lab
+//
+// THE BACK-WALL LAB (background walls, plan G-0039): two stone pillars with an arm each, on a stone floor in a cleared
+// room. The RIGHT arm's end block has a BUILT back wall behind it (`background: true`): a built back wall holds up the
+// block in front of it, so digging out the right pillar's foot leaves its arm (and the pillar above the hole) hanging
+// from the back wall. The LEFT one has only the natural back wall below the ground (nothing behind it in the air): dig
+// its foot and it breaks off and falls. Natural back walls never hold anything (caves still collapse).
+//
+//      arm B (no back wall)                  you        arm A, its end block backed (B)
+//   [=][=][=][=]                              @          [=][=][=][=B]
+//              [=] pillar B                             [=] pillar A
+//              [=]                                      [=]
+//   ===================== stone floor (4 blocks), natural back wall behind it ==========================
+//
+// Right click mines the back wall (F5 → Look: "Right click does"), only where the pixel in front is dug out first.
+// Scripts: bg-mine-needs-front-clear, bg-built-holds-overhang, bg-save-load, net-bg-guest-sees.
+#![enable(implicit_some)]
+(
+    title: "Back-wall lab (background walls)",
+    category: "Breaking and pieces",
+    tags: ["spike-1", "background"],
+    description: "Background walls: two stone pillars with arms. The right arm's end has a BUILT back wall: dig out the right pillar's foot and the arm hangs from its back wall; dig the left one's and it falls. Dig into the floor, then right click to mine the back wall behind the hole: the sky shows through.",
+    seed: 1,
+    start_block_x: 300,
+    zoom: 2,
+    structures: [
+        (material: "air", x: -16, y: -14, w: 34, h: 14),                    // clear the room
+        (material: "stone", x: -16, y: 0, w: 34, h: 4),                     // the floor
+        // A (right): pillar at x 4, arm along row -6 out to x 8; a built back wall behind the arm's end block.
+        (material: "stone", x: 4, y: -6, w: 1, h: 6),
+        (material: "stone", x: 5, y: -6, w: 4, h: 1),
+        (material: "stone", x: 8, y: -6, w: 1, h: 1, background: true),
+        // B (left): the same, mirrored, with no back wall.
+        (material: "stone", x: -6, y: -6, w: 1, h: 6),
+        (material: "stone", x: -10, y: -6, w: 4, h: 1),
+    ],
+)

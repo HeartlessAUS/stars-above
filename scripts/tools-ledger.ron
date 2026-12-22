@@ -12,6 +12,10 @@
     description: "On the crumbs ledge (break-off off, crumb fade 1 s): mine the ledge (dig; its nub falls as crumbs), place a stone block, pour sand for a second, vacuum some of it back up, then wait for the crumbs to fade. On every tick, every material's total less the tools' ledger equals its start.",
     scenario: "crumbs-ledge",
     steps: [
+        // Background walls part B: the old mining (no crumbs) and no collecting. This script waits for the dig's
+        // crumbs to fade; while collecting is on, mining crumbs never fade (A-bg2), so collecting is off here.
+        Debug(Set(key: "mining.drops_crumbs", value: Bool(false))),
+        Debug(Set(key: "crumbs.collect_px", value: Int(0))),
         Debug(BreakOff(false)),          // the ledge floats (scenario older than M4); this script is about the tools
         Debug(CrumbFadeS(1.0)),
         Wait(60),

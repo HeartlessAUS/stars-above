@@ -23,11 +23,11 @@
     description: "N-0031 probe: on the floating test boat, E into the seat and E out again: you stay beside the seat (within 64 px), never inside solid ground or a piece, no suspicious event.",
     scenario: "float-boat",
     steps: [
-        // M3 run 4 (D4): flooding off for this probe. The boat's drop into the basin splashes water onto its deck, and
-        // since run 4 it runs into the cabin through the doorways (5 px); that water sloshing under the seat changed
-        // this script's exit (10 ticks against a piece). This script is about getting out of the seat on a DRY boat;
-        // flooding has its own scripts (`hole-floods`, `drains-out`).
-        Debug(Set(key: "floating.leak_speed", value: Float(0.0))),
+        // M3 run 4 (D4) turned flooding off here: the boat's drop splashes ~5 px of water into the cabin through its
+        // doorways, and with it under the seat this script spent 10 ticks with the box a pixel row into the cabin
+        // floor after E out (E-0022). Run 5a found why (standing in shallow room water nothing "lands", so the feet
+        // rested up to a pixel into the deck) and fixed it (`floating.aboard.snap_to_deck`, `floating/aboard_tick.rs`):
+        // flooding is on again, the cabin keeps its 5 px of water, and the exit is clean.
         Wait(600),                                            // dropped in, settled
         Debug(Floating(PutOnDeck(ship: 0, u: -24.0))),        // the test bench (a teleport: the mark comes after it)
         Wait(10),
@@ -52,5 +52,6 @@
         Check(NeverInPiece),
         Check(Suspicious(max: 0)),
         Check(WaterTotal),
+        Check(RoomWater(room: 1, min: 1, max: 20)),           // run 5a (E-0022): the cabin really is wet (5 px)
     ],
 )

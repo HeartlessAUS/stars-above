@@ -266,7 +266,13 @@ impl Player {
     /// (The controller passes its terrain's ground alone, not pieces: the server moves a player out of a piece
     /// itself, to the nearest free spot.)
     fn rise_until_free(&mut self, blocked: impl Fn(f64, f64) -> bool) {
-        for _ in 0..256 {
+        self.rise_while_blocked(256, blocked);
+    }
+
+    /// Fix run 7 (E-0037): [`Player::rise_until_free`], but at most `limit` px this tick (a box still blocked after
+    /// that rises on next tick: a gradual push-out instead of a jump).
+    fn rise_while_blocked(&mut self, limit: i64, blocked: impl Fn(f64, f64) -> bool) {
+        for _ in 0..limit.clamp(0, 256) {
             if !blocked(self.x, self.y) {
                 return;
             }
@@ -466,7 +472,9 @@ impl Player {
         dt: f64,
         others: &[(i64, i64)],
     ) {
-        self.rise_until_free(|x, y| terrain.ground_blocked(x, y)); // unstick
+        // Unstick (fix run 7, E-0037: at most the terrain's limit a tick: aboard, out of crumbs gradually).
+        let limit = terrain.unstick_limit_px(self.x, self.y);
+        self.rise_while_blocked(limit, |x, y| terrain.ground_blocked(x, y));
         let start = self.pixel(); // where the box was, for which way water is pushed (step 6)
         self.water_pushed = 0; // step 6 counts it again (the gameplay log, fix run 2)
         let water = self.water_contact(terrain, table, t);
@@ -651,9 +659,30 @@ impl Player {
             pieces: w.pieces,
             flows_past: t.water.flows_past, // fix run 2 (I-0135)
             flows_past_px: t.water.flows_past_px.max(0), // fix run 3 (I-0144)
+            // Fix run 10a (E-0051/E-0065): never a pillar on the sea over you (`water::sea_ceiling`).
+            sea_ceiling: water::sea_ceiling(
+                w.world,
+                table,
+                w.pieces,
+                (x1, y1),
+                (t.water.push_rise_px(), t.displace_lift_px),
+            ),
         };
         let pushed = water::displace(w.world, table, &body, &mut self.touched);
-        self.water_pushed = (thrown + pushed) as u32; // for the gameplay log (fix run 2)
+        // Fix run 9 (E-0049): standing still, water still goes round you (`water_round.rs`). Only while the box
+        // didn't move this tick: moving, `flows_past` already sends the water behind you, and a jump out of a pool
+        // must find the water exactly as before (`water-exit-jump`).
+        let still = dx == 0 && y1 == start.1;
+        let round = crate::water_round::flow_round_box(
+            w.world,
+            table,
+            (x1, y1),
+            others,
+            w.pieces,
+            if still { t.water.flows_round_px } else { 0 },
+            &mut self.touched,
+        );
+        self.water_pushed = (thrown + pushed + round) as u32; // for the gameplay log (fix run 2)
     }
 
     /// Move sideways by `dx`, one pixel at most per check. With sand rules on (`sand` = the material table), sand

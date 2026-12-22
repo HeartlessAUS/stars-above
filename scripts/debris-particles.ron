@@ -9,6 +9,9 @@
     description: "M4 slice 3 (G-0015): in the fall lab the player mines the neck of the right-hand slab. It falls 10 blocks onto the stone floor: a hard landing (over F5 Particles 'chip impulse') knocks a few pixels off the face that hit. They fly as particles, land, and become loose stone pixels (rubble) on the floor. Every material's total (world + pieces + particles) is unchanged at every check, and at the end no particle is left flying.",
     scenario: "fall-lab",
     steps: [
+        // Background walls part B: the old mining (no crumbs). This script counts the slab's chips as the only loose
+        // pixels round it; with mining crumbs on, the dig that frees the slab leaves its own crumbs there too.
+        Debug(Set(key: "mining.drops_crumbs", value: Bool(false))),
         Debug(CrumbFadeS(0.0)),         // crumbs never fade, so every pixel can be counted
         Wait(120),
         Check(OnGround(true)),

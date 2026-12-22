@@ -70,10 +70,38 @@ pub fn label(settings: &Settings, key: &str) -> String {
     }
 }
 
+/// Background walls (G-0039): what the place key (right click) does while held, by setting `edit.right_click`:
+/// (place a block in front, mine the back wall, build a back wall). Exactly one is true while `held`.
+pub fn place_key_roles(settings: &Settings, held: bool) -> (bool, bool, bool) {
+    match settings.choice("edit.right_click") {
+        "place_block" => (held, false, false),
+        "place_background" => (false, false, held),
+        _ => (false, held, false), // "mine_background", the default
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_place_key_mines_the_back_wall_by_default_and_the_setting_switches_it() {
+        let mut s = Settings::new(sa_settings::spike0_defs());
+        assert_eq!(place_key_roles(&s, true), (false, true, false));
+        assert_eq!(place_key_roles(&s, false), (false, false, false));
+        s.set(
+            "edit.right_click",
+            sa_settings::Value::Choice("place_block".into()),
+        )
+        .unwrap();
+        assert_eq!(place_key_roles(&s, true), (true, false, false));
+        s.set(
+            "edit.right_click",
+            sa_settings::Value::Choice("place_background".into()),
+        )
+        .unwrap();
+        assert_eq!(place_key_roles(&s, true), (false, false, true));
+    }
     #[test]
     fn every_allowed_key_name_maps_to_something() {
         for name in sa_settings::KEY_NAMES {

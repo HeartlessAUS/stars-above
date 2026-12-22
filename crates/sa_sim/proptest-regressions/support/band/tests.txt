@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc f967eea6fae3b2ea9cb5ae359194918ae5da6127dd9b860b5e75ea187cbdee9c # shrinks to setup = [], steps = [Run { bx: 0, by: -6, len: 2, down: false, what: 1 }, Line(Some(-5))]
+cc 0bbba885546268633e49d3910e01a3d6d24d03b4c5979c334c5b7a71060de208 # shrinks to setup = [], steps = [Block { bx: 0, by: -1, what: 1 }, Line(Some(-16))]

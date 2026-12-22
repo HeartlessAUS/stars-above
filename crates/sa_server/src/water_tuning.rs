@@ -97,6 +97,13 @@ pub struct WaterTuning {
     /// swimmer under a stream sinks up to about 25% faster than water otherwise lets them. Fix run 3 (I-0144 review
     /// point): a switch, not a silent fix, because turning it on changes 18 recorded scripts' fingerprints.
     pub fall_push_swim_top: bool,
+    /// `water.flows_round_px` (fix run 9, E-0049): the most water pixels a tick that cross a standing player's box
+    /// from the water side to an empty side (`water_round.rs`; 0–22). 0 = off: a player dams water, as before.
+    pub flows_round_px: i64,
+    /// `water.push_max_rise_px` (fix run 10a, E-0051/E-0065): water a player in the sea pushes aside lands no higher
+    /// than this many px above the sea's surface round them; what would go higher goes onto the surface beside them
+    /// (`water.rs` `sea_ceiling`). −1 = off: the old rule, which stacked it into a pillar over a sinking player.
+    pub push_max_rise_px: i64,
 }
 
 impl Default for WaterTuning {
@@ -143,6 +150,10 @@ impl Default for WaterTuning {
             head_look_px: crate::water_fall::HEAD_LOOK_PX,
             flows_past_px: crate::player::PLAYER_W,
             fall_push_swim_top: false,
+            flows_round_px: 2,
+            // Fix run 10a: the same 3 px fix run 9 measured for floating bodies' pushed water
+            // (`floating.beside_max_rise_px`): a mound that small levels out at once.
+            push_max_rise_px: 3,
         }
     }
 }
@@ -189,6 +200,16 @@ impl WaterTuning {
     /// How deep under the surface water may still be thrown as a splash (review GP-04): None = any depth (Spike 0).
     pub fn splash_depth(&self) -> Option<i64> {
         (self.model == WaterModel::Spike1).then_some(self.splash_depth_px)
+    }
+
+    /// Fix run 10a: how far above the sea's surface water a player pushes may land (`water.push_max_rise_px`); −1 =
+    /// no limit, also with Spike 0's water (so `--water-model spike0` runs exactly as before).
+    pub fn push_rise_px(&self) -> i64 {
+        if self.model == WaterModel::Spike1 {
+            self.push_max_rise_px
+        } else {
+            -1
+        }
     }
 
     /// Does the current map run? (Spike 1 with `water.currents` on.)

@@ -24,7 +24,10 @@ use std::collections::{BTreeSet, VecDeque};
 
 /// Move each `stuck` pixel (x, y, its byte; inside a footprint, where `find_room` found no spot) to one of the nearest
 /// free spots ([`nearest_free`]). `mask` is every piece's footprint now, `boxes` every player's box (top-left). Every
-/// changed pixel wakes the simulation and goes into `dirty`. Returns how many pixels moved.
+/// changed pixel wakes the simulation and goes into `dirty`. Returns how many pixels moved. `beside` (fix run 8,
+/// water a floating body pushed aside; `crumble/beside.rs`): the search never steps UP into a footprint.
+/// `ceiling` (fix run 9, with `beside`): no home higher than this world row; pixels that find no home under it try
+/// again without it, so nothing is ever left inside a body that the old rule would have placed.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn push_far(
     world: &mut World,
@@ -35,10 +38,32 @@ pub(super) fn push_far(
     cap: usize,
     sim: &mut Sim,
     dirty: &mut BTreeSet<(i64, i64)>,
+    beside: bool,
+    ceiling: Option<i64>,
 ) -> u64 {
-    let homes = nearest_free(world, table, mask, boxes, stuck, cap);
+    let homes = nearest_free(world, table, mask, boxes, stuck, cap, beside, ceiling);
+    let mut moved = move_to_homes(world, stuck, &homes, sim, dirty);
+    if ceiling.is_some() && homes.len() < stuck.len() {
+        // Fix run 9: none left under the ceiling within the search: the rest go where fix run 8 put them (searched
+        // after the first moves, so the two passes never pick the same spot).
+        let rest = &stuck[homes.len()..];
+        let more = nearest_free(world, table, mask, boxes, rest, cap, beside, None);
+        moved += move_to_homes(world, rest, &more, sim, dirty);
+    }
+    moved
+}
+
+/// Move `stuck[i]` to `homes[i]` (as many as there are homes), waking the simulation round both ends. Returns how
+/// many moved.
+fn move_to_homes(
+    world: &mut World,
+    stuck: &[(i64, i64, u8)],
+    homes: &[(i64, i64)],
+    sim: &mut Sim,
+    dirty: &mut BTreeSet<(i64, i64)>,
+) -> u64 {
     let mut moved = 0;
-    for (&(x, y, _), &(tx, ty)) in stuck.iter().zip(&homes) {
+    for (&(x, y, _), &(tx, ty)) in stuck.iter().zip(homes) {
         // `move_cell` (Spike 1 M0) carries the pixel's byte as it is now and refuses rather than lose it; every home
         // is a free cell inside the world, so in practice it always moves.
         if !world.move_cell((x, y), (tx, ty)) {
@@ -77,21 +102,27 @@ pub(crate) fn homes_outside_block(
             keep_out.insert(x, y);
         }
     }
-    let homes = nearest_free(world, table, &keep_out, boxes, stuck, cap);
+    let homes = nearest_free(world, table, &keep_out, boxes, stuck, cap, false, None);
     (homes.len() == stuck.len()).then_some(homes)
 }
 
 /// Up to `stuck.len()` free spots (air, no piece, no player, inside the world), nearest first: one search outward from
 /// every stuck pixel at once, through piece pixels, anything loose (sand, gravel, water, crumbs) and air, never rock
 /// or a player's box. Looks at most `cap` cells. Up is tried first at each step, so of two spots equally near, the
-/// higher wins (displaced water rises).
-fn nearest_free(
+/// higher wins (displaced water rises). With `beside` (fix run 8) a step UP into a piece's footprint is never taken:
+/// the water can go sideways or down through a hull and come up beside it, never up through it onto its deck.
+/// `ceiling` (fix run 9, E-0047/E-0051; only with `beside`): air above this world row is neither a home nor a way
+/// through, so displaced water can't climb a column of water standing above the sea (see `crumble/beside.rs`).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn nearest_free(
     world: &World,
     table: &MaterialTable,
     mask: &PixelMask,
     boxes: &[(i64, i64)],
     stuck: &[(i64, i64, u8)],
     cap: usize,
+    beside: bool,
+    ceiling: Option<i64>,
 ) -> Vec<(i64, i64)> {
     let width = world.size().width_px();
     let in_player = |x: i64, y: i64| {
@@ -106,7 +137,15 @@ fn nearest_free(
     for &(x, y, _) in stuck {
         seen.insert(x, y);
     }
-    let mut queue: VecDeque<(i64, i64)> = stuck.iter().map(|&(x, y, _)| (x, y)).collect();
+    let mut queue: VecDeque<(i64, i64)> = if beside {
+        from_both_ends(stuck)
+    } else {
+        stuck.iter().map(|&(x, y, _)| (x, y)).collect()
+    };
+    // Fix run 8 (`crumble/beside.rs`): with `beside`, a home must rest on the world (water or ground; never on a
+    // piece, so never on a hull's slope or deck), and the search only travels through air along such resting spots,
+    // so the water spreads along the surface in one thin layer instead of heaping up in a mound beside the hull.
+    let rests = |x: i64, y: i64| world.get_cell(x, y + 1) != 0 && !mask.contains(x, y + 1);
     let mut homes = Vec::new();
     while let Some((x, y)) = queue.pop_front() {
         if homes.len() >= stuck.len() || seen.len() >= cap {
@@ -116,9 +155,18 @@ fn nearest_free(
             if !world.holds_row(ny) || seen.contains(nx, ny) {
                 continue; // the sky counts (Spike 1 bridge K5); past its ceiling or the bottom: no room
             }
-            seen.insert(nx, ny);
+            if beside && ny < y && mask.contains(nx, ny) {
+                continue; // fix run 8: never up into a hull (not marked seen: a sideways step may still reach it)
+            }
             let cell = world.get_cell(nx, ny);
             let piece = mask.contains(nx, ny);
+            if beside && cell == 0 && !piece && !rests(nx, ny) {
+                continue; // fix run 8: not up into open air (not marked seen: another path may still look at it)
+            }
+            if beside && cell == 0 && !piece && ceiling.is_some_and(|c| ny < c) {
+                continue; // fix run 9: never above the sea's own surface (onto a column of water standing above it)
+            }
+            seen.insert(nx, ny);
             if cell == 0 && !piece {
                 if !in_player(nx, ny) {
                     homes.push((nx, ny));
@@ -131,4 +179,24 @@ fn nearest_free(
     }
     homes.truncate(stuck.len());
     homes
+}
+
+/// Fix run 8: the stuck pixels' places as the search's starting queue, taken from both ends of the row in turn
+/// (leftmost, rightmost, next leftmost, ...). WHY: the search hands out homes in queue order, so pixels listed left to
+/// right gave the left side of a hull more of each ring of homes; a floating boat then rested a couple of degrees
+/// tilted. Alternating keeps the two sides even.
+fn from_both_ends(stuck: &[(i64, i64, u8)]) -> VecDeque<(i64, i64)> {
+    let mut sorted: Vec<(i64, i64)> = stuck.iter().map(|&(x, y, _)| (x, y)).collect();
+    sorted.sort_unstable();
+    let mut out = VecDeque::with_capacity(sorted.len());
+    let (mut lo, mut hi) = (0, sorted.len());
+    while lo < hi {
+        out.push_back(sorted[lo]);
+        lo += 1;
+        if lo < hi {
+            hi -= 1;
+            out.push_back(sorted[hi]);
+        }
+    }
+    out
 }

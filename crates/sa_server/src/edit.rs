@@ -38,8 +38,8 @@ use crate::player::{PLAYER_H, PLAYER_W, Player};
 use crate::tuning::Tuning;
 use sa_net::{MiningMode, MiningOrder, PlaceIntoLiquid, PlaceTool, PlayerInput, RemoveTool};
 use sa_world::{
-    BLOCK_PX, Behaviour, FIXED, LOOSE, Material, MaterialTable, World, is_held, noise::hash01,
-    shortest_dx,
+    BLOCK_PX, Behaviour, FIXED, ID_MASK, LOOSE, Material, MaterialTable, World, is_held, is_loose,
+    noise::hash01, shortest_dx,
 };
 use std::collections::BTreeSet;
 
@@ -83,6 +83,22 @@ pub struct Edits {
     /// What these tools made (+) and removed (−), per material (Spike 1 M0: the server's "nothing made or lost"
     /// ledger, `conservation.rs`).
     pub ledger: Ledger,
+    // ---- Background walls (G-0039, `background.rs`). Appended. ----
+    /// Every back-wall pixel mined (it is gone: nothing behind it any more).
+    pub back_removed: Vec<(i64, i64)>,
+    /// Every back-wall pixel built (BUILT).
+    pub back_placed: Vec<(i64, i64)>,
+    /// What these tools made (+) and removed (−) of the BACK walls, per material: its own ledger, because back walls
+    /// are counted apart from the world in front (they never move, so only tools change their totals).
+    pub back_ledger: Ledger,
+    // ---- Mining crumbs (G-0039 part B, `collect.rs`). Appended. ----
+    /// Every crumb mining dropped (`mining.drops_crumbs`): front pixels left where they were cut as LOOSE crumbs
+    /// (also in `removed`), and back-wall crumbs put in front of the mined back wall.
+    pub dropped: Vec<(i64, i64)>,
+    /// Of `dropped`, how many came from back walls.
+    pub back_dropped: u32,
+    /// Back-wall pixels mined behind water whose crumb found no free spot (gone, as before part B).
+    pub back_no_room: u32,
 }
 
 impl Edits {
@@ -95,10 +111,32 @@ impl Edits {
             self.removed.push((x, y));
         }
     }
+
+    /// Mine one pixel. With `drops` (`mining.drops_crumbs`, G-0039 part B) it stays where it was cut as a LOOSE crumb
+    /// of its own material (any FIXED/held flag cleared, so it falls), noted as removed (mined) and dropped; the
+    /// material doesn't change, so the ledger has nothing to say. Without, it is removed as before.
+    fn mine(&mut self, world: &mut World, x: i64, y: i64, drops: bool) {
+        if !drops {
+            return self.remove(world, x, y);
+        }
+        let crumb = (world.get_cell(x, y) & ID_MASK) | LOOSE;
+        if world.set_cell(x, y, crumb) {
+            self.chunks.insert(world.chunk_of(x, y));
+            self.removed.push((x, y));
+            self.dropped.push((x, y));
+        }
+    }
+}
+
+/// Can mining take pixel byte `cell`? Breakable, and, when mining drops crumbs, not already a loose crumb (a crumb is
+/// a pixel already mined: it falls, packs or is collected; mining it again would cut the same pixel for ever).
+fn minable(cell: u8, t: &Tuning) -> bool {
+    Material::from_u8(cell).is_breakable() && !(t.mining.drops_crumbs && is_loose(cell))
 }
 
 /// Apply a player's dig/place for this tick, with the built-in materials (the tests' shorthand). Returns the chunks
-/// that changed.
+/// that changed. The OLD mining (`mining.drops_crumbs` off): these tests are about which pixels go and how fast;
+/// mining crumbs (part B) have their own tests below.
 #[cfg(test)]
 pub fn act(
     world: &mut World,
@@ -108,7 +146,22 @@ pub fn act(
     t: &Tuning,
     tick: u64,
 ) -> BTreeSet<(i64, i64)> {
-    act_with(world, &MaterialTable::builtin(), p, input, boxes, t, tick).chunks
+    let old = Tuning {
+        mining: crate::collect::MiningTuning {
+            drops_crumbs: false,
+        },
+        ..*t
+    };
+    act_with(
+        world,
+        &MaterialTable::builtin(),
+        p,
+        input,
+        boxes,
+        &old,
+        tick,
+    )
+    .chunks
 }
 
 /// Apply a player's dig/place for this tick. `boxes` are every player's top-left (placing can't trap anyone).
@@ -150,8 +203,8 @@ pub fn act_with(
                     continue;
                 }
                 let (x, y) = (ax.floor() as i64 + dx, ay.floor() as i64 + dy);
-                if world.get(x, y).is_breakable() {
-                    edits.remove(world, x, y);
+                if minable(world.get_cell(x, y), t) {
+                    edits.mine(world, x, y, t.mining.drops_crumbs);
                 }
             }
         }
@@ -159,7 +212,8 @@ pub fn act_with(
 
     if input.place && input.place_tool == PlaceTool::Pour {
         pour(world, table, p, input, (ax, ay), boxes, t, tick, &mut edits);
-    } else if input.place && p.place_wait == 0 {
+    } else if input.place && input.place_tool == PlaceTool::Block && p.place_wait == 0 {
+        // Background walls (G-0039): the two back-wall place tools are `background.rs`'s, not a block in front.
         place_block(world, table, p, input, (ax, ay), boxes, t, &mut edits);
     }
     edits
@@ -334,11 +388,11 @@ fn mine_block(
         (c1y + 1) * BLOCK_PX,
     );
     // Every pixel that can still be mined, with a score: lowest goes first.
-    let air_near = air_pixels_around(world, (x0, y0, x1, y1), 4);
+    let air_near = air_pixels_around(world, (x0, y0, x1, y1), 4, t.mining.drops_crumbs);
     let mut candidates: Vec<(f64, i64, i64)> = Vec::new();
     for y in y0..y1 {
         for x in x0..x1 {
-            if !world.get(x, y).is_breakable() {
+            if !minable(world.get_cell(x, y), t) {
                 continue;
             }
             let from_cursor = (x as f64 + 0.5 - ax).powi(2) + (y as f64 + 0.5 - ay).powi(2);
@@ -373,7 +427,7 @@ fn mine_block(
             break;
         }
         p.mining_budget -= cost;
-        edits.remove(world, x, y);
+        edits.mine(world, x, y, t.mining.drops_crumbs);
         mined += 1;
     }
     if mined == candidates.len() {
@@ -392,8 +446,8 @@ fn mine_block(
                 let inside = x >= x0 && x < x1 && y >= y0 && y < y1;
                 let exposed = [(1, 0), (-1, 0), (0, 1), (0, -1)]
                     .iter()
-                    .any(|(dx, dy)| !world.get(x + dx, y + dy).is_solid());
-                if !inside && exposed && world.get(x, y).is_breakable() {
+                    .any(|(dx, dy)| is_open(world, x + dx, y + dy, t.mining.drops_crumbs));
+                if !inside && exposed && minable(world.get_cell(x, y), t) {
                     ring.push((x, y));
                 }
             }
@@ -404,7 +458,7 @@ fn mine_block(
         let pick =
             (hash01(tick + k as u64, c0x * 31, c0y * 17) * ring.len() as f64) as usize % ring.len();
         let (x, y) = ring[pick];
-        edits.remove(world, x, y);
+        edits.mine(world, x, y, t.mining.drops_crumbs);
     }
 }
 
@@ -416,21 +470,29 @@ fn max_mining_speed(table: &MaterialTable) -> f64 {
         .fold(1e-3, f64::max)
 }
 
-/// Every air pixel within `margin` px of the area (x0, y0)..(x1, y1).
+/// Every open pixel within `margin` of the area: air, and with `crumbs_open` (mining drops crumbs) loose crumbs too,
+/// so mining still erodes from the side it opened (a mined pixel is a crumb now, not air).
 fn air_pixels_around(
     world: &World,
     (x0, y0, x1, y1): (i64, i64, i64, i64),
     margin: i64,
+    crumbs_open: bool,
 ) -> Vec<(i64, i64)> {
     let mut out = Vec::new();
     for y in y0 - margin..y1 + margin {
         for x in x0 - margin..x1 + margin {
-            if !world.get(x, y).is_solid() {
+            if is_open(world, x, y, crumbs_open) {
                 out.push((x, y));
             }
         }
     }
     out
+}
+
+/// Is pixel (x, y) open for mining's purposes: not solid, or (with `crumbs_open`, part B) a loose crumb?
+fn is_open(world: &World, x: i64, y: i64, crumbs_open: bool) -> bool {
+    let cell = world.get_cell(x, y);
+    !Material::from_u8(cell).is_solid() || (crumbs_open && is_loose(cell))
 }
 
 fn dist2(ax: i64, ay: i64, bx: i64, by: i64) -> f64 {
@@ -919,7 +981,26 @@ mod tests {
         };
         let e = act_with(&mut w, &table, &mut p, &dig, &[], &Tuning::default(), 0);
         assert!(!e.removed.is_empty());
+        // Part B (mining crumbs, on by default): every mined pixel stays where it was cut as a loose crumb.
+        assert_eq!(e.dropped, e.removed);
+        assert!(
+            e.removed
+                .iter()
+                .all(|&(x, y)| w.get_cell(x, y) == Material::Dirt as u8 | LOOSE)
+        );
+        assert!(
+            e.ledger.is_empty(),
+            "a crumb is the same pixel: nothing made or lost"
+        );
+        let old = Tuning {
+            mining: crate::collect::MiningTuning {
+                drops_crumbs: false,
+            },
+            ..Tuning::default()
+        };
+        let e = act_with(&mut w, &table, &mut p, &dig, &[], &old, 1);
         assert!(e.removed.iter().all(|&(x, y)| w.get(x, y) == Material::Air));
+        assert!(e.dropped.is_empty());
         let place = PlayerInput {
             place: true,
             aim_x: 124.0,
@@ -1097,5 +1178,39 @@ mod tests {
             first.removed.is_empty(),
             "vacuuming isn't mining (no crumb check)"
         );
+    }
+
+    /// Part B (G-0039, Hearty: "foreground and background mining drops crumbs for every pixel"): mining a block with
+    /// crumbs on turns all 64 of its pixels into crumbs where they were cut, in about the same time as before (a crumb
+    /// is never mined twice), and the ledger stays empty: nothing is made or lost.
+    #[test]
+    fn mining_with_crumbs_turns_a_whole_block_into_crumbs_and_never_mines_one_twice() {
+        let mut w = flat_world();
+        let table = MaterialTable::builtin();
+        let mut p = player_at(100.0, 178.0);
+        let t = Tuning {
+            mining_fringe_chance: 0.0,
+            ..Tuning::default()
+        };
+        assert!(t.mining.drops_crumbs, "on by default");
+        let dig = PlayerInput {
+            dig: true,
+            aim_x: 108.0,
+            aim_y: 204.0,
+            ..Default::default()
+        };
+        let mut dropped = Vec::new();
+        for tick in 0..60 {
+            let e = act_with(&mut w, &table, &mut p, &dig, &[], &t, tick);
+            assert!(e.ledger.is_empty());
+            dropped.extend(e.dropped);
+        }
+        let crumbs = (0..64)
+            .filter(|i| w.get_cell(104 + i % 8, 200 + i / 8) == Material::Dirt as u8 | LOOSE)
+            .count();
+        assert_eq!(crumbs, 64, "the whole block is crumbs (1 s at 80 px/s)");
+        dropped.sort();
+        dropped.dedup();
+        assert_eq!(dropped.len(), 64, "each pixel dropped exactly one crumb");
     }
 }

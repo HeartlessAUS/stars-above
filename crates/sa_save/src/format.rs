@@ -61,8 +61,9 @@ const MAX_BODY_BYTES: usize = 256 * 1024 * 1024;
 
 /// Every section this game knows: its tag, the version it writes (and the newest it reads), and whether a save
 /// without it can still be loaded. Rows are only ever appended (the bridge's `!sky` is the ninth, M3's `aboard`
-/// the tenth).
-const SECTIONS: [(&str, u16, bool); 10] = [
+/// the tenth, M3 F2's `!floating` the eleventh, background walls' `!background` the twelfth, mining crumbs' `crumbs`
+/// the thirteenth).
+const SECTIONS: [(&str, u16, bool); 13] = [
     (INFO, 1, false),
     (WORLD, 1, true),
     (CHUNKS, 1, true),
@@ -73,6 +74,9 @@ const SECTIONS: [(&str, u16, bool); 10] = [
     (SHIPS, 1, false),
     (SKY, 1, false),
     (ABOARD, 1, false),
+    (FLOATING, 1, false),
+    (BACKGROUND, 1, false),
+    (CRUMBS, 1, false),
 ];
 const INFO: &str = "info";
 const WORLD: &str = "world";
@@ -88,6 +92,15 @@ const SHIPS: &str = "ships";
 const SKY: &str = "!sky";
 /// Spike 1 M3 slice B: who stands aboard which ship (`aboard.rs`; optional, written only when someone is).
 const ABOARD: &str = "aboard";
+/// Spike 1 M3 slice F2: ships' rooms and room water (`floating.rs`). Critical (`!`): room water is matter. Written
+/// only when an older build would lose something (room water, doorways, holes).
+const FLOATING: &str = "!floating";
+/// Background walls (G-0039): back-wall chunks that differ from the natural one (`background.rs`). Critical (`!`):
+/// a built back wall holds up the blocks in front. Written only when used.
+const BACKGROUND: &str = "!background";
+/// Background walls part B (G-0039 step 11): each player's collected tally and the mining crumbs waiting to pack
+/// (`crumbs.rs`). Optional (an older build loses only the tallies), written only when used.
+const CRUMBS: &str = "crumbs";
 
 // ------------------------------------------------------------------------------------------------------------
 // What a save holds
@@ -112,6 +125,15 @@ pub struct SaveFile {
     pub sky: crate::SkySection,
     /// Spike 1 M3: who stands aboard which ship (`aboard.rs`). Empty (and not written) when nobody is.
     pub aboard: crate::AboardSection,
+    /// Spike 1 M3 slice F2: ships' rooms and room water (`floating.rs`, section `!floating`). Empty (and not written)
+    /// when no ship has anything an older build would lose.
+    pub floating: crate::FloatingSection,
+    /// Background walls (G-0039): back-wall chunks that differ from the natural one (`background.rs`, section
+    /// `!background`). Empty (and not written) while nobody changed a back wall.
+    pub background: crate::BackgroundSection,
+    /// Background walls part B (G-0039): each player's collected tally and mining crumbs waiting to pack (`crumbs.rs`,
+    /// section `crumbs`). Empty (and not written) while nobody collected anything.
+    pub crumbs: crate::CrumbsSection,
 }
 
 /// Section `info`: who wrote the save and when (shown in F5, never needed to load).
@@ -583,6 +605,18 @@ impl SaveFile {
         if !self.aboard.is_empty() {
             sections.push(raw(ABOARD, &self.aboard)?);
         }
+        // Spike 1 M3 F2: only when an older build would lose something, so every other save stays as before.
+        if !self.floating.is_empty() {
+            sections.push(raw(FLOATING, &self.floating)?);
+        }
+        // Background walls (G-0039): only when a back wall differs from the natural one.
+        if !self.background.is_empty() {
+            sections.push(raw(BACKGROUND, &self.background)?);
+        }
+        // Mining crumbs (G-0039 part B): only when someone collected something or crumbs wait to pack.
+        if !self.crumbs.is_empty() {
+            sections.push(raw(CRUMBS, &self.crumbs)?);
+        }
         pack(&sections)
     }
 
@@ -765,6 +799,9 @@ fn decode_section(
         SHIPS => file.ships = decode_all(data, tag)?,
         SKY => file.sky = decode_all(data, tag)?,
         ABOARD => file.aboard = decode_all(data, tag)?,
+        FLOATING => file.floating = decode_all(data, tag)?,
+        BACKGROUND => file.background = decode_all(data, tag)?,
+        CRUMBS => file.crumbs = decode_all(data, tag)?,
         _ => {}
     }
     Ok(())
@@ -913,6 +950,9 @@ pub(crate) mod tests {
                 }],
                 felt: vec![(9, 12.5, -3.0, 0.25)],
             },
+            floating: Default::default(), // M3 F2: its own tests (`floating.rs`, below)
+            background: Default::default(), // background walls: its own tests (`background.rs`)
+            crumbs: Default::default(),   // mining crumbs: its own tests (`crumbs.rs`)
         }
     }
 
@@ -980,6 +1020,70 @@ pub(crate) mod tests {
             no_aboard(),
             "an empty sky: the older build loads it all"
         );
+    }
+
+    /// Spike 1 M3 slice F2 (the plan: "an older build must never save over room water it can't read"): a build from
+    /// before F2 (the first ten rows of the table) refuses a save holding room water (`UnknownCritical`, so the save
+    /// is kept aside), and a save with no `!floating` section is exactly what that build wrote and still loads.
+    #[test]
+    fn a_build_without_floating_refuses_a_save_holding_room_water() {
+        let old_table = &SECTIONS[..10];
+        let mut s = sample();
+        s.floating.ships.push(crate::ShipRoomsSave {
+            id: 4,
+            w: 2,
+            h: 1,
+            kinds: vec![(0, 2)],
+            rooms: vec![(1, 2)],
+            water: vec![2],
+            ..Default::default()
+        });
+        let holding = unpack_sections(&s.to_bytes().unwrap()).unwrap();
+        let Err(e) = read_sections_knowing(holding, old_table) else {
+            panic!("a build without F2 loaded a save holding room water");
+        };
+        assert_eq!(
+            e,
+            SaveError::UnknownCritical {
+                tag: "!floating".into(),
+                version: 1
+            }
+        );
+        let dry = unpack_sections(&sample().to_bytes().unwrap()).unwrap();
+        let loaded = read_sections_knowing(dry, old_table).unwrap();
+        assert_eq!(
+            loaded.file,
+            sample(),
+            "no room water: the older build loads it all"
+        );
+    }
+
+    /// Background walls (G-0039): a build from before them (the first eleven rows of the table) refuses a save
+    /// holding a changed back wall (`UnknownCritical`, so the save is kept aside), and a save whose back walls
+    /// nobody changed has no `!background` section and still loads there.
+    #[test]
+    fn a_build_without_background_refuses_a_save_holding_back_walls() {
+        let old_table = &SECTIONS[..11];
+        let mut s = sample();
+        s.background.chunks.push(crate::BackChunkSave {
+            cx: 2,
+            cy: 9,
+            cells: vec![0x83; 4096],
+        });
+        let holding = unpack_sections(&s.to_bytes().unwrap()).unwrap();
+        let Err(e) = read_sections_knowing(holding, old_table) else {
+            panic!("a build without background walls loaded a save holding one");
+        };
+        assert_eq!(
+            e,
+            SaveError::UnknownCritical {
+                tag: "!background".into(),
+                version: 1
+            }
+        );
+        let plain = unpack_sections(&sample().to_bytes().unwrap()).unwrap();
+        let loaded = read_sections_knowing(plain, old_table).unwrap();
+        assert_eq!(loaded.file, sample(), "no back wall changed: loads it all");
     }
 
     /// Merge of the bridge (`!sky`) and M3 slice B (`aboard`): a save holding both writes both, in table order, and

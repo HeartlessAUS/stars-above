@@ -98,7 +98,7 @@ impl Pass<'_> {
 
     /// How close (px) to a player's box water counts as "beside the player": as far as water flows sideways in one
     /// step (`water_spread`, at least 1), so water this close can reach the space a moving box leaves in one step.
-    fn beside_player_px(&self) -> i64 {
+    pub(super) fn beside_player_px(&self) -> i64 {
         self.t.water_spread.max(1)
     }
 
@@ -111,7 +111,7 @@ impl Pass<'_> {
     }
 
     /// Can water move into (x, y)? Empty air, and (with "push water" on) not inside a player's box.
-    fn free_for_liquid(&self, x: i64, y: i64) -> bool {
+    pub(super) fn free_for_liquid(&self, x: i64, y: i64) -> bool {
         self.is_air(x, y) && !(self.t.water_displace && self.player_at(x, y))
     }
 
@@ -400,7 +400,12 @@ impl Pass<'_> {
     /// the x of the first free cell there within `water_search_px` (a lower spot on the pool's surface), if any.
     /// A player's box ends the search like a wall (with "push water" on).
     fn gap_below(&self, x: i64, y: i64, dx: i64) -> Option<i64> {
-        for s in 1..=self.gap_range() {
+        let range = self.gap_range();
+        // Run 5b (E-0016): the same answer from cached bits, without walking up to 128 pixels (`gap_cache.rs`).
+        if let Some(answer) = self.gap_cached(x, y + 1, dx, range) {
+            return answer;
+        }
+        for s in 1..=range {
             let nx = x + dx * s;
             if self.free_for_liquid(nx, y + 1) {
                 return Some(nx);

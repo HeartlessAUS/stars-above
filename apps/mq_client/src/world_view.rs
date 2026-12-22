@@ -22,10 +22,11 @@
 //!   picture of its own in [`WorldView::sky`] (`sky_view.rs`), drawn by `main.rs` after the placeholder planet.
 
 use crate::debug_panel::Tools;
-use crate::look_view::{SourceKey, TurnedCache};
+use crate::look_view::{GapLook, SourceKey, TurnedCache};
 use crate::sky_view::SkyLayer;
 use macroquad::prelude::*;
 use sa_client::camera::ViewCamera;
+use sa_client::look::air_pocket; // M3 run 6a (E-0021)
 use sa_client::look::picture_stamp::PictureStamp;
 use sa_client::look::pixel_turn::Sprite;
 use sa_client::look::underlay;
@@ -34,7 +35,8 @@ use sa_client::picture_queue::PictureQueue;
 use sa_client::session::{ClientPiece, Session};
 use sa_client::support_view::{Shade, SupportView};
 use sa_client::view::{
-    TILE_PX, chunk_in_tile, chunk_rgba, piece_rgba, shortest, tile_copy_x, tile_counts, tile_rgba,
+    TILE_PX, chunk_in_tile, chunk_rgba_shaded, piece_rgba, shortest, tile_copy_x, tile_counts,
+    tile_rgba_shaded,
 };
 use sa_net::{PlaceTool, RemoveTool};
 use sa_server::{DIG_RADIUS_PX, PLAYER_H, PLAYER_W};
@@ -58,6 +60,10 @@ pub struct WorldView {
     pub queue: PictureQueue,
     /// Spike 1 bridge K7: the sky's stored chunks, a small picture each (`sky_view.rs`), fed by the same queue.
     pub sky: SkyLayer,
+    /// Background walls (G-0039): how bright back walls are drawn (setting `look.background_shade`, set by `main.rs`
+    /// every frame) and the value the pictures were built with (a change rebuilds them all).
+    pub back_shade: f64,
+    built_back_shade: f64,
 }
 
 /// A changed chunk that has waited this many frames is rebuilt before nearer ones (Spike 1 M0, D1). WHY half a second:
@@ -141,6 +147,21 @@ impl Screen {
     }
 }
 
+/// Fix run 8 (E-0039): one floating piece's underlay as cached: its texture, the key it was made from, its top-left
+/// world pixel and the part of the texture in use (w, h; the texture only grows, see [`upload_grow`]).
+type UnderlayPicture = (Texture2D, UnderlayKey, (i64, i64), (u16, u16));
+
+/// Fix run 8 (E-0044): where to draw a picture whose exact screen corners are (`x0`, `y0`) top-left and (`x1`, `y1`)
+/// bottom-right: both corners rounded to whole screen pixels, as `(x, y, size)`. WHY: zoomed out, a 512 px tile is
+/// e.g. 163.84 screen px wide; rounding only the corner and keeping the fractional width leaves a 1-pixel gap between
+/// neighbours on some columns, and the dark backdrop showed through as grid lines in the sky. Callers pass the far
+/// corner worked out the SAME way as the neighbour's near corner (not `x0 + width`, which differs by float error), so
+/// a picture's right edge is exactly its neighbour's left edge.
+pub fn snapped(x0: f32, y0: f32, x1: f32, y1: f32) -> (f32, f32, Vec2) {
+    let (x0, y0) = (x0.round(), y0.round());
+    (x0, y0, vec2(x1.round() - x0, y1.round() - y0))
+}
+
 impl WorldView {
     /// Bring the pictures up to date with the session's copy of the world: every changed chunk joins the queue, and
     /// at most `budget` of them are rebuilt this frame, nearest the camera (`cam`, world pixels) first, with any that
@@ -150,15 +171,23 @@ impl WorldView {
         if self.tiles.is_empty()
             || self.built_generation != session.generation
             || self.built_materials != session.materials_version
+            || self.built_back_shade != self.back_shade
         {
             let (across, down) = tile_counts(&session.world);
+            let shade = self.back_shade;
             self.tiles = (0..down)
                 .flat_map(|ty| (0..across).map(move |tx| (tx, ty)))
                 .map(|(tx, ty)| {
                     let t = Texture2D::from_rgba8(
                         TILE_PX as u16,
                         TILE_PX as u16,
-                        &tile_rgba(&session.world, &session.surface, &session.materials, tx, ty),
+                        &tile_rgba_shaded(
+                            &session.world,
+                            &session.surface,
+                            &session.materials,
+                            (tx, ty),
+                            shade,
+                        ),
                     );
                     t.set_filter(FilterMode::Nearest); // crisp pixels, no blur
                     TileTex { tx, ty, texture: t }
@@ -166,6 +195,7 @@ impl WorldView {
                 .collect();
             self.built_generation = session.generation;
             self.built_materials = session.materials_version;
+            self.built_back_shade = self.back_shade;
             self.sky.rebuild_all(session); // Spike 1 bridge K7
             session.take_redraw();
             self.queue.clear();
@@ -185,7 +215,13 @@ impl WorldView {
             }
             let (tx, ty, ox, oy) = chunk_in_tile(cx, cy);
             let image = Image {
-                bytes: chunk_rgba(&session.world, &session.surface, &session.materials, cx, cy),
+                bytes: chunk_rgba_shaded(
+                    &session.world,
+                    &session.surface,
+                    &session.materials,
+                    (cx, cy),
+                    self.back_shade,
+                ),
                 width: CHUNK_PX as u16,
                 height: CHUNK_PX as u16,
             };
@@ -210,11 +246,15 @@ impl WorldView {
             if x > screen.sw || y > screen.sh || x + size < 0.0 || y + size < 0.0 {
                 continue;
             }
+            // Fix run 8 (E-0044): both corners on whole pixels, the far one worked out as the next tile's near one,
+            // so neighbouring tiles meet with no gap.
+            let (x1, y1) = screen.at_exact(left + TILE_PX as f64, ((tile.ty + 1) * TILE_PX) as f64);
+            let (x, y, size) = snapped(x, y, x1, y1);
             let params = DrawTextureParams {
-                dest_size: Some(vec2(size, size)),
+                dest_size: Some(size),
                 ..Default::default()
             };
-            draw_texture_ex(&tile.texture, x.round(), y.round(), WHITE, params);
+            draw_texture_ex(&tile.texture, x, y, WHITE, params);
         }
     }
 }
@@ -293,6 +333,10 @@ pub fn draw_active_chunks(screen: &Screen, session: &Session) {
     }
 }
 
+/// M3 run 6a (E-0021): one floating piece's air-pocket picture (none when it has no pockets), the tick it was made
+/// for, and its top-left world pixel.
+type PocketPicture = (Option<Texture2D>, u64, (i64, i64));
+
 /// Falling pieces' pictures on the graphics card (M4 slice 2): one small see-through texture per piece, made once
 /// when the piece appears ([`sa_client::view::piece_rgba`]) and dropped when it goes. Visual bench (G-0028): with
 /// `look.rotation` pixel_locked or rotsprite, a turned piece is drawn from a turned copy instead ([`TurnedCache`]).
@@ -311,8 +355,13 @@ pub struct PieceLayer {
     built: Option<PictureStamp>,
     /// Fix run 4: whether the pictures were made with rooms filled (`look.ship_gaps`), from `built`.
     built_filled: bool,
-    /// Fix run 4: each floating piece's underlay, the key it was made from, and its top-left world pixel.
-    underlays: std::collections::BTreeMap<u32, (Texture2D, UnderlayKey, (i64, i64))>,
+    /// Fix run 4: each floating piece's underlay, the key it was made from, its top-left world pixel and (fix run 8,
+    /// E-0039) the part of its texture in use (w, h): the texture only grows, see [`upload_grow`].
+    underlays: std::collections::BTreeMap<u32, UnderlayPicture>,
+    /// M3 run 6a (E-0021): each floating piece's air pockets drawn as water (`look/air_pocket.rs`), the tick it was
+    /// made for, and its top-left world pixel; and how near a piece pockets count (`look.air_pocket_px`, 0 = off).
+    pockets: std::collections::BTreeMap<u32, PocketPicture>,
+    pocket_px: i64,
     /// Visual bench: the pixel styles' turned copies, per piece and angle step (bounded, `look_view.rs`).
     pub turned: TurnedCache,
 }
@@ -327,14 +376,21 @@ type UnderlayKey = (u32, u32, [u64; 3]);
 const UNDERLAY_MAX_MOVE_PX: f64 = 2.0;
 
 impl PieceLayer {
-    /// Make pictures for new pieces, drop the ones whose pieces are gone. `filled` = `look.ship_gaps` is "filled".
+    /// Make pictures for new pieces, drop the ones whose pieces are gone. `gaps.filled` = `look.ship_gaps` is
+    /// "filled"; `gaps.air_pocket_px` (M3 run 6a) how near a floating piece air pockets are drawn as water.
     /// A new world, a materials reload or a rooms-setting change drops every cached picture first (the turned copies
     /// too): fix run 6 (E-0019), a new world's piece 1 was drawn with the last world's piece-1 picture, stretched.
-    pub fn sync(&mut self, session: &Session, filled: bool) {
+    pub fn sync(&mut self, session: &Session, gaps: GapLook) {
+        let filled = gaps.filled;
+        if gaps.air_pocket_px != self.pocket_px {
+            self.pockets.clear();
+            self.pocket_px = gaps.air_pocket_px;
+        }
         let now = PictureStamp::of(session, filled);
         if PictureStamp::must_redraw(self.built, now) {
             self.textures.clear();
             self.underlays.clear();
+            self.pockets.clear();
             self.turned.clear();
             self.built = Some(now);
             self.built_filled = filled;
@@ -345,15 +401,22 @@ impl PieceLayer {
         });
         self.underlays
             .retain(|id, _| session.pieces.contains_key(id));
+        self.pockets.retain(|id, _| session.pieces.contains_key(id));
         for p in session.pieces.values() {
             if self.textures.contains_key(&p.id) || p.w <= 0 || p.h <= 0 {
                 continue;
             }
+            let started = std::time::Instant::now(); // fix run 10b (E-0048): the remake's time, for the speed CSV
             let bytes = piece_bytes(p, session, filled, true);
+            // Fix run 10b (E-0048): count the pictures remade, for the agent's speed CSV.
+            crate::speed_log::note_part(crate::speed_log::Part::PieceTextures, 1);
+            crate::speed_log::note_part(crate::speed_log::Part::PieceTexturePx, (p.w * p.h) as u64);
             let t = Texture2D::from_rgba8(p.w as u16, p.h as u16, &bytes);
             t.set_filter(FilterMode::Nearest); // crisp pixels, even turned
             let wk = session.room_water_key(p.id);
             self.textures.insert(p.id, (t, p.version, wk));
+            let us = started.elapsed().as_micros() as u64;
+            crate::speed_log::note_part(crate::speed_log::Part::PieceTextureUs, us);
         }
     }
 
@@ -375,18 +438,74 @@ impl PieceLayer {
                 p.pose.angle.to_bits(),
             ],
         );
-        if self.underlays.get(&p.id).is_none_or(|(_, k, _)| *k != key) {
+        if self
+            .underlays
+            .get(&p.id)
+            .is_none_or(|(_, k, _, _)| *k != key)
+        {
             let sprite = piece_sprite(p, session, true, false);
+            crate::speed_log::note_part(crate::speed_log::Part::Underlays, 1); // fix run 10b (E-0048)
             let u = underlay::build(&sprite, |_, _| false, (p.pose.x, p.pose.y), p.pose.angle);
-            let t = Texture2D::from_rgba8(
-                u.sprite.w.max(1) as u16,
-                u.sprite.h.max(1) as u16,
-                &u.sprite.to_bytes(),
-            );
-            t.set_filter(FilterMode::Nearest);
-            self.underlays.insert(p.id, (t, key, (u.left, u.top)));
+            let (w, h) = (u.sprite.w.max(1) as u16, u.sprite.h.max(1) as u16);
+            let old = self.underlays.remove(&p.id).map(|(t, _, _, _)| t);
+            let t = upload_grow(old, w, h, u.sprite.to_bytes());
+            self.underlays
+                .insert(p.id, (t, key, (u.left, u.top), (w, h)));
         }
-        let Some((t, _, (left, top))) = self.underlays.get(&p.id) else {
+        let Some((t, _, (left, top), (w, h))) = self.underlays.get(&p.id) else {
+            return;
+        };
+        let (sx, sy) = screen.at(*left as f64, *top as f64);
+        // Fix run 8 (E-0039): only the top-left w × h of the (grow-only) texture is this tick's underlay.
+        let params = DrawTextureParams {
+            dest_size: Some(vec2(screen.len(*w as f64), screen.len(*h as f64))),
+            source: Some(Rect::new(0.0, 0.0, *w as f32, *h as f32)),
+            ..Default::default()
+        };
+        draw_texture_ex(t, sx.round(), sy.round(), WHITE, params);
+    }
+
+    /// M3 run 6a (E-0021): draw piece `p`'s air pockets as water (`look/air_pocket.rs`) if it floats and pockets are
+    /// on, remaking them once a tick (the water refills tick by tick). Drawn before every piece, so underlays and
+    /// pictures lie on top.
+    fn draw_pockets(&mut self, screen: &Screen, session: &Session, p: &ClientPiece) {
+        let Some(info) = session.float_info(p.id).filter(|_| self.pocket_px > 0) else {
+            return;
+        };
+        let Some(server) = session.server_pieces().get(&p.id) else {
+            return;
+        };
+        let tick = session.tick_count();
+        if self.pockets.get(&p.id).is_none_or(|(_, t, _)| *t != tick) {
+            let zone = air_pocket::Zone::around(server.bounds(), self.pocket_px);
+            let height = session.world.size().height_px();
+            let colour = |x: i64, y: i64| {
+                sa_client::view::pixel_colour(&session.world, &session.materials, x, y, 0, height)
+            };
+            let u = air_pocket::air_pockets(
+                &session.world,
+                &session.materials,
+                zone,
+                info.waterline,
+                colour,
+            );
+            // No pocket at all (the usual case for a resting boat): no picture to make or draw.
+            let any = u.sprite.px.iter().any(|px| px[3] != 0);
+            if any {
+                crate::speed_log::note_part(crate::speed_log::Part::Pockets, 1); // fix run 10b (E-0048)
+            }
+            let t = any.then(|| {
+                let t = Texture2D::from_rgba8(
+                    u.sprite.w.max(1) as u16,
+                    u.sprite.h.max(1) as u16,
+                    &u.sprite.to_bytes(),
+                );
+                t.set_filter(FilterMode::Nearest);
+                t
+            });
+            self.pockets.insert(p.id, (t, tick, (u.left, u.top)));
+        }
+        let Some((Some(t), _, (left, top))) = self.pockets.get(&p.id) else {
             return;
         };
         let (sx, sy) = screen.at(*left as f64, *top as f64);
@@ -405,9 +524,18 @@ impl PieceLayer {
     /// it rounded too keeps the picture exactly where sand and players feel it. Visual bench (G-0028): where it goes
     /// and how it turns come from the look ([`Look::place_piece`]); the default is exactly the rule above.
     pub fn draw(&mut self, screen: &Screen, session: &Session) {
+        use crate::speed_log::{Part, note_part};
         self.turned.begin_frame();
+        // M3 run 6a (E-0021): every floating piece's air pockets first, so no pocket is drawn over a neighbour.
+        let t = std::time::Instant::now(); // fix run 10b (E-0048): the parts' times, for the agent's speed CSV
         for p in session.pieces.values() {
+            self.draw_pockets(screen, session, p);
+        }
+        note_part(Part::PocketsUs, t.elapsed().as_micros() as u64);
+        for p in session.pieces.values() {
+            let t = std::time::Instant::now();
             self.draw_underlay(screen, session, p); // fix run 4 (E-0011): before the picture, so it lies under it
+            note_part(Part::UnderlaysUs, t.elapsed().as_micros() as u64);
             let Some((t, _, _)) = self.textures.get(&p.id) else {
                 continue;
             };
@@ -440,9 +568,11 @@ impl PieceLayer {
             };
             let turn = screen.look().turn;
             let filled = self.built_filled;
+            let t = std::time::Instant::now();
             let turned =
                 self.turned
                     .get(key, || piece_sprite(p, session, filled, true), turn, step);
+            note_part(Part::TurnedUs, t.elapsed().as_micros() as u64);
             let params = DrawTextureParams {
                 dest_size: Some(vec2(w, h)),
                 ..Default::default()
@@ -450,6 +580,38 @@ impl PieceLayer {
             draw_texture_ex(&turned.texture, sx, sy, WHITE, params);
         }
     }
+}
+
+/// Fix run 7 (E-0039): a picture on the graphics card holding `bytes` (`w` × `h`), reusing `old` (filling it in place)
+/// rather than making a new texture. WHY: a floating boat's underlay is remade every tick it bobs, and making a new
+/// texture each time (and dropping the last one, still in use by the frame the GPU is drawing) cost ~6 ms of the
+/// window's frame on tick frames, nearly a whole 144 Hz refresh; filling the same texture costs a fraction of that.
+///
+/// Fix run 8 (E-0039, the rest): the texture only ever GROWS. Fix run 7 reused it only at exactly the same size, but a
+/// rocking boat's underlay changes size by a pixel or two as it tilts, so it was still remade on about 1 frame in 7.
+/// Now `bytes` go into the top-left corner of a texture at least that big (drawn with a source rectangle of `w` × `h`),
+/// and a new texture is made only when the underlay is bigger than any before: a few times while a boat first rocks,
+/// then never. No new number: the size is the biggest seen.
+fn upload_grow(old: Option<Texture2D>, w: u16, h: u16, bytes: Vec<u8>) -> Texture2D {
+    let image = Image {
+        bytes,
+        width: w,
+        height: h,
+    };
+    let t = match old {
+        Some(t) if t.width() as u16 >= w && t.height() as u16 >= h => t,
+        old => {
+            // Bigger than any before (or the first): a new texture, as big as both, see-through until filled.
+            let (tw, th) = old.map_or((w, h), |t| {
+                ((t.width() as u16).max(w), (t.height() as u16).max(h))
+            });
+            let t = Texture2D::from_rgba8(tw, th, &vec![0; tw as usize * th as usize * 4]);
+            t.set_filter(FilterMode::Nearest);
+            t
+        }
+    };
+    t.update_part(&image, 0, 0, w as i32, h as i32);
+    t
 }
 
 /// Where and how piece `p` is drawn this frame (the same [`PiecePlace`] [`PieceLayer::draw`] uses), so the ship's
@@ -480,13 +642,18 @@ fn piece_bytes(p: &ClientPiece, session: &Session, filled: bool, water: bool) ->
         .then(|| session.ship_room_pixels(p.id))
         .flatten()
         .filter(|(w, h, _)| (*w, *h) == (p.w, p.h));
-    if let Some((_, _, mask)) = rooms {
+    if let Some((w, h, mask)) = rooms {
         for (i, _) in mask
             .iter()
             .enumerate()
             .filter(|(i, room)| **room && p.cells[*i] == 0)
         {
             bytes[i * 4..i * 4 + 4].copy_from_slice(&underlay::ROOM_RGBA);
+        }
+        // Run 5a (E1): doorways in the room's dark, part see-through, so a cabin's roof doesn't hover.
+        let doors = underlay::doorway_pixels(&p.cells, &mask, w, h);
+        for (i, _) in doors.iter().enumerate().filter(|(_, d)| **d) {
+            bytes[i * 4..i * 4 + 4].copy_from_slice(&underlay::DOORWAY_RGBA);
         }
     }
     let wet = water
@@ -720,7 +887,9 @@ pub fn draw_cursor(
             let ring = screen.len(t.pour_radius_px).max(2.0);
             draw_circle_lines(sx, sy, ring, 2.0, place_colour);
         }
-        PlaceTool::Block => {
+        // Background walls (G-0039): mining the back wall shows the dig cursor (the same blocks are targeted).
+        PlaceTool::MineBack => draw_dig_cursor(screen, t, (ax, ay)),
+        PlaceTool::Block | PlaceTool::PlaceBack => {
             let (bx, by) = (
                 (ax / BLOCK_PX as f64).floor() * BLOCK_PX as f64,
                 (ay / BLOCK_PX as f64).floor() * BLOCK_PX as f64,

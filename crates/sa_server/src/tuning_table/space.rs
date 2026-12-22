@@ -77,6 +77,8 @@ fn air() -> Vec<TuningRow> {
         TuningRow::float("space.atmosphere_top_px", 0.0, 8000.0, |t| &mut t.space.atmosphere_top_px)
             .label("edge of space (px)")
             .help("The edge of space (px above the average ground): no air, drag or heat above it, and no getting out.")
+            // M3 run 5b (finding 4): what a move costs, when blocks in the sky are below it.
+            .risk("moving it while blocks in the sky are below it rebuilds what holds them up: a hitch each move")
             .legacy("Space(AtmosphereTop)"),
         TuningRow::float("space.scale_height_px", 50.0, 2000.0, |t| &mut t.space.scale_height_px)
             .label("air thins every (px)")
@@ -129,7 +131,7 @@ fn ships() -> Vec<TuningRow> {
             .legacy("Space(ExitRule)")
             .yours("space.exit_rule"),
         TuningRow::float("space.lost_above_px", 4000.0, 100_000.0, |t| &mut t.space.lost_above_px)
-            .label("lost-above line (px) (!) low: ceiling")
+            .label("lost-above line (px) (!)")
             .help("The lost-above line (px above the average ground): pieces nobody rides leave there; ridden ships meet a ceiling.")
             .risk("low: ridden ships hit the ceiling sooner")
             .legacy("Space(LostAbove)"),

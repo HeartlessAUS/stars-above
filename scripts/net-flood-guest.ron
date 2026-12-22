@@ -31,6 +31,11 @@
         Check(SeesRoomWater(client: 1, min: 200, max: 1408, exact: false)), // flooding: news up to 4 ticks old
         Wait(900),                                            // 25 s: the hold full, the water still
         Check(SeesRoomWater(client: 0, min: 1100, max: 2600, exact: true)),
+        // Fix run 8 (E-0041): the water the boat pushes aside now raises the sea beside it instead of landing on its
+        // deck, and the hold's last few pixels trickle in a little longer: at 25 s the host had 1,889 and the guest
+        // (news up to 4 ticks old) 1,887. Wait until the guest's picture matches (measured: 1 tick later, 1,890 px,
+        // exactly the host's), then check.
+        WaitUntil(SeesRoomWater(client: 1, min: 1100, max: 2600, exact: true), 60),
         Check(SeesRoomWater(client: 1, min: 1100, max: 2600, exact: true)),
         Check(BytesAverage(client: 1, max: 30000)),           // P2's budget for a sinking ship: ≤ 30 KB/s
         WaitUntilAgree(120),

@@ -76,11 +76,52 @@ impl SkyLayer {
             if x > screen_width() || y > screen_height() || x + size < 0.0 || y + size < 0.0 {
                 continue;
             }
+            // Fix run 8 (E-0044): both corners on whole pixels, the far one worked out exactly as the next picture's
+            // near one, so neighbouring sky pictures meet with no gap (the seam lines Hearty saw zoomed out).
+            let (next_mx, y1) = screen.at(
+                ((cx + 1) * CHUNK_PX) as f64 + half,
+                ((cy + 1) * CHUNK_PX) as f64,
+            );
+            let (x, y, size) = crate::world_view::snapped(x, y, next_mx - size / 2.0, y1);
             let params = DrawTextureParams {
-                dest_size: Some(vec2(size, size)),
+                dest_size: Some(size),
                 ..Default::default()
             };
-            draw_texture_ex(t, x.round(), y.round(), WHITE, params);
+            draw_texture_ex(t, x, y, WHITE, params);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::world_view::snapped;
+
+    /// Fail-first for E-0044: at zoom 0.32 a 512 px picture is 163.84 screen px wide. Rounding only the corner (the
+    /// old way) leaves a gap of uncovered pixels between some neighbours; `snapped`, given the far corner worked out
+    /// the same way as the neighbour's near one (as the drawing does), makes every right edge exactly the next
+    /// picture's left edge, at any zoom and camera offset.
+    #[test]
+    fn neighbouring_pictures_meet_without_a_gap() {
+        let mut old_gaps = 0;
+        for zoom in [0.25f64, 0.32, 0.5, 0.77, 1.3] {
+            let size = (512.0 * zoom) as f32;
+            for offset in [0.0f64, 0.3, 0.49, 0.5, 0.71] {
+                // Like `Screen::at_exact`: world → screen in f64, then to f32.
+                let at = |k: i64| (offset + (k * 512) as f64 * zoom) as f32;
+                for k in -6..6 {
+                    let (x, next) = (at(k), at(k + 1));
+                    // The old way: the corner rounded, the width as it was; a pixel column is covered when its
+                    // middle is inside the picture.
+                    if (x.round() + size) < next.round() - 0.5 + 1e-3 {
+                        old_gaps += 1;
+                    }
+                    let (sx, _, s) = snapped(x, 0.0, next, size);
+                    let (nx, _, _) = snapped(next, 0.0, at(k + 2), size);
+                    assert_eq!(sx + s.x, nx, "zoom {zoom}, offset {offset}, picture {k}");
+                    assert_eq!(sx.fract(), 0.0);
+                }
+            }
+        }
+        assert!(old_gaps > 0, "the old rounding left gaps (the bug)");
     }
 }

@@ -34,6 +34,15 @@ Add these after `--agent --script <name>` (or `--agent --replay <folder>`):
 Set `display.vsync` to false in `target/agent/settings.ron` when you want frame ms to be the true cost (with V-sync on
 a frame waits for the screen; `work_ms` still shows the cost).
 
+**The world's own thread in the agent window** (setting `sim.own_thread`): used only with `--realtime`, because a
+plain agent run steps one tick a frame and its checks read the world right after each tick. With `--realtime` and the
+setting on, the ticks run on the simulation thread and the window draws one tick behind; a replay then compares every
+applied tick's check hash with the recording, so "every tick matched" still proves the replay exact. To compare on
+and off, give each run its own settings file (`--settings <file>` holding `"sim.own_thread": Bool(false)`). With the
+thread on, `tick_us` is only the time to hand the tick over; the tick's own time is in `server_us`. When comparing
+frame pacing, read `wall_ms` (when each frame started): `frame_ms` can alternate short and long even while frames
+start evenly.
+
 The speed CSV's columns, one row per frame (the first 10 frames are kept here but left out of the `SPEED` averages):
 
 | Column | Meaning |
@@ -48,6 +57,13 @@ The speed CSV's columns, one row per frame (the first 10 frames are kept here bu
 | `ticks` | Server ticks run this frame (with `--realtime`: 0, 1 or more). |
 | `game_ms` | The game clock's step this frame, after `display.smooth_frames` (even steps = smooth movement), ms. |
 | `wall_ms` | The time since the previous frame started, ms. |
+| `server_us`, `water_us`, `waves_us`, `float_us` | M3 run 5b (E-0016): the server's own time for the frame's ticks, and three parts the columns above don't show: water bodies and the leveller, waves, floating (before and after the physics step), µs. Appended last, so older readers of the CSV still work. |
+
+Headless, `sa_harness --replay <folder>` and `sa_harness <scripts…> --cost` print a `COST` table per run (M3 run 5b):
+the server's tick p50 / p99 / max / average, then each part of the tick (players, floating before and after the
+physics step, pieces, particles, sim, water, support, settle, break-off, waves, news) with its average, p99 and max µs,
+biggest first, and the simulation's chunks stepped and rows of still water skipped a tick. Timings only: no
+fingerprint depends on them. Use a `--profile play` build for real numbers.
 
 ## Writing a script
 ```ron
@@ -727,3 +743,90 @@ floating ones): `water.fall_push` (default 15, 0 = off, ⚠ high values pin you 
 - Detector #9 (window only, `detectors/frames.rs`): frame times spread past `dev.uneven_frames_ms` (8 ms) for
   `dev.uneven_frames_report_s` (10) seconds in a row → an auto-report (trigger `uneven_frames`, area `client`). The
   harness has no frames, so no script sees it.
+
+**Spike 1 M3 run 5b: saves, speed and the piece budget** (track 5b; plan G-0024 "Run 5 spec"). Every older script
+prints its old fingerprint (the speed work changes no pixel).
+- Speed (E-0016): the pixel step skips rows of water that can only stay put (`sa_sim` `motion/still_rows.rs`), finds
+  the surface's gap under a water pixel from cached "is it water?" bits instead of walking up to 128 pixels
+  (`motion/gap_cache.rs`), checks a player's box rows first, and the bodies' rescan stops before a scan it would throw
+  away. `Sim.shortcuts` switches them off for the tests that prove nothing changes (`still_rows_change_nothing`).
+  `--cost` and `--replay` print where each tick's time went (above); the flight log's world rows and slow-tick events,
+  and the F9 report's "Where and when" ("server ticks (last 10 s): p50 … / p99 … / worst …; the worst: sim …"), say
+  it too.
+- Saves (F2): `save-load-room-water` passes now (room water, the room map with doorways and dug holes, the slosh lag
+  and flooding's part-pixels go in the critical `!floating` section, written only when an older build would lose
+  something; frozen fixture `sections/floating-v1.bin`). `save-load-flooding`: the float-boat mid-flood with you on
+  the cabin roof comes back exactly (`SameAsSaved`), and the hold carries on filling as without the load (within 2%:
+  Rapier's contact memory isn't saved, since M6).
+- Piece budget (finding 3, Q-0032 option 1): `max_permanent_pieces` (100, ⚠ 0 = the old way): up to that many pieces
+  afloat or orbiting don't count toward `max_pieces`. F3 shows "Pieces: n / 200 | permanent (floating, orbiting) n /
+  100". `piece-budget-floating` (the limit cut to 1, the planks afloat: a dug shelf still falls) and
+  `piece-budget-floating-off` (budget 0: the shelf waits for ever, the old way).
+- Support band (finding 4): the band reaches no higher than the air row above the highest stored sky chunk, so the
+  edge of space slider far above the sky's blocks rebuilds nothing; ⚠ label on the slider. `sky-edge-slider`
+  (sky-lab at 8,000 px: 160 band rows instead of 928, no full sweep while dragging above the blocks).
+- Joining (E-0023): `net-join-during-drop` with the new check `GuestsBehind(max_ticks)`: a guest's copy may differ
+  from the server only in chunks already on their way to it, none older than `max_ticks` (near a bobbing boat the
+  water changes every tick for ever, so `ClientsAgree` can't hold on any one tick).
+
+### Spike 1 M3 run 5a: ships you can dig and sink (`floating_checks.rs`)
+Checks (the scenario's FIRST ship unless it says otherwise):
+- `Openings(min: 1, max: 9999)` its rooms' opening pixels now · `ShipSunk(true)` sunk now (its highest pixel under
+  the waterline beside it; with `WaitUntil` it times a sinking) · `ShipDug(min: 64, max: 64)` pixels players dug out
+  of ships since the last `Mark` · `AboardShare(min_pct: 100, max_pct: 100)` the share of ticks player 0 was aboard
+  · `SubmergedPeak(min_pct: 0, max_pct: 90)` the most of it under water on any tick since the mark ·
+  `AllShipsRoomWaterPeak(max: 0)` the most water in every room of EVERY ship added up, any tick since the mark ·
+  `FlightLogged("sunk")` the flight log holds an event containing the text.
+- Settings through `Set`: `floating.ships_diggable`, `floating.dig_every_ticks`, `floating.ships_can_sink` ⚠,
+  `floating.unsinkable_max_pct`, `floating.room_water_min_g`, `floating.aboard.snap_to_deck`.
+- Layouts: a ship's `layout` can name a built-in one: `["BOAT"]` (the harbour boat), `["BOAT_SEALED"]`,
+  `["TINY_SHIP"]`. A layout needs no seat (S) or thruster (T): without them nobody can board or drive it.
+- Scenario `harbour`: the sea's beach, a stone quay, the harbour boat moored at its end and a sealed boat further out.
+- Scripts: `dig-ship-hull` (aboard-pad: aim at the tiny ship's wall and dig: one 64 px block comes out, the world
+  isn't touched), `harbour-drops` (planks float, stone sinks, the boat floats level and dry), `walk-the-deck` (stand
+  5 s on the deck while a guest jumps off the bow), `walk-into-cabin` (through the cabin and back, dry then half
+  full), `sinks` (dig the bow below the waterline: lists ≥ 5°, sunk 20–60 s after the dig), `sinking-off-floats`
+  (the same with sinking off: never more than 90% under), `sealed-stays-dry` (60 s of splashing: no water in any
+  room), `harbour-try-it` (Hearty's try-it in one go, riding the boat down; agent-window screenshots).
+  `ship-exit-on-water` runs with flooding on again (E-0022 fixed: `floating.aboard.snap_to_deck`).
+
+### Spike 1 M3 run 6a (polish and checks)
+- `floating.own_splash_px` (0 default, 0–64) and `floating.own_splash_speed` (30 px/s): falling water that lands
+  this close to a floating body moving slower than that makes no wave kick (E-0026: a resting boat's own splash rocked
+  it for ever, so the harbour never fell asleep; `crates/sa_server/src/floating/own_splash.rs`). Off by default: at 16
+  the float-boat falls asleep 1.4° off level and seven older scripts change.
+- Scripts: `harbour-drops` now sets `own_splash_px` 16 and checks `PiecesAwake 0..0` and `Springs 0..0` at 15 s;
+  `harbour-never-sleeps-own-splash-off` (the default, 0: at 40 s a boat is still awake and springs are moving);
+  `boat-tip-air-pockets` (float-boat tipped 30°, pictures while it swings back: no dark sliver, E-0021; drawing
+  only, so headless it checks the totals; window setting `look.air_pocket_px`, 8).
+- Measurement (not a pass mark): `cargo test -p sa_harness --test harbour_sleep -- --ignored --nocapture` prints, a
+  second at a time, what is still awake in the harbour and how many springs move, and which links switch the loop off.
+
+### Fix run 10b (right click, stutter rule, E-0013 rebuilt)
+- New step `Tap(key)` (one-client scripts only): the key goes down and up inside ONE tick, as a quick mouse click does
+  in the window at 144 Hz (2-3 frames a tick). Plain `Hold`/`Release` give every tick its own frame, so they could
+  never show E-0061 (a quick right click arrived at the tick as "place the selected block").
+- Scripts: `right-click-tap-sky` (E-0061: quick right clicks in open sky with water selected place nothing; the place
+  key still places), `player-tilts-ship-in-space` (E-0013 re-created as a script: the boat held 5,800 px up, you stand
+  at its left end 12 s: at most 6°, the old full weight turned it 91°; no longer a replay, no longer XFAIL).
+### Fix run 10a (water above the sea, the spinning block, wall-less rooms)
+- Check `WaterAboveSeaPeakAtLeast(min: 50)`: the most water standing above the sea round a floating body OR a player
+  on any tick since the last `Mark` was at least this (guard scripts that prove a switch still switches;
+  `WaterAboveSeaPeak(max)` is the usual pass mark). Both now also see the ticks of a `ReplayInputs` step, and the
+  reading counts thin pillars (at most 8 px wide, 6 px tall, standing on the sea, not falling water) as well as
+  water beside a body's sides; the sea's surface is read from the sky down, so a hull over the water no longer reads
+  as "the sea".
+- Settings through `Set`: `water.push_max_rise_px` ⚠ (3; -1 off: water a player pushes aside under the sea lands no
+  higher than the open sea's surface + this, spread along the surface beside them, instead of on top of the column
+  above them; only when open water reaches past the push on at least one side, so pools behave as before),
+  `floating.slope_buoyancy_px` ⚠ (48; 0 off: on sloping water the push turns a body at most this wide as if square to
+  the surface, so a small block comes to rest instead of spinning for ever), `floating.wall_less_rooms_go` ⚠ (on: a
+  ship's room with no hull beside or above it and no water in it stops being a room after a dig).
+- Detectors (dev settings): #12 water above the sea (`dev.water_tower_px` 24 for `dev.water_tower_ticks` 30 ticks in a
+  row), #13 a floating piece spinning (`dev.float_spin_turns`, 1 whole turn one way over the last ~10 s).
+- Scripts: `pillar-push-ride-down` (ride the harbour boat down and stand on it sunk: water stays within 32 px / 16 px
+  of the sea, no event), `pillar-push-guard` (the same with `water.push_max_rise_px` -1: pillars of 50 px+ again),
+  `wall-less-cabin-no-room` (cut the boat's whole cabin roof out: the cabin's room goes, the holds stay), and the
+  report-made (private) `pillar-over-sunk-ship`, `pillar-by-sinking-ship`, `floating-block-rests` (no `expect_fail`
+  now) and `water-settles-by-crumbs` (from a report's end save: the water by a gravel heap is still; XFAIL on the
+  moored boat's loop: its bob pushes one water pixel out and the leveller sends it back, for ever).

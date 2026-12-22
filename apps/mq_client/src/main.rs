@@ -39,9 +39,12 @@
 //! red line and keeps the old values. Both are settings (Debug category).
 
 mod agent;
+mod agent_window; // fix run 10b (I-0070): agent windows open behind your work
 mod debug_panel;
 mod dev_settings; // report key (G-0026): the Developer settings for the recorder, the gameplay log, the detectors
+mod dumby; // Dumby (bench/dumby): the sandboxed tester's command channel, action menu and text view
 mod flight_hud; // Spike 1 M1 run 3 (D3-D4): the path line, heat gauge and glow, flight numbers
+mod font_cache; // fix run 8 (E-0040): every letter in the font's atlas before the first frame
 mod frame_pacing_view; // fix run 4 (G-0034, E-0014): the even game clock, the frame cap, the F3 frames line
 mod groundwork; // Spike 1 M0: F3 zone/picture lines, the "nothing made or lost" warning
 mod input;
@@ -57,6 +60,7 @@ mod report_shot; // fix run 5: the report's screenshot, smaller and without a pa
 mod scenario_menu_view; // scenario menu (G-0029): F1, search, categories, favourites on the number keys
 mod seed_world; // Spike 1 bridge (T5): your settings that seed a new world, one loop over the settings table
 mod ship_view;
+mod sim_view; // G-0037: the world's own thread: its settings, F3 line and "fell behind" log note
 mod sky_view; // Spike 1 bridge K7: the sky's stored chunks, a small picture each
 mod space_settings; // Spike 1 M1 run 2: the flying camera, the F3 flight line
 mod speed_log;
@@ -88,6 +92,9 @@ use world_view::{
 /// Window setup. macroquad reads this before opening the window, so settings are loaded here too.
 fn window_conf() -> Conf {
     let (settings, _) = Settings::load(spike0_defs(), &agent::settings_path());
+    if agent::agent_mode() {
+        agent_window::remember_foreground(); // fix run 10b (I-0070): whose keyboard to hand back
+    }
     Conf {
         // Says the role too (M7): "Stars Above: host", "Stars Above: guest (P1)" (net_window.rs).
         window_title: net_window::window_title(agent::agent_mode()),
@@ -160,6 +167,10 @@ struct Game {
     report: report::ReportKey,
     /// Fix run 4 (G-0034, E-0014): the even game clock, the frame cap and the frame numbers. See frame_pacing_view.rs.
     pacing: frame_pacing_view::Pacing,
+    /// G-0037: the once-a-second look at the world's own thread (its "fell behind" note). See sim_view.rs.
+    sim_watch: sim_view::SimWatch,
+    /// Fix run 10b (I-0070): an agent window keeps itself behind your windows. See agent_window.rs.
+    agent_window: agent_window::AgentWindow,
 }
 
 #[macroquad::main(window_conf)]
@@ -169,17 +180,24 @@ async fn main() {
     for w in &warnings {
         eprintln!("settings: {w}");
     }
+    agent_window::early(&settings, agent::agent_mode()); // fix run 10b (I-0070): agent windows go behind at once
     let project_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     // The build stamp: the commit build.rs stamped in, and this program file's date. Printed so run.cmd's window
     // shows it too.
-    let stamp = BuildStamp::for_this_program(env!("SA_BUILD_COMMIT"), &project_root);
+    let stamp = BuildStamp::for_this_program(
+        env!("SA_BUILD_COMMIT"),
+        env!("SA_BUILD_STAMPED_AT"),
+        &project_root,
+    );
     println!("Stars Above: {}", stamp.line(SystemTime::now()));
     // Closing the window asks first (is_quit_requested below), so the world can be saved before quitting (M6).
     prevent_quit();
+    // Fix run 8 (E-0040): no letter is new to the font during play (status lines drew blank letters).
+    font_cache::warm_default_font();
     let mut saves = world_saves::WorldSaves::new(&stamp.commit);
     // M7: `--host` / `--join` (net_window.rs). A guest joins instead of starting a world of its own.
     let launch = net_window::Launch::from_args(&settings);
-    let (mut session, agent) = if agent::agent_mode() {
+    let (mut session, agent) = if agent::agent_mode() && !dumby::on() {
         match agent::AgentRun::start(&project_root, &launch, &settings) {
             Ok((run, session)) => (session, Some(run)),
             Err(e) => {
@@ -238,8 +256,8 @@ async fn main() {
         last_mouse: None,
         fps_smoothed: 60.0,
         lab,
-        debug_open: false,
-        debug_tab: 0,
+        debug_open: debug_panel::tab_from_args().is_some(), // fix run 7: `--panel <tab>` (agent shots)
+        debug_tab: debug_panel::tab_from_args().unwrap_or(0),
         support_on: false,
         support_view: SupportView::new(),
         support_layer: SupportLayer::default(),
@@ -255,6 +273,8 @@ async fn main() {
         look_keys: look_view::LookKeys::default(),
         report,
         pacing: frame_pacing_view::Pacing::default(),
+        sim_watch: sim_view::SimWatch::default(),
+        agent_window: agent_window::AgentWindow::default(),
     };
 
     loop {
@@ -292,6 +312,9 @@ async fn main() {
         }
         // Fix run 4 (E-0014): the game's own frame cap (`display.max_fps`, 0 = none), just before the frame is shown.
         g.pacing.wait_for_cap(&g.settings);
+        // Fix run 10b (I-0070): stay behind your windows. Any `--agent` window (scripts, replays, Dumby's
+        // `--agent --dumby`), not only one running a script.
+        g.agent_window.frame(&g.settings, agent::agent_mode());
         next_frame().await;
     }
     // (The quit save happened in the loop above, before `break`. The only other way out of the loop is the physics
@@ -348,6 +371,10 @@ fn play_frame(g: &mut Game) {
     // Scenario menu (G-0029): its key, keys and clicks first. While it's open, no key or click reaches the game.
     // Not while a report is being typed (merge of report key run 2): F1 then stays the box's, not the menu's.
     let menu_open = !g.report.typing() && scenario_menu_view::frame(g);
+    // G-0037: the world ticks on its own thread while `sim.own_thread` is on (read every frame, so F5 switches it at
+    // once; the session starts the thread at its next update, or brings the server home when switched off).
+    let sim_opts = sim_view::options(&g.settings, g.agent.is_some());
+    g.session.set_sim_thread(sim_opts);
     // Fix run 4 (E-0014): the game clock moves by an even step (`display.smooth_frames`), not each frame's own time,
     // so a slow frame followed by a quick one doesn't make moving things jump (frame_pacing_view.rs).
     let dt = g.pacing.game_dt(get_frame_time() as f64, &g.settings);
@@ -385,6 +412,7 @@ fn play_frame(g: &mut Game) {
         Vec2::from(mouse_position())
     };
     let aim = Screen::new(&g.cam, width).world_at(mouse.x, mouse.y);
+    let place_roles = input::place_key_roles(s, input::active(s, "keys.place") && !over_panel);
     // (The scenario menu's and the report box's keys and clicks are their own: the character stands still.)
     let input = if g.free_camera || menu_open || typing {
         PlayerInput {
@@ -400,13 +428,21 @@ fn play_frame(g: &mut Game) {
             aim_x: aim.0,
             aim_y: aim.1,
             dig: input::active(s, "keys.dig") && !over_panel,
-            place: input::active(s, "keys.place") && !over_panel,
+            // Background walls (G-0039): the place key places a block, mines or builds the back wall
+            // (setting `edit.right_click`); the back-wall jobs are place tools.
+            place: place_roles.0 || place_roles.1 || place_roles.2,
             place_material: PLACEABLE[g.material] as u8,
-            place_tool: g.tools.place,
+            place_tool: match place_roles {
+                (_, true, _) => sa_net::PlaceTool::MineBack,
+                (_, _, true) => sa_net::PlaceTool::PlaceBack,
+                _ => g.tools.place,
+            },
             remove_tool: g.tools.remove,
             ..ship_view::ship_input(s) // M5: E in/out, W thrust, A/D tilt, keys or mouse
         }
     };
+    let input = dumby::drive(g, input); // Dumby (bench/dumby): its keys instead of the keyboard's, with --dumby only
+    let s = &g.settings;
     // Agent mode: the script plays one tick per frame instead of the keyboard and the clock.
     let (aim, material, tools) = match g.agent.as_mut() {
         Some(a) => {
@@ -554,13 +590,20 @@ fn play_frame(g: &mut Game) {
         .clamp(4, 256) as usize;
     let budget = g.pacing.picture_budget(full, ticks > 0, &g.settings);
     let cam_at = (g.cam.wrapped_x(width), g.cam.y);
+    g.view.back_shade = g.settings.float("look.background_shade"); // background walls (G-0039): F5 → Look
+    let synced = std::time::Instant::now(); // fix run 7 (E-0039): the window's parts, for the agent's speed CSV
     g.view.sync(&mut g.session, budget, cam_at);
+    let sync_time = synced.elapsed();
     // Visual bench (G-0028): the look (F5 → Look, F7) decides where moving things sit and how they turn.
     let screen = Screen::with_look(&g.cam, width, look_view::look_from(&g.settings));
     // Spike 1 M1 run 3 (D1): the sky above the world's top edge and the edge-of-space line, behind the world.
     planet_view::draw_sky_above(&screen, &g.session);
     planet_view::draw_edge_line(&screen, &g.session, &g.settings);
+    let drawn = std::time::Instant::now();
     g.view.draw(&screen);
+    if let Some(a) = g.agent.as_mut() {
+        a.window_parts(sync_time, drawn.elapsed());
+    }
     if g.support_on {
         draw_support(g, &screen);
     }
@@ -572,8 +615,14 @@ fn play_frame(g: &mut Game) {
     // The moving things, in the order `MOVING_LAYERS` gives (fix run 4, E-0012: splash drops and waves first, so
     // pieces, ships and players cover them; `sa_client` `look/ground_first.rs`).
     for layer in MOVING_LAYERS {
+        let t = std::time::Instant::now(); // fix run 10b (E-0048): each layer's time, for the agent's speed CSV
         draw_layer(g, &screen, layer);
+        speed_log::note_part(
+            speed_log::Part::of_layer(layer),
+            t.elapsed().as_micros() as u64,
+        );
     }
+    mark(g, speed_log::Mark::LayersDrawn); // fix run 7 (E-0039)
     if g.tools.show_colliders {
         draw_colliders(&screen, &g.session);
     }
@@ -586,10 +635,12 @@ fn play_frame(g: &mut Game) {
     draw_overlay(g, width);
     ship_view::draw_hint(&g.session, &g.settings); // M5: "E: get in", or the flying keys
     flight_hud::draw_hud(&g.session, &g.settings); // Spike 1 M1 run 3 (D4): heat gauge, flight numbers
+    flight_hud::draw_driftmail_notice(&g.session); // fix run 7 (E-0033): "sent off as driftmail" for 3 s
     g.saves.draw_status();
     g.look_keys.draw_banner(); // visual bench: the look preset's name for 2 s after F7
     net_window::draw_banner(&g.session); // M7: a guest's "Joining… 63%" or "The host has left"
     g.net.frame(&g.session);
+    mark(g, speed_log::Mark::OverlayDrawn); // fix run 7 (E-0039)
     if g.support_on {
         draw_support_legend(&g.support_view, g.session.tuning().support.on);
     }
@@ -599,9 +650,11 @@ fn play_frame(g: &mut Game) {
         format!("zoom: {:.2}", g.cam.zoom()),
         look_view::f3_line(&g.settings, 0),
         g.pacing.report_line(&g.settings),
+        g.session.sim_thread_line(), // G-0037: the world thread's tick times, apart from the window's frame times
     ];
     let agent_view = g.agent.as_ref().map(|a| a.report_view());
     (g.report).after_draw(&mut g.session, &g.settings, extra, agent_view);
+    mark(g, speed_log::Mark::Reported); // fix run 7 (E-0039)
     // Fix run 4: this frame's numbers (`ticks` from above: the agent's count, else the server's tick counter's step);
     // an "uneven frames" sentence goes into the gameplay log (`dev.uneven_frames_ms`).
     if let Some(text) = g.pacing.frame_done(ticks, &g.settings) {
@@ -612,6 +665,10 @@ fn play_frame(g: &mut Game) {
     if let Some(second) = g.pacing.take_second() {
         g.report
             .frame_second(g.session.tick_count(), &second, &g.settings);
+    }
+    // G-0037: once a second, a gameplay-log sentence if the world's own thread fell behind (`dev.sim_behind_ticks`).
+    if let Some(text) = (g.sim_watch).frame(get_frame_time() as f64, &mut g.session, &g.settings) {
+        g.report.note(g.session.tick_count(), text);
     }
     // Scenario menu (G-0029): over everything else; the F5 panel stays shut while it's open (its clicks would land on
     // both).
@@ -649,6 +706,7 @@ fn draw_layer(g: &mut Game, screen: &Screen, layer: Layer) {
             // Pieces after the F6 tint: they're not in the grid, so the support colours don't belong on them.
             g.pieces
                 .sync(&g.session, look_view::gaps_filled(&g.settings));
+            g.pieces.turned.threads = g.settings.int("graphics.turn_threads").max(1) as usize; // fix run 10b
             g.pieces.draw(screen, &g.session);
         }
         Layer::ShipParts => ship_view::draw_ships(screen, &g.session), // M5: seats and thruster flames
@@ -715,6 +773,14 @@ fn draw_support(g: &mut Game, screen: &Screen) {
     }
     g.support_layer.sync(&g.support_view);
     g.support_layer.draw(screen, &g.support_view);
+}
+
+/// Fix run 7 (E-0039): an agent window notes that this frame reached milestone `m` (the speed CSV's `mark_*`
+/// columns: where the window's work goes). Nothing in a player's window.
+fn mark(g: &mut Game, m: speed_log::Mark) {
+    if let Some(a) = g.agent.as_mut() {
+        a.mark(m);
+    }
 }
 
 /// The F3 overlay; and, always: the selected block, a broken materials file, and the "newer build" hint.
@@ -822,12 +888,13 @@ fn draw_overlay(g: &mut Game, width: f64) {
             g.cam.target_zoom()
         ),
         format!(
-            "Run: {}/{} | jump: {} or {} | dig: {} | place: {}",
+            "Run: {}/{} | jump: {} or {} | dig: {} | {}: {} (F5 > Look)",
             input::label(s, "keys.left"),
             input::label(s, "keys.right"),
             input::label(s, "keys.jump"),
             input::label(s, "keys.jump_alt"),
             input::label(s, "keys.dig"),
+            s.choice("edit.right_click"), // background walls (G-0039): what the place key does now
             input::label(s, "keys.place")
         ),
         format!(
@@ -853,12 +920,23 @@ fn draw_overlay(g: &mut Game, width: f64) {
         ),
         sim_a,
         sim_b,
+        g.session.sim_thread_line(), // G-0037: "Sim thread: on | tick 8.1 ms (slowest …) | 1 behind …"
     ]);
     // Spike 1 M0: the simulation zone and the picture budget.
     lines.extend(g.groundwork.f3_lines(&g.session, g.view.queue.stats));
     lines.push(water_settings::f3_line(&g.session)); // Spike 1 M2
     lines.extend(space_settings::f3_line(&g.session)); // Spike 1 M1 run 2: riding, the flight numbers
     lines.push(g.session.sky_f3_line()); // Spike 1 bridge run 3 (L5): the sky's numbers
+    // Background walls (G-0039): what is behind the cursor, the totals, and what right click does.
+    let (mx, my) = mouse_position();
+    let cursor = Screen::new(&g.cam, width).world_at(mx, my);
+    lines.push(format!(
+        "{} | right click: {}",
+        g.session.background_f3_line(cursor),
+        s.choice("edit.right_click")
+    ));
+    lines.push(g.session.crumbs_f3_line()); // background walls part B: collected and dropped crumbs
+    lines.extend(g.session.piece_budget_f3_line()); // M3 run 5b (finding 3): pieces and the permanent budget
     lines.push(look_view::f3_line(s, g.pieces.turned.built_this_frame)); // visual bench (G-0028)
     lines.push(g.report.f3_line(&g.session, s)); // report key run 2: "Report: F9 · recorder 12 min, 1.4 MB · 0 …"
     lines.extend([

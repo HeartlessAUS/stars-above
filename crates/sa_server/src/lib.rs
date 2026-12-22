@@ -57,7 +57,11 @@
 //! Coming later: particle `Burst` events instead of whole particle frames (G-0017; the bursts are already collected
 //! in [`Server::particle_news`]).
 
-mod clients;
+mod background;
+mod clients; // background walls (G-0039): mining, building, saving and counting back walls
+// Background walls part B (G-0039): every mined pixel drops a crumb; a block's worth near a player is collected.
+mod collect;
+pub use collect::{BlockWorth, CrumbStats, CrumbsTuning, MiningTuning, bank_block};
 // Spike 1 M0 (G-0020): nothing made or lost, checked every tick (the tools' ledger).
 mod conservation;
 // Spike 1 M0 (G-0020, I-0075): the simulation zone, full speed near players and slower far away.
@@ -102,20 +106,27 @@ pub mod tuning_table;
 mod water;
 // Fix run 2 (E-0007, G-0032): falling water never holds a player up, and carries them down (`water_fall.rs`).
 mod water_fall;
+// Fix run 9 (E-0049): water passes a standing player (`water_round.rs`).
+mod water_round;
 // Spike 1 M2 (G-0023): the water switches (`water_tuning.rs`) and the body-wide water step after the simulation
 // (`water_tick.rs`: bodies and the leveller).
 mod water_tick;
 mod water_tuning;
 // Spike 1 M2 run 2 (G-0023 D–E): surface waves and the current map, the server's side.
 mod water_waves;
+// Spike 1 M3 run 5b: where each tick's time went, part by part (stutter reports explain themselves).
+mod tick_cost;
 pub use sa_sim::water::{Spring, SpringParams, Springs, liquid_lut};
+pub use tick_cost::{PARTS as TICK_PARTS, TickCost, TickPart};
 pub use water_tick::WaterStats;
 pub use water_tuning::WaterTuning;
 pub use water_waves::from_wire as wave_kick_from_wire;
 
+pub use background::{BackgroundTuning, front_is_clear}; // background walls (G-0039)
 pub use clients::{ClientNetStats, NewPiece, apply_chunk, player_chunk};
 pub use conservation::{ConservationReport, Ledger, Mismatch};
 pub use edit::{DIG_RADIUS_PX, Edits, REACH_PX, act_with, aim_point, mining_cells};
+pub use floating::ShipDigStats; // Spike 1 M3 run 5a (E0): digging ships
 pub use floating::{FloatInfo, FloatingStats, FloatingTuning, WATER_DRAG_PER_S};
 pub use floating::{FloodStats, ONE_G_PX, RoomFlow}; // Spike 1 M3 run 4 (D4): flooding
 pub use particle_tuning::ParticleTuning;
@@ -230,6 +241,15 @@ pub struct Server {
     // ---- Spike 1 M3 (G-0024) ----
     /// Floating, flooding and walking aboard between ticks; slice A: the test bench's path (`floating.rs`).
     floating: floating::FloatingState,
+    // ---- Spike 1 M3 run 5b ----
+    /// Where the last tick's time went, part by part (`tick_cost.rs`).
+    tick_cost: TickCost,
+    // ---- Background walls (G-0039) ----
+    /// The back-wall tools, the back walls' "nothing made or lost" ledger and their start (`background.rs`).
+    back: background::BackState,
+    // ---- Background walls part B: mining crumbs (G-0039) ----
+    /// Every player's collected tally, the crumbs flying into players, and the crumb numbers (`collect.rs`).
+    crumbs: collect::CrumbState,
 }
 
 impl Server {
@@ -245,6 +265,7 @@ impl Server {
             sim: Sim::new(world.size()),
             base_versions: save::chunk_versions(&world),
             start_fingerprint: world.fingerprint(),
+            back: background::BackState::new(&world), // background walls (G-0039)
             world,
             players: vec![],
             inputs: HashMap::new(),
@@ -272,6 +293,8 @@ impl Server {
             laps: space::LapLog::default(),
             space: space::SpaceState::default(),
             floating: floating::FloatingState::default(),
+            tick_cost: TickCost::default(),
+            crumbs: collect::CrumbState::default(), // part B: mining crumbs
         }
     }
 
@@ -387,6 +410,7 @@ impl Server {
         }
         self.particles.add_totals(&mut out); // and every flying particle (slices 3–4)
         out[sa_world::Material::Water as usize] += self.room_water_total(); // Spike 1 M3 (D3): water in ships' rooms
+        self.haul_totals(&mut out); // part B: mining crumbs flying into a player
         out
     }
 
@@ -411,6 +435,10 @@ impl Server {
             mix(q.cell as u64);
             mix(q.x.to_bits());
             mix(q.y.to_bits());
+        }
+        let hauls = self.haul_hash(); // part B: crumbs flying into players (0 = none, nothing mixed)
+        if hauls != 0 {
+            mix(hauls);
         }
         h
     }
@@ -449,6 +477,13 @@ impl Server {
             sa_net::JoinMode::Rebuild => self.changed_chunks(),
             sa_net::JoinMode::StreamAll => self.all_chunks(),
         };
+        // Background walls (G-0039): and every chunk whose back wall changed since the start (it goes with them).
+        let mut chunks = chunks;
+        for c in self.changed_back_chunks() {
+            if !chunks.contains(&c) {
+                chunks.push(c);
+            }
+        }
         let pieces: Vec<NewPiece> = self.crumble.pieces().values().map(new_piece).collect();
         let welcome = self.recipe.clone().map(|r| Welcome {
             player: id,
@@ -470,6 +505,8 @@ impl Server {
         self.welcome_extras(id); // the host's feel numbers (M7 step C, `guests.rs`)
         self.welcome_heat(id); // Spike 1 M1 (C5): every hot ship's glow (`space/heat.rs`)
         self.welcome_rooms(id); // Spike 1 M3 run 4 (D6): ships' rooms and room water (`floating/room_news.rs`)
+        self.welcome_ship_backs(id); // background walls (G-0039): ships' mined back walls
+        self.welcome_collected(id); // part B: the guest's own collected tally, if it has one
         self.clients
             .tell_others(id, &ServerMsg::PlayerJoined { id });
         state
@@ -501,6 +538,7 @@ impl Server {
             .world
             .sky_chunks()
             .map(|(cx, cy, _)| (cx, cy))
+            .chain(self.world.back_stored_chunks().map(|(cx, cy, _)| (cx, cy))) // background walls (G-0039)
             .collect();
         if let Some(v) = self.clients.get_mut(id) {
             v.resync(self.tick, size);
@@ -584,6 +622,12 @@ impl Server {
         };
         self.net_us += started.elapsed().as_micros() as u64;
         msgs
+    }
+
+    /// Spike 1 M3 run 5b (E-0023): since which tick chunk `c` has been waiting to go to player `id` (None = it isn't
+    /// waiting, or there's no such player). For the harness's `GuestsBehind` check.
+    pub fn chunk_waiting_since(&self, id: PlayerId, c: (i64, i64)) -> Option<u64> {
+        self.clients.get(id)?.chunk_waiting_since(c)
     }
 
     /// The real world (read-only; changes go through player actions).
@@ -679,7 +723,15 @@ impl Server {
     /// Run one 1/60 s tick (order in the file header) and return the local player's messages (none if there's no
     /// player 0). Guests' messages come from [`Server::messages_for`].
     pub fn tick(&mut self) -> Vec<ServerMsg> {
+        // Spike 1 M3 run 5b: each part's time goes into this tick's TickCost (`tick_cost.rs`); timing only.
+        use tick_cost::TickPart as T;
+        let mut clock = tick_cost::Clock::start();
         self.conservation_begin(); // Spike 1 M0: the totals at the start are taken before the first tick changes anything
+        self.back_conservation_begin(); // background walls (G-0039): the back walls' totals too
+        // Background walls (G-0039): the support numbers carry the back-wall hold line (its setting is appended at
+        // the end of `Tuning`, so it's copied here, like `sim.gravity_g` from `planet_g`).
+        self.tuning.support.background_hold_px = self.tuning.background.hold_px;
+        self.copy_crumb_settings(); // part B: mining crumbs' pack wait, and kept from fading (`collect.rs`)
         self.tick += 1;
         self.crumble.begin_tick();
         self.particles.begin_tick();
@@ -689,7 +741,9 @@ impl Server {
         self.loosen_crumbs(&removed); // the crumb check (and, with F5 "crumbs fly", they fly: `particles.rs`)
         self.ships_drive(); // M5: riders' thrust and tilt, for this physics step
         self.floating_test_bench(); // Spike 1 M3 (A1): a scripted ship path, if a script asked (`floating.rs`)
+        clock.lap(T::Players);
         self.floating_before_physics(); // Spike 1 M3 (C3): the waterline beside every piece; buoyancy for the step
+        clock.lap(T::FloatBefore);
         self.crumble.step(
             &mut self.world,
             &self.materials,
@@ -698,11 +752,14 @@ impl Server {
             &self.tuning,
             &mut self.dirty,
         );
+        clock.lap(T::Pieces);
         self.crumble.update_places(TICK_DT); // Spike 1 M3 (A3): every ship's frame after the step (`place.rs`)
         self.floating_after_physics(); // Spike 1 M3 (B3): felt accelerations; handovers planet ⇄ ship (`floating/`)
         self.ships_after_physics(); // M5: riders move with their ships; a crate thrown out of its hold goes back
         self.space_after_physics(); // Spike 1 M1: the flown ship's laps (`space/flight.rs`)
+        clock.lap(T::FloatAfter);
         self.step_particles(); // chips, splashes and crumbs join the flying particles; they all fly a tick
+        clock.lap(T::Particles);
         // With `held_spreads` on, what the simulation moves counts as a change near held sand too (`held.rs`).
         let before = self
             .tuning
@@ -710,12 +767,16 @@ impl Server {
             .then(|| held::snapshot(&self.world, &self.sim));
         self.water_before_sim(); // Spike 1 M2: this tick's water rules (`water_tick.rs`)
         self.run_sim();
+        self.collect_crumbs(); // part B: a block's worth of crumbs near a player is pulled in (`collect.rs`)
+        clock.lap(T::Sim);
         self.run_water(); // Spike 1 M2: bodies catch up and level (`water_tick.rs`)
+        clock.lap(T::Water);
         if let Some(before) = before {
             let moved = held::moved_since(&self.world, &before);
             self.held_changes.extend(moved);
         }
         self.update_support();
+        clock.lap(T::Support);
         // Resting pieces settle back into pixels; what can't be held becomes rubble (slice 3, `crumble/settle.rs`).
         self.crumble.settle(
             &mut self.world,
@@ -727,6 +788,8 @@ impl Server {
             &mut self.dirty,
         );
         self.collect_particles(); // settle clashes join the flying particles now, so no pixel is between places
+        clock.lap(T::Settle);
+        self.note_permanent(); // run 5b (finding 3): floating and orbiting pieces' own budget (`crumble/budget.rs`)
         self.crumble.break_off(
             &mut self.world,
             &self.materials,
@@ -738,8 +801,19 @@ impl Server {
         // Held generated sand near this tick's changes lets go (Q-0019) BEFORE the news goes out: the chunks it
         // changes join this tick's dirty set, so every outbox gets them.
         self.let_go_held_near_changes();
+        clock.lap(T::BreakOff);
         self.water_end_of_tick(); // Spike 1 M2 run 2: waves step; the bodies note this tick's changes (`water_tick.rs`)
-        self.send_news()
+        clock.lap(T::Waves);
+        let out = self.send_news();
+        clock.lap(T::News);
+        self.tick_cost = clock.finish();
+        out
+    }
+
+    /// Where the last tick's time went, part by part (Spike 1 M3 run 5b, `tick_cost.rs`). Timing only: never steers
+    /// the game.
+    pub fn tick_cost(&self) -> TickCost {
+        self.tick_cost
     }
 
     /// The end of a tick (M7): the changed chunks, the piece news and the particle frame go into every outbox; the
@@ -761,6 +835,8 @@ impl Server {
             ServerMsg::ParticleFrame { tick, dots } => Some((tick, dots)),
             _ => None,
         });
+        news.particles = self.with_haul_dots(news.particles); // part B: crumbs flying into players (`collect.rs`)
+        self.send_collected_news(); // part B: guests whose collected tally changed
         news.waves = self.take_wave_news(); // Spike 1 M2 run 2: this tick's wave kicks (`water_waves.rs`)
         // WHY overwrite: crumble.rs still adds up its own estimate (40 B + a run count per piece); the real number is
         // the encoded size, which only exists once the messages are made (here).
@@ -772,6 +848,7 @@ impl Server {
         self.send_seats_if_changed(); // a ship made or gone: the guests' seats (M5 + M7 merge, `guests.rs`)
         self.send_heat_if_changed(); // Spike 1 M1 (C5): ships' heat, at most every 6 ticks (`space/heat.rs`)
         self.send_room_news(); // Spike 1 M3 run 4 (D6): room maps and room water (`floating/room_news.rs`)
+        self.send_ship_back_news(); // background walls (G-0039): ships' mined back walls (`background/ships.rs`)
         let players = self.players();
         let size = self.world.size();
         (self.clients).note_and_grow(&news, &players, self.tick, &self.tuning.net, size);
@@ -875,19 +952,39 @@ impl Server {
             let boxes: Vec<(f64, f64)> = (self.players.iter())
                 .map(|q| q.world_pos(self.crumble.places()))
                 .collect();
+            // Spike 1 M3 run 5a (E0): aiming at a ship's hull digs the ship, not the world behind it
+            // (`floating/dig.rs`): the world's tools then see the dig key up for this tick.
+            let ship_dig = self.ship_dig_target(i, &input);
+            // Background walls (G-0039): aiming at a ship's room mines the SHIP's back wall, not the world's behind
+            // it (`background/ships.rs`).
+            let ship_back = self.ship_back_target(i, &input);
+            let back_input = PlayerInput {
+                place: input.place && ship_back.is_none(),
+                ..input
+            };
+            let world_input = PlayerInput {
+                dig: input.dig && ship_dig.is_none(),
+                ..input
+            };
             let p = &mut self.players[i];
             // Spike 1 M3 (B3): edits measure a player aboard at their world spot (`floating/aboard_tick.rs`).
             let e = floating::with_world_view(p, self.crumble.places(), |p| {
-                edit::act_with(
+                let mut e = edit::act_with(
                     &mut self.world,
                     &self.materials,
                     p,
-                    &input,
+                    &world_input,
                     &boxes,
                     &self.tuning,
                     self.tick,
-                )
+                );
+                // Background walls (G-0039): the back-wall tool, at the same world spot (`background.rs`).
+                let tool = self.back.tools.entry(p.id).or_default();
+                let (w, m, t) = (&mut self.world, &self.materials, &self.tuning);
+                background::act(w, m, p, tool, &back_input, t, &mut e, &boxes);
+                e
             });
+            self.note_back_edits(&e);
             for &(x, y) in &e.removed {
                 self.sim.wake_around(x, y);
             }
@@ -905,11 +1002,15 @@ impl Server {
                 self.sim.wake_around(x, y);
             }
             self.tell_sim_pixels_written(&e);
+            self.note_dropped_crumbs(&e); // part B: each dropped crumb is a mining crumb (`collect.rs`)
             self.held_changes
                 .extend(e.removed.iter().chain(&e.poured).chain(&e.vacuumed));
             self.conservation.ledger.merge(&e.ledger.0); // what the tools made and removed (Spike 1 M0)
             self.dirty.extend(e.chunks);
             removed.extend(e.removed);
+            let who = self.players[i].id;
+            self.dig_ship(who, ship_dig); // run 5a (E0): `floating/dig.rs`
+            self.mine_ship_back(who, ship_back); // background walls (G-0039): `background/ships.rs`
         }
         removed
     }
@@ -1611,6 +1712,9 @@ mod tests {
         let mut s = pillar_server();
         // Crumbs never fade, so every pixel can be counted.
         s.handle(ClientMsg::Debug(DebugCmd::CrumbFadeS(0.0)));
+        // The old mining (no crumbs, part B off): this test is about the base going and the pillar breaking off;
+        // with crumbs on, the mined base would stay full of crumbs where it was cut.
+        s.tuning.mining.drops_crumbs = false;
         // The slice 2 world: the piece stays a piece once it lands (slice 3's settling is tested in settle_tests.rs).
         slice2(&mut s);
         s.handle(ClientMsg::Input(

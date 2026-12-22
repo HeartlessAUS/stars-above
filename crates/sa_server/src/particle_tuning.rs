@@ -77,6 +77,10 @@ pub struct ParticleTuning {
     pub splash_speed: f64,
     /// Splash water flies at this share of the body's speed (0.6). 0 to 2.
     pub splash_throw_share: f64,
+    /// Fix run 9 (E-0050): a lone water pixel (no water beside it, a drip on the ground) a player splashes flies at most
+    /// this fast (px/s; 120 default ≈ 8 px high at 1 g; 0 = no limit, as before). WHY: a drip got the full splash a
+    /// body of water gets, so landing beside one threw it far up (Hearty: "single drips can rise quite high").
+    pub lone_drip_speed: f64,
 }
 
 impl Default for ParticleTuning {
@@ -99,6 +103,7 @@ impl Default for ParticleTuning {
             splash: SplashAmount::Medium,
             splash_speed: 300.0,
             splash_throw_share: 0.6,
+            lone_drip_speed: 120.0,
         }
     }
 }

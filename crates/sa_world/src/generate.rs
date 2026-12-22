@@ -16,6 +16,7 @@
 //! The numbers below are first guesses, tuned by eye. Each becomes a world-generation setting later
 //! ("options for everything"). Each feature uses its own `SALT_*` so they don't line up with each other.
 
+use crate::background::NaturalBack;
 use crate::coords::BLOCK_PX;
 use crate::material::{HELD, Material};
 use crate::noise;
@@ -96,11 +97,20 @@ fn ground(seed: u64, size: WorldSize) -> World {
     let surfaces: Vec<i64> = (0..wb).map(|bx| surface_block(seed, size, bx)).collect();
 
     // Pass 1, block by block: dirt, stone, sand, caves, bedrock (caves get rounded edges, see `cave_edge`).
+    let mut natural = NaturalBack::default();
     for bx in 0..wb {
         let surface = surfaces[bx as usize];
         let dirt_depth =
             3 + (noise::periodic_1d(seed ^ SALT_DIRT, bx as f64, wb as f64, 16.0) * 2.99) as i64;
         let bedrock_top = hb - 2 - i64::from(noise::hash01(seed ^ SALT_BEDROCK, bx, 0) < 0.4);
+        // Background walls (G-0039): the block column's natural back wall, before any cave is carved (caves keep
+        // their back wall). The top row is set per pixel column in pass 2, from the softened ground line.
+        for _ in 0..BLOCK_PX {
+            natural
+                .dirt_end
+                .push(((surface + dirt_depth + 1) * BLOCK_PX) as i32);
+            natural.bedrock_top.push((bedrock_top * BLOCK_PX) as i32);
+        }
         for by in surface..hb {
             if by >= bedrock_top {
                 world.fill_block(bx, by, Material::Bedrock);
@@ -128,6 +138,9 @@ fn ground(seed: u64, size: WorldSize) -> World {
             }
         }
     }
+    // The natural back wall starts at the softened ground line, where the ground itself starts (G-0039).
+    natural.top = heights.iter().map(|&h| h as i32).collect();
+    world.set_natural_back(natural);
     world
 }
 
@@ -342,6 +355,33 @@ mod tests {
             }
         }
         assert!(cave > 500 && sand > 200, "caves {cave}, sand {sand}");
+    }
+
+    /// Background walls (G-0039): behind the ground is its natural back wall (dirt behind the dirt band, stone below,
+    /// bedrock at the bottom), caves keep theirs, and the sky has none. Changing nothing behind keeps the fingerprint.
+    #[test]
+    fn the_natural_back_wall_is_behind_the_ground_and_caves_but_not_the_sky() {
+        let w = generate(1, WorldSize::SPIKE0);
+        let mut cave_backed = 0;
+        for x in (0..w.size().width_px()).step_by(41) {
+            let s = w.surface_y(x);
+            assert_eq!(w.back_cell(x, s - 1), 0, "nothing behind the sky at x {x}");
+            assert_eq!(
+                w.back(x, s + 2),
+                Material::Dirt,
+                "dirt behind the top at x {x}"
+            );
+            assert_eq!(w.back(x, w.size().height_px() - 1), Material::Bedrock);
+            for y in (s + 80..w.size().height_px() - 40).step_by(8) {
+                if w.get(x, y) == Material::Air {
+                    assert_ne!(w.back_cell(x, y), 0, "a cave at ({x}, {y}) has a back wall");
+                    cave_backed += 1;
+                }
+            }
+        }
+        assert!(cave_backed > 10, "caves checked: {cave_backed}");
+        assert_eq!(w.back_counts(), w.count_back());
+        assert_eq!(w.back_changed_chunks().count(), 0, "nothing stored");
     }
 
     /// The fingerprint of seed 1 on the small test world, made by generator version [`GENERATOR_VERSION`]. Saves

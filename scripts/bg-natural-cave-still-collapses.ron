@@ -1,0 +1,31 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Aim(x, y) is measured from the player's centre, y DOWN; AimStart(x, y) and `from: Start` from
+// the scenario's start corner (where its structures are measured from). Run it:
+//   cargo run -p sa_harness -- bg-natural-cave-still-collapses            (no window, prints PASS/FAIL)
+//   agent window: see scripts/README.md
+#![enable(implicit_some)]
+(
+    title: "Natural back walls hold nothing: the collapse lab's overhang still falls",
+    description: "Background walls (G-0039; Hearty: 'only background you build' holds things up, so digging still collapses caves). The collapse lab's cliff and overhang have the planet's natural back wall behind them; mining the prop under the overhang still breaks it off as one piece, exactly as before back walls existed.",
+    scenario: "collapse-lab",
+    steps: [
+        Debug(Particles(Settle(false))),
+        Debug(Particles(ChipMaxPx(0))),
+        Debug(CrumbFadeS(0.0)),
+        Wait(120),
+        Check(OnGround(true)),
+        // The cliff stands in the air above the planet's ground line, where there is no natural back wall; and no
+        // built one anywhere. (That natural back walls hold nothing is proven in `support.rs`'s unit test.)
+        Check(Background(x: -96, y: -80, w: 64, h: 80, min: 0, max: 0, built: true)),
+        AimStart(-44, -4),              // the middle of the prop's bottom block (-6, -1)
+        Hold(Dig),
+        Wait(60),
+        Release(Dig),
+        Check(BrokenOff(min: 1, max: 1)),
+        Mark("falling"),                // pixels are conserved once the digging stops
+        Wait(180),
+        Check(PixelsConserved),
+        Check(CountAround(what: Firm("stone"), dx: -60, dy: -56, rx: 19, ry: 7, min: 0, max: 0, from: Start)),
+        Check(ClientMatchesServer),
+    ],
+)

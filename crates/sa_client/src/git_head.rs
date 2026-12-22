@@ -39,17 +39,79 @@ pub fn find_git_dir(start: &Path) -> Option<PathBuf> {
     None
 }
 
-/// The files that change when the checked-out commit changes (HEAD, the branch's ref file, packed-refs), as far as
-/// they exist. The build script tells cargo to rebuild the stamp when any of them changes.
+/// The files and folders that change when the checked-out commit changes, as far as they exist. The build script
+/// tells cargo to rebuild the stamp when any of them changes (for a folder, cargo looks at every file inside it).
+///
+/// - `HEAD`, the branch's own file and `packed-refs`, as before;
+/// - `logs/HEAD`, HEAD's history (the "reflog"): git adds a line to it every time the checked-out commit moves
+///   (a commit, a merge, a checkout, a reset);
+/// - if the branch has no file of its own, the folder that file will appear in.
+///
+/// WHY the last two (fix run 9, the stale stamp): when git tidies up ("packs" its refs, which it does by itself now
+/// and then after a commit), the branch's own file is deleted and its commit moves into `packed-refs`. The next
+/// commit CREATES the branch file again, and a file that didn't exist at the last build was never on the watch list,
+/// while `packed-refs` itself doesn't change. So the stamp stopped at the commit git packed (d32cd5f) for every
+/// later build. The reflog changes on every move, and the folder catches the branch file being created.
 pub fn head_files(git_dir: &Path) -> Vec<PathBuf> {
-    let mut files = vec![git_dir.join("HEAD")];
+    let mut files = vec![git_dir.join("HEAD"), git_dir.join("logs").join("HEAD")];
     for dir in ref_dirs(git_dir) {
         if let Some(r) = head_ref(git_dir) {
-            files.push(dir.join(r));
+            let own = dir.join(&r);
+            if !own.is_file() {
+                files.extend(nearest_folder(&own, &dir));
+            }
+            files.push(own);
         }
         files.push(dir.join("packed-refs"));
     }
-    files.into_iter().filter(|f| f.is_file()).collect()
+    files.into_iter().filter(|f| f.exists()).collect()
+}
+
+/// The nearest folder above `file` that exists, no higher than `top` (None if none does).
+fn nearest_folder(file: &Path, top: &Path) -> Option<PathBuf> {
+    let mut dir = file.parent();
+    while let Some(d) = dir {
+        if d.is_dir() {
+            return Some(d.to_path_buf());
+        }
+        if d == top {
+            return None;
+        }
+        dir = d.parent();
+    }
+    None
+}
+
+/// HEAD's history (`logs/HEAD`, the "reflog"): for each move of the checked-out commit, when it happened (seconds
+/// since 1970) and the commit it moved to, oldest first. Empty if git keeps no history here. Each line reads
+/// `<old hash> <new hash> <name> <<email>> <seconds> <time zone>\t<what happened>`.
+pub fn head_moves(git_dir: &Path) -> Vec<(u64, String)> {
+    let Ok(text) = fs::read_to_string(git_dir.join("logs").join("HEAD")) else {
+        return Vec::new();
+    };
+    text.lines().filter_map(parse_move).collect()
+}
+
+/// One reflog line → (seconds, new commit); None if it doesn't look like one.
+fn parse_move(line: &str) -> Option<(u64, String)> {
+    let head = line.split('\t').next()?;
+    let mut words = head.split_whitespace();
+    let _old = words.next()?;
+    let new = words.next().filter(|h| is_hash(h))?;
+    let mut tail = head.rsplit(' ');
+    let _zone = tail.next()?;
+    let secs = tail.next()?.parse().ok()?;
+    Some((secs, new.to_string()))
+}
+
+/// Fix run 9 (the stale stamp's fallback): did HEAD move after the stamp was taken (`stamped_at`) and before the
+/// program was built (`built`), both in seconds since 1970? Returns the newest commit it moved to in that window
+/// (the commit the program was really built from, as far as git's history can tell), or None.
+pub fn moved_between(git_dir: &Path, stamped_at: u64, built: u64) -> Option<String> {
+    (head_moves(git_dir).into_iter())
+        .filter(|(t, _)| *t > stamped_at && *t <= built)
+        .map(|(_, h)| h)
+        .next_back()
 }
 
 /// The full hash of the checked-out commit, or None if it can't be read (a brand-new repo with no commits, or a
@@ -212,6 +274,113 @@ mod tests {
         )
         .unwrap();
         assert_eq!(head_commit(&found).as_deref(), Some(A));
+    }
+
+    /// What cargo does with the build script's watch list (`rerun-if-changed`): run it again if a watched file, or
+    /// any file inside a watched folder, is newer than the last run (`since`). A missing path is simply skipped here
+    /// (head_files only lists paths that exist).
+    fn cargo_would_rerun(watched: &[PathBuf], since: std::time::SystemTime) -> bool {
+        fn newer(p: &Path, since: std::time::SystemTime) -> bool {
+            if p.is_dir() {
+                return fs::read_dir(p)
+                    .unwrap()
+                    .flatten()
+                    .any(|e| newer(&e.path(), since));
+            }
+            fs::metadata(p)
+                .and_then(|m| m.modified())
+                .is_ok_and(|t| t > since)
+        }
+        watched.iter().any(|p| newer(p, since))
+    }
+
+    /// Date a file `secs_ago` seconds in the past (the state of a checkout at its last build).
+    fn age(file: &Path, secs_ago: u64) {
+        let t = std::time::SystemTime::now() - std::time::Duration::from_secs(secs_ago);
+        fs::File::options()
+            .write(true)
+            .open(file)
+            .unwrap()
+            .set_modified(t)
+            .unwrap();
+    }
+
+    /// A checkout whose refs git has just packed (fix run 9, the stale stamp): `main` lives only in `packed-refs`, and
+    /// HEAD's history has one line. Returns the .git folder and the time of the "last build".
+    fn packed_checkout(name: &str, with_reflog: bool) -> (PathBuf, std::time::SystemTime) {
+        let (git, _) = fake_repo(name);
+        fs::write(git.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        fs::write(git.join("packed-refs"), format!("{A} refs/heads/main\n")).unwrap();
+        age(&git.join("HEAD"), 100);
+        age(&git.join("packed-refs"), 100);
+        if with_reflog {
+            fs::create_dir_all(git.join("logs")).unwrap();
+            let line =
+                format!("{B} {A} Example <example@example.com> 1766300000 +1100\tcommit: one\n");
+            fs::write(git.join("logs/HEAD"), line).unwrap();
+            age(&git.join("logs/HEAD"), 100);
+        }
+        let _ = fs::remove_file(git.join("refs/heads/main"));
+        (
+            git,
+            std::time::SystemTime::now() - std::time::Duration::from_secs(50),
+        )
+    }
+
+    #[test]
+    fn a_commit_after_git_packed_its_refs_reruns_the_stamp() {
+        // The fix run 9 bug: the next commit CREATES refs/heads/main, which wasn't on the old watch list (HEAD and
+        // packed-refs only), so cargo never reran the build script and the stamp stayed at the packed commit.
+        for with_reflog in [true, false] {
+            let (git, built) = packed_checkout(&format!("packed-rerun-{with_reflog}"), with_reflog);
+            let watched = head_files(&git);
+            assert!(!cargo_would_rerun(&watched, built), "nothing changed yet");
+            fs::write(git.join("refs/heads/main"), format!("{B}\n")).unwrap(); // a commit
+            if with_reflog {
+                let mut log = fs::read_to_string(git.join("logs/HEAD")).unwrap();
+                log.push_str(&format!(
+                    "{A} {B} Example <example@example.com> 1766300100 +1100\tcommit: two\n"
+                ));
+                fs::write(git.join("logs/HEAD"), log).unwrap();
+            }
+            assert!(
+                cargo_would_rerun(&watched, built),
+                "reflog {with_reflog}: the new commit must rerun the stamp; watched {watched:?}"
+            );
+            assert_eq!(head_commit(&git).as_deref(), Some(B));
+        }
+    }
+
+    #[test]
+    fn head_history_says_whether_head_moved_between_the_stamp_and_the_build() {
+        let (git, _) = fake_repo("reflog");
+        fs::create_dir_all(git.join("logs")).unwrap();
+        fs::write(
+            git.join("logs/HEAD"),
+            format!(
+                "{B} {A} Example Person <example@example.com> 1000 +1100\tcommit: a\n\
+                 {A} {B} Example Person <example@example.com> 2000 -0500\tmerge: b\n\
+                 not a reflog line\n"
+            ),
+        )
+        .unwrap();
+        assert_eq!(
+            head_moves(&git),
+            vec![(1000, A.to_string()), (2000, B.to_string())]
+        );
+        assert_eq!(
+            moved_between(&git, 1000, 3000).as_deref(),
+            Some(B),
+            "moved after the stamp"
+        );
+        assert_eq!(
+            moved_between(&git, 2000, 3000),
+            None,
+            "stamped after the last move"
+        );
+        assert_eq!(moved_between(&git, 500, 1500).as_deref(), Some(A));
+        let (none, _) = fake_repo("no-reflog");
+        assert!(head_moves(&none).is_empty());
     }
 
     #[test]

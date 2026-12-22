@@ -7,8 +7,11 @@
 //! made +, removed −). Then, for every material and every tick:
 //!
 //! ```text
-//!   totals now (world + pieces + flying particles)  −  ledger  −  exported  ==  totals at the start
+//!   totals now (world + pieces + flying particles)  −  ledger  −  exported  −  collected  ==  totals at the start
 //! ```
+//!
+//! Background walls part B: mining crumbs pulled into a player's tally leave the world on purpose; they are written
+//! into their own line, `collected` (`collect.rs`), and count in the totals while they fly in.
 //!
 //! Spike 1 M1 run 2: pieces that fly past the lost-above line leave as driftmail (`space/driftmail.rs`); their pixels
 //! are written into their own ledger line, `exported`, so the check still adds up.
@@ -76,6 +79,9 @@ pub(crate) struct Conservation {
     /// Spike 1 M1 run 2: pixels that left the world as driftmail (`space/driftmail.rs`), as removals (−). Its own
     /// line, so the check can say "exported", not "a tool removed".
     pub exported: Ledger,
+    /// Background walls part B (G-0039): mining crumbs collected into players' tallies (`collect.rs`), as removals
+    /// (−). Its own line, so the check can say "collected".
+    pub collected: Ledger,
 }
 
 /// One material whose total doesn't add up: `expected` = start + ledger, `actual` = now.
@@ -95,8 +101,10 @@ pub struct ConservationReport {
     pub ledger: Vec<i64>,
     /// Spike 1 M1 run 2: what left the world as driftmail (−) since the start.
     pub exported: Vec<i64>,
-    /// Every material (air aside) where `totals − ledger − exported != start`. Empty = nothing made or lost.
+    /// Every material (air aside) where `totals − ledger − exported − collected != start`. Empty = nothing made or lost.
     pub mismatches: Vec<Mismatch>,
+    /// Background walls part B: what players collected (−) since the start (mining crumbs, `collect.rs`).
+    pub collected: Vec<i64>,
 }
 
 impl Server {
@@ -132,20 +140,35 @@ impl Server {
         let totals = self.material_totals();
         let ledger = self.conservation.ledger.0;
         let exported = self.conservation.exported.0;
+        let collected = self.conservation.collected.0; // part B: mining crumbs pulled into players' tallies
         let start = self.conservation.start.unwrap_or(totals);
-        let mismatches = (1..MATERIAL_IDS)
-            .filter(|&i| totals[i] as i64 - ledger[i] - exported[i] != start[i] as i64)
+        let mut mismatches: Vec<Mismatch> = (1..MATERIAL_IDS)
+            .filter(|&i| {
+                totals[i] as i64 - ledger[i] - exported[i] - collected[i] != start[i] as i64
+            })
             .map(|i| Mismatch {
                 material: Material::from_u8(i as u8),
-                expected: start[i] as i64 + ledger[i] + exported[i],
+                expected: start[i] as i64 + ledger[i] + exported[i] + collected[i],
                 actual: totals[i] as i64,
             })
             .collect();
+        // Background walls (G-0039): back walls are counted on their own (`background.rs`); a back-wall total that
+        // doesn't add up is listed here too, so every check that reads this report catches it.
+        mismatches.extend(
+            self.back_mismatches()
+                .into_iter()
+                .map(|(m, e, a)| Mismatch {
+                    material: m,
+                    expected: e,
+                    actual: a,
+                }),
+        );
         ConservationReport {
             totals: totals.to_vec(),
             ledger: ledger.to_vec(),
             exported: exported.to_vec(),
             mismatches,
+            collected: collected.to_vec(),
         }
     }
 
@@ -153,6 +176,7 @@ impl Server {
     /// a few milliseconds). True if they agree.
     pub fn counts_match_full_scan(&self) -> bool {
         self.world().material_counts() == self.world().count_materials()
+            && self.world().back_counts() == self.world().count_back() // background walls (G-0039)
     }
 }
 

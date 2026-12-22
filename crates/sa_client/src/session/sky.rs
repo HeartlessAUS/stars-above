@@ -14,6 +14,7 @@
 //!
 //! A child of `session.rs`, so the hooks there stay one line each.
 
+use super::ServerRead;
 use super::Session;
 use sa_scenarios::Scenario;
 use sa_server::Server;
@@ -55,17 +56,17 @@ impl Session {
     /// How many pieces are orbiting now (above the edge of space, fast sideways: `sa_server`'s `sky/wreck.rs`). A
     /// guest: 0.
     pub fn orbiting_pieces(&self) -> usize {
-        self.srv().map_or(0, Server::orbiting_pieces)
+        self.srv().map_or(0, ServerRead::orbiting_pieces)
     }
 
     /// How many block rows above y = 0 support's band covers now (0 = no band). A guest: 0.
     pub fn support_band_rows(&self) -> i64 {
-        self.srv().map_or(0, Server::support_band_rows)
+        self.srv().map_or(0, ServerRead::support_band_rows)
     }
 
     /// How many stored sky chunks the sand simulation steps next tick. A guest: 0.
     pub fn sky_chunks_awake(&self) -> usize {
-        self.srv().map_or(0, Server::sky_awake_count)
+        self.srv().map_or(0, ServerRead::sky_awake_count)
     }
 
     /// F3's sky line (bridge run 3, L5): sky chunks stored and awake, orbiting pieces, the support band's rows.
@@ -77,5 +78,20 @@ impl Session {
             self.orbiting_pieces(),
             self.support_band_rows()
         )
+    }
+
+    /// F3's piece budget line (M3 run 5b, finding 3): pieces now of the limit, and the "permanent" ones (afloat or
+    /// orbiting) of their own budget, e.g. "Pieces: 12 / 200 | permanent (floating, orbiting) 3 / 100". None on a
+    /// guest's window (its server is the host's).
+    pub fn piece_budget_f3_line(&self) -> Option<String> {
+        let s = self.srv()?;
+        let t = s.tuning();
+        Some(format!(
+            "Pieces: {} / {} | permanent (floating, orbiting) {} / {}",
+            s.pieces().len(),
+            t.max_pieces,
+            s.permanent_pieces(),
+            t.max_permanent_pieces
+        ))
     }
 }

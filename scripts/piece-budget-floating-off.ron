@@ -1,0 +1,39 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- piece-budget-floating-off
+//
+// Spike 1 M3 run 5b (wrap-up finding 3): `piece-budget-floating` with ⚠ 'budget for floating and orbiting pieces' at
+// 0, the old way (every build before run 5b): the floating planks fill the one-piece limit, so the shelf's outer block
+// waits in place for ever, unsupported (red in F6), however long you wait. It shows what the budget fixes.
+#![enable(implicit_some)]
+(
+    title: "With the piece budget at 0, floating planks stop a shelf falling",
+    description: "Spike 1 M3 run 5b (finding 3): the piece-budget-floating test with the budget for floating and orbiting pieces at 0. The planks afloat fill the one-piece limit; the dug shelf's outer block stays in place, unsupported, for 5 s.",
+    scenario: "float-lab",
+    steps: [
+        Debug(Set(key: "max_permanent_pieces", value: Int(0))), // ⚠ the old way: every piece counts
+        Debug(MaxPieces(1)),
+        Wait(900),
+        Check(Pieces(min: 1, max: 1)),
+        Select("stone"),
+        AimStart(36, 4),
+        Hold(Place),
+        Wait(2),
+        Release(Place),
+        Wait(10),
+        AimStart(44, 4),
+        Hold(Place),
+        Wait(10),
+        Release(Place),
+        Wait(60),
+        Mark("digging"),
+        AimStart(36, 4),
+        Hold(Dig),
+        Wait(60),
+        Release(Dig),
+        Wait(300),                                            // 5 s more
+        Check(BrokenOff(min: 0, max: 0)),                     // nothing broke off: the limit is full
+        Check(CountAround(what: Firm("stone"), dx: 44, dy: 4, rx: 3, ry: 3, min: 48, max: 48, from: Start)), // 49 less one dug
+        Check(Unsupported(dx: 44, dy: 4, rx: 3, ry: 3, min: 1, max: 1, from: Start)), // waiting, red in F6
+        Check(WaterTotal),
+    ],
+)

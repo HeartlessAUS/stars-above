@@ -537,18 +537,45 @@ fn hash(t: &Tuning) -> u64 {
         f.leak_k,
         f.leak_cap,
         f.settle_on_ships, // M3 run 4 (finding 2)
+        (
+            // M3 run 5a (E0, E2, design gap 8(3)): nested so the tuple stays under serde's 16 (same bytes as flat)
+            f.ships_diggable,
+            f.dig_every_ticks,
+            f.ships_can_sink,
+            f.unsinkable_max_pct,
+            f.room_water_min_g,
+        ),
+        (f.own_splash_px, f.own_splash_speed), // M3 run 6a (E-0026), after run 5a's
+        f.water_out_beside,                    // fix run 8 (E-0041), after run 6a's
+        // background walls part B (G-0039), after fix run 8's; then fix run 9's two (nested: serde's 16)
+        (
+            f.back_hole_rate,
+            f.beside_max_rise_px,
+            f.dug_holes_stay_outside,
+            f.slope_buoyancy_px,  // fix run 10a (E-0058), after fix run 9's
+            f.wall_less_rooms_go, // fix run 10a (E-0059)
+        ),
     ));
     let floating_tail = tail.len();
     tail.extend(sa_net::codec::to_bytes(&t.sky));
+    // M3 run 5b appended `max_permanent_pieces` after `sky` (finding 3): part of the tail, checked below.
+    tail.extend(sa_net::codec::to_bytes(&t.max_permanent_pieces));
+    // Background walls (G-0039) appended `background` after it: part of the tail too, checked below.
+    tail.extend(sa_net::codec::to_bytes(&t.background));
+    // Background walls part B appended `mining` and `crumbs` after it: part of the tail too.
+    tail.extend(sa_net::codec::to_bytes(&t.mining));
+    tail.extend(sa_net::codec::to_bytes(&t.crumbs));
     assert!(
         all.ends_with(&tail),
-        "M3's floating settings and the sky are the last fields"
+        "M3's floating settings, the sky and the permanent piece budget are the last fields"
     );
     // Flight track run 1 (G-0027) appended five fields at the end of `space`, which comes just before `floating` in
     // postcard's bytes (`planet` isn't serialised): cut them out of the middle the same way (`without_flight_fields`).
     let head = without_flight_fields(t, &all[..all.len() - tail.len()], floating_tail);
     // Fix run 2 (G-0032) appended two fields at the end of `water`, which comes just before `space`: cut them out too.
     let head = without_player_water_fields(t, &head, floating_tail);
+    // Fix run 9 (E-0050) appended `lone_drip_speed` at the end of `particles`, in the middle: cut it out too.
+    let head = without_lone_drip_field(t, &head);
     let d = Tuning::default().floating;
     assert_eq!(
         (
@@ -587,9 +614,55 @@ fn hash(t: &Tuning) -> u64 {
         "a legacy command changed an M3 room water setting"
     );
     assert_eq!(
+        (
+            f.ships_diggable,
+            f.dig_every_ticks,
+            f.ships_can_sink,
+            f.unsinkable_max_pct,
+            f.room_water_min_g
+        ),
+        (
+            d.ships_diggable,
+            d.dig_every_ticks,
+            d.ships_can_sink,
+            d.unsinkable_max_pct,
+            d.room_water_min_g
+        ),
+        "a legacy command changed an M3 run 5a setting"
+    );
+    assert_eq!(
+        (f.own_splash_px, f.own_splash_speed),
+        (d.own_splash_px, d.own_splash_speed),
+        "a legacy command changed an M3 run 6a setting"
+    );
+    assert_eq!(
+        f.water_out_beside, d.water_out_beside,
+        "a legacy command changed fix run 8's setting"
+    );
+    assert_eq!(
         t.sky,
         Tuning::default().sky,
         "a legacy command changed a sky setting"
+    );
+    assert_eq!(
+        t.max_permanent_pieces,
+        Tuning::default().max_permanent_pieces,
+        "a legacy command changed the permanent piece budget"
+    );
+    assert_eq!(
+        t.background,
+        Tuning::default().background,
+        "a legacy command changed a background-wall setting"
+    );
+    // Background walls part B (G-0039): mining crumbs and the back-wall hole rate have no legacy command either.
+    assert_eq!(
+        (t.mining, t.crumbs, f.back_hole_rate),
+        (
+            Tuning::default().mining,
+            Tuning::default().crumbs,
+            d.back_hole_rate
+        ),
+        "a legacy command changed a mining-crumb setting"
     );
     fnv64(&head)
 }
@@ -630,6 +703,26 @@ fn without_flight_fields(t: &Tuning, head: &[u8], floating_tail: usize) -> Vec<u
     out
 }
 
+/// Fix run 9 (E-0050): `head` without `particles.lone_drip_speed`, the last field of `particles` (8 bytes, an f64),
+/// checked to be its default: no legacy command may touch it. `particles` sits in the middle of `Tuning`, so it is
+/// found by its own bytes (they appear exactly once).
+fn without_lone_drip_field(t: &Tuning, head: &[u8]) -> Vec<u8> {
+    let p = sa_net::codec::to_bytes(&t.particles);
+    let at: Vec<usize> = (0..=head.len().saturating_sub(p.len()))
+        .filter(|&i| head[i..i + p.len()] == p[..])
+        .collect();
+    assert_eq!(at.len(), 1, "`particles`' bytes appear once");
+    assert_eq!(
+        t.particles.lone_drip_speed,
+        Tuning::default().particles.lone_drip_speed,
+        "a legacy command changed fix run 9's particle setting"
+    );
+    let end = at[0] + p.len();
+    let mut out = head[..end - 8].to_vec();
+    out.extend_from_slice(&head[end..]);
+    out
+}
+
 /// `head` (as [`without_flight_fields`] left it: the flight fields already cut out of `space`) without fix run 2's
 /// two appended `water` fields (`fall_push`, `flows_past`; G-0032) and fix run 3's five after them (`body_px`,
 /// `held_look_px`, `head_look_px`, `flows_past_px`, `fall_push_swim_top`; G-0033, I-0144), checked to be their
@@ -645,6 +738,8 @@ fn without_player_water_fields(t: &Tuning, head: &[u8], floating_tail: usize) ->
         w.head_look_px,
         w.flows_past_px,
         w.fall_push_swim_top,
+        w.flows_round_px,   // fix run 9 (E-0049), appended after fix run 3's
+        w.push_max_rise_px, // fix run 10a (E-0051/E-0065), after fix run 9's
     ));
     let flight = sa_net::codec::to_bytes(&(
         s.flight_model,
@@ -684,6 +779,14 @@ fn without_player_water_fields(t: &Tuning, head: &[u8], floating_tail: usize) ->
             d.fall_push_swim_top
         ),
         "a legacy command changed a fix run 3 water setting"
+    );
+    assert_eq!(
+        w.flows_round_px, d.flows_round_px,
+        "a legacy command changed fix run 9's water setting"
+    );
+    assert_eq!(
+        w.push_max_rise_px, d.push_max_rise_px,
+        "a legacy command changed fix run 10a's water setting"
     );
     let mut out = head[..start].to_vec();
     out.extend_from_slice(&head[end_of_water..]);

@@ -28,6 +28,47 @@ use super::pixel_turn::{CLEAR, Rgba, Sprite};
 /// hold reads as an enclosed dark space, the same as the lower half of the hold already looked.
 pub const ROOM_RGBA: Rgba = [30, 24, 22, 255];
 
+/// Spike 1 M3 run 5a (E1, "the cabin roof hovers"): a doorway's backdrop: the room's dark, part see-through. WHY:
+/// a cabin with a full-height doorway each side has nothing joining its roof to the deck in the picture, so with
+/// see-through doorways the roof looked like a slab hovering over a dark box. Drawn in the room's dark it reads as
+/// one cabin with two door openings; part see-through because a doorway is open to the world (water running
+/// through it must still show).
+pub const DOORWAY_RGBA: Rgba = [30, 24, 22, 150];
+
+/// How far (px) a doorway pixel may be from hull above and below it, and from a room pixel beside it: a doorway is
+/// at most 3 blocks tall (the player is 22 px) and one block wide.
+const DOORWAY_TALL_PX: i64 = 32;
+const DOORWAY_WIDE_PX: i64 = 8;
+
+/// Run 5a (E1): which of a ship picture's empty pixels are in a doorway (see [`DOORWAY_RGBA`]): not a room pixel,
+/// with hull straight above AND below it within [`DOORWAY_TALL_PX`], and a room pixel on its row within
+/// [`DOORWAY_WIDE_PX`]. `cells` is the picture (0 = empty), `rooms` its room mask, both `w` × `h`.
+pub fn doorway_pixels(cells: &[u8], rooms: &[bool], w: i64, h: i64) -> Vec<bool> {
+    let at = |x: i64, y: i64| (y * w + x) as usize;
+    let hull_within = |x: i64, y: i64, dy: i64| -> bool {
+        (1..=DOORWAY_TALL_PX)
+            .map(|k| y + dy * k)
+            .take_while(|&yy| (0..h).contains(&yy))
+            .find(|&yy| cells[at(x, yy)] != 0 || rooms[at(x, yy)])
+            .is_some_and(|yy| cells[at(x, yy)] != 0)
+    };
+    let room_beside = |x: i64, y: i64| -> bool {
+        (-DOORWAY_WIDE_PX..=DOORWAY_WIDE_PX)
+            .map(|dx| x + dx)
+            .any(|xx| (0..w).contains(&xx) && rooms[at(xx, y)])
+    };
+    (0..h)
+        .flat_map(|y| (0..w).map(move |x| (x, y)))
+        .map(|(x, y)| {
+            cells[at(x, y)] == 0
+                && !rooms[at(x, y)]
+                && room_beside(x, y)
+                && hull_within(x, y, -1)
+                && hull_within(x, y, 1)
+        })
+        .collect()
+}
+
 /// Run 4 (D6): how much of water's own colour shows in a room's water, out of 255; the rest is the dark room behind
 /// it. WHY not full water colour: a hold is a dark enclosed space, so its water reads as water in the dark (as the
 /// sea does below the cave backdrop line), not as a bright patch of open sea on the side of the boat.
@@ -109,6 +150,35 @@ pub fn build(
 
 #[cfg(test)]
 mod tests {
+    /// Run 5a (E1): the harbour boat's doorways are found (the cabin's, 3 blocks tall and 1 wide each side, and the
+    /// bulkhead's one block between the holds), and nothing outside the boat is.
+    #[test]
+    fn the_harbour_boats_cabin_doorways_are_found_and_nothing_else() {
+        use crate::session::Session;
+        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../scenarios");
+        let (mut s, problem) = Session::start(dir, "harbour");
+        assert!(problem.is_none(), "{problem:?}");
+        s.step(sa_net::PlayerInput::default()); // the client's copy of the pieces arrives
+        let ship = s.server_ships()[0];
+        let p = &s.pieces[&ship.id];
+        let (w, h, rooms) = s.ship_room_pixels(ship.id).expect("the boat has rooms");
+        let doors = super::doorway_pixels(&p.cells, &rooms, w, h);
+        let n = doors.iter().filter(|d| **d).count();
+        assert_eq!(
+            n,
+            2 * 8 * 24 + 64,
+            "two cabin doorways of 8 × 24 px and the bulkhead's 8 × 8"
+        );
+        // Every doorway pixel lies in the cabin's band of rows (blocks 1..=3) and its two door columns (6 and 10), or
+        // in the bulkhead's doorway (block (8, 7)).
+        for (i, _) in doors.iter().enumerate().filter(|(_, d)| **d) {
+            let (x, y) = (i as i64 % w, i as i64 / w);
+            let cabin = (8..32).contains(&y) && ((48..56).contains(&x) || (80..88).contains(&x));
+            let bulkhead = (56..64).contains(&y) && (64..72).contains(&x);
+            assert!(cabin || bulkhead, "({x}, {y})");
+        }
+    }
+
     use super::*;
 
     const HULL: Rgba = [150, 100, 60, 255];

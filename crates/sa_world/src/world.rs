@@ -20,6 +20,7 @@
 //!   are free to ask for every tick instead of a 16.8 MB scan. [`World::count_materials`] is the slow full scan that
 //!   checks it (tests, and the harness every few ticks). Stored sky chunks are counted too.
 
+use crate::background::{Background, NaturalBack};
 use crate::chunk::{CHUNK, Chunk};
 use crate::coords::{BLOCK_PX, BLOCKS_PER_CHUNK, CHUNK_PX, wrap_x};
 use crate::material::{ID_MASK, Material};
@@ -73,6 +74,9 @@ pub struct World {
     /// chunks included. Kept up to date by every write ([`World::set_cell`], [`World::set_chunk_cells`]); see the file
     /// header.
     counts: [u64; MATERIAL_IDS],
+    /// The background layer behind every pixel (background walls, G-0039; `background.rs`). Natural back walls are
+    /// worked out from columns; only changed chunks are stored.
+    back: Background,
 }
 
 impl World {
@@ -94,6 +98,7 @@ impl World {
             sky: Sky::default(),
             sky_rows: SKY_ROWS,
             counts,
+            back: Background::empty(size.height_px()),
         }
     }
 
@@ -494,7 +499,100 @@ impl World {
             add(&cy.to_le_bytes());
             add(cells);
         }
+        // Background walls (G-0039): only chunks whose back wall differs from the natural one, after everything
+        // else, so a world whose back walls were never changed hashes exactly as before the layer existed.
+        for (cx, cy, cells) in self.back.changed_chunks() {
+            add(b"back");
+            add(&cx.to_le_bytes());
+            add(&cy.to_le_bytes());
+            add(cells);
+        }
         h
+    }
+
+    // ---- Background walls (G-0039, `background.rs`) ----
+
+    /// Use this natural back wall (generation; see `background.rs`). Any stored back-wall chunks are dropped.
+    pub fn set_natural_back(&mut self, natural: NaturalBack) {
+        self.back.set_natural(natural);
+    }
+
+    /// The background byte behind pixel (x, y): material id + [`crate::BUILT`]; 0 = nothing behind. Any x (wraps);
+    /// outside the rows the world holds: nothing.
+    pub fn back_cell(&self, x: i64, y: i64) -> u8 {
+        if !self.holds_row(y) {
+            return 0;
+        }
+        self.back.get(wrap_x(x, self.size.width_px()) as usize, y)
+    }
+
+    /// The material behind pixel (x, y) (flags ignored).
+    pub fn back(&self, x: i64, y: i64) -> Material {
+        Material::from_u8(self.back_cell(x, y))
+    }
+
+    /// Change the background byte behind pixel (x, y). Returns the byte that was there (equal to `cell` = nothing
+    /// changed), or None outside the rows the world holds (nothing written).
+    pub fn swap_back_cell(&mut self, x: i64, y: i64, cell: u8) -> Option<u8> {
+        if !self.holds_row(y) {
+            return None;
+        }
+        Some(
+            self.back
+                .swap(wrap_x(x, self.size.width_px()) as usize, y, cell),
+        )
+    }
+
+    /// The back wall's change counter for chunk (cx wraps, cy): 0 while it is the natural back wall, never written.
+    pub fn back_version(&self, cx: i64, cy: i64) -> u32 {
+        self.back.version(wrap_x(cx, self.size.chunks_x as i64), cy)
+    }
+
+    /// The stored back-wall bytes of chunk (cx wraps, cy), if anything behind it was ever written.
+    pub fn back_stored(&self, cx: i64, cy: i64) -> Option<&[u8]> {
+        self.back.stored(wrap_x(cx, self.size.chunks_x as i64), cy)
+    }
+
+    /// All 4,096 back-wall bytes of chunk (cx wraps, cy): stored, or the natural back wall.
+    pub fn back_chunk_cells(&self, cx: i64, cy: i64) -> Vec<u8> {
+        self.back
+            .chunk_cells(wrap_x(cx, self.size.chunks_x as i64), cy)
+    }
+
+    /// Replace the back wall of chunk (cx wraps, cy) (a save, a message from the server). False if the chunk row is
+    /// outside the world or the size is wrong; true otherwise (changed or not).
+    pub fn set_back_chunk_cells(&mut self, cx: i64, cy: i64, cells: &[u8]) -> bool {
+        if cells.len() != CHUNK * CHUNK || !self.holds_row(cy * CHUNK_PX) {
+            return false;
+        }
+        self.back
+            .set_chunk(wrap_x(cx, self.size.chunks_x as i64), cy, cells);
+        true
+    }
+
+    /// Every stored back-wall chunk as (cx, cy, bytes), top row first, then left to right.
+    pub fn back_stored_chunks(&self) -> impl Iterator<Item = (i64, i64, &[u8])> + '_ {
+        self.back.stored_chunks()
+    }
+
+    /// The stored back-wall chunks that differ from the natural back wall (what a save keeps).
+    pub fn back_changed_chunks(&self) -> impl Iterator<Item = (i64, i64, &[u8])> + '_ {
+        self.back.changed_chunks()
+    }
+
+    /// Back-wall pixels per material id (natural ones included). Free: kept up to date by every write.
+    pub fn back_counts(&self) -> [u64; MATERIAL_IDS] {
+        self.back.counts()
+    }
+
+    /// The same as [`World::back_counts`], found the slow way (the check).
+    pub fn count_back(&self) -> [u64; MATERIAL_IDS] {
+        self.back.count_slow()
+    }
+
+    /// The natural back wall's columns (a guest or a loaded save rebuilds them from the seed; tests compare).
+    pub fn natural_back(&self) -> &NaturalBack {
+        self.back.natural()
     }
 }
 
@@ -743,5 +841,23 @@ mod tests {
         );
         assert_eq!(w.get_cell(0, -1), 0);
         assert_eq!(w.get_cell(0, SMALL.height_px()), Material::Bedrock as u8);
+    }
+
+    /// Background walls (G-0039): a back-wall write changes the fingerprint; writing it back restores it (a stored
+    /// chunk equal to the natural back wall hashes as no chunk). Writes outside the world are refused.
+    #[test]
+    fn back_walls_count_in_the_fingerprint_only_when_changed() {
+        let mut w = World::new_filled(SMALL, 1, Material::Air);
+        let before = w.fingerprint();
+        let built = Material::Stone as u8 | crate::BUILT;
+        assert_eq!(w.swap_back_cell(SMALL.width_px() + 3, 9, built), Some(0));
+        assert_eq!(w.back_cell(3, 9), built, "x wraps");
+        assert_eq!(w.back_version(0, 0), 1);
+        assert_ne!(w.fingerprint(), before);
+        assert_eq!(w.back_counts(), w.count_back());
+        w.swap_back_cell(3, 9, 0);
+        assert_eq!(w.fingerprint(), before, "back as it was");
+        assert_eq!(w.swap_back_cell(3, SMALL.height_px(), built), None);
+        assert_eq!(w.back_cell(3, SMALL.height_px()), 0);
     }
 }

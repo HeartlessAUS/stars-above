@@ -78,6 +78,10 @@ pub fn trigger_name(kind: &SuspicionKind) -> &'static str {
         SuspicionKind::LostAboard { .. } => "lost_aboard",
         SuspicionKind::UnevenFrames { .. } => "uneven_frames", // fix run 5
         SuspicionKind::WaterAboard { .. } => "water_aboard",   // M3 run 4
+        SuspicionKind::DumbyStuck { .. } => "dumby_stuck",     // Dumby (bench/dumby)
+        SuspicionKind::PlaceToolSwitched => "place_tool_switched", // fix run 10b
+        SuspicionKind::WaterAboveSea { .. } => "water_above_sea", // fix run 10a
+        SuspicionKind::FloatSpin { .. } => "float_spin",       // fix run 10a
     }
 }
 
@@ -96,6 +100,10 @@ pub fn reason_words(kind: &SuspicionKind) -> &'static str {
         SuspicionKind::LostAboard { .. } => "lost its place on a ship",
         SuspicionKind::UnevenFrames { .. } => "frames stayed uneven (stutter)",
         SuspicionKind::WaterAboard { .. } => "water appeared or vanished in a ship",
+        SuspicionKind::DumbyStuck { .. } => "Dumby stayed in one place",
+        SuspicionKind::PlaceToolSwitched => "the place key used the wrong tool",
+        SuspicionKind::WaterAboveSea { .. } => "water standing above the sea",
+        SuspicionKind::FloatSpin { .. } => "a floating block spinning round",
     }
 }
 
@@ -105,7 +113,11 @@ pub fn reason_words(kind: &SuspicionKind) -> &'static str {
 pub fn area_guess(kind: &SuspicionKind, swimming: bool) -> &'static str {
     match kind {
         SuspicionKind::UnevenFrames { .. } => "client",
+        SuspicionKind::DumbyStuck { .. } => "dumby", // the tester itself (or a trap it found: the report says where)
         SuspicionKind::WaterAboard { .. } => "water", // M3 run 4: room water and flooding
+        SuspicionKind::PlaceToolSwitched => "input", // fix run 10b (E-0061)
+        SuspicionKind::WaterAboveSea { .. } => "water", // fix run 10a: pillars and towers
+        SuspicionKind::FloatSpin { .. } => "water",  // fix run 10a: the windmill (E-0058's area)
         SuspicionKind::FellThroughDeck { .. }
         | SuspicionKind::HandoverJump { .. }
         | SuspicionKind::ExitJump { .. }

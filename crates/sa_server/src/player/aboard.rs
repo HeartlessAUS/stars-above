@@ -125,6 +125,39 @@ pub(crate) fn should_board(bitmap: &Bitmap, x: f64, y: f64) -> bool {
     stands_on_hull(bitmap, x, y) || inside_outline(bitmap, x, y)
 }
 
+/// Fix run 7 (E-0032): is a player in the world, box at (x, y) in the ship's pixels, at an OPENING of one of its
+/// rooms (a dug hole, a doorway, a broken hull), from any side? The box is free of the hull, within `reach` px of the
+/// ship's picture, and grown by `reach` px it touches a room pixel (`rooms`: the ship's size, non-zero = in a room).
+/// Returns how far (px) to lift the box to come aboard: a box just under the picture's bottom edge is lifted to
+/// half a pixel inside it, so [`has_left`]'s "below its bottom" rule doesn't hand it straight back. None: not at an
+/// opening.
+///
+/// WHY it's needed: in the world's frame a ship's room pixels are solid (they keep world water and sand out of its
+/// holds, `crumble/rooms_mask.rs`), so a player swimming up into a hole in the keel, or along to a doorway, stops
+/// at the room's edge and could never get further: boarding used to happen only by standing on the hull or being
+/// wholly inside the outline. Aboard (the ship's own frame) rooms are open, so handing the player over at the
+/// opening lets them carry on in. WHY "touches within `reach`": a closed hull is a whole block (8 px) thick, so
+/// only a real opening lets a box get that close to a room from outside. `reach` 0 = off (before fix run 7).
+pub(crate) fn at_room_opening(
+    bitmap: &Bitmap,
+    rooms: &Bitmap,
+    x: f64,
+    y: f64,
+    reach: i64,
+) -> Option<f64> {
+    let r = reach as f64;
+    if reach <= 0 || hull_in_box(bitmap, x, y) || has_left(bitmap, x, y - r, r, 0.0) {
+        return None;
+    }
+    let (bx, by) = box_cell(bitmap, x, y);
+    let rows = by - reach..by + PLAYER_H + reach;
+    let touches = rows
+        .into_iter()
+        .any(|row| (bx - reach..bx + PLAYER_W + reach).any(|c| rooms.get(c, row) != 0));
+    let lift = (y - (bitmap.h as f64 / 2.0 - 0.5)).max(0.0);
+    (touches && !hull_in_box(bitmap, x, y - lift)).then_some(lift)
+}
+
 /// Has a player aboard, box at (x, y), left the ship? More than `margin` px past its sides, more than `reach` px
 /// above its top, or below its bottom (plan B3). WHY the margin: someone standing at the very edge stays aboard, so
 /// a player never flickers between the two places there.
@@ -196,6 +229,11 @@ pub(crate) struct ShipTerrain<'a> {
     pub(crate) water_near: water_fall::Nearby<'a>,
     /// Run 4 (D5): the water in the ship's rooms this tick (None: none, or Spike 0), swum in with the usual rules.
     pub(crate) room_water: Option<&'a RoomWaterCells>,
+    /// Fix run 7 (E-0037): the most px a tick a box is lifted out of the WORLD's ground (crumbs, sand) it finds itself
+    /// in (`floating.aboard.unstick_px`). WHY: the world doesn't move with the ship, so a ship settling under water
+    /// can carry a player's box into a heap of crumbs; lifting them out of it all at once was Hearty's "teleports you
+    /// up" (30 px in a tick). Out of the ship's own hull it is still at once.
+    pub(crate) unstick_px: i64,
 }
 
 impl ShipTerrain<'_> {
@@ -241,6 +279,14 @@ impl Terrain for ShipTerrain<'_> {
 
     fn ground_blocked(&self, x: f64, y: f64) -> bool {
         hull_in_box(self.bitmap, x, y) || self.rock_in_box(x, y)
+    }
+
+    fn unstick_limit_px(&self, x: f64, y: f64) -> i64 {
+        if hull_in_box(self.bitmap, x, y) {
+            crate::player::terrain::UNSTICK_MAX_PX
+        } else {
+            self.unstick_px
+        }
     }
 
     fn in_piece(&self, x: f64, y: f64) -> bool {
@@ -473,6 +519,77 @@ mod tests {
         assert!(has_left(&b, -5.0, 16.5, 4.0, 48.0), "below the bottom");
     }
 
+    /// Fix run 7 (E-0032): a box under a hole in the floor, reaching up into it, is at the room's opening (comes
+    /// aboard, lifted no more than the reach); the same box under a sealed floor, beside a wall, too far below, or
+    /// with the reach at 0 (off) isn't.
+    #[test]
+    fn a_box_at_a_hole_in_the_floor_is_at_a_room_opening() {
+        let sealed = ship(); // hull ring 4 px thick round the room: picture rows/cols 4..28 × 4..20
+        let mut rooms = Bitmap::new(24, 32);
+        for y in 4..28 {
+            for x in 4..20 {
+                rooms.set(x, y, 1);
+            }
+        }
+        let mut holed = sealed.clone();
+        for y in 28..32 {
+            for x in 6..18 {
+                holed.set(x, y, 0); // a 12 px hole through the floor
+            }
+        }
+        // Picture row r = local y + 16; column c = local x + 12. A box with its top in row 29 (local 13), cols 7..17.
+        let opening =
+            |b: &Bitmap, x: f64, y: f64, reach: i64| at_room_opening(b, &rooms, x, y, reach);
+        assert_eq!(opening(&holed, -5.0, 13.0, 2), Some(0.0), "up in the hole");
+        assert_eq!(opening(&holed, -5.0, 15.0, 2), None, "3 px lower: not yet");
+        assert_eq!(opening(&holed, -5.0, 13.0, 0), None, "reach 0 = off");
+        assert_eq!(
+            opening(&sealed, -5.0, 16.0, 2),
+            None,
+            "under a sealed floor"
+        );
+        assert_eq!(opening(&sealed, -22.0, -10.0, 2), None, "beside a wall");
+        // When the room reaches down to the picture's bottom edge (a hole dug through the floor joins the room), a
+        // box stopped just under it is lifted half a pixel inside, so it doesn't count as having left at once.
+        let mut deep_rooms = rooms.clone();
+        for y in 28..32 {
+            for x in 6..18 {
+                deep_rooms.set(x, y, 1);
+            }
+        }
+        let lift = at_room_opening(&holed, &deep_rooms, -5.0, 16.4, 2).expect("at the opening");
+        assert!((lift - 0.9).abs() < 1e-9, "{lift}");
+        assert!(!has_left(&holed, -5.0, 16.4 - lift, 4.0, 48.0));
+        // Fix run 9 (E-0046/E-0052, Hearty's 2.3 and 2.5 px handover reports): stopped almost the full reach (2 px)
+        // under the edge, the lift is nearly reach + 0.5 = 2.5 px, by design: more than the deck's 2 px, so detector
+        // #5 now excuses the part past 2 px (`AboardStats::handover_check_max_px`).
+        let most = at_room_opening(&holed, &deep_rooms, -5.0, 17.9, 2).expect("at the opening");
+        assert!((most - 2.4).abs() < 1e-9, "{most}");
+        assert_eq!(
+            at_room_opening(&holed, &deep_rooms, -5.0, 18.5, 2),
+            None,
+            "too far below"
+        );
+        // From the side: the whole left wall of the room cut away (24 px tall: the 22 px box fits through); a box
+        // that has come into the gap up to the room's edge is at the opening, with no lift.
+        let mut side = sealed.clone();
+        for y in 4..28 {
+            for x in 0..4 {
+                side.set(x, y, 0);
+            }
+        }
+        assert_eq!(
+            at_room_opening(&side, &rooms, -18.0, -12.0, 2),
+            Some(0.0),
+            "in the side hole"
+        );
+        assert_eq!(
+            at_room_opening(&sealed, &rooms, -23.0, -12.0, 2),
+            None,
+            "beside the sealed wall"
+        );
+    }
+
     /// A 24 × 64 test ship with one tall room (local x −8..8, y −28..28) whose lower half (picture rows 32..60) holds
     /// room water, standing still in an empty sky.
     fn half_full_room() -> (Bitmap, RoomWaterCells) {
@@ -530,6 +647,7 @@ mod tests {
                 ..WaterNearby::default()
             },
             room_water,
+            unstick_px: 3,
         };
         // Local y = picture row − 32: a box from row 38 down to the floor (row 59) is wholly under water.
         let deep = terrain(Some(&cells));
@@ -561,5 +679,73 @@ mod tests {
             "at the surface: top {}",
             p.y
         );
+    }
+
+    /// Fix run 7 (E-0037): a ship that settles can carry a player's box into the WORLD's crumbs or sand (they don't
+    /// move with it). The unstick then lifts them out at most `unstick_px` a tick (gradual), not all 34 px at once
+    /// (Hearty's "crumbs under water teleports you up"); at 256 (before fix run 7) it's at once.
+    #[test]
+    fn a_box_carried_into_crumbs_aboard_rises_out_gradually() {
+        use crate::player::Player;
+        use crate::water_fall::{FallRule, Nearby as WaterNearby};
+        use sa_net::PlayerInput;
+        let b = ship(); // 24 × 32: the roof's top row is local y −16
+        let mut world = World::new_filled(
+            sa_world::WorldSize {
+                chunks_x: 8,
+                chunks_y: 4,
+            },
+            0,
+            sa_world::Material::Air,
+        );
+        // Ship at (200, 100), level: a box standing on its roof (local (−5, −38)) is at world (195, 62)..(205, 84).
+        // Sand fills world rows 50..84 there: the box is 34 px deep in it (free from local y −72 up).
+        for y in 50..84 {
+            for x in 185..215 {
+                world.set(x, y, sa_world::Material::Sand);
+            }
+        }
+        let t = Tuning::default();
+        let table = MaterialTable::builtin();
+        let frame = Frame {
+            pose: Pose {
+                x: 200.0,
+                y: 100.0,
+                angle: 0.0,
+            },
+            ..Frame::default()
+        };
+        let rise_in_one_tick = |unstick_px: i64| {
+            let mut terrain = ShipTerrain {
+                bitmap: &b,
+                frame,
+                world: &world,
+                others: Vec::new(),
+                down: 900.0,
+                water_near: WaterNearby {
+                    rule: FallRule::of(&t),
+                    ..WaterNearby::default()
+                },
+                room_water: None,
+                unstick_px,
+            };
+            let mut p = Player::new(0, -5.0, -38.0);
+            p.step_on(
+                &mut terrain,
+                &table,
+                &PlayerInput::default(),
+                &t,
+                1.0 / 60.0,
+                &[],
+            );
+            -38.0 - p.y
+        };
+        let gradual = rise_in_one_tick(3);
+        assert!(
+            (0.0..=3.5).contains(&gradual),
+            "rose {gradual} px in a tick"
+        );
+        let at_once = rise_in_one_tick(256);
+        assert!(at_once >= 33.0, "before fix run 7: {at_once} px at once");
     }
 }

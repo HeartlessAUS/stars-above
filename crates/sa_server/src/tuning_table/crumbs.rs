@@ -22,7 +22,7 @@ pub(super) fn rows() -> Vec<TuningRow> {
             .help("Landed crumbs (of the 64 pixels in a block cell) needed to pack into a solid block.")
             .legacy("PackPx"),
         TuningRow::switch("sim.pack_fills_cell", |t| &mut t.sim.pack_fills_cell)
-            .label("packing fills the cell (!) makes pixels")
+            .label("packing fills cell (!) makes px")
             .help("Off (default): packing only firms the crumbs where they lie. On: the old M3 rule fills the cell.")
             .risk("on fills the cell's air and water with the material, so it makes pixels")
             .legacy("PackFillsCell"),
@@ -39,5 +39,27 @@ pub(super) fn rows() -> Vec<TuningRow> {
             .help("On (default): only crumbs that mining cut loose fade; settling rubble and other crumbs never do.")
             .risk("off = the M3 rule: settling rubble can fade away, so pixels are lost")
             .legacy("Particles(OnlyMiningCrumbsFade)"),
+        // ---- Mining crumbs (background walls part B, G-0039; `collect.rs`). Appended; set-only (no legacy command).
+        TuningRow::switch("mining.drops_crumbs", |t| &mut t.mining.drops_crumbs)
+            .label("mining drops crumbs (!)")
+            .help("On (Hearty): every pixel you mine, front or back wall, drops a crumb of its material where it was cut; a block's worth near you is collected. Off: mined pixels are simply gone (the old mining).")
+            .risk("on: a block mined out of reach stays full of crumbs until you walk over and collect them (or they pack again)"),
+        TuningRow::uint("crumbs.collect_px", 0, 4096, |t| &mut t.crumbs.collect_px)
+            .label("collect at (crumbs, 0 = never)")
+            .help("How many crumbs within reach of you are collected at once: 64 = one block's worth (a block is 8 x 8 pixels). 0 = never collect; then mining crumbs fade again."),
+        TuningRow::float("crumbs.collect_radius_px", 0.0, 64.0, |t| &mut t.crumbs.collect_radius_px)
+            .label("collect within (px of you)")
+            .help("How close to your body (px) a crumb must be to count towards a block's worth. 48 (Hearty, 22 Dec) is about your mining reach, so a block you mine flies to you once it is all crumbs; crumbs you leave further away pack again after a while."),
+        TuningRow::float("crumbs.collect_s", 0.0, 5.0, |t| &mut t.crumbs.collect_s)
+            .label("pull-in time (s)")
+            .help("How long collected crumbs take to fly into you, in seconds. 0 = they vanish at once."),
+        TuningRow::float("crumbs.pack_after_s", 0.0, 600.0, |t| &mut t.crumbs.pack_after_s)
+            .label("mining crumbs pack after (s) (!)")
+            .help("How long a cell of landed mining crumbs stays loose before it packs into firm ground (Hearty: they settle after a while). Rubble from collapses packs at once, as before.")
+            .risk("0: a block being mined packs again under your cursor, and one mined out of reach sets before you can collect it"),
+        TuningRow::switch("crumbs.collect_any", |t| &mut t.crumbs.collect_any)
+            .label("collect every crumb (!)")
+            .help("Off (default): only crumbs that mining dropped are collected. On: every loose crumb near you is, rubble from collapses and poured crumbs too.")
+            .risk("on: a test bench's poured heap or a collapse's rubble disappears into your tally"),
     ]
 }

@@ -187,9 +187,23 @@ impl Server {
                 continue;
             };
             let angle = p.pose.angle;
+            // Run 5a (design gap 8(3)): with (almost) no pull there's no down to find: the water keeps lying the way
+            // it lay, so it turns with the hull instead of sloshing toward the planet's direction.
+            if self.felt_pull_g(id, p.pose.y) < f.room_water_min_g {
+                continue;
+            }
             let water = self.floating.water.get_mut(&id).expect("listed above");
             water.lag_angle = step_lag(water.lag_angle, angle, lag);
         }
+    }
+
+    /// Run 5a (design gap 8(3)): the pull ship `id` (its middle at height `y`) feels now, in g: the planet's
+    /// gravity there less the ship's own acceleration (smoothed, `floating/aboard_tick.rs`): about 1 floating on
+    /// water, about 0 falling freely or coasting in orbit.
+    fn felt_pull_g(&self, id: u32, y: f64) -> f64 {
+        let g = self.tuning.gravity_px_at(y);
+        let a = self.floating.felt_accel(id);
+        (0.0 - a.0).hypot(g - a.1) / super::ONE_G_PX
     }
 
     /// Before physics, after flooding: add each ship's room water's weight to its floating plan (making one for a
@@ -268,5 +282,50 @@ mod tests {
         let plain = 0.2 + (0.35 - 0.2) * share;
         assert!((step_lag(0.2, 0.35, share) - plain).abs() < 1e-15);
         assert!((wrap_angle(3.0 * std::f64::consts::PI) - std::f64::consts::PI).abs() < 1e-12);
+    }
+
+    /// Run 5a (design gap 8(3)), fail-first: a ship tumbling where nothing pulls (gravity 0) keeps its room water's
+    /// "down": the lagged roll stays where it was while the hull turns, so the water turns with the hull. With the
+    /// setting at 0 (before run 5a) the water's down follows the hull's roll as if the planet still pulled.
+    #[test]
+    fn weightless_room_water_keeps_its_down_and_turns_with_the_hull() {
+        use crate::ship::ShipPlan;
+        use sa_world::{World, WorldSize};
+        let run = |min_g: f64| -> (f64, f64) {
+            let w = World::new_filled(
+                WorldSize {
+                    chunks_x: 4,
+                    chunks_y: 4,
+                },
+                0,
+                Material::Air,
+            );
+            let mut s = Server::new(w);
+            s.tuning.planet_g = 0.0;
+            s.tuning.floating.room_water_min_g = min_g;
+            let plan = ShipPlan {
+                top_left: (100, 100),
+                with_crate: false,
+                layout: Vec::new(),
+            };
+            let (id, _) = s.add_ship(&plan).unwrap();
+            s.tick();
+            s.fill_room(0, 2, 100);
+            let pose = s.crumble.pieces()[&id].pose;
+            s.crumble.place(id, pose, (0.0, 0.0, 2.0)); // spinning at 2 rad/s
+            for _ in 0..30 {
+                s.tick();
+            }
+            let angle = s.crumble.pieces()[&id].pose.angle;
+            (angle, s.room_water_down(id).unwrap().0)
+        };
+        let (angle, lag) = run(0.1);
+        assert!(angle.abs() > 0.3, "the hull turned: {angle}");
+        assert!(lag.abs() < 1e-9, "the water kept its down: {lag}");
+        let (angle0, lag0) = run(0.0);
+        assert!(
+            lag0.abs() > 0.15,
+            "setting 0: the down followed the hull ({lag0} toward {angle0})"
+        );
     }
 }

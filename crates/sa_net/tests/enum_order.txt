@@ -270,3 +270,8 @@ SeatExit 2 Beside
 ServerMsg 18 ShipRooms
 ServerMsg 19 RoomWater
 FloatingCmd 5 OpenHole
+ServerMsg 20 ChunkBack
+ServerMsg 21 ShipBack
+PlaceTool 2 MineBack
+PlaceTool 3 PlaceBack
+ServerMsg 22 Collected

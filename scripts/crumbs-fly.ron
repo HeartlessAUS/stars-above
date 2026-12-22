@@ -7,6 +7,11 @@
     description: "I-0059 / feature M3-crumbs: crumbs-fall with the F5 Particles switch \"crumbs fly\" on. The 2 x 2 nub left by mining leaves the grid as flying particles, they land (ground collision only) as loose pixels with nothing made or lost, and those mining crumbs still fade (fade time set to 1 s once they have landed).",
     scenario: "crumbs-ledge",
     steps: [
+        // Background walls part B: the old mining (no crumbs) and no collecting. This script is about the stray nub
+        // that mining leaves flying and fading; while collecting is on, mining crumbs never fade (A-bg2), so
+        // collecting is off here (crumbs.collect_px 0).
+        Debug(Set(key: "mining.drops_crumbs", value: Bool(false))),
+        Debug(Set(key: "crumbs.collect_px", value: Int(0))),
         Debug(BreakOff(false)),             // the ledge floats (scenario made before M4); this script is about crumbs
         Debug(Particles(CrumbsFly(true))),  // the switch under test (off by default)
         Debug(CrumbFadeS(60.0)),            // the default: nothing fades while we count pixels

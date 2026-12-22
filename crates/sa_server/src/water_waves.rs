@@ -256,9 +256,13 @@ impl Server {
     fn landing_kicks(&self, landings: &[(i64, i64, i64)], kicks: &mut Vec<Kick>) {
         let w = &self.tuning.water;
         let share = w.kick_share as f64 / 1000.0;
+        // M3 run 6a (E-0026): a slow floating body's own splash makes no waves (`floating/own_splash.rs`).
+        let quiet = self.own_splash_zones();
+        let width = self.world.size().width_px();
         let lands_on_water = |&&(x, y, px_tick): &&(i64, i64, i64)| {
             px_tick * 60 >= w.kick_speed.max(1)
                 && self.materials.kind(self.world.get_cell(x, y + 1)) == Behaviour::Liquid
+                && !quiet.iter().any(|z| z.contains(x, y, width))
         };
         let mut sorted: Vec<(i64, i64, i64)> =
             landings.iter().filter(lands_on_water).copied().collect();

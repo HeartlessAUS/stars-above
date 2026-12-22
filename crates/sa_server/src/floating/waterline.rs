@@ -81,6 +81,15 @@ impl Waterline {
             .map(|s| s.y)
             .reduce(f64::min)
     }
+
+    /// Fix run 10a (E-0058): the waterline's slope under the body, dy/dx (y down: above 0 = the water is higher on
+    /// the left). 0 with water on one side only (that side's level, flat).
+    pub fn slope(&self) -> f64 {
+        match (self.left, self.right) {
+            (Some(l), Some(r)) if r.x != l.x => (r.y - l.y) / (r.x - l.x) as f64,
+            _ => 0.0,
+        }
+    }
 }
 
 /// What the waterline reads: the world, which bytes are liquid, every piece's footprint, and (when Spike 1's water is

@@ -38,7 +38,7 @@ mod lenient;
 // The rows, one file per F5 tab.
 mod crumble;
 mod crumbs;
-mod floating; // Spike 1 M3: shown on the Water tab (water.rs adds them) until slice F's Floating tab
+mod floating; // Spike 1 M3: the F5 Floating tab (its own tab since M3 run 6a, F1; on the Water tab before)
 mod groundwork;
 mod in_sand;
 mod mining;
@@ -55,7 +55,8 @@ pub use legacy::from_legacy;
 pub use lenient::split_struct;
 
 /// The F5 panel's tabs, in order (the panel draws its tab bar from this list; every row names one of them).
-pub const F5_TABS: [&str; 14] = [
+/// Append only: a tab's place is its number in the panel. M3 run 6a (F1) appended **Floating**; M4's Wind goes next.
+pub const F5_TABS: [&str; 15] = [
     "Movement",
     "Mining",
     "Sand & water",
@@ -70,6 +71,7 @@ pub const F5_TABS: [&str; 14] = [
     "Groundwork",
     "Water",
     "Space",
+    "Floating",
 ];
 
 /// What a setting holds and which values are allowed.
@@ -422,7 +424,7 @@ type RowMaker = fn() -> Vec<TuningRow>;
 fn table() -> &'static Table {
     static TABLE: OnceLock<Table> = OnceLock::new();
     TABLE.get_or_init(|| {
-        let tabs: [(&'static str, RowMaker); 13] = [
+        let tabs: [(&'static str, RowMaker); 14] = [
             ("Movement", movement::rows),
             ("Mining", mining::rows),
             ("Sand & water", sand_water::rows),
@@ -436,6 +438,7 @@ fn table() -> &'static Table {
             ("Groundwork", groundwork::rows),
             ("Water", water::rows),
             ("Space", space::rows),
+            ("Floating", floating::rows), // M3 run 6a (F1): moved off the Water tab
         ];
         let mut rows = Vec::new();
         for (tab, make) in tabs {

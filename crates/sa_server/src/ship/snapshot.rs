@@ -49,11 +49,7 @@ impl Server {
     pub(crate) fn ships_from_save(&mut self, save: &ShipsSection, warnings: &mut Vec<String>) {
         for sh in &save.ships {
             if self.crumble.pieces().contains_key(&sh.id) {
-                let ship = Ship {
-                    id: sh.id,
-                    seat: sh.seat,
-                    thruster: sh.thruster,
-                };
+                let ship = Ship::from_save(sh.id, sh.seat, sh.thruster); // run 5a (E1): a boat has no seat
                 self.ships.ships.insert(sh.id, ship);
                 // Spike 1 M3 A4: the pieces section only said "kept body"; this names it (`crumble/kind.rs`).
                 self.crumble.set_kind(sh.id, BodyKind::Ship);

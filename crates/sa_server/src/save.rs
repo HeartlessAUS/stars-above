@@ -75,6 +75,7 @@ impl Server {
     /// what was saved.
     pub fn snapshot(&mut self, whole_world: bool) -> SaveFile {
         self.land_all_particles();
+        self.finish_hauls(true); // part B: crumbs flying into a player are banked now (a save holds none in flight)
         let size = self.world.size();
         let chunks: Vec<(i64, i64)> = if whole_world {
             let mut all: Vec<(i64, i64)> = (0..size.chunks_y as i64)
@@ -127,6 +128,9 @@ impl Server {
             ships: self.ships_to_save(), // M5: which pieces are ships and crates, who rides (`ship/snapshot.rs`)
             sky: self.sky_to_save(&sky), // Spike 1 bridge K3: empty (no `!sky` written) while the sky holds nothing
             aboard: self.aboard_to_save(), // Spike 1 M3: who stands aboard which ship (`floating/aboard_tick.rs`)
+            floating: self.floating_to_save(), // Spike 1 M3 F2: rooms and room water (`floating/snapshot.rs`)
+            background: self.back_to_save(), // background walls (G-0039): changed back walls (`background.rs`)
+            crumbs: self.crumbs_to_save(), // part B: collected tallies and pack waits (`collect.rs`)
         }
     }
 
@@ -163,8 +167,10 @@ impl Server {
         // untouched world from the scenario and checks it against this.
         let base_versions = chunk_versions(&base);
         let start_fingerprint = base.fingerprint();
+        let back_base = crate::background::BackState::new(&base); // background walls: the base's counters
         lay_chunks(&mut base, &save.chunks)?;
         lay_sky(&mut base, &save.sky)?; // Spike 1 bridge K3 (`sky.rs`)
+        crate::background::lay_back(&mut base, &save.background.chunks)?; // background walls (G-0039)
         let mut warnings = Vec::new();
         let (mut tuning, dropped) = read_tuning(&save.tuning_ron, &mut warnings);
         if let Some(g) = scenario_g.filter(|_| dropped.iter().any(|k| k == "planet_g" || k == "*"))
@@ -174,9 +180,12 @@ impl Server {
         let mut s = Server::new(base);
         s.base_versions = base_versions;
         s.start_fingerprint = start_fingerprint;
+        s.set_back_base(back_base); // the loaded back walls count as changed (saved again, sent to late joiners)
+        s.lay_ship_backs(&save.background.ships); // ships' mined back walls (background walls, G-0039)
         s.set_materials(materials);
         s.tuning = tuning;
         s.tuning.set_planet(size); // Spike 1 M1: never saved; it always comes from the world
+        s.copy_crumb_settings(); // part B: the simulation's copies of the crumb settings (never saved either)
         // Server::new counted support with the built-in materials and default numbers; count again if either differs.
         if *s.materials() != MaterialTable::builtin() || tuning.support != Tuning::default().support
         {
@@ -192,6 +201,7 @@ impl Server {
             // loading, which errs towards keeping pixels (`sa_save` sim version 1).
             fades: save.sim.fades.clone(),
         });
+        s.crumbs_from_save(&save.crumbs); // part B: collected tallies and mining crumbs' pack waits (`collect.rs`)
         s.sky_sim_from_save(&save.sky); // Spike 1 bridge L1: the sky's part (`sky.rs`)
         if !s.tuning.held_sand {
             // WHY: with "generated sand is fixed until disturbed" off, nothing in the world is held (switching it off
@@ -216,6 +226,7 @@ impl Server {
         );
         warnings.extend(problems);
         s.ships_from_save(&save.ships, &mut warnings); // M5: ships, crates, riders back in their seats
+        s.floating_from_save(&save.floating, &mut warnings); // Spike 1 M3 F2: rooms and room water back
         s.aboard_from_save(&save.aboard, &mut warnings); // Spike 1 M3: players back aboard their ships
         let pieces: Vec<NewPiece> = s.crumble.pieces().values().map(new_piece).collect();
         if let Some(local) = s.clients.get_mut(LOCAL_PLAYER) {
