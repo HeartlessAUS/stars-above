@@ -246,3 +246,20 @@ fn words_round_trip() {
     }
     assert_eq!(Look::from_words("??", "??", "??", -5), Look::default());
 }
+
+/// Fix run 10c: a stand-in picture is turned the short way round, by exactly 0 at the same angle (so a same-step
+/// stand-in is drawn exactly where the new picture goes), across the 0 / 2π seam too.
+#[test]
+fn shortest_turn_is_short_and_exact() {
+    let step = TAU / 360.0;
+    assert_eq!(shortest_turn(0.0, 0.0), 0.0);
+    assert_eq!(shortest_turn(17.0 * step, 17.0 * step), 0.0);
+    assert!((shortest_turn(0.0, step) - step).abs() < 1e-12);
+    assert!((shortest_turn(step, 0.0) + step).abs() < 1e-12);
+    assert!((shortest_turn(359.0 * step, step) - 2.0 * step).abs() < 1e-9); // across the seam
+    assert!((shortest_turn(-step, 359.0 * step)).abs() < 1e-9); // the same angle written two ways
+    for i in -720..720 {
+        let d = shortest_turn(0.3, i as f64 * 0.05);
+        assert!(d > -std::f64::consts::PI - 1e-12 && d <= std::f64::consts::PI + 1e-12);
+    }
+}

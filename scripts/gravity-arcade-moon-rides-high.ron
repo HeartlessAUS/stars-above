@@ -1,0 +1,23 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- gravity-arcade-moon-rides-high (no window, prints PASS/FAIL)
+//
+// Gravity everywhere S1 (plan G-0049): the ⚠ arcade model on the Moon. The water pushes as if at 1 g while the boat
+// weighs only 0.16 of its Earth weight, so it rides high: 0.16 × 62% ≈ 10% of it under water. FAIL-FIRST: before S1
+// it floated 62% under on the Moon too. MEASURED: see the checks.
+#![enable(implicit_some)]
+(
+    title: "Arcade (!) on the Moon (0.16 g): the test boat rides high, about 10% under",
+    description: "Gravity everywhere S1 (G-0049): float-boat with the arcade gravity model and 0.16 g. The water pushes as on Earth while the boat weighs a sixth as much, so it floats with only about a tenth of itself under water (15% at most). Detector #14 stays quiet: it compares with the arcade model's own depth. Nothing made or lost.",
+    scenario: "float-boat",
+    steps: [
+        Debug(Set(key: "floating.gravity_model", value: Choice("Arcade"))),
+        Debug(Gravity(0.16)),
+        Mark("drop"),
+        Wait(900),                                            // 15 s
+        Check(Submerged(body: Ship, min_pct: 5, max_pct: 15)),
+        Check(ShipTilt(min: -2, max: 2)),
+        Screenshot("Arcade Moon: riding high"),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

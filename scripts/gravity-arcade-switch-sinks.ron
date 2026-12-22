@@ -1,0 +1,27 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- gravity-arcade-switch-sinks    (no window, prints PASS/FAIL)
+//
+// Gravity everywhere S1 (plan G-0049): exactly what Hearty tries. The float-boat's test boat settles at 1 g (and
+// falls asleep: a resting body is left out of the physics until something wakes it). Then F5: the ⚠ arcade model,
+// then the Heavy preset (2.5 g). The boat must wake up and sink: a body asleep ignores a change of the rules unless
+// the change wakes it. MEASURED: see the checks.
+#![enable(implicit_some)]
+(
+    title: "Arcade (!) picked while afloat, then Heavy: the resting boat wakes and sinks",
+    description: "Gravity everywhere S1 (G-0049): float-boat settles at 1 g (asleep). Switching to the arcade gravity model and then to Heavy (2.5 g), as in the F5 panel, wakes it and it sinks within 10 s. Switching back to real and Earth isn't needed: nothing made or lost.",
+    scenario: "float-boat",
+    steps: [
+        Wait(900),                                            // 15 s: settled and asleep
+        Check(Submerged(body: Ship, min_pct: 57, max_pct: 67)),
+        Debug(Set(key: "floating.gravity_model", value: Choice("Arcade"))),
+        Wait(30),
+        Check(Submerged(body: Ship, min_pct: 57, max_pct: 67)),   // arcade at 1 g: the same level
+        Debug(Gravity(2.5)),
+        Mark("heavy"),
+        Wait(600),                                            // 10 s
+        Check(ShipSunk(true)),
+        Check(Submerged(body: Ship, min_pct: 99, max_pct: 100)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

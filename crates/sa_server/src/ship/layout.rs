@@ -80,15 +80,64 @@ pub const BOAT_SEALED: [&str; 9] = [
     "KKKKKKKKKKKKKKKKK",
 ];
 
-/// The built-in layouts a scenario can name with a one-row layout holding just the name (run 5a).
+/// The built-in layouts a scenario can name with a one-row layout holding just the name (run 5a; plan G-0045 slice 2
+/// adds the loose bodies `RAFT`, `RAFT_KEEL`, `HALF_BOAT_L` and `HALF_BOAT_R`).
 fn built_in(rows: &[String]) -> Option<&'static [&'static str]> {
     match rows {
         [name] if name == "BOAT" => Some(&BOAT),
         [name] if name == "BOAT_SEALED" => Some(&BOAT_SEALED),
         [name] if name == "TINY_SHIP" => Some(&TINY_SHIP),
+        [name] if name == "RAFT" => Some(&RAFT),
+        [name] if name == "RAFT_KEEL" => Some(&RAFT_KEEL),
+        [name] if name == "HALF_BOAT_L" => Some(&HALF_BOAT_L),
+        [name] if name == "HALF_BOAT_R" => Some(&HALF_BOAT_R),
         _ => None,
     }
 }
+
+/// Plan G-0045 slice 2 (`raft-lab`): a hollow planks raft, 12 × 4 blocks (96 × 32 px), made as a LOOSE body (no seat:
+/// not a ship), so it gets its rooms by its shape: two rooms either side of a bulkhead. 32 planks blocks = 22.4 kg
+/// against 48 blocks its outline can push aside: sealed it floats about 47% under (15 of its 32 px). Holed on one
+/// side, that room floods and it lists toward the hole; the other room keeps it afloat.
+///
+/// ```text
+///   WWWWWWWWWWWW
+///   W....WW....W    two rooms: 4 × 2 blocks each (512 px)
+///   W....WW....W
+///   WWWWWWWWWWWW
+/// ```
+pub const RAFT: [&str; 4] = [
+    "WWWWWWWWWWWW",
+    "W....WW....W",
+    "W....WW....W",
+    "WWWWWWWWWWWW",
+];
+
+/// Plan G-0045 slice 2: a one-room raft with 8 stone blocks (2.6) in the middle of its bottom row. 20 planks (14 kg)
+/// and 8 stone (20.8 kg) make 34.8 kg: sealed it floats 72.5% under (48 blocks of outline); with a hole its hull alone
+/// pushes aside only 28 blocks, less than its weight, so it floods and sinks. (Numbers from `data/materials.ron`, one
+/// block at density 1 = 1 kg, as BOAT's.)
+pub const RAFT_KEEL: [&str; 4] = [
+    "WWWWWWWWWWWW",
+    "W..........W",
+    "W..........W",
+    "WWKKKKKKKKWW",
+];
+
+/// Plan G-0045 slice 2 (`boat-halves-keep-rooms`): one half of [`BOAT`]'s hull below the deck, cut at its bulkhead,
+/// with no cabin, seat or thruster: a broken-boat half as a loose body (the plan's "two half-boat bodies made by a
+/// scenario"). 15 planks + 9 stone = 33.9 kg against 45 blocks of outline: it floats 75% under; holed, its hull pushes
+/// aside only 24 blocks, so it floods and sinks.
+pub const HALF_BOAT_L: [&str; 5] = [
+    "WWWWWWWWW",
+    "W.......W",
+    "W.......W",
+    "W.......W",
+    "KKKKKKKKK",
+];
+
+/// The other half of [`BOAT`] (see [`HALF_BOAT_L`]; cut at the same bulkhead, so it is the same shape).
+pub const HALF_BOAT_R: [&str; 5] = HALF_BOAT_L;
 
 /// A ship's shape worked out from its letters.
 #[derive(Clone, Debug, PartialEq)]

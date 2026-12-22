@@ -74,6 +74,17 @@ pub(crate) fn row_scaled(
     }
 }
 
+/// Gravity everywhere S3 (G-0049): draw setting `key` a SECOND time, on a tab that isn't its own (F5 → Movement →
+/// "Gravity follows" gathers rows from four tabs). The same widget, the same key and the same `Set` command as on its
+/// own tab; it still has its hand-made place there. WHY a separate name from [`row`]: the windowless tests count each
+/// `row(` call as a key's one home ("placed once"); this is a view, not a home. The help of a row changed here shows
+/// at the foot of this tab too ([`footer`]).
+pub(crate) fn also(ui: &mut Ui, t: &Tuning, key: &'static str, cmds: &mut Vec<DebugCmd>) {
+    if let Some(r) = placed(ui, key) {
+        draw(ui, t, r, Style::Slider, cmds);
+    }
+}
+
 /// Every row of `tab` not drawn by hand this frame, under a "More" heading (nothing if there are none). Numbers
 /// whose range is too wide for a slider get the whole-number box.
 pub(crate) fn more(ui: &mut Ui, t: &Tuning, tab: &str, cmds: &mut Vec<DebugCmd>) {
@@ -100,8 +111,8 @@ pub(crate) fn footer(ui: &mut Ui, tab: &str) {
     let Some(r) = LAST.with(Cell::get).and_then(tuning_table::row) else {
         return;
     };
-    if r.tab != tab {
-        return;
+    if r.tab != tab && !DRAWN.with(|d| d.borrow().contains(&r.key)) {
+        return; // gravity S3: a row drawn on this tab by `also` shows its help here too
     }
     ui.separator();
     ui.label(None, &format!("{}:", r.label));

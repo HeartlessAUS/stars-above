@@ -198,6 +198,24 @@ pub struct WaveKick {
     pub strength: i16,
 }
 
+/// Gravity everywhere S2: `ServerMsg::Waves`'s `g` for exactly 1 g. The message says the gravity its tick's springs
+/// stepped at in 1/2,048 g, so every preset (0.16 to 4 g, and anything up to 7.99 g) costs 2 bytes on the wire.
+pub const WAVE_G_ONE: u16 = 2048;
+
+/// Gravity everywhere S2: g (× Earth's) as `ServerMsg::Waves` carries it: × 2,048, rounded, 0 to 65,535.
+pub fn wave_g_to_wire(g: f64) -> u16 {
+    (g.max(0.0) * WAVE_G_ONE as f64)
+        .round()
+        .min(u16::MAX as f64) as u16
+}
+
+/// Gravity everywhere S2: the wire's g as the springs' whole-number gravity (1/65,536 g; 1 g = 65,536 exactly). WHY
+/// the server steps at this rounded number too, not its exact g: then every window, which only knows the wire's,
+/// gets bit-identical springs.
+pub fn wave_g_q16(wire: u16) -> i64 {
+    wire as i64 * (65_536 / WAVE_G_ONE as i64)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -208,6 +226,21 @@ mod tests {
         assert_eq!(LevellingSpeed::default().name(), "medium");
         let names: Vec<&str> = WaterModel::ALL.iter().map(|m| m.name()).collect();
         assert_eq!(names, vec!["Spike 1", "Spike 0"]);
+    }
+
+    /// Gravity everywhere S2: 1 g is exactly the springs' 1 g (65,536) both ways; every F5 preset fits 2 bytes on
+    /// the wire and comes back within 1/2,048 g; nothing below 0 or past u16.
+    #[test]
+    fn wave_gravity_on_the_wire() {
+        assert_eq!(wave_g_to_wire(1.0), WAVE_G_ONE);
+        assert_eq!(wave_g_q16(WAVE_G_ONE), 65_536);
+        for g in [0.16, 0.38, 1.0, 2.5, 4.0] {
+            let wire = wave_g_to_wire(g);
+            assert!((wire as f64 / 2048.0 - g).abs() <= 0.5 / 2048.0, "{g}");
+            assert_eq!(postcard::to_stdvec(&wire).unwrap().len(), 2, "{g}: 2 bytes");
+        }
+        assert_eq!(wave_g_to_wire(-1.0), 0);
+        assert_eq!(wave_g_to_wire(1e9), u16::MAX);
     }
 
     /// The commands travel as postcard bytes like every other message, and come back the same.

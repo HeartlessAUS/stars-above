@@ -49,7 +49,7 @@ pub(super) fn rows() -> Vec<TuningRow> {
             .help("How many crumbs within reach of you are collected at once: 64 = one block's worth (a block is 8 x 8 pixels). 0 = never collect; then mining crumbs fade again."),
         TuningRow::float("crumbs.collect_radius_px", 0.0, 64.0, |t| &mut t.crumbs.collect_radius_px)
             .label("collect within (px of you)")
-            .help("How close to your body (px) a crumb must be to count towards a block's worth. 48 (Hearty, 22 Dec) is about your mining reach, so a block you mine flies to you once it is all crumbs; crumbs you leave further away pack again after a while."),
+            .help("How close to your body (px) a crumb must be to count towards a block's worth. 24 since the crumbs rumble (Hearty: it lets the pickup range go back down): measured, it keeps a 2-block tunnel and a 2-block pit beside you open. 48 = the old range, about your mining reach (crumbs fly to you as you mine); 12 = the first one (a pit beside you stays full of crumbs)."),
         TuningRow::float("crumbs.collect_s", 0.0, 5.0, |t| &mut t.crumbs.collect_s)
             .label("pull-in time (s)")
             .help("How long collected crumbs take to fly into you, in seconds. 0 = they vanish at once."),
@@ -61,5 +61,19 @@ pub(super) fn rows() -> Vec<TuningRow> {
             .label("collect every crumb (!)")
             .help("Off (default): only crumbs that mining dropped are collected. On: every loose crumb near you is, rubble from collapses and poured crumbs too.")
             .risk("on: a test bench's poured heap or a collapse's rubble disappears into your tally"),
+        // ---- Crumbs rumble (idea I-0162; `rumble.rs`). Appended; set-only (no legacy command).
+        TuningRow::switch("crumbs.rumble", |t| &mut t.crumbs.rumble)
+            .label("crumbs rumble while mining (!)")
+            .help("On (Hearty): while you mine, loose crumbs near the mining point shuffle a few px left and right every few ticks, so they slide off ledges and out of the cut and the hole opens. Only with 'mining drops crumbs' on (the old mining has no rumble). Off: crumbs stay where they were cut until collected or packed.")
+            .risk("on: crumbs near where you mine move by themselves, also heaps you left there earlier (they spread and slide off edges)"),
+        TuningRow::uint("crumbs.rumble_px", 0, 8, |t| &mut t.crumbs.rumble_px)
+            .label("rumble step (px, 0 = off)")
+            .help("The furthest one crumb moves sideways in one shake, px (2). It only ever moves into air, a pixel at a time. 0 = no rumble."),
+        TuningRow::float("crumbs.rumble_radius_px", 0.0, 128.0, |t| &mut t.crumbs.rumble_radius_px)
+            .label("rumble within (px of mining)")
+            .help("How far from the mining point loose crumbs are shaken, px (48, about your mining reach). Bigger shakes more of the heaps round you, and keeps more chunks busy while you mine."),
+        TuningRow::uint("crumbs.rumble_every_ticks", 1, 60, |t| &mut t.crumbs.rumble_every_ticks)
+            .label("rumble every (ticks)")
+            .help("Ticks between shakes (4 = 15 a second; 60 ticks are a second). Fewer ticks = crumbs clear out faster and jiggle more."),
     ]
 }

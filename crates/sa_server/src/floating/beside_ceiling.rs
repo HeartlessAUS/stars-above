@@ -27,6 +27,7 @@
 //!   ~~~~~█~~~~~~     (a waterfall falls, a pool is walled, a deck's puddle is short: none of them is a pillar)
 //! ```
 
+use super::column_read::ColumnRead;
 use crate::Server;
 use crate::player::{PLAYER_H, PLAYER_W};
 use sa_sim::PixelMask;
@@ -166,6 +167,37 @@ impl PillarLook<'_> {
     /// down unbroken to the sea's row (so it stands ON the sea: not a pour resting on a player's head or a deck), at
     /// least [`PILLAR_MIN_RUN`] px, and is at most [`PILLAR_MAX_W`] wide with air both sides on the row under its top.
     fn pillar(&self, x: i64, sea: i64) -> u64 {
+        // Fix run 11 (E: the same answer, faster). Fix run 10a read each column DOWN from 160 px above the sea through
+        // the air, 100-odd reads in every column round every body and player each tick (1.3 ms of a harbour tick).
+        // A pillar is unbroken water from its top down to the sea's row with only air above it, so read UP instead:
+        // most columns are open sea (no water above the sea's row: 2 reads) or no water at that row (1 read); only
+        // a column with 6 px or more of water standing on the sea reads the air above it.
+        let width = self.world.size().width_px();
+        let cap = sea - PILLAR_SCAN_UP_PX; // the old scan's first row
+        if !self.wet(x, sea) {
+            return 0; // the old scan's "water all the way down to the sea's row" fails
+        }
+        let mut top = sea;
+        while top > cap && self.wet(x, top - 1) {
+            top -= 1;
+        }
+        if sea - top < PILLAR_MIN_RUN {
+            return 0;
+        }
+        // The old scan met this water first only if everything above it (up to its first row) is open air.
+        if (cap..top).any(|y| !self.air(x, y)) {
+            return 0;
+        }
+        let still = self.falling.ticks_at(x, top, width) == 0;
+        if !still || !self.narrow(x, top + 1) {
+            return 0;
+        }
+        (sea - top) as u64
+    }
+
+    /// Fix run 10a's column read, kept for the test that the faster [`PillarLook::pillar`] gives the same answers.
+    #[cfg(test)]
+    fn pillar_old(&self, x: i64, sea: i64) -> u64 {
         let width = self.world.size().width_px();
         let mut top = sea - PILLAR_SCAN_UP_PX;
         while top < sea && self.air(x, top) {
@@ -298,7 +330,41 @@ fn column_top_near(
 /// which stops at whatever is over the water there: a boat's hull above a chip sinking under it, or an air pocket
 /// deep under the sea. That chip read "the sea" 80 px down, and the water in the gap beside the hull looked like a
 /// tower 100 px tall. From the sky, the first water in a column is the surface itself.
+///
+/// Fix run 13 (item A: the same answers, faster): read through [`ColumnRead`], which finds the column's chunk once
+/// per 64 rows instead of once per pixel (this scan was ~0.3 ms of the harbour's floating work a tick). The rows read
+/// and the order are unchanged; `the_chunk_read_column_top_gives_the_old_answers` compares it with the old read.
 fn column_top_open(
+    world: &World,
+    lut: &LiquidLut,
+    mask: &PixelMask,
+    x: i64,
+    from: i64,
+) -> Option<i64> {
+    let mut col = ColumnRead::new(world, mask, x);
+    let mut y = from - SAMPLE_REACH_PX;
+    if col.wet(lut, y) {
+        // Deeper than the reach: climb to the surface, which must have open air over it.
+        while col.wet(lut, y - 1) && from - y < 2 * SAMPLE_REACH_PX {
+            y -= 1;
+        }
+        return col.air(y - 1).then_some(y);
+    }
+    while y < from + SAMPLE_REACH_PX {
+        if col.wet(lut, y) {
+            return Some(y);
+        }
+        if !col.air(y) {
+            return None; // ground or a piece before any water
+        }
+        y += 1;
+    }
+    None
+}
+
+/// Fix run 10a's pixel-by-pixel `column_top_open`, kept for the test that the chunk read gives the same answers.
+#[cfg(test)]
+fn column_top_open_old(
     world: &World,
     lut: &LiquidLut,
     mask: &PixelMask,
@@ -432,5 +498,136 @@ mod tests {
             0,
             "drops resting on a ledge aren't a pillar"
         );
+    }
+
+    /// Fix run 11 (E): the faster pillar read gives exactly fix run 10a's answers, column by column, for many sea rows
+    /// over a messy world: pillars of every height (one up to the scan's first row, one taller), a ledge with water on
+    /// it, a pillar under a stone cap, a hull (a piece) over the sea, a wide mound and scattered drops.
+    #[test]
+    fn the_faster_pillar_read_gives_the_old_answers() {
+        let mut w = flat_world();
+        for y in 150..200 {
+            for x in 0..600 {
+                w.set(x, y, Material::Water);
+            }
+        }
+        for (i, x) in (10..200).step_by(7).enumerate() {
+            let h = (i as i64 * 13) % 200; // 0..199 px tall, some past the 160 px scan
+            for y in (150 - h)..150 {
+                w.set(x, y, Material::Water);
+            }
+        }
+        for y in 100..150 {
+            w.set(220, y, Material::Water);
+        }
+        w.set(220, 99, Material::Stone); // a pillar under a stone cap
+        w.set(240, 130, Material::Stone);
+        for y in 120..130 {
+            w.set(240, y, Material::Water); // water on a ledge
+        }
+        for y in 135..150 {
+            for x in 260..290 {
+                w.set(x, y, Material::Water); // a wide mound
+            }
+        }
+        for x in (300..400).step_by(5) {
+            w.set(x, 100 + x % 40, Material::Water); // drops in the air
+        }
+        let lut = sa_sim::water::liquid_lut(&MaterialTable::builtin());
+        let mut mask = PixelMask::new(w.size());
+        for y in 120..160 {
+            for x in 420..470 {
+                mask.insert(x, y); // a hull over the sea
+            }
+        }
+        for y in 110..150 {
+            w.set(450, y, Material::Water); // water inside the hull's mask
+        }
+        let falling = sa_sim::water::Falling::new(w.size());
+        let look = PillarLook {
+            world: &w,
+            lut: &lut,
+            mask: &mask,
+            falling: &falling,
+        };
+        let mut seen = 0;
+        for sea in [140, 149, 150, 151, 160] {
+            for x in 0..600 {
+                let (new, old) = (look.pillar(x, sea), look.pillar_old(x, sea));
+                assert_eq!(new, old, "column {x}, sea row {sea}");
+                seen += (new > 0) as u32;
+            }
+        }
+        assert!(seen > 50, "the world has pillars to see ({seen})");
+    }
+
+    /// Fix run 13 (A): the chunk-at-a-time sea-top read gives exactly fix run 10a's pixel-by-pixel answers, for every
+    /// column of a messy world (open sea, a hull over the sea with water in it, a quay, towers, drops in the air,
+    /// water stored in the sky, an air pocket under the sea) and many starting rows: deep under the sea (the climb),
+    /// at the surface, in the air, in the ground, and near the sky's ceiling.
+    #[test]
+    fn the_chunk_read_column_top_gives_the_old_answers() {
+        let mut w = flat_world();
+        let width = w.size().width_px();
+        for y in 120..200 {
+            for x in 0..width {
+                w.set(x, y, Material::Water); // the sea, 80 px deep, on the ground at row 200
+            }
+        }
+        for y in 120..200 {
+            for x in 700..760 {
+                w.set(x, y, Material::Stone); // a quay
+            }
+        }
+        for (i, x) in (10..400).step_by(9).enumerate() {
+            let h = (i as i64 * 37) % 300; // towers up to 299 px, some into the sky
+            for y in (120 - h)..120 {
+                w.set(x, y, Material::Water);
+            }
+        }
+        for x in (400..700).step_by(4) {
+            w.set(x, 40 - x % 150, Material::Water); // drops in the air and the sky
+        }
+        for y in 150..170 {
+            for x in 800..840 {
+                w.set(x, y, Material::Air); // an air pocket under the sea
+            }
+        }
+        let lut = sa_sim::water::liquid_lut(&MaterialTable::builtin());
+        let mut mask = PixelMask::new(w.size());
+        for y in 100..140 {
+            for x in 500..600 {
+                mask.insert(x, y); // a hull over the sea, its bottom 20 px under
+            }
+        }
+        for y in 90..130 {
+            w.set(550, y, Material::Water); // water inside the hull's mask
+        }
+        let ceiling = w.top_px();
+        let mut found = 0;
+        for from in [
+            -200,
+            0,
+            60,
+            119,
+            120,
+            121,
+            160,
+            199,
+            230,
+            400,
+            600,
+            ceiling + 10,
+        ] {
+            for x in -3..width + 3 {
+                let (new, old) = (
+                    column_top_open(&w, &lut, &mask, x, from),
+                    column_top_open_old(&w, &lut, &mask, x, from),
+                );
+                assert_eq!(new, old, "column {x}, from row {from}");
+                found += new.is_some() as u32;
+            }
+        }
+        assert!(found > 3000, "the world has sea tops to find ({found})");
     }
 }

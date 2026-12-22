@@ -51,7 +51,7 @@ use std::time::Instant;
 
 // Spike 1 bridge run 3 (L2, G-0025): the band of sky rows below the edge of space, where the normal rule applies too.
 mod band;
-use band::{RowRule, band_chunk_rows, band_wanted, lid_kind};
+use band::{RowRule, band_chunk_rows, band_fits, band_with_headroom, lid_kind};
 
 /// The support numbers (F5 "Crumble" tab). The server keeps them in its tuning. Saved with the world (M6) as text,
 /// so `#[serde(default)]`: a save from before a field existed gets that field's default.
@@ -79,11 +79,28 @@ pub struct SupportTuning {
     /// sent from here (`skip`).
     #[serde(skip, default = "default_background_hold_px")]
     pub background_hold_px: u32,
+    /// Fix run 10c (E-0062): chunk rows of air the sky band is built with above the highest stored sky chunk
+    /// (`support/band.rs` `band_with_headroom`), so a body rising through the sky rebuilds the support grid
+    /// once every few chunk rows instead of at every one. Changes no answer, only how often the grid is rebuilt. The
+    /// setting is `sky.band_headroom_rows` in the server's tuning (appended to `Tuning.sky`, so older saved tunings
+    /// keep their bytes); the server copies it here every tick. Never saved or sent from here (`skip`).
+    #[serde(skip, default = "default_band_headroom_rows")]
+    pub band_headroom_rows: u32,
 }
 
 /// The default of [`SupportTuning::background_hold_px`] (A-bg3: half a block, like `hold_px`).
 fn default_background_hold_px() -> u32 {
     32
+}
+
+/// The default of [`SupportTuning::band_headroom_rows`] (fix run 10c). Measured on E-0062's replay (the float-boat's
+/// splash climbing the sky): headroom 0 rebuilt the support grid 11 times, 4 rebuilt it 3 times, 8 twice; the slowest
+/// rebuild grew only a little with the taller band (dev build 68 → 69 → 73 ms), and ordinary ticks didn't change.
+pub const BAND_HEADROOM_ROWS: u32 = 4;
+
+/// See [`BAND_HEADROOM_ROWS`].
+fn default_band_headroom_rows() -> u32 {
+    BAND_HEADROOM_ROWS
 }
 
 impl Default for SupportTuning {
@@ -96,6 +113,7 @@ impl Default for SupportTuning {
             warn_px: 48,
             search_budget: 20_000,
             background_hold_px: default_background_hold_px(),
+            band_headroom_rows: default_band_headroom_rows(),
         }
     }
 }
@@ -539,10 +557,11 @@ impl Support {
     }
 
     /// Count everything again and sweep, keeping the running stats and the sky line, with the band the world needs
-    /// now (a different world size or materials, or the band appearing, moving or going).
+    /// now (a different world size or materials, or the band appearing, moving or going). Fix run 10c: built with
+    /// `t.band_headroom_rows` rows of air to spare (`band.rs`).
     fn start_again(&mut self, world: &World, table: &MaterialTable, t: &SupportTuning) {
         let stats = self.stats;
-        let band = band_wanted(self.line, world);
+        let band = band_with_headroom(self.line, world, t.band_headroom_rows);
         *self = Support::build(world, table, t, self.line, band);
         self.stats.full_sweeps += stats.full_sweeps;
         self.stats.visits = stats.visits;
@@ -555,7 +574,7 @@ impl Support {
     pub fn update(&mut self, world: &World, table: &MaterialTable, t: &SupportTuning) {
         let started = Instant::now();
         self.stats.last_visits = 0;
-        if self.must_start_again(world, table) {
+        if self.must_start_again(world, table, t) {
             self.start_again(world, table, t);
         } else {
             let rules_changed = t.rules() != self.tuning.rules();
@@ -582,8 +601,8 @@ impl Support {
         table: &MaterialTable,
         t: &SupportTuning,
     ) -> bool {
-        if self.must_start_again(world, table) {
-            let band = band_wanted(self.line, world);
+        if self.must_start_again(world, table, t) {
+            let band = band_with_headroom(self.line, world, t.band_headroom_rows);
             *self = Support::build(world, table, t, self.line, band);
             return true;
         }
@@ -604,10 +623,12 @@ impl Support {
 
     /// A different world size, or materials that changed what counts as rock or heap: the counts are no good. Also
     /// (Spike 1 bridge L2) when the band the world needs isn't the one built: it appeared, or the edge of space moved.
-    fn must_start_again(&self, world: &World, table: &MaterialTable) -> bool {
+    /// Fix run 10c (E-0062): a band built with headroom stays while it still fits (`band.rs` `band_fits`), so a body
+    /// rising through the sky no longer rebuilds everything at each new sky chunk row.
+    fn must_start_again(&self, world: &World, table: &MaterialTable, t: &SupportTuning) -> bool {
         world.size() != self.size
             || pixel_classes(table) != self.classes
-            || band_wanted(self.line, world) != self.band
+            || !band_fits(self.band, self.line, world, t.band_headroom_rows)
     }
 
     // ---- Counting ----

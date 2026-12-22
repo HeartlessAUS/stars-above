@@ -272,11 +272,26 @@ impl Player {
     /// Fix run 7 (E-0037): [`Player::rise_until_free`], but at most `limit` px this tick (a box still blocked after
     /// that rises on next tick: a gradual push-out instead of a jump).
     fn rise_while_blocked(&mut self, limit: i64, blocked: impl Fn(f64, f64) -> bool) {
+        self.rise_while_blocked_along(limit, (0.0, -1.0), blocked);
+    }
+
+    /// Fix run 11 (E-0072): [`Player::rise_while_blocked`] moving `step` (px) a time instead of 1 px straight up.
+    /// WHY a separate step: aboard a tilted ship the world's up isn't the ship's up (`Terrain::unstick_step`). Straight
+    /// up, (0, -1), it changes x by nothing at all, so the planet's unstick is exactly as before.
+    fn rise_while_blocked_along(
+        &mut self,
+        limit: i64,
+        step: (f64, f64),
+        blocked: impl Fn(f64, f64) -> bool,
+    ) {
         for _ in 0..limit.clamp(0, 256) {
             if !blocked(self.x, self.y) {
                 return;
             }
-            self.y -= 1.0;
+            if step.0 != 0.0 {
+                self.x += step.0;
+            }
+            self.y += step.1;
         }
     }
 
@@ -472,9 +487,11 @@ impl Player {
         dt: f64,
         others: &[(i64, i64)],
     ) {
-        // Unstick (fix run 7, E-0037: at most the terrain's limit a tick: aboard, out of crumbs gradually).
+        // Unstick (fix run 7, E-0037: at most the terrain's limit a tick: aboard, out of crumbs gradually). Fix run 11
+        // (E-0072): in the terrain's own direction (aboard a tilted ship: the world's up, see `Terrain::unstick_step`).
         let limit = terrain.unstick_limit_px(self.x, self.y);
-        self.rise_while_blocked(limit, |x, y| terrain.ground_blocked(x, y));
+        let step = terrain.unstick_step(self.x, self.y);
+        self.rise_while_blocked_along(limit, step, |x, y| terrain.ground_blocked(x, y));
         let start = self.pixel(); // where the box was, for which way water is pushed (step 6)
         self.water_pushed = 0; // step 6 counts it again (the gameplay log, fix run 2)
         let water = self.water_contact(terrain, table, t);
@@ -646,7 +663,12 @@ impl Player {
         // Splash (M4 slice 4, `splash.rs`): moving fast, part of the water the box now fills flies out instead.
         let speed = (dx as f64 / dt, (y1 - start.1) as f64 / dt);
         let rule = SplashRule::new(&t.particles, ((x1 as u64) << 32) ^ (y1 as u64))
-            .with_depth(t.water.splash_depth()); // Spike 1: only near the surface (GP-04)
+            .with_depth(t.water.splash_depth()) // Spike 1: only near the surface (GP-04)
+            .at_gravity(
+                &t.gravity_here(x1 as f64, y1 as f64), // gravity everywhere S2: speeds × √g here
+                t.water.splashes_follow_gravity,
+            )
+            .speed_at_most(t.particles.splash_speed); // ...but your top fall speed doesn't follow g
         let drops =
             splash::from_player_box(w.world, table, &rule, (x1, y1), speed, &mut self.touched);
         let thrown = drops.len();
@@ -861,9 +883,11 @@ impl Player {
     }
 
     /// How many pixels a landing at the current falling speed sinks into sand: `landing_cushion_px` at 300 px/s
-    /// and 1 g, in proportion to the speed and the planet's gravity, never as deep as the wall depth.
+    /// and 1 g, in proportion to the speed and the gravity here, never as deep as the wall depth. Gravity
+    /// everywhere (S0): the gravity at the player from the one source (exactly `planet_g` below the hold height).
     fn landing_cushion(&self, t: &Tuning) -> i64 {
-        let px = t.landing_cushion_px * (self.vy / 300.0) * t.planet_g;
+        let g = t.gravity_here(self.x, self.y).g;
+        let px = t.landing_cushion_px * (self.vy / 300.0) * g;
         (px.round() as i64).clamp(0, (t.sand_wall_px - 1).max(0))
     }
 
@@ -906,13 +930,14 @@ impl Player {
             self.sink_progress = 0.0;
             return;
         }
-        let limit = ((t.feet_sink_px as f64 * t.planet_g).round() as i64)
-            .clamp(0, (t.sand_wall_px - 1).max(0));
+        let g = t.gravity_here(self.x, self.y).g; // gravity everywhere (S0): the one source, at the player
+        let limit =
+            ((t.feet_sink_px as f64 * g).round() as i64).clamp(0, (t.sand_wall_px - 1).max(0));
         if self.sunk_px >= limit {
             self.sink_progress = 0.0;
             return;
         }
-        self.sink_progress += t.sink_speed * t.planet_g * dt;
+        self.sink_progress += t.sink_speed * g * dt;
         let whole = (self.sink_progress.floor() as i64).min(limit - self.sunk_px);
         if whole > 0 {
             self.sink_progress -= whole as f64;
@@ -947,7 +972,8 @@ impl Player {
             }
         }
         let depth = (around.above + around.left.max(around.right)) as f64;
-        let gap_s = t.struggle_gap_s * t.planet_g * (1.0 + depth / t.struggle_depth_px.max(1.0));
+        let g = t.gravity_here(self.x, self.y).g; // gravity everywhere (S0): the one source, at the player
+        let gap_s = t.struggle_gap_s * g * (1.0 + depth / t.struggle_depth_px.max(1.0));
         let uneven = 0.5 + roll(2); // half to one and a half times the average
         self.struggle_wait = (gap_s * uneven / dt).round().max(0.0) as u32;
     }

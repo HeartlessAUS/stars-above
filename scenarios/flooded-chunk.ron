@@ -1,0 +1,20 @@
+#![enable(implicit_some)]
+// Plan G-0045 slice 2: a hollow chunk of rock with water sealed inside, standing on a one-block neck (the collapse
+// lab's floor and room). Dig the neck and the chunk breaks off as one body; the room finder sees the pocket holds
+// water, so it becomes a room and that water becomes its room water (nothing made or lost).
+(
+    title: "Flooded chunk (a hollow rock with water inside breaks off)",
+    category: "Breaking and pieces",
+    tags: ["G-0045", "bodies"],
+    description: "Plan G-0045 slice 2: right of the start, a 4 x 6 block stone chunk with a 2 x 2 block pocket of water sealed inside, standing on a one-block neck. Dig the neck (block 4, -1): the chunk breaks off as one body, and because its pocket is closed it gets a room by its shape, holding the pocket's water. When it comes to rest it settles back into blocks with its water (F5 Floating > More: 'wet body settles').",
+    seed: 1,
+    start_block_x: 600,
+    zoom: 2,
+    structures: [
+        (material: "air", x: -32, y: -24, w: 64, h: 24),     // clear the room
+        (material: "stone", x: -32, y: 0, w: 64, h: 6),      // the floor, 6 blocks thick
+        (material: "stone", x: 4, y: -1, w: 1, h: 1),        // the neck
+        (material: "stone", x: 3, y: -7, w: 4, h: 6),        // the chunk
+        (material: "water", x: 4, y: -6, w: 2, h: 2),        // its sealed pocket of water (256 px)
+    ],
+)

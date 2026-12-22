@@ -99,6 +99,10 @@ pub struct Edits {
     pub back_dropped: u32,
     /// Back-wall pixels mined behind water whose crumb found no free spot (gone, as before part B).
     pub back_no_room: u32,
+    // ---- Crumbs rumble (idea I-0162, `rumble.rs`). Appended. ----
+    /// Where this player mined this tick (the aim point, pulled in to reach), if they held the mining tool (front
+    /// dig, not the vacuum; or mining a back wall): the crumbs round it rumble.
+    pub mining_at: Option<(f64, f64)>,
 }
 
 impl Edits {
@@ -189,6 +193,9 @@ pub fn act_with(
     }
     if !input.place {
         p.pour_budget = 0.0;
+    }
+    if input.dig && input.remove_tool != RemoveTool::Vacuum {
+        edits.mining_at = Some((ax, ay)); // I-0162: the crumbs round it rumble (`rumble.rs`)
     }
     if input.dig && input.remove_tool == RemoveTool::Vacuum {
         vacuum(world, table, p, (ax, ay), t, &mut edits);

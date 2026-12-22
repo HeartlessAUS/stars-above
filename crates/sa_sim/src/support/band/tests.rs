@@ -36,12 +36,21 @@ fn column(w: &mut World, bx: i64, y0: i64, y1: i64, m: Material) {
     }
 }
 
-/// A support for `w` with the edge of space at block row `line`, brought up to date (the server's way).
+/// A support for `w` with the edge of space at block row `line`, brought up to date (the server's way). Fix run 10c:
+/// with no band headroom ([`t0`]), so these tests keep checking the band's exact size as before.
 fn support_with(w: &World, line: Option<i64>) -> Support {
-    let mut s = Support::new(w, &table(), &SupportTuning::default());
+    let mut s = Support::new(w, &table(), &t0());
     s.set_sky_line(line);
-    s.update(w, &table(), &SupportTuning::default());
+    s.update(w, &table(), &t0());
     s
+}
+
+/// Fix run 10c: the default numbers with no band headroom (the band exactly as tall as before the setting).
+fn t0() -> SupportTuning {
+    SupportTuning {
+        band_headroom_rows: 0,
+        ..SupportTuning::default()
+    }
 }
 
 /// A shelf at block row −20 hanging off a pillar that stands on the planet (rows −20..15): with the line at −30 (so
@@ -63,7 +72,7 @@ fn a_shelf_in_the_band_is_held_by_its_pillar_and_not_once_it_is_dug() {
     assert_eq!(s.unsupported_count(), 0);
     assert!(s.is_grounded(9, -20), "the shelf's far end");
     w.fill_block(4, 14, Material::Air); // dig the pillar's base
-    s.update(&w, &table(), &SupportTuning::default());
+    s.update(&w, &table(), &t0());
     assert!(s.is_unsupported(9, -20) && s.is_unsupported(4, -5));
     assert_eq!(s.unsupported_count(), 5 + 34);
 }
@@ -120,7 +129,7 @@ fn moving_the_edge_rebuilds_the_band() {
     assert!(s.is_grounded(6, -16));
     let sweeps = s.stats().full_sweeps;
     s.set_sky_line(Some(-40)); // the station is below the line now: nothing holds it
-    s.update(&w, &table(), &SupportTuning::default());
+    s.update(&w, &table(), &t0());
     // Run 5b: the band stops at the air row above the station's chunk row (−4): the stand-in line −39.
     assert_eq!(s.band_line(), Some(-39));
     assert_eq!(s.stats().full_sweeps, sweeps + 1);
@@ -128,7 +137,7 @@ fn moving_the_edge_rebuilds_the_band() {
     // Run 5b (finding 4): moving the edge again anywhere above the stored sky changes nothing and sweeps nothing.
     for line in [-41, -64, -200, -1000] {
         s.set_sky_line(Some(line));
-        s.update(&w, &table(), &SupportTuning::default());
+        s.update(&w, &table(), &t0());
         assert_eq!(s.stats().full_sweeps, sweeps + 1, "line {line}");
         assert_eq!(s.band_line(), Some(-39));
     }
@@ -246,6 +255,8 @@ enum Op {
     Hold(u32),
     HeapHolds(bool),
     Budget(u32),
+    /// Fix run 10c: the band's headroom (chunk rows of air built above the highest stored sky chunk).
+    Headroom(u32),
 }
 
 /// The pixel byte for a random choice: air, stone, dirt, sand, water, a loose dirt crumb, bedrock.
@@ -295,6 +306,7 @@ fn apply(w: &mut World, t: &mut SupportTuning, line: &mut Option<i64>, op: &Op) 
         Op::Hold(px) => t.hold_px = px,
         Op::HeapHolds(on) => t.heap_holds = on,
         Op::Budget(n) => t.search_budget = n,
+        Op::Headroom(h) => t.band_headroom_rows = h,
     }
 }
 
@@ -314,6 +326,7 @@ fn op() -> impl Strategy<Value = Op> {
         1 => (1u32..=64).prop_map(Op::Hold),
         1 => any::<bool>().prop_map(Op::HeapHolds),
         1 => prop_oneof![Just(0u32), 1u32..40, Just(20_000u32)].prop_map(Op::Budget),
+        2 => prop_oneof![Just(0u32), 1u32..6].prop_map(Op::Headroom), // fix run 10c
     ]
 }
 
@@ -321,7 +334,11 @@ proptest! {
     #![proptest_config(ProptestConfig { cases: 300, ..ProptestConfig::default() })]
 
     /// **The band's exactness test (required by the plan, L2):** after every random step, the incremental answer
-    /// equals a fresh build with the same line, and both equal the independent reference.
+    /// equals a fresh build with the same line, and both equal the independent reference. Fix run 10c: the band's
+    /// headroom changes at random too. With headroom 0 the support grid must equal a fresh build exactly (the old
+    /// rule); with headroom the grid may be a few rows taller (built earlier, kept while it fits), but every block's
+    /// answer must still equal the reference, and the band never covers less than the capped band nor reaches higher
+    /// than the headroom allows.
     #[test]
     fn incremental_support_with_a_band_equals_a_fresh_build_and_the_reference(
         setup in prop::collection::vec(op(), 0..50),
@@ -342,22 +359,95 @@ proptest! {
             let mut fresh = Support::new(&w, &table(), &t);
             fresh.set_sky_line(line);
             fresh.update(&w, &table(), &t);
-            prop_assert_eq!(s.band, fresh.band, "band after step {} {:?}", k, o);
-            prop_assert_eq!(&s.kinds, &fresh.kinds, "kinds after step {} {:?}", k, o);
-            prop_assert_eq!(&s.links, &fresh.links, "links after step {} {:?}", k, o);
-            prop_assert_eq!(&s.grounded, &fresh.grounded, "grounded after step {} {:?}", k, o);
+            if t.band_headroom_rows == 0 {
+                prop_assert_eq!(s.band, fresh.band, "band after step {} {:?}", k, o);
+                prop_assert_eq!(&s.kinds, &fresh.kinds, "kinds after step {} {:?}", k, o);
+                prop_assert_eq!(&s.links, &fresh.links, "links after step {} {:?}", k, o);
+                prop_assert_eq!(&s.grounded, &fresh.grounded, "grounded after step {} {:?}", k, o);
+            }
             let (rows, want) = reference(&w, &t, line);
             // Run 5b (finding 4): the band reaches only to the air row above the highest stored sky chunk; the
             // reference keeps the full height, and every block's answer must still match it (below).
             let highest = w.sky_chunks().map(|(_, cy, _)| cy).min().unwrap_or(0);
             let capped = if rows == 0 { 0 } else { rows.min((1 - highest) * BLOCKS_PER_CHUNK) };
-            prop_assert_eq!(s.band_rows(), capped, "band rows after step {} {:?}", k, o);
+            // Fix run 10c: up to `headroom` chunk rows taller, never past the real line's band.
+            let most = rows.min(capped + t.band_headroom_rows as i64 * BLOCKS_PER_CHUNK);
+            let got = s.band_rows();
+            prop_assert!(
+                (capped..=most).contains(&got) && (got == 0) == (capped == 0),
+                "band rows {} not in {}..={} after step {} {:?}", got, capped, most, k, o
+            );
             for (&(bx, by), &(kind, grounded)) in &want {
                 prop_assert_eq!(
                     (s.kind(bx, by), s.is_grounded(bx, by)),
                     (kind, grounded),
                     "block ({}, {}) after step {} {:?} (line {:?})", bx, by, k, o, line
                 );
+                prop_assert_eq!(
+                    (fresh.kind(bx, by), fresh.is_grounded(bx, by)),
+                    (kind, grounded),
+                    "fresh block ({}, {}) after step {} {:?} (line {:?})", bx, by, k, o, line
+                );
+            }
+        }
+    }
+}
+
+/// Fix run 10c (E-0062): a tower rising into the sky one chunk row at a time rebuilds the support grid at every new
+/// row with no headroom (as before), and once every `h + 1` rows with headroom `h`; every block's answer is the same
+/// both ways at every step.
+#[test]
+fn headroom_rebuilds_less_often_with_the_same_answers() {
+    let line = Some(-400); // the edge of space far above the tower
+    let rising = |h: u32| {
+        let t = SupportTuning {
+            band_headroom_rows: h,
+            ..SupportTuning::default()
+        };
+        let mut w = world();
+        column(&mut w, 4, 0, 15, Material::Stone); // the tower's planet part
+        let mut s = Support::new(&w, &table(), &t);
+        s.set_sky_line(line);
+        s.update(&w, &table(), &t);
+        let (mut rebuilds, mut answers) = (0, Vec::new());
+        for k in 1..=12i64 {
+            column(&mut w, 4, -8 * k, -8 * (k - 1), Material::Stone); // one more chunk row of tower
+            let before = s.band_line();
+            s.update(&w, &table(), &t);
+            rebuilds += (s.band_line() != before) as u32;
+            let step: Vec<(Kind, bool)> = (-8 * k..16)
+                .flat_map(|by| (0..24).map(move |bx| (bx, by)))
+                .map(|(bx, by)| (s.kind(bx, by), s.is_grounded(bx, by)))
+                .collect();
+            answers.push(step);
+        }
+        (rebuilds, answers)
+    };
+    let (plain, plain_answers) = rising(0);
+    let (roomy, roomy_answers) = rising(4);
+    assert_eq!(
+        plain, 12,
+        "no headroom: a rebuild at every new sky chunk row"
+    );
+    assert_eq!(roomy, 3, "headroom 4: rows 1, 6 and 11");
+    assert_eq!(plain_answers, roomy_answers);
+    // The tower stands on the planet: at the last step every block of it is held up.
+    assert!((-96..15).all(|by| roomy_answers[11][((by + 96) * 24 + 4) as usize].1));
+}
+
+/// Fix run 10c: headroom 0 is exactly the old rule (the band a fresh build wants, and only that band fits).
+#[test]
+fn no_headroom_is_the_old_rule() {
+    use super::{band_fits, band_wanted, band_with_headroom};
+    let mut w = world();
+    column(&mut w, 6, -20, 15, Material::Stone);
+    for line in [None, Some(-60), Some(-30), Some(-12), Some(-1), Some(3)] {
+        let want = band_wanted(line, &w);
+        assert_eq!(band_with_headroom(line, &w, 0), want, "{line:?}");
+        assert!(band_fits(want, line, &w, 0), "{line:?}");
+        for other in [None, Some(-31), Some(-39), Some(-60), Some(-30)] {
+            if other != want {
+                assert!(!band_fits(other, line, &w, 0), "{line:?} {other:?}");
             }
         }
     }

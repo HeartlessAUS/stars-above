@@ -1,0 +1,34 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- gravity-waves-moon   (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "On the Moon the ripples from a jump-in roll out slowly",
+    description: "Gravity everywhere S2 (G-0049): `waves-calm` at 0.16 g. The player runs and jumps into the dive pool (on the Moon the jump is long, so the script waits for the first spring instead of a fixed tick). With `water.waves_follow_gravity` (on) the surface springs pull back and spread × 0.16, so a ripple runs at √0.16 = 0.4 × Earth's speed: one second after the kick no ripple 1 px or taller is more than 12 px from where it started (9 measured; 19 with the setting off, as before S2). The ripples still calm, this window's springs equal the server's on every tick (they step at the gravity the Waves message carries), and nothing is made or lost.",
+    scenario: "dive-pool",
+    steps: [
+        Debug(Gravity(0.16)),
+        // No splash drops: their landings kick ripples of their own all over the pool, and this script measures how
+        // fast ONE ripple travels (splashes at other gravities: `gravity-splash-*`, `gravity-player-splash-*`).
+        Debug(Particles(SplashAmount(Off))),
+        Wait(30),
+        Check(Springs(min: 0, max: 0)),              // still water: no springs
+        Mark("jump"),
+        Hold(Right),
+        Wait(6),
+        Hold(Jump),
+        Wait(12),
+        Release(Jump),
+        Wait(14),
+        Release(Right),
+        WaitUntil(Springs(min: 1, max: 100000), 900), // the long Moon jump lands: the first kick
+        Mark("kick"),
+        Wait(60),
+        Screenshot("ripple after 1 s"),
+        Check(SpringsPeak(min: 20, max: 400)),       // a real ripple (79 springs)...
+        Check(RippleReach(min_px: 1, max_px: 12)),   // ...that rolls out slowly (9 px; 19 off)
+        Check(WavesMatch(client: 0)),                // this window's springs = the server's, every tick
+        Check(WavesMatchLate(client: 0)),
+        WaitUntil(Springs(min: 0, max: 0), 900),     // and it calms
+        Check(WaterTotal),
+    ],
+)

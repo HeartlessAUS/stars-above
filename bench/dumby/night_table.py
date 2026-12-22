@@ -8,7 +8,9 @@ groups (target/dumby/reports/<date>/clean.json; run clean.py first) and prints o
 distinct issues than the bot, and how small can the model be? Writes the same table to
 target/dumby/reports/<date>/night-table.md.
 
-Rows: minutes played, actions, seconds per decision, invalid lines (model answers that weren't a menu line),
+Rows: the gravity each driver's runs played at (gravity everywhere S3: "0.16 g" for a `harbour-moon` run, "scenario's"
+when none was set; a run at a set gravity is also its own column, "bot at 0.16 g"), minutes played, actions, seconds
+per decision, invalid lines (model answers that weren't a menu line),
 reports (pressed by the driver / auto by a detector / Dumby stuck), distinct groups found, groups ONLY this driver
 found, resets (scheduled / chosen). A report is credited to the driver named on its "dumby:" line (every Dumby
 report carries one).
@@ -31,10 +33,17 @@ def load(date):
     return runs, clean
 
 
+def gravity_row(rs):
+    """Gravity everywhere S3 (G-0049): the gravity each of this driver's runs played at ("0.16 g"; "scenario's"
+    when no gravity was set), each once, so a Moon night's table says so."""
+    seen = sorted({r.get("gravity", "scenario's") for r in rs})
+    return ", ".join(seen) if seen else "-"
+
+
 def columns(runs, clean):
     """One dict of numbers per driver label, in the order bot first, then models by name."""
     labels = sorted({r["label"] for r in runs} | {k for g in clean["groups"] for k in g["labels"]},
-                    key=lambda l: (l != "bot", l))
+                    key=lambda l: (not l.startswith("bot"), l))
     cols = {}
     for label in labels:
         rs = [r for r in runs if r["label"] == label]
@@ -53,6 +62,7 @@ def columns(runs, clean):
         decisions = sum(r["actions"] for r in rs if r["mode"] == "model")
         invalid = sum(r.get("invalid", 0) for r in rs)
         cols[label] = {
+            "gravity": gravity_row(rs),
             "runs": len(rs),
             "minutes": round(sum(r["minutes"] for r in rs), 1),
             "actions": sum(r["actions"] for r in rs),

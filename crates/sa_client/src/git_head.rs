@@ -162,6 +162,35 @@ pub fn short(hash: &str) -> String {
     hash.chars().take(7).collect()
 }
 
+/// Fix run 12 (E-0069): if `start` is inside a LINKED git worktree (an agent's copy of the workspace, made with
+/// `git worktree add`, e.g. `.worktrees/dumby`), its name and branch: `("dumby", "fix-run-12")` (a detached checkout:
+/// `"detached at 1234abc"`). None in the main checkout or outside git. WHY: Hearty once played a game built from an
+/// agent's worktree by accident; its bug reports went into that copy and named main's commit, so nobody could tell.
+///
+/// The name is the folder just under `.worktrees` when there is one, else the worktree's own git folder's name
+/// (git names it after the worktree's folder). Read from files only, like everything here (no git process).
+pub fn linked_worktree(start: &Path) -> Option<(String, String)> {
+    let git = find_git_dir(start)?;
+    if !git.join("commondir").is_file() {
+        return None; // the main checkout: its .git is the common folder itself
+    }
+    let under_worktrees = start
+        .ancestors()
+        .find(|p| p.parent().and_then(Path::file_name) == Some(std::ffi::OsStr::new(".worktrees")));
+    let name = under_worktrees
+        .or(Some(git.as_path()))
+        .and_then(Path::file_name)
+        .map(|n| n.to_string_lossy().into_owned())?;
+    let branch = match head_ref(&git) {
+        Some(r) => r.strip_prefix("refs/heads/").unwrap_or(&r).to_string(),
+        None => format!(
+            "detached at {}",
+            head_commit(&git).map_or("?".into(), |h| short(&h))
+        ),
+    };
+    Some((name, branch))
+}
+
 /// The branch HEAD points at (e.g. `refs/heads/main`), if it points at one.
 fn head_ref(git_dir: &Path) -> Option<String> {
     let head = fs::read_to_string(git_dir.join("HEAD")).ok()?;
@@ -381,6 +410,39 @@ mod tests {
         assert_eq!(moved_between(&git, 500, 1500).as_deref(), Some(A));
         let (none, _) = fake_repo("no-reflog");
         assert!(head_moves(&none).is_empty());
+    }
+
+    /// Fix run 12 (E-0069): a game built inside an agent's `.worktrees/<name>` copy knows that copy's name and branch;
+    /// one built in the main checkout, or outside git, knows it isn't in one.
+    #[test]
+    fn a_linked_worktree_is_named_by_its_folder_and_branch() {
+        let (main_git, own, _) = fake_worktree("named");
+        fs::write(main_git.join("refs/heads/fix"), format!("{A}\n")).unwrap();
+        // Like Hearty's workspace: the copy lives in `<workspace>/.worktrees/dumby`.
+        let wt = main_git.parent().unwrap().join(".worktrees").join("dumby");
+        let inner = wt.join("projects/game/apps/x");
+        fs::create_dir_all(&inner).unwrap();
+        fs::write(wt.join(".git"), format!("gitdir: {}\n", own.display())).unwrap();
+        assert_eq!(
+            linked_worktree(&inner),
+            Some(("dumby".to_string(), "fix".to_string()))
+        );
+        // Not under `.worktrees` (fake_worktree's own `linked` folder): git's name for it.
+        let other = main_git.parent().unwrap().join("linked/projects/game");
+        assert_eq!(
+            linked_worktree(&other),
+            Some(("named".to_string(), "fix".to_string()))
+        );
+        // A detached checkout says so, with its commit.
+        fs::write(own.join("HEAD"), format!("{B}\n")).unwrap();
+        assert_eq!(
+            linked_worktree(&inner).map(|w| w.1).as_deref(),
+            Some("detached at 89abcde")
+        );
+        // The main checkout itself, and no checkout at all.
+        let (_, main_inner) = fake_repo("not-linked");
+        assert_eq!(linked_worktree(&main_inner), None);
+        assert_eq!(linked_worktree(Path::new("/no/such/folder")), None);
     }
 
     #[test]

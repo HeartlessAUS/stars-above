@@ -68,7 +68,7 @@ impl Server {
         let width = self.world.size().width_px() as f64;
         let centre = self.players.get(i)?.world_centre(self.crumble.places());
         let aim = aim_point(centre, (input.aim_x, input.aim_y), width);
-        (self.ships().iter()).find_map(|s| self.back_target_on(s.id, aim, width))
+        (self.bodies_with_rooms().iter()).find_map(|&id| self.back_target_on(id, aim, width))
     }
 
     /// The ship block under world point `aim`, if the point is in one of ship `id`'s rooms.

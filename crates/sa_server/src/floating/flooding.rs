@@ -687,8 +687,9 @@ impl Server {
         })
     }
 
-    /// Write one world pixel for flooding (x unwrapped is fine) and tell the simulation and the guests.
-    fn write_pixel(&mut self, x: i64, y: i64, m: Material) {
+    /// Write one world pixel for flooding (x unwrapped is fine) and tell the simulation and the guests. (Plan G-0045
+    /// slice 2: the room finder and wet settling's sibling files write water the same way.)
+    pub(super) fn write_pixel(&mut self, x: i64, y: i64, m: Material) {
         let x = x.rem_euclid(self.world.size().width_px());
         if self.world.set(x, y, m) {
             self.sim.pixel_written(x, y, m as u8);

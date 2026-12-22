@@ -53,9 +53,12 @@ impl Server {
                 self.ships.ships.insert(sh.id, ship);
                 // Spike 1 M3 A4: the pieces section only said "kept body"; this names it (`crumble/kind.rs`).
                 self.crumble.set_kind(sh.id, BodyKind::Ship);
-                // Spike 1 M3 (D1): its rooms, found again from its picture (`floating/rooms.rs`).
-                let picture = self.crumble.pieces()[&sh.id].bitmap.clone();
-                self.register_rooms(sh.id, &picture, &[]);
+                // Spike 1 M3 (D1): its rooms, found again from its picture (`floating/rooms.rs`), if it has rooms
+                // (plan G-0045, `crumble/caps.rs`; slice 1: every ship does, as before).
+                if self.body_caps(sh.id).rooms {
+                    let picture = self.crumble.pieces()[&sh.id].bitmap.clone();
+                    self.register_rooms(sh.id, &picture, &[]);
+                }
             } else {
                 warnings.push(format!(
                     "the save's ship {} has no piece; it was left out",

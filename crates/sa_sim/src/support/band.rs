@@ -63,18 +63,48 @@ pub(super) fn top_chunk_row(line: i64) -> i64 {
 /// time the slider moved. The capped band uses a stand-in line whose lid row is in that air row, so every block gets
 /// exactly the kind and support it had (the band's proptest checks it against the uncapped reference), and moving
 /// the edge of space anywhere above the stored sky changes nothing and rebuilds nothing.
+///
+/// Fix run 10c: the game now builds with [`band_with_headroom`] (this is its headroom-0 case); this one stays as the
+/// tests' name for the old rule.
+#[cfg(test)]
 pub(super) fn band_wanted(line: Option<i64>, world: &World) -> Option<i64> {
+    band_with_headroom(line, world, 0)
+}
+
+/// Fix run 10c (E-0062): the band to BUILD: like [`band_wanted`], but with `headroom` more chunk rows of air above the
+/// highest stored sky chunk (still never above the real edge of space: there the real line is used, as before).
+/// WHY: a body rising through the sky stores a new sky chunk row every 64 px, and each new row made the band "wanted"
+/// one row taller, so the whole support grid was built again (~20 ms in Hearty's build, 11 times in 3 s in E-0062).
+/// With headroom the band is built a few rows taller at once, so a rising body rebuilds it once every `headroom + 1`
+/// rows. Rows of air are weak and link to nothing, so every block gets exactly the kind and support it gets from
+/// [`band_wanted`]'s band (the band's proptest checks it). 0 = exactly [`band_wanted`].
+pub(super) fn band_with_headroom(line: Option<i64>, world: &World, headroom: u32) -> Option<i64> {
     let line = line.filter(|&l| l < 0)?;
     let lowest = world.sky().lowest_row()?;
     if lowest < top_chunk_row(line) {
         return None;
     }
-    let air_row = world.sky().highest_row()? - 1; // the chunk row of air just above the highest stored one
+    // The chunk row of air just above the highest stored one, `headroom` rows higher still.
+    let air_row = world.sky().highest_row()? - 1 - headroom as i64;
     Some(if top_chunk_row(line) < air_row {
         air_row * BLOCKS_PER_CHUNK + 1 // the stand-in line: its lid is the air row's first block row
     } else {
         line
     })
+}
+
+/// Fix run 10c (E-0062): may the band `built` stay, or must support be built again? It may stay when it is the band
+/// [`band_with_headroom`] gives for SOME headroom from 0 to `headroom`: then it covers every stored sky chunk with at
+/// least one row of air above, isn't taller than a fresh build would make it, and (as the 0 case) gives exactly
+/// [`band_wanted`]'s answers. With `headroom` 0 this is exactly the old rule (`built == band_wanted`), so nothing
+/// changes when the setting is 0.
+pub(super) fn band_fits(
+    built: Option<i64>,
+    line: Option<i64>,
+    world: &World,
+    headroom: u32,
+) -> bool {
+    (0..=headroom).any(|h| band_with_headroom(line, world, h) == built)
 }
 
 /// How many chunk rows above y = 0 a band for `line` covers (0 without a band).
@@ -94,7 +124,13 @@ impl Support {
         t: &SupportTuning,
         line: Option<i64>,
     ) -> Support {
-        Support::build(world, table, t, line, band_wanted(line, world))
+        Support::build(
+            world,
+            table,
+            t,
+            line,
+            band_with_headroom(line, world, t.band_headroom_rows),
+        )
     }
 
     /// Where the edge of space is, as a block row (`floor(edge y ÷ 8)`), or None when sky blocks hold themselves

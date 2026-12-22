@@ -124,5 +124,42 @@ pub(crate) fn display_defs() -> Vec<SettingDef> {
             choices: &[],
             risk: None,
         },
+        SettingDef {
+            key: "graphics.turn_async",
+            category: "Graphics",
+            label: "Turn ship pictures off the window's thread",
+            help: "With a pixel style that turns pictures itself (look.rotation = rotsprite), a new turned picture is made on a helper thread while the window keeps drawing: the ship's newest ready picture is shown at its current place and angle for a frame or two until the new one is ready (the same pixels either way). Off: the window waits for every turn, as before.",
+            default: Value::Bool(true),
+            range: None,
+            choices: &[],
+            risk: Some(
+                "off makes the window wait for each turn: a bobbing or flooding boat in the RotSprite look then makes frames late (stutter).",
+            ),
+        },
+        // Fix run 12 (E-0048/E-0055): appended after `graphics.turn_async`.
+        SettingDef {
+            key: "graphics.quick_pockets",
+            category: "Graphics",
+            label: "Quick air pockets",
+            help: "Air pockets beside floating things (look.air_pocket_px) are worked out again only when the water near the thing, its place or its waterline changed, with a quicker search, and drawn from the same picture on the graphics card: exactly the same pixels. Off: worked out from scratch into a new picture every tick, as before.",
+            default: Value::Bool(true),
+            range: None,
+            choices: &[],
+            risk: Some(
+                "off is slower: in the harbour, remaking the pockets of three or four boats took up to ~7 ms of a tick frame (late frames, stutter).",
+            ),
+        },
+        SettingDef {
+            key: "graphics.reuse_piece_pictures",
+            category: "Graphics",
+            label: "Reuse piece pictures",
+            help: "When a piece's pixels or its room water change (a boat being dug, a hold flooding), its new picture is written into the picture it already has on the graphics card instead of a new one, and turned copies (look.rotation pixel styles) reuse the graphics-card pictures of older turned copies: exactly the same pixels. Off: a new picture each time, as before.",
+            default: Value::Bool(true),
+            range: None,
+            choices: &[],
+            risk: Some(
+                "off is slower: each new picture on the graphics card held the window up ~5-7 ms in the harbour (late frames, stutter).",
+            ),
+        },
     ]
 }

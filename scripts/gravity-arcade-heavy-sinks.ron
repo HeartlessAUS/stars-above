@@ -1,0 +1,25 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- gravity-arcade-heavy-sinks     (no window, prints PASS/FAIL)
+//
+// Gravity everywhere S1 (plan G-0049, open question 1): the ⚠ arcade model, `floating.gravity_model` = Arcade, is what
+// Hearty's F9 reports expected ("heavy should bob the ship lower, if not sink; crush should not float at all"): the
+// water pushes as if at 1 g while the boat's weight grows with g, so at 2.5 g it would need 2.5 × 62% = 155% of itself
+// under water to float, and it sinks with its holds still dry. FAIL-FIRST: before S1 there was no arcade model, and
+// the boat floated 62% under at every g. MEASURED: see the checks.
+#![enable(implicit_some)]
+(
+    title: "Arcade (!) at Heavy (2.5 g): the test boat sinks",
+    description: "Gravity everywhere S1 (G-0049): float-boat with the arcade gravity model and 2.5 g. The water pushes as on Earth while the boat weighs 2.5 times as much, so it goes under and sinks to the basin floor within 20 s. Nothing made or lost.",
+    scenario: "float-boat",
+    steps: [
+        Debug(Set(key: "floating.gravity_model", value: Choice("Arcade"))),
+        Debug(Gravity(2.5)),
+        Mark("drop"),
+        Wait(600),                                            // 10 s
+        Check(ShipSunk(true)),                                // its highest pixel under the water
+        Check(Submerged(body: Ship, min_pct: 99, max_pct: 100)),
+        Screenshot("Arcade Heavy: sunk"),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

@@ -14,10 +14,15 @@
 //!             the springs take the kicks and step; on every tick they move, a ServerMsg::Waves goes out
 //! ```
 //!
+//! **Gravity everywhere S2:** the springs step at the planet's gravity (`water.waves_follow_gravity`: ripples roll
+//! √g as fast) and the `Waves` message says which gravity, so every window steps the same springs; a crossing must
+//! beat `kick_speed` × √g to kick (`water.splashes_follow_gravity`). Both are exactly the old numbers at 1 g.
+//!
 //! Waves are looks: the server's springs are only for its numbers (F5, the harness) and M3's boats; every window runs
 //! its own copy from the same kicks. Currents change how water moves (they steer the pixel step), so they stay on the
 //! server and are never sent.
 
+use crate::gravity_here::WAVE_KICK;
 use crate::place::Place;
 use crate::player::{box_blocked, box_in_piece};
 use crate::{PLAYER_H, PLAYER_W, Server, TICK_DT, obstacle_of};
@@ -43,7 +48,16 @@ pub(crate) struct WaveState {
     /// Where every player's box was at the start of this tick (for wakes and kicks).
     before: Vec<Obstacle>,
     /// This tick's kicks, waiting for the outboxes (`ServerMsg::Waves`).
-    news: Option<(u64, Vec<WaveKick>)>,
+    news: Option<WaveTick>,
+}
+
+/// One tick of waves as it goes to the windows (`ServerMsg::Waves`): the server tick, its kicks, and (gravity
+/// everywhere S2) the gravity its springs stepped at, in 1/2,048 g (`sa_net` `wave_g_to_wire`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct WaveTick {
+    pub tick: u64,
+    pub kicks: Vec<WaveKick>,
+    pub g: u16,
 }
 
 impl Server {
@@ -142,18 +156,33 @@ impl Server {
         self.player_kicks(&lut, &mut kicks);
         self.landing_kicks(&landings, &mut kicks);
         kicks.truncate(MAX_KICKS);
+        // Gravity everywhere S2: the springs step at the planet's gravity (`water.waves_follow_gravity`), rounded to
+        // what the `Waves` message carries, so every window steps the very same springs (`gravity_here.rs` `WAVES`).
+        let g = (self.tuning.gravity_planet()).waves_g_wire(self.tuning.water.waves_follow_gravity);
         let springs = &mut self.water.waves.springs;
         let moving = !springs.is_empty() || !kicks.is_empty();
         springs.kick(&self.world, &lut, &kicks);
-        springs.step(&self.world, &lut, params);
+        springs.step_at_gravity(&self.world, &lut, params, sa_net::wave_g_q16(g));
         // WHY a message on every tick the springs move, kicks or not: each window steps its springs exactly when
         // a `Waves` message says this tick stepped, with its world as it is at the end of that tick, like the
-        // server's. About 5 bytes a tick while waves are moving; none while the water is calm.
+        // server's. About 7 bytes a tick while waves are moving; none while the water is calm.
         if moving {
-            let wire = kicks.iter().map(to_wire).collect();
-            self.water.waves.news = Some((self.tick, wire));
+            let kicks = kicks.iter().map(to_wire).collect();
+            self.water.waves.news = Some(WaveTick {
+                tick: self.tick,
+                kicks,
+                g,
+            });
         }
         kicks.len()
+    }
+
+    /// Gravity everywhere S2: what `water.kick_speed` (the speed a crossing must beat to kick waves) is multiplied by:
+    /// √g while `water.splashes_follow_gravity` is on (a body dropped from the same height hits √g as fast), exactly
+    /// 1.0 at 1 g or off.
+    fn kick_factor(&self) -> f64 {
+        let here = self.tuning.gravity_planet();
+        here.scale_when(&WAVE_KICK, self.tuning.water.splashes_follow_gravity)
     }
 
     /// Every swimmer who moved writes a wake: the blocks a block-width behind the strip their box left this tick
@@ -225,8 +254,9 @@ impl Server {
     /// keep waves alive.
     fn player_kicks(&self, lut: &[bool; 256], kicks: &mut Vec<Kick>) {
         let w = &self.tuning.water;
+        let fast = w.kick_speed as f64 * self.kick_factor(); // gravity everywhere S2: × √g
         for (i, p) in self.players.iter().enumerate() {
-            if p.vy.abs() < w.kick_speed as f64 {
+            if p.vy.abs() < fast {
                 continue;
             }
             let now = obstacle_of(p, self.crumble.places());
@@ -259,8 +289,10 @@ impl Server {
         // M3 run 6a (E-0026): a slow floating body's own splash makes no waves (`floating/own_splash.rs`).
         let quiet = self.own_splash_zones();
         let width = self.world.size().width_px();
+        // Gravity everywhere S2: × √g. WHY compared as f64: at 1 g it's exactly the old whole-number test.
+        let fast = w.kick_speed.max(1) as f64 * self.kick_factor();
         let lands_on_water = |&&(x, y, px_tick): &&(i64, i64, i64)| {
-            px_tick * 60 >= w.kick_speed.max(1)
+            (px_tick * 60) as f64 >= fast
                 && self.materials.kind(self.world.get_cell(x, y + 1)) == Behaviour::Liquid
                 && !quiet.iter().any(|z| z.contains(x, y, width))
         };
@@ -319,7 +351,7 @@ impl Server {
     }
 
     /// This tick's kicks for the outboxes (taken once).
-    pub(crate) fn take_wave_news(&mut self) -> Option<(u64, Vec<WaveKick>)> {
+    pub(crate) fn take_wave_news(&mut self) -> Option<WaveTick> {
         self.water.waves.news.take()
     }
 

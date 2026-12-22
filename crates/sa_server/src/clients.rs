@@ -144,8 +144,8 @@ pub struct News {
     /// weight"): piece id → how many times an ordinary piece's weight. Empty = none.
     pub boost: BTreeMap<u32, f64>,
     /// Spike 1 M2 run 2 (D3): this tick's wave kicks (`water_waves.rs`), on every tick the springs moved. None =
-    /// calm water.
-    pub waves: Option<(u64, Vec<sa_net::WaveKick>)>,
+    /// calm water. Gravity everywhere S2: with the gravity they stepped at.
+    pub waves: Option<crate::water_waves::WaveTick>,
 }
 
 impl News {
@@ -316,7 +316,7 @@ pub struct ClientView {
     /// M5: the last tick's [`News::boost`] (ships and crates climb the queue faster).
     boost: BTreeMap<u32, f64>,
     /// Spike 1 M2 run 2 (D3): wave kicks not sent yet, oldest first (`ServerMsg::Waves`, see [`ClientView::send_waves`]).
-    wave_news: Vec<(u64, Vec<sa_net::WaveKick>)>,
+    wave_news: Vec<crate::water_waves::WaveTick>,
     /// Background walls (G-0039): each chunk's back-wall counter as this client last got it (`ServerMsg::ChunkBack`).
     /// A chunk missing here and stored on the server is sent once when its chunk is next handled.
     back_had: HashMap<(i64, i64), u32>,
@@ -601,13 +601,14 @@ impl ClientView {
         out: &mut Outgoing,
     ) {
         let waiting = std::mem::take(&mut self.wave_news);
-        for (i, (made, kicks)) in waiting.iter().enumerate() {
-            if budgeted && tick.saturating_sub(*made) > WAVE_MAX_AGE_TICKS {
+        for (i, w) in waiting.iter().enumerate() {
+            if budgeted && tick.saturating_sub(w.tick) > WAVE_MAX_AGE_TICKS {
                 continue;
             }
             let msg = ServerMsg::Waves {
-                tick: *made,
-                kicks: kicks.clone(),
+                tick: w.tick,
+                kicks: w.kicks.clone(),
+                g: w.g, // gravity everywhere S2: the gravity these springs stepped at
             };
             let len = codec::encoded_len(&msg);
             let tokens = !budgeted || (self.tokens.has_room() && self.burst_tokens.has_room());

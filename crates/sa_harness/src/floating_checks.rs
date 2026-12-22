@@ -40,8 +40,9 @@ pub enum FloatBody {
     Piece(usize),
 }
 
-/// The piece id of `body` now (None: no such body, or it has settled back into pixels).
-fn body_id(s: &Session, body: FloatBody) -> Option<u32> {
+/// The piece id of `body` now (None: no such body, or it has settled back into pixels). Plan G-0045 slice 2:
+/// `body_checks.rs` reads it too.
+pub(crate) fn body_id(s: &Session, body: FloatBody) -> Option<u32> {
     let id = match body {
         FloatBody::Ship => s.server_ships().first()?.id,
         FloatBody::Piece(n) => *s.loose_pieces().get(n)?,
@@ -127,8 +128,9 @@ pub(crate) fn observe(mark: &mut FloatMark, s: &Session, moving: bool) {
         ship_under: ship
             .and_then(|id| s.float_info(id))
             .map(|i| i.submerged_pct()),
-        all_rooms: (s.server_ships().iter())
-            .map(|sh| s.room_water(sh.id).iter().sum::<u32>())
+        // Plan G-0045: every body with rooms (slice 1: the ships).
+        all_rooms: (s.bodies_with_rooms().iter())
+            .map(|&id| s.room_water(id).iter().sum::<u32>())
             .sum(),
         deck_water: s.floating_stats().deck_water_px,
         above_sea: s.floating_stats().water_above_sea_px,
@@ -246,16 +248,19 @@ pub(crate) fn check(c: &Check, s: &Session, mark: &Mark, since: &str) -> (bool, 
                 ),
             )
         }
-        Check::RoomWaterLagPeak { max_deg } => {
+        Check::RoomWaterLagPeak { max_deg, min_deg } => {
             let worst = (m.samples.iter())
                 .filter_map(|x| x.lag_off_deg)
                 .fold(0.0f64, f64::max);
             (
-                worst <= *max_deg,
+                worst <= *max_deg && worst >= *min_deg,
                 format!(
-                    "RoomWaterLagPeak ≤ {max_deg}°: the room water's roll was at most {worst:.1}° from the ship's ({ticks} ticks {since})"
+                    "RoomWaterLagPeak {min_deg}..{max_deg}°: the room water's roll was at most {worst:.1}° from the ship's ({ticks} ticks {since})"
                 ),
             )
+        }
+        Check::BobPeriod { body, min_s, max_s } => {
+            bob_period_check(m, *body, *min_s, *max_s, since)
         }
         Check::Bob {
             body,
@@ -388,6 +393,75 @@ pub(crate) fn check(c: &Check, s: &Session, mark: &Mark, since: &str) -> (bool, 
     }
 }
 
+/// Gravity everywhere S1: how far (px) a body's y must come back from a turning point before that turn counts (a
+/// pixel of wave noise on a resting boat isn't a bob).
+const BOB_TURN_PX: f64 = 0.25;
+
+/// `BobPeriod`: the bob period of `body` since the mark (see [`bob_period`]) against `min_s..=max_s`.
+fn bob_period_check(
+    m: &FloatMark,
+    body: FloatBody,
+    min_s: f64,
+    max_s: f64,
+    since: &str,
+) -> (bool, String) {
+    let i = FOLLOWED.iter().position(|b| *b == body).unwrap_or(0);
+    let ys: Vec<f64> = m.samples.iter().filter_map(|x| x.body_y[i]).collect();
+    let turns = turning_points(&ys, BOB_TURN_PX);
+    match bob_period(&turns) {
+        Some(s) => (
+            (min_s..=max_s).contains(&s),
+            format!(
+                "BobPeriod({body:?}) {min_s}..{max_s} s: one bob takes {s:.2} s ({} turns at ticks {turns:?}, {} ticks seen {since})",
+                turns.len(),
+                ys.len()
+            ),
+        ),
+        None => (
+            false,
+            format!(
+                "BobPeriod({body:?}) {min_s}..{max_s} s: no bob ({} turn(s) of {BOB_TURN_PX} px or more in {} ticks {since})",
+                turns.len(),
+                ys.len()
+            ),
+        ),
+    }
+}
+
+/// The ticks (index into `ys`) where a body's y turned round: the deepest point of each dip and the highest of
+/// each rise, each counted once y has come back `turn_px` from it.
+///
+/// ```text
+///   y (down +)      ╲      ╱╲     ╱‾╲
+///                    ╲    ╱  ╲___╱   ╲__  turns: the bottom of the first dip, the top after it, the next bottom…
+///                     ╲__╱
+/// ```
+fn turning_points(ys: &[f64], turn_px: f64) -> Vec<usize> {
+    let Some(&first) = ys.first() else {
+        return Vec::new();
+    };
+    let (mut dir, mut ext, mut turns) = (0i8, (0usize, first), Vec::new());
+    for (i, &y) in ys.iter().enumerate() {
+        let going_on = (dir >= 0 && y > ext.1) || (dir <= 0 && y < ext.1);
+        if dir == 0 && (y - first).abs() > turn_px {
+            (dir, ext) = (if y > first { 1 } else { -1 }, (i, y));
+        } else if dir != 0 && going_on {
+            ext = (i, y);
+        } else if dir != 0 && (y - ext.1).abs() > turn_px {
+            turns.push(ext.0);
+            (dir, ext) = (-dir, (i, y));
+        }
+    }
+    turns
+}
+
+/// One whole bob in seconds from its turning points: twice the average time from one turn to the next (60 ticks a
+/// second). None with fewer than two turns.
+fn bob_period(turns: &[usize]) -> Option<f64> {
+    let (&a, &b) = (turns.first()?, turns.last()?);
+    (turns.len() >= 2).then(|| 2.0 * (b - a) as f64 / (turns.len() - 1) as f64 / 60.0)
+}
+
 /// `RoomWater`: the water in room `room` of the scenario's first ship now.
 fn room_water(s: &Session, room: u16, min: u32, max: u32) -> (bool, String) {
     let Some(id) = body_id(s, FloatBody::Ship) else {
@@ -455,5 +529,32 @@ mod tests {
             "one still tick: no speed"
         );
         assert_eq!(share(&samples(&still, 999), |x| x.on_ground), 50.0);
+    }
+
+    /// Gravity everywhere S1: a damped bob of 1.25 s (Earth's boat) and 3.1 s (the Moon's) read back within a tick
+    /// or two; a body that sinks in and stops (the Moon's boat before S1) or one with only wave noise under 0.25 px
+    /// has no bob.
+    #[test]
+    fn the_bob_period_comes_from_the_turning_points() {
+        let bob = |period_s: f64, ticks: usize| -> Vec<f64> {
+            (0..ticks)
+                .map(|i| {
+                    let t = i as f64 / 60.0;
+                    let w = std::f64::consts::TAU / period_s;
+                    100.0 + 10.0 * (-0.4 * t).exp() * (w * t).sin()
+                })
+                .collect()
+        };
+        for want in [1.25, 3.1] {
+            let p = bob_period(&turning_points(&bob(want, 600), BOB_TURN_PX)).unwrap();
+            assert!((p - want).abs() < 0.05, "want {want} s, got {p}");
+        }
+        let sinks_in: Vec<f64> = (0..600)
+            .map(|i| 100.0 + 30.0 * (1.0 - (-(i as f64) / 40.0).exp()))
+            .collect();
+        assert_eq!(bob_period(&turning_points(&sinks_in, BOB_TURN_PX)), None);
+        let noise: Vec<f64> = (0..600).map(|i| 100.0 + 0.1 * (i as f64).sin()).collect();
+        assert!(turning_points(&noise, BOB_TURN_PX).is_empty());
+        assert_eq!(bob_period(&[]), None);
     }
 }

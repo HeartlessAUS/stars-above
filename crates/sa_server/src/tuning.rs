@@ -253,6 +253,10 @@ pub struct Tuning {
     pub mining: crate::collect::MiningTuning,
     /// Collecting mining crumbs and when they settle (`collect.rs`).
     pub crumbs: crate::collect::CrumbsTuning,
+    // ---- Plan G-0045 "one kind of body" slice 1 (appended LAST before the unsaved `planet`) ----
+    /// Which bodies get rooms, walking aboard and digging (`bodies_tuning.rs`; read only by `crumble/caps.rs`). In
+    /// slice 1 every choice gives the old answers. A save from before G-0045 loads with the defaults.
+    pub bodies: crate::bodies_tuning::BodiesTuning,
     /// The planet's shape (average ground, ring radius), from the world's size. NOT saved or sent (`serde(skip)`):
     /// the server sets it for every new or loaded world and a guest after decoding this struct
     /// ([`Tuning::set_planet`]). WHY here: so [`Tuning::gravity_px_at`] stays a function of the height alone.
@@ -374,8 +378,11 @@ impl Tuning {
     /// settle/chip checks all ask here. Spike 1 M1 (A3): the planet's full pull (1 g × `planet_g`, exactly as before)
     /// up to the hold height, then fading as `space.gravity_fade` says (`space/ring.rs`). Nothing in Spike 0 flies
     /// 1,000 px above the average ground, so every Spike 0 result is unchanged.
+    ///
+    /// Gravity everywhere (slice S0): now a one-line wrapper round [`Tuning::gravity_here`] (`gravity_here.rs`), the
+    /// one source; its `px` is exactly the number this gave before. Callers that only know a height keep using it.
     pub fn gravity_px_at(&self, y_px: f64) -> f64 {
-        self.ring().gravity_at_y(y_px)
+        self.gravity_here(0.0, y_px).px
     }
 }
 
@@ -450,6 +457,7 @@ impl Default for Tuning {
             background: crate::background::BackgroundTuning::default(), // background walls (G-0039)
             mining: crate::collect::MiningTuning::default(), // part B: mining crumbs
             crumbs: crate::collect::CrumbsTuning::default(), // part B: collecting them
+            bodies: crate::bodies_tuning::BodiesTuning::default(), // plan G-0045 slice 1
             planet: PlanetShape::default(),
         }
     }

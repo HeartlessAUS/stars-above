@@ -104,6 +104,14 @@ pub struct WaterTuning {
     /// than this many px above the sea's surface round them; what would go higher goes onto the surface beside them
     /// (`water.rs` `sea_ceiling`). −1 = off: the old rule, which stacked it into a pillar over a sinking player.
     pub push_max_rise_px: i64,
+    // ---- Gravity everywhere S2 (G-0049): the water surface follows gravity. Appended last; on by default. ----
+    /// `water.waves_follow_gravity`: the surface waves' springs pull back and spread × g (`gravity_here.rs` `WAVES`),
+    /// so ripples roll slower on a light planet and faster on a heavy one. Off: Earth's waves everywhere (before S2).
+    pub waves_follow_gravity: bool,
+    /// `water.splashes_follow_gravity`: the splash, wave-kick, lone-drip and own-splash speeds × √g and the splash
+    /// depth window × √g on heavy worlds (`gravity_here.rs` `SPLASH_SPEED` and its neighbours), so splashes happen on
+    /// the Moon and on heavy worlds. Off: Earth's numbers (before S2: no splash at either end of the range).
+    pub splashes_follow_gravity: bool,
 }
 
 impl Default for WaterTuning {
@@ -154,6 +162,8 @@ impl Default for WaterTuning {
             // Fix run 10a: the same 3 px fix run 9 measured for floating bodies' pushed water
             // (`floating.beside_max_rise_px`): a mound that small levels out at once.
             push_max_rise_px: 3,
+            waves_follow_gravity: true,    // gravity everywhere S2
+            splashes_follow_gravity: true, // gravity everywhere S2
         }
     }
 }

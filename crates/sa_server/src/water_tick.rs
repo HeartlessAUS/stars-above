@@ -170,7 +170,8 @@ impl Server {
             .iter()
             .map(|p| obstacle_of(p, places))
             .collect();
-        let g = gravity_q10(self.tuning.planet_g);
+        // Gravity everywhere (S0): the planet's g from the one source (exactly `planet_g`; per body in the sky: S2).
+        let g = gravity_q10(self.tuning.gravity_planet().g);
         let r = level(
             &mut self.sim,
             &mut self.world,

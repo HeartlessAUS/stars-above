@@ -1,0 +1,26 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. The GUEST half of the Spike 1 M3 two-window check in the harbour (plan G-0024 F3); start it a
+// few seconds after the host half (commands in net-harbour-host.ron's header). Pictures:
+// target/agent/shots/net-harbour-guest/. Without a window it plays alone in its own harbour and passes.
+// Its ticks count from when it has joined (measured: about 20 s after the host window starts), so its pictures fall
+// about 20 s later on the host's clock than their names say.
+#![enable(implicit_some)]
+(
+    title: "Two windows in the harbour: the guest's half (watch from the quay)",
+    description: "Spike 1 M3 run 6b F3, guest side (--join). The guest stands on the quay and takes a picture every 5 s for a minute while the host walks onto the boat, digs its bow and the boat floods and sinks: the pictures show the host standing on the guest's own drawing of the deck, the water in the bow hold (room water news) and the boat going down.",
+    scenario: "harbour",
+    steps: [
+        Wait(300), Screenshot("guest, 05 s"),
+        Wait(300), Screenshot("guest, 10 s"),
+        Wait(300), Screenshot("guest, 15 s"),
+        Wait(300), Screenshot("guest, 20 s"),
+        Wait(300), Screenshot("guest, 25 s"),
+        Wait(300), Screenshot("guest, 30 s"),
+        Wait(300), Screenshot("guest, 35 s"),
+        Wait(300), Screenshot("guest, 40 s"),
+        Wait(300), Screenshot("guest, 45 s"),
+        Wait(300), Screenshot("guest, 50 s"),
+        Wait(300), Screenshot("guest, 55 s"),
+        Wait(300), Screenshot("guest, 60 s"),
+    ],
+)

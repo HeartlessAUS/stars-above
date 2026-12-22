@@ -6,13 +6,16 @@
 //! piece's kind:
 //!
 //! ```text
-//!                     can_settle(afloat)   can_chip   can_crush   floats*   has_rooms*
-//!   Debris (broke off)   yes, unless afloat     yes         yes         yes       no
-//!   Ship  (M5 hull)      no                     no          no          yes       yes
-//!   Crate (in a hold)    no                     no          no          yes       no
-//!   Lost  (frozen high)  no                     no          no          no        no
-//!   * read by M3 slices B–E; nothing reads them yet
+//!                     can_settle(afloat)   can_chip   can_crush   floats*
+//!   Debris (broke off)   yes, unless afloat     yes         yes         yes
+//!   Ship  (M5 hull)      no                     no          no          yes
+//!   Crate (in a hold)    no                     no          no          yes
+//!   Lost  (frozen high)  no                     no          no          no
+//!   * read by M3 slices B–E
 //! ```
+//!
+//! Rooms, walking aboard and digging aren't asked of the kind: `crumble/caps.rs` decides them (plan G-0045, which
+//! removed the old `has_rooms` here; nothing read it).
 //!
 //! **Saving.** The save format doesn't change (no new section): a piece still saves `keep_body = kind != Debris`.
 //! Loading reads `keep_body` as `Lost` (a kept body we know nothing more about), then the ships section names the
@@ -65,11 +68,6 @@ impl BodyKind {
     /// Does water hold it up (M3 slice C)? Everything that can still move.
     pub fn floats(self) -> bool {
         self != BodyKind::Lost
-    }
-
-    /// Does it have rooms that hold air and can flood (M3 slice D)? Only ships.
-    pub fn has_rooms(self) -> bool {
-        self == BodyKind::Ship
     }
 
     /// What the save's `keep_body` flag says (no format change: everything but debris was a kept body).
@@ -143,7 +141,6 @@ mod tests {
             !Debris.can_settle(true),
             "a floating plank doesn't settle on the water"
         );
-        assert!(Ship.has_rooms() && !Crate.has_rooms() && !Debris.has_rooms());
         assert!(Debris.floats() && Ship.floats() && Crate.floats() && !Lost.floats());
     }
 }

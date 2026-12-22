@@ -1,0 +1,24 @@
+#![enable(implicit_some)]
+// Plan G-0045 slice 2 (pass criterion 4, second half). Fail-first: with `--body-model today` the keel raft has no
+// rooms, so nothing floods (`BodyRoomWater`) and it goes straight under (`BodySubmergedPeak`).
+(
+    title: "Raft lab, ships can't sink: the holed keel raft floods but never goes under",
+    description: "Plan G-0045 slice 2: with 'ships can sink' off (F5 Floating), the can't-sink hold-up follows rooms, not ships, so it holds up the stone-keel raft (loose piece 1, not a ship) too: holed, it floods but for 60 s it is never more than 90% under water and never sunk, and it stays a body (afloat things never settle). Nothing made or lost.",
+    scenario: "raft-lab",
+    steps: [
+        Debug(Set(key: "floating.ships_can_sink", value: Bool(false))),
+        Wait(300),                                            // the rafts drop in and settle (5 s)
+        Debug(Floating(OpenHole(ship: 101, bx: 0, by: 2))),
+        Wait(60),
+        Mark("flooding"),
+        Check(BodyRoomWater(body: Piece(1), min: 1, max: 9999)),
+        Wait(3600),                                           // 60 s
+        Screenshot("keel raft flooded, held up"),
+        Check(BodySubmergedPeak(body: Piece(1), min_pct: 70, max_pct: 90)),
+        Check(BodySunk(body: Piece(1), sunk: false)),
+        Check(BodyIsPiece(body: Piece(1), piece: true)),
+        Check(BodyRoomWater(body: Piece(1), min: 300, max: 1344)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

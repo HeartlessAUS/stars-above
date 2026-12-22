@@ -180,13 +180,16 @@ impl Server {
     /// "down" the weight does (design gap 8(1)).
     pub(crate) fn room_water_lag(&mut self) {
         let f = self.tuning.floating;
-        let lag = (crate::TICK_DT / f.slosh_lag_s.max(crate::TICK_DT)).min(1.0);
         let ids: Vec<u32> = self.floating.water.keys().copied().collect();
         for id in ids {
             let Some(p) = self.crumble.pieces().get(&id) else {
                 continue;
             };
             let angle = p.pose.angle;
+            // Gravity everywhere S1 (G-0049): the lag × 1/√g where the ship is (exactly 0.3 s at 1 g, or with
+            // `floating.slosh_follows_gravity` off): water runs across a hold slower on a light planet.
+            let here = self.tuning.gravity_here(p.pose.x, p.pose.y);
+            let lag = (crate::TICK_DT / f.slosh_lag_here(&here).max(crate::TICK_DT)).min(1.0);
             // Run 5a (design gap 8(3)): with (almost) no pull there's no down to find: the water keeps lying the way
             // it lay, so it turns with the hull instead of sloshing toward the planet's direction.
             if self.felt_pull_g(id, p.pose.y) < f.room_water_min_g {
@@ -303,6 +306,10 @@ mod tests {
             let mut s = Server::new(w);
             s.tuning.planet_g = 0.0;
             s.tuning.floating.room_water_min_g = min_g;
+            // Gravity everywhere S1: with no pull the slosh lag × 1/√g sits at its 10× floor (3 s), so "setting 0:
+            // the down follows the hull" would follow only a tenth as far in these 30 ticks. This test is about the
+            // weightless setting, so it keeps the 1-g lag it was written with.
+            s.tuning.floating.slosh_follows_gravity = false;
             let plan = ShipPlan {
                 top_left: (100, 100),
                 with_crate: false,

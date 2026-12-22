@@ -43,6 +43,9 @@ pub struct BuildStamp {
     /// the program file was written, so this build is probably from that commit, not `commit` (see
     /// [`BuildStamp::check_stale_stamp`]). None = the stamp is right, or it can't be told.
     pub stale: Option<String>,
+    /// Fix run 12 (E-0069): built inside an agent's worktree copy: its name and branch (`("dumby", "fix-run-12")`,
+    /// stamped by `build.rs`); None = built in the main checkout.
+    pub worktree: Option<(String, String)>,
     /// Seconds until the next check.
     next_check: f64,
 }
@@ -58,8 +61,23 @@ impl BuildStamp {
             root: project_root.to_path_buf(),
             newer: None,
             stale: None,
+            worktree: None,
             next_check: 0.0, // check on the first frame too
         }
+    }
+
+    /// Fix run 12 (E-0069): this stamp, built in worktree `name` on `branch` (both stamped in by `build.rs`; an empty
+    /// name = the main checkout, nothing changes).
+    pub fn with_worktree(mut self, name: &str, branch: &str) -> BuildStamp {
+        self.worktree = (!name.is_empty()).then(|| (name.to_string(), branch.to_string()));
+        self
+    }
+
+    /// Fix run 12 (E-0069): `worktree dumby, branch fix-run-12` when built in an agent's worktree copy, else None.
+    /// The F3 line, the console, the window title and every report carry it.
+    pub fn worktree_words(&self) -> Option<String> {
+        let (name, branch) = self.worktree.as_ref()?;
+        Some(format!("worktree {name}, branch {branch}"))
     }
 
     /// The stamp for the running program: the commit cargo stamped in, when it was stamped (`stamped_at`: seconds
@@ -93,11 +111,16 @@ impl BuildStamp {
     }
 
     /// One line for the overlay and the console: `build 5014735, built 12 min ago`, plus a warning when the stamp is
-    /// stale (`build 5014735 (STALE STAMP: built after 3bf90fd), built 12 min ago`).
+    /// stale (`build 5014735 (STALE STAMP: built after 3bf90fd), built 12 min ago`). Fix run 12 (E-0069): built in an
+    /// agent's worktree copy, it says so first (`build 5014735 (worktree dumby, branch fix-run-12), built …`).
     pub fn line(&self, now: SystemTime) -> String {
-        let commit = match &self.stale {
-            Some(newer) => format!("{} (STALE STAMP: built after {newer})", self.commit),
-            None => self.commit.clone(),
+        let mut notes: Vec<String> = self.worktree_words().into_iter().collect();
+        notes
+            .extend((self.stale.as_ref()).map(|newer| format!("STALE STAMP: built after {newer}")));
+        let commit = if notes.is_empty() {
+            self.commit.clone()
+        } else {
+            format!("{} ({})", self.commit, notes.join("; "))
         };
         match self.built.and_then(|b| now.duration_since(b).ok()) {
             Some(age) => format!("build {commit}, built {}", age_text(age.as_secs())),
@@ -325,6 +348,32 @@ mod tests {
         assert_eq!(s.stale, None, "stamped after HEAD's last move");
         s.check_stale_stamp(None);
         assert_eq!(s.stale, None, "no stamp time: can't tell");
+    }
+
+    /// Fix run 12 (E-0069): a build from an agent's worktree copy says so in its line, before any stale-stamp warning;
+    /// the main checkout's line is unchanged.
+    #[test]
+    fn a_worktree_build_says_so_in_its_line() {
+        let built = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+        let main =
+            BuildStamp::new(A, Some(built), Path::new("/no/such/folder")).with_worktree("", "");
+        assert_eq!(main.worktree_words(), None);
+        assert_eq!(main.line(built), "build 0123456, built just now");
+        let mut wt = BuildStamp::new(A, Some(built), Path::new("/no/such/folder"))
+            .with_worktree("dumby", "fix-run-12");
+        assert_eq!(
+            wt.worktree_words().as_deref(),
+            Some("worktree dumby, branch fix-run-12")
+        );
+        assert_eq!(
+            wt.line(built),
+            "build 0123456 (worktree dumby, branch fix-run-12), built just now"
+        );
+        wt.stale = Some("89abcde".into());
+        assert_eq!(
+            wt.line(built),
+            "build 0123456 (worktree dumby, branch fix-run-12; STALE STAMP: built after 89abcde), built just now"
+        );
     }
 
     #[test]

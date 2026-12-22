@@ -53,7 +53,11 @@
         // Stop: sink back to the bottom; everything settles (slower on the Moon).
         Wait(1500),
         Check(OnGround(true)),
-        Check(CountAround(what: Material("water"), dx: 0, dy: -80, rx: 100, ry: 82, min: 24576, max: 24576, from: Start)),
+        // Gravity everywhere S2: on the Moon, bobbing out at the surface and falling back now splashes (the splash
+        // speed follows gravity), and 17 drops fly over the tank's walls and land on top of them, 100-140 px out.
+        // Nothing is lost (WaterTotal, the whole world): the count just reaches past the walls (±140, not ±100).
+        Check(CountAround(what: Material("water"), dx: 0, dy: -80, rx: 140, ry: 82, min: 24576, max: 24576, from: Start)),
+        Check(WaterTotal),
         // Level to 2 px: the pool is wider than the 128 px search for a lower spot (see big-pool-swim).
         Check(Level(what: Material("water"), dx: 0, dy: -80, rx: 95, ry: 78, max_diff: 2, from: Start)),
         Check(ActiveChunks(min: 0, max: 0)),

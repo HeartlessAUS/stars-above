@@ -1,0 +1,40 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- net-gravity-waves   (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "A guest's ripples match the host's when the gravity changes mid-ripple",
+    description: "Gravity everywhere S2 (G-0049): two clients in the dive pool; the host jumps in, and while the ripple runs the host picks F5's Moon (0.16 g). The springs now step at the gravity (`water.waves_follow_gravity`), so a window that stepped even one tick at the old gravity would draw a different ripple until it calmed. Each `Waves` message carries the gravity its tick stepped at (2 bytes; PROTOCOL_VERSION 22), so every window steps at the server's gravity on every tick (WaveGravity; before S2's message change a window could only guess it from its own copy of the settings), and the host's window equals the server's springs tick for tick (WavesMatchLate). A guest's springs can still drift a little mid-ripple, because its copy of the world near the player lags the host's (looks only, as before S2). The kicks still cost under 1,000 B/s, and once calm both windows equal the server's springs (none).",
+    scenario: "dive-pool",
+    clients: 2,
+    steps: [
+        Debug(Particles(SplashAmount(Off))), // one clean ripple (drops landing kick ripples of their own)
+        Wait(120),
+        WaitUntilAgree(120),
+        Mark("jump"),
+        Hold(Right),
+        Wait(6),
+        Hold(Jump),
+        Wait(12),
+        Release(Jump),
+        Wait(14),
+        Release(Right),
+        WaitUntil(Springs(min: 1, max: 100000), 600),
+        Wait(8),                              // the ripple is running...
+        Debug(Gravity(0.16)),                 // ...when the host picks the Moon
+        Mark("moon"),
+        Wait(90),
+        Check(SeesWaves(client: 1, min: 10)), // the guest drew the ripple
+        Check(WavesMatchLate(client: 0)),     // the host's window = the server, tick for tick
+        Check(WaveGravity(client: 0)),
+        Check(WaveGravity(client: 1)),        // the guest stepped every tick at the server's gravity
+        Check(WaveBytes(client: 1, max_per_s: 1000)),
+        WaitUntil(Springs(min: 0, max: 0), 900),
+        Wait(60),
+        Mark("calm"),
+        Wait(30),
+        Check(WavesMatch(client: 0)),
+        Check(WavesMatch(client: 1)),         // both at rest, like the server
+        WaitUntilAgree(120),
+        Check(ClientsAgree),
+    ],
+)

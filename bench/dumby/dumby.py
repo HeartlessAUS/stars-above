@@ -2,6 +2,7 @@
 
     python bench/dumby/dumby.py --mode bot   --focus harbour --minutes 5
     python bench/dumby/dumby.py --mode model --focus harbour --minutes 5 --model qwen3.8:27b
+    python bench/dumby/dumby.py --mode bot   --focus harbour-moon --minutes 5    (the harbour at 0.16 g)
 
 It starts the game window (`--agent --dumby <port>`, its own settings file, saving off), connects to it on
 127.0.0.1, and plays: one menu line, the reply (a short text view), the next line. Stage 0 (`bot`) picks lines at
@@ -45,11 +46,20 @@ DEFAULT_SETTINGS = """// Dumby's window settings (bench/dumby/dumby.py made this
 
 
 def read_focus(name):
-    """bench/dumby/focus/<name>.md: its text, and the scenario named on its `scenario:` line."""
+    """bench/dumby/focus/<name>.md: its text, the scenario named on its `scenario:` line, and the gravity on its
+    optional `gravity:` line (g, e.g. 0.16; None = the scenario's own)."""
     path = HERE / "focus" / f"{name}.md"
     text = path.read_text(encoding="utf-8")
     m = re.search(r"^scenario:\s*(\S+)\s*$", text, re.M)
-    return text, (m.group(1) if m else name)
+    g = re.search(r"^gravity:\s*([0-9.]+)\s*$", text, re.M)  # gravity everywhere S3 (G-0049)
+    return text, (m.group(1) if m else name), (float(g.group(1)) if g else None)
+
+
+def run_label(mode, model_tag, gravity):
+    """Who is driving, as the night table's column and every report's "dumby:" line say it: "bot" or
+    "model <tag>", plus " at 0.16 g" when the run plays at a set gravity (so a Moon night's column is its own)."""
+    base = "bot" if mode == "bot" else model_label(model_tag)
+    return base if gravity is None else f"{base} at {game.gravity_text(gravity)}"
 
 
 def model_label(tag):
@@ -83,6 +93,8 @@ class Run:
         }
         self.decisions = []
         self.verbs = {}
+        # Gravity everywhere S3: every gravity the game's views named, with how many views said it ("0.16 g (Moon)").
+        self.gravity_seen = {}
         self.started = time.time()
 
     def write(self, **row):
@@ -105,12 +117,15 @@ def main(argv=None):
     p.add_argument("--report-gap", type=float, default=20.0, help="seconds between two report presses")
     p.add_argument("--seed", type=int, default=None)
     p.add_argument("--stop-at", default=None, help="HH:MM: stop then whatever happens (e.g. 03:00)")
+    p.add_argument("--gravity", type=float, default=None,
+                   help="play at this gravity (g, e.g. 0.16); overrides the focus's `gravity:` line")
     args = p.parse_args(argv)
     if args.port not in game.PORTS:
         p.error("--port must be 7810-7819")
 
-    focus_text, scenario = read_focus(args.focus)
-    label = "bot" if args.mode == "bot" else model_label(args.model)
+    focus_text, scenario, focus_gravity = read_focus(args.focus)
+    gravity = args.gravity if args.gravity is not None else focus_gravity
+    label = run_label(args.mode, args.model, gravity)
     run = Run(args, label)
     night = game.night_folder(PROJECT, run.date)
     before = set(report_folders(night))
@@ -126,7 +141,7 @@ def main(argv=None):
         if not exe.exists():
             sys.exit(f"no game at {args.exe}: build it with "
                      "cargo build --profile play --target-dir target/agent -p mq_client")
-        proc = game.launch(PROJECT, exe, args.port, scenario, args.settings, run.game_log)
+        proc = game.launch(PROJECT, exe, args.port, scenario, args.settings, run.game_log, gravity)
     window = None
     try:
         window = game.Window(args.port)
@@ -137,6 +152,8 @@ def main(argv=None):
         finish(window, proc)
         after = report_folders(night)
         summary = summarise(args, run, label, scenario, night, sorted(set(after) - before))
+        summary["gravity"] = game.gravity_text(gravity) if gravity is not None else "scenario's"  # gravity S3
+        summary["gravity_seen"] = run.gravity_seen  # what the game's views said (they should agree)
         run.summary_path.write_text(json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8")
         print(json.dumps(summary, indent=2, ensure_ascii=False))
 
@@ -174,6 +191,10 @@ def play(args, run, window, brain, reply):
     last_report = -1e9
     while time.time() < end:
         view = game.parse_view(reply)
+        # Gravity S3: count what the views say. A view at tick 0 (a fresh world, before its first tick) still shows the
+        # scenario's gravity: the window's `--gravity` change is applied on that first tick, so it isn't counted.
+        if view.get("gravity") and view.get("tick", 1) > 0:
+            run.gravity_seen[view["gravity"]] = run.gravity_seen.get(view["gravity"], 0) + 1
         if time.time() >= next_reset:
             line, source, extra = "reset", "schedule", {}
             run.c["resets_scheduled"] += 1

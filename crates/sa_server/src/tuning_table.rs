@@ -36,6 +36,7 @@ use std::sync::OnceLock;
 mod legacy;
 mod lenient;
 // The rows, one file per F5 tab.
+mod bodies; // plan G-0045 (one kind of body): rows at the end of the Floating tab
 mod crumble;
 mod crumbs;
 mod floating; // Spike 1 M3: the F5 Floating tab (its own tab since M3 run 6a, F1; on the Water tab before)
@@ -424,7 +425,7 @@ type RowMaker = fn() -> Vec<TuningRow>;
 fn table() -> &'static Table {
     static TABLE: OnceLock<Table> = OnceLock::new();
     TABLE.get_or_init(|| {
-        let tabs: [(&'static str, RowMaker); 14] = [
+        let tabs: [(&'static str, RowMaker); 15] = [
             ("Movement", movement::rows),
             ("Mining", mining::rows),
             ("Sand & water", sand_water::rows),
@@ -439,6 +440,7 @@ fn table() -> &'static Table {
             ("Water", water::rows),
             ("Space", space::rows),
             ("Floating", floating::rows), // M3 run 6a (F1): moved off the Water tab
+            ("Floating", bodies::rows),   // plan G-0045: after the floating rows, on the same tab
         ];
         let mut rows = Vec::new();
         for (tab, make) in tabs {

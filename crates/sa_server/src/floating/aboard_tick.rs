@@ -64,6 +64,13 @@ pub struct AboardStats {
     /// deck's [`BOARD_LIFT_PX`] (the opening rule lifts a box under a ship's bottom edge up to `enter_reach_px` + 0.5
     /// px). This is what detector #5 judges against its 2 px; `handover_jump_max_px` stays the raw number for the log.
     pub handover_check_max_px: f64,
+    /// Fix run 11 (E-0072): of `left`, the times a player who had left a ship's outline with their world spot blocked
+    /// stepped off onto the nearest free spot (`floating.aboard.leave_search_px`; the flight log notes them).
+    pub stepped_to_free: u64,
+    /// Fix run 11 (E-0072): of `left`, the times a player far outside their ship's picture (`floating.aboard.lost_px`)
+    /// with nowhere free near was put back on the planet anyway. Each one means something carried a player away from
+    /// their ship: the flight log notes it, so a report shows it.
+    pub lost_put_back: u64,
 }
 
 /// A ship's accelerations as a player aboard feels them: smoothed over `floating.aboard.feel_smoothing_s`.
@@ -128,7 +135,9 @@ pub(crate) fn step_player(
     let falling = p.falling_near.take();
     let room_water = floating.room_water_cells(id); // run 4 (D5): swum in like any water
     let width = world.size().width_px() as f64;
-    let start = world_box_corner(frame, width, p.x, p.y); // run 4 (E-0018): where the body was, for the push
+    // Run 4 (E-0018): where the body was, for the push. Fix run 11: the box the world sees (`push_box_corner`).
+    let push_box = |p: &Player| push_box_corner(frame, width, p.x, p.y, t);
+    let start = push_box(p);
     let mut terrain = ShipTerrain {
         bitmap: &piece.bitmap,
         frame: *frame,
@@ -142,6 +151,7 @@ pub(crate) fn step_player(
         },
         room_water: room_water.as_ref(),
         unstick_px: t.floating.aboard.unstick_px,
+        unstick_world_up: t.floating.aboard.unstick_world_up, // fix run 11 (E-0072)
     };
     p.step_on(&mut terrain, table, input, t, TICK_DT, others);
     p.falling_near = falling;
@@ -149,9 +159,27 @@ pub(crate) fn step_player(
         snap_feet_to_deck(p);
     }
     if t.floating.aboard.push_water && t.sim.water_displace {
-        let now = world_box_corner(frame, width, p.x, p.y);
+        let now = push_box(p);
         push_world_water_aboard(p, world, table, t, (start, now), others);
     }
+}
+
+/// Fix run 11 (the 43 px water pillar in E-0072's session): the top-left (world px, x wrapped) of the box a player
+/// aboard pushes the world's water out of, for the ship-frame box at (x, y). With `floating.aboard.push_world_box`
+/// on, the box the rest of the world sees them in (`Player::world_pos`: upright, standing on the world spot of their
+/// feet); off, run 4's upright box round the box's middle (`world_box_corner`).
+///
+/// WHY: on a tilted ship the two boxes differ by about 11 × sin(tilt) px sideways (3 px at 17°). The water saw the
+/// player in the first box and flowed into the strip of the second one beside it; the push then cleared that strip
+/// upward every tick, onto the water it had put there before: a 1-2 px wide pillar 43-60 px tall beside a player
+/// standing on the sinking sealed boat.
+pub(crate) fn push_box_corner(frame: &Frame, width: f64, x: f64, y: f64, t: &Tuning) -> (f64, f64) {
+    if !t.floating.aboard.push_world_box {
+        return world_box_corner(frame, width, x, y);
+    }
+    let (w, h) = (PLAYER_W as f64, PLAYER_H as f64);
+    let (fx, fy) = frame.to_world((x + w / 2.0, y + h));
+    (fx.rem_euclid(width) - w / 2.0, fy - h) // as `Player::world_pos` works it out
 }
 
 /// Run 5a (E-0022): a player standing on a deck (on the ground, not rising) sits exactly on the pixel grid of the
@@ -491,10 +519,76 @@ impl Server {
         }
         let spot = p.world_pos(&places);
         if !forced && !gone && !self.free_in_world(spot) {
-            self.floating.stats.refused += 1;
+            self.leave_blocked(i, id, &places, spot);
             return;
         }
         self.leave_place(i, id, &places);
+    }
+
+    /// Fix run 11 (E-0072): player `i` has left ship `id`'s outline but their spot in the world (`spot`) is blocked.
+    /// Before fix run 11 they simply stayed aboard (counted as refused), however far away they got: Hearty, aboard a
+    /// sunk boat lying on a slope, was carried through the hill and kept aboard 456 px from it until they fell through
+    /// the floor. Now, in order:
+    ///
+    /// ```text
+    ///   a free spot within floating.aboard.leave_search_px?  ──► step off onto the nearest one (logged)
+    ///   else more than floating.aboard.lost_px outside the ship's picture?  ──► put back on the planet where they are
+    ///                                                              (the planet's unstick lifts them out; logged)
+    ///   else  ──► stay aboard, counted as refused (as before: room may open up next tick)
+    /// ```
+    fn leave_blocked(&mut self, i: usize, id: u32, places: &Places, spot: (f64, f64)) {
+        let a = self.tuning.floating.aboard;
+        if let Some(free) = self.nearest_free_spot(spot, a.leave_search_px) {
+            let before = self.players[i].world_pos(places);
+            self.leave_place(i, id, places);
+            let p = &mut self.players[i];
+            (p.x, p.y) = free;
+            let moved = (free.0 - spot.0).hypot(free.1 - spot.1);
+            self.floating.stats.stepped_to_free += 1;
+            // The move to the free spot is on purpose: detector #5 judges only the rest (`AboardStats`).
+            self.note_handover_jump(i, before, moved);
+            return;
+        }
+        let outside = self.outside_picture_px(i, id);
+        if a.lost_px > 0 && outside > a.lost_px as f64 {
+            self.leave_place(i, id, places);
+            self.floating.stats.lost_put_back += 1;
+            return;
+        }
+        self.floating.stats.refused += 1;
+    }
+
+    /// Fix run 11 (E-0072): the nearest spot (a box's top-left, world px) within `reach` px of `spot`, in whole-pixel
+    /// steps, where a player box is free ([`Server::free_in_world`]). Nearest first; at the same distance the higher
+    /// spot, then the left one (so it always picks the same). None: nothing free that close, or `reach` 0 (off).
+    fn nearest_free_spot(&self, spot: (f64, f64), reach: i64) -> Option<(f64, f64)> {
+        if reach <= 0 {
+            return None;
+        }
+        let mut offsets: Vec<(i64, i64)> = (-reach..=reach)
+            .flat_map(|dy| (-reach..=reach).map(move |dx| (dx, dy)))
+            .filter(|&(dx, dy)| dx * dx + dy * dy <= reach * reach && (dx, dy) != (0, 0))
+            .collect();
+        offsets.sort_by_key(|&(dx, dy)| (dx * dx + dy * dy, dy, dx));
+        let width = self.world.size().width_px() as f64;
+        offsets.into_iter().find_map(|(dx, dy)| {
+            let at = ((spot.0 + dx as f64).rem_euclid(width), spot.1 + dy as f64);
+            self.free_in_world(at).then_some(at)
+        })
+    }
+
+    /// Fix run 11 (E-0072): how far (px) player `i`'s box (aboard ship `id`, in its frame) is outside the ship's
+    /// picture: 0 inside or touching it. (0 when the ship's piece is gone: a gone ship is handled by `try_leave`.)
+    fn outside_picture_px(&self, i: usize, id: u32) -> f64 {
+        let Some(piece) = self.crumble.pieces().get(&id) else {
+            return 0.0;
+        };
+        let p = &self.players[i];
+        let (hw, hh) = (piece.bitmap.w as f64 / 2.0, piece.bitmap.h as f64 / 2.0);
+        let (w, h) = (PLAYER_W as f64, PLAYER_H as f64);
+        let dx = (-hw - (p.x + w)).max(p.x - hw).max(0.0);
+        let dy = (-hh - (p.y + h)).max(p.y - hh).max(0.0);
+        dx.hypot(dy)
     }
 
     /// Is a player box with its top-left at world `spot` free (no rock, no piece) and below the edge of space?
@@ -584,10 +678,9 @@ impl Server {
         if aboard.is_empty() {
             return;
         }
-        // Which pieces are ships (`ship.rs` tells the crumble layer this every tick before the step, crates included;
-        // a fresh load hasn't had one yet), then every ship's frame from the restored pieces.
-        let groups = self.ships().iter().map(|s| (s.id, Vec::new())).collect();
-        self.crumble.set_ships(groups);
+        // Which bodies have a frame to walk aboard in (`ship.rs` refreshes this every tick before the step; a fresh
+        // load hasn't had one yet; plan G-0045 `crumble/caps.rs` decides), then every frame from the restored pieces.
+        self.refresh_walk_aboard();
         self.crumble.update_places(TICK_DT);
         for a in &aboard.players {
             let ship_there = self.crumble.places().frame(a.ship).is_some();

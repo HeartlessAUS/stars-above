@@ -28,6 +28,8 @@ pub fn detectors(s: &Settings) -> DetectorSettings {
         water_tower_px: s.int("dev.water_tower_px").max(1) as u64,
         water_tower_ticks: s.int("dev.water_tower_ticks").max(1) as u32,
         float_spin_turns: s.float("dev.float_spin_turns").max(0.1), // fix run 10a (#13)
+        follow_gravity: s.bool("dev.detectors_follow_gravity"), // gravity everywhere S2 (#12's window)
+        float_depth_pts: s.float("dev.float_depth_pts").max(1.0), // gravity everywhere S1 (#15)
     }
 }
 
@@ -46,6 +48,12 @@ pub fn flight_log(s: &Settings) -> FlightLogSettings {
         kind_window_ticks: s.int("dev.flight_log_kind_window_s").max(1) as u64 * 60,
         water_tower_px: s.int("dev.water_tower_px").max(1) as u64, // fix run 9
         spin_turns: s.float("dev.float_spin_turns").max(0.1),      // fix run 10a (E-0058)
+        ship_hang_ticks: s.int("dev.ship_hang_s").max(1) as u64 * 60, // M3 run 6b
+        ship_hang_pct: s.float("dev.ship_hang_pct"),
+        ship_log_hold_ticks: s.int("dev.ship_log_hold_ticks").max(0) as u64, // fix run 11 (D)
+        ship_awash_pct: s.float("dev.ship_awash_pct"),                       // fix run 11 (G)
+        ship_awash_flooded_pct: s.float("dev.ship_awash_flooded_pct"),
+        depth_pts: s.float("dev.float_depth_pts").max(1.0), // gravity everywhere S1 (#15's line)
     }
 }
 

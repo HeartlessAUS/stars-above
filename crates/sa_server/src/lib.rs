@@ -62,6 +62,8 @@ mod clients; // background walls (G-0039): mining, building, saving and counting
 // Background walls part B (G-0039): every mined pixel drops a crumb; a block's worth near a player is collected.
 mod collect;
 pub use collect::{BlockWorth, CrumbStats, CrumbsTuning, MiningTuning, bank_block};
+// Idea I-0162: while someone mines, loose crumbs near the mining point shuffle sideways (the cut opens).
+mod rumble;
 // Spike 1 M0 (G-0020): nothing made or lost, checked every tick (the tools' ledger).
 mod conservation;
 // Spike 1 M0 (G-0020, I-0075): the simulation zone, full speed near players and slower far away.
@@ -93,6 +95,9 @@ mod shear;
 mod sky;
 mod sky_tuning;
 pub use sky_tuning::SkyTuning;
+// Plan G-0045 (one kind of body, slice 1): the `bodies.*` settings; `crumble/caps.rs` reads them.
+mod bodies_tuning;
+pub use bodies_tuning::{AboardRule, BodiesTuning, BodyModel, DigRule, RoomsRule, WetSettle};
 // Spike 1 M1 (G-0022): flying to space: the ring maths, fading gravity, the F5 Space tab (`space.rs`).
 pub mod space;
 mod zone;
@@ -120,12 +125,18 @@ pub use sa_sim::water::{Spring, SpringParams, Springs, liquid_lut};
 pub use tick_cost::{PARTS as TICK_PARTS, TickCost, TickPart};
 pub use water_tick::WaterStats;
 pub use water_tuning::WaterTuning;
-pub use water_waves::from_wire as wave_kick_from_wire;
+pub use water_waves::WaveTick;
+pub use water_waves::from_wire as wave_kick_from_wire; // gravity everywhere S2: a tick of waves with the gravity it stepped at
+// Gravity everywhere (slice S0): the ONE "gravity here" every system asks, and the law table (`gravity_here.rs`).
+pub mod gravity_here;
+pub use gravity_here::{GravityHere, gravity_label};
 
 pub use background::{BackgroundTuning, front_is_clear}; // background walls (G-0039)
 pub use clients::{ClientNetStats, NewPiece, apply_chunk, player_chunk};
 pub use conservation::{ConservationReport, Ledger, Mismatch};
 pub use edit::{DIG_RADIUS_PX, Edits, REACH_PX, act_with, aim_point, mining_cells};
+pub use floating::DepthOff; // gravity everywhere S1 (detector #15)
+pub use floating::RoomFinderStats; // plan G-0045 slice 2: rooms by shape (`floating/body_rooms.rs`)
 pub use floating::ShipDigStats; // Spike 1 M3 run 5a (E0): digging ships
 pub use floating::{FloatInfo, FloatingStats, FloatingTuning, WATER_DRAG_PER_S};
 pub use floating::{FloodStats, ONE_G_PX, RoomFlow}; // Spike 1 M3 run 4 (D4): flooding
@@ -144,7 +155,7 @@ pub use tuning::{
 
 use clients::{Clients, News};
 use crumble::Crumble;
-pub use crumble::{BodyKind, CrumbleStats, PUSH_REACH_PX, Piece};
+pub use crumble::{BodyCaps, BodyKind, CrumbleStats, PUSH_REACH_PX, Piece};
 pub use physics::{PX_PER_M, PhysicsStats};
 pub use piece::{Bitmap, Pose as PieceAt};
 use sa_net::{
@@ -731,6 +742,8 @@ impl Server {
         // Background walls (G-0039): the support numbers carry the back-wall hold line (its setting is appended at
         // the end of `Tuning`, so it's copied here, like `sim.gravity_g` from `planet_g`).
         self.tuning.support.background_hold_px = self.tuning.background.hold_px;
+        // Fix run 10c (E-0062): the sky band's headroom, set in `Tuning.sky` (appended there), copied the same way.
+        self.tuning.support.band_headroom_rows = self.tuning.sky.band_headroom_rows;
         self.copy_crumb_settings(); // part B: mining crumbs' pack wait, and kept from fading (`collect.rs`)
         self.tick += 1;
         self.crumble.begin_tick();
@@ -739,6 +752,7 @@ impl Server {
         self.water_before_players(); // Spike 1 M2 run 2: currents carry swimmers (`water_waves.rs`)
         let removed = self.move_players_and_edit();
         self.loosen_crumbs(&removed); // the crumb check (and, with F5 "crumbs fly", they fly: `particles.rs`)
+        self.rumble_crumbs(); // I-0162: crumbs near anyone mining shuffle sideways (`rumble.rs`)
         self.ships_drive(); // M5: riders' thrust and tilt, for this physics step
         self.floating_test_bench(); // Spike 1 M3 (A1): a scripted ship path, if a script asked (`floating.rs`)
         clock.lap(T::Players);
@@ -753,6 +767,7 @@ impl Server {
             &mut self.dirty,
         );
         clock.lap(T::Pieces);
+        self.rooms_follow_cuts(); // G-0045 slice 2: chips/crushing on bodies with rooms → their dig rule (`floating/`)
         self.crumble.update_places(TICK_DT); // Spike 1 M3 (A3): every ship's frame after the step (`place.rs`)
         self.floating_after_physics(); // Spike 1 M3 (B3): felt accelerations; handovers planet ⇄ ship (`floating/`)
         self.ships_after_physics(); // M5: riders move with their ships; a crate thrown out of its hold goes back
@@ -778,6 +793,7 @@ impl Server {
         self.update_support();
         clock.lap(T::Support);
         // Resting pieces settle back into pixels; what can't be held becomes rubble (slice 3, `crumble/settle.rs`).
+        self.prepare_wet_settle(); // G-0045 slice 2: bodies holding room water settle with it (`floating/body_settle.rs`)
         self.crumble.settle(
             &mut self.world,
             &self.materials,
@@ -787,6 +803,7 @@ impl Server {
             &self.tuning,
             &mut self.dirty,
         );
+        self.after_wet_settle(); // G-0045 slice 2: their rooms and water records go in the same tick
         self.collect_particles(); // settle clashes join the flying particles now, so no pixel is between places
         clock.lap(T::Settle);
         self.note_permanent(); // run 5b (finding 3): floating and orbiting pieces' own budget (`crumble/budget.rs`)
@@ -1003,6 +1020,7 @@ impl Server {
             }
             self.tell_sim_pixels_written(&e);
             self.note_dropped_crumbs(&e); // part B: each dropped crumb is a mining crumb (`collect.rs`)
+            self.note_mining_spot(self.players[i].id, e.mining_at); // I-0162: the rumble's centre (`rumble.rs`)
             self.held_changes
                 .extend(e.removed.iter().chain(&e.poured).chain(&e.vacuumed));
             self.conservation.ledger.merge(&e.ledger.0); // what the tools made and removed (Spike 1 M0)
@@ -1031,8 +1049,9 @@ impl Server {
             .map(|p| obstacle_of(p, places))
             .collect();
         let sim_tick = |server_tick: u64, k: u32| server_tick * 4 + k as u64; // a fresh random seed per step
-        // Sand falls with the planet's gravity (M3b): the simulation gets the same g as the players.
-        self.tuning.sim.gravity_g = self.tuning.planet_g;
+        // Sand falls with the planet's gravity (M3b): the simulation gets the same g as the players. Gravity
+        // everywhere (S0): read from the one source (`gravity_here.rs`; exactly `planet_g`).
+        self.tuning.sim.gravity_g = self.tuning.gravity_planet().g;
         self.sky_gravity_rows(); // Spike 1 bridge L1: and each sky row its own (`sky/gravity.rs`)
         let zone = self.sim_zone();
         self.sim.set_zone(zone);

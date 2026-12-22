@@ -1,0 +1,50 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- gravity-boat-moon            (no window, prints PASS/FAIL)
+//
+// Gravity everywhere S1 (plan G-0049; Hearty's F9 reports E-0067/E-0068: "ships not effected by gravity setting").
+// The float-boat's test boat drops 16 px into still water on the Moon (0.16 g). Real physics: it floats at the SAME
+// level as on Earth (its weight and the water's push both shrink with g) and only the timing changes.
+//
+// What S1 fixes (FAIL-FIRST): before S1 the water drag was Earth's at every g, and on the Moon that is so strong the
+// boat sank in and stopped dead (the audit: 35.5 px dip, no rebound, then a 1.6 px creep). With the drag × √g
+// (`floating.drag_follows_gravity`) it sinks in slowly (deepest at about 1.1 s, Earth 0.4 s) and comes back up.
+// Prove the fail-first with `--first 'Debug(Set(key: "floating.drag_follows_gravity", value: Bool(false)))'`.
+//
+// What S1 does NOT reach (the XFAIL): the plan's bob period, 1/√0.16 = 2.5 × Earth's (2.5-4 s). After the boat has
+// settled, the test bench lifts it 4 px and lets go, and its bob is measured. MEASURED 22 Dec: with the drag × √g it
+// comes back with one small overshoot (1.1 px) and no second turn, "no bob" by the 0.25 px rule; with no drag at all
+// it bobs every 1.94 s, only 1.6-1.9 × Earth's 1.1-1.2 s. Something in the pixel water (not the drag, not the waves:
+// `water.waves` Off gives the same 1.94 s) holds a Moon boat stiffer than real water would. Left for a follow-up.
+//
+// Before S1 `Suspicious(max: 0)` failed here too: detector #12 (water standing above the sea for 30 ticks, its
+// window tuned at 1 g) fired on the stopped-dead Moon drop (tick 59). With S1's gentler dip it stays quiet; slice S2
+// makes #12's window follow gravity.
+#![enable(implicit_some)]
+(
+    title: "Moon: the test boat sinks in slowly, comes back up and floats at Earth's level",
+    description: "Gravity everywhere S1 (G-0049): float-boat at 0.16 g. The boat drops in and sinks in slowly, comes back up at least 4 px (before S1 it stopped dead), then floats level with the same share under water as on Earth (55-70%). XFAIL: lifted 4 px and let go, its bob should take 2.5-4 s (2.5 x Earth's); the pixel water makes it stiffer than that (a follow-up).",
+    scenario: "float-boat",
+    expect_fail: (until: "a gravity follow-up: the Moon boat's bob period (pixel water stiffer than real water)", checks: ["BobPeriod"]),
+    steps: [
+        Debug(Gravity(0.16)),
+        Wait(66),                                             // the deepest point of the drop (measured tick 68)
+        Mark("deepest"),
+        Wait(120),
+        Check(Bob(body: Ship, min_px: 4, max_px: 20)),        // comes back up (measured 7.2 px; before S1 1.6 px)
+        Wait(714),                                            // 15 s in all: settled
+        Check(Submerged(body: Ship, min_pct: 55, max_pct: 70)),   // measured 63.1% (Earth 62.1%)
+        Check(ShipTilt(min: -2, max: 2)),
+        // Incl. #15 (rests at the depth its weight says). Before S1 the stopped-dead drop also set off detector #12
+        // (water 25 px above the sea for 30 ticks, tick 59); with S1's gentler dip it doesn't (S2 fixes #12's window).
+        Check(Suspicious(max: 0)),
+        Screenshot("Moon: afloat at Earth's level"),
+        Debug(Floating(TestPath(Hover(lift_px: 4.0)))),       // lift it 4 px and hold it 1.5 s...
+        Wait(90),
+        Debug(Floating(TestPath(Off))),                       // ...then let go
+        Mark("release"),
+        Wait(600),
+        Check(BobPeriod(body: Ship, min_s: 2.5, max_s: 4.0)), // XFAIL: see the header
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

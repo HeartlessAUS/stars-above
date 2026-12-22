@@ -1,0 +1,25 @@
+#![enable(implicit_some)]
+// Plan G-0045 slice 2 (pass criterion 3, second half). Fail-first: with `--body-model today` the raft has no rooms,
+// so nothing floods (`BodyRoomWater`) and it doesn't list (`BodyTilt`).
+(
+    title: "Raft lab: a hole below the water floods one room and the raft lists toward it",
+    description: "Plan G-0045 slice 2: the hollow planks raft (loose piece 0, not a ship) has two rooms by its shape. A block cut from its left side below the waterline (the OpenHole test tool; a player's dig does the same) lets the sea into the left room within 1 s; the raft lists toward the hole by at least 5 degrees, the right room stays dry and it stays afloat. Nothing made or lost.",
+    scenario: "raft-lab",
+    steps: [
+        Wait(300),                                            // the rafts drop in and settle (5 s)
+        Hold(Left), Wait(45), Release(Left),                  // along the quay, so the window shows the raft
+        Mark("hole"),
+        Debug(Floating(OpenHole(ship: 100, bx: 0, by: 2))),   // loose piece 0's left side, lower block row
+        Wait(60),                                             // 1 s
+        Check(BodyRoomWater(body: Piece(0), min: 1, max: 9999)),
+        Wait(1740),                                           // 30 s after the hole
+        Screenshot("holed raft: flooded on the left, listing"),
+        Check(BodyTilt(body: Piece(0), min: -90, max: -5)),   // listing toward the hole (left = anticlockwise)
+        Check(BodyRoomWaterPeak(body: Piece(0), min: 100, max: 1024)),
+        Check(BodySunk(body: Piece(0), sunk: false)),         // the dry room keeps it up
+        Check(BodyRoomWater(body: Piece(1), min: 0, max: 0)), // the keel raft wasn't touched
+        Check(Suspicious(max: 0)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

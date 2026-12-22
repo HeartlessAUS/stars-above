@@ -72,19 +72,25 @@ impl Server {
             carry: (water.carry.iter())
                 .map(|(&(room, side), &px)| (room, side_to_save(side), px))
                 .collect(),
+            // Plan G-0045 slice 2: a body whose rooms were found by its shape (a raft) makes the section version 2.
+            made_as_ship: self.ships.made_as_ship(id),
         })
     }
 
-    /// Would ship `id`'s rooms come back exactly from its picture alone (no doorways, no dug holes)?
+    /// Would body `id`'s rooms come back exactly from its picture alone (no doorways, no dug holes)? A ship's rooms are
+    /// found from its picture as `floating/rooms.rs` does; plan G-0045 slice 2: another body's as the room finder does
+    /// after a load (`floating/body_rooms.rs`: small pockets solid), so a pocket it refused (sand inside) is saved.
     fn rooms_match_picture(&self, id: u32, rooms: &ShipRooms) -> bool {
         let Some(piece) = self.crumble.pieces().get(&id) else {
             return true; // no piece: nothing to rebuild from, and nothing to save (it is forgotten next tick)
         };
-        let fresh = ShipRooms::build(
-            piece.bitmap.w,
-            piece.bitmap.h,
-            &ship_kinds(&piece.bitmap, &[]),
-        );
+        let kinds = if self.ships.made_as_ship(id) {
+            ship_kinds(&piece.bitmap, &[])
+        } else {
+            let min = self.tuning.bodies.room_min_px.clamp(16, 512) as usize;
+            super::body_rooms::body_kinds(&piece.bitmap, min)
+        };
+        let fresh = ShipRooms::build(piece.bitmap.w, piece.bitmap.h, &kinds);
         fresh.room_map() == rooms.room_map() && fresh.kinds() == rooms.kinds()
     }
 
@@ -106,11 +112,19 @@ impl Server {
         }
     }
 
-    /// One saved ship back, or why not.
+    /// One saved body back, or why not. Plan G-0045 slice 2: an entry for a body that isn't a ship (`!floating` v2) is
+    /// put back whether or not the room finder gave it rooms at this load (it had them: rooms only grow, and its
+    /// water must not be lost); a ship's entry needs the ship and its rooms, as before.
     fn ship_rooms_from_save(&mut self, sh: &ShipRoomsSave) -> Result<(), String> {
         let piece = (self.crumble.pieces().get(&sh.id)).ok_or("no such ship in the save")?;
-        if !self.floating.rooms.contains_key(&sh.id) {
+        let ship = self.ships.made_as_ship(sh.id);
+        if sh.made_as_ship
+            && (!self.body_caps(sh.id).rooms || !self.floating.rooms.contains_key(&sh.id))
+        {
             return Err("that piece isn't a ship".into());
+        }
+        if !sh.made_as_ship && ship {
+            return Err("the save says it isn't a ship, but it is one".into());
         }
         if (piece.bitmap.w, piece.bitmap.h) != (sh.w, sh.h) {
             return Err("its picture is a different size".into());

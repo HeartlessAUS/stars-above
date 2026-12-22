@@ -200,6 +200,21 @@ impl PixelMask {
         }
     }
 
+    /// Fix run 13: the whole 64 × 64 bit picture of the chunk holding pixel (x, y) (row ly is `[ly]`, bit lx is column
+    /// lx), or None when that chunk holds no pixel of the mask (or (x, y) is below the world). Lets a column read
+    /// (`sa_server` `floating/column_read.rs`) find the chunk once per 64 rows instead of once per pixel; bit for bit
+    /// the same answers as [`PixelMask::contains`].
+    pub fn chunk_bits(&self, x: i64, y: i64) -> Option<&[u64; CHUNK]> {
+        if self.count == 0 {
+            return None;
+        }
+        let (o, _, _) = self.locate(x, y)?;
+        match self.entry(o) {
+            0 => None,
+            k => Some(&self.bits[k as usize - 1]),
+        }
+    }
+
     /// Every chunk (cx, cy) that holds at least one pixel of the mask (cy < 0: in the sky), sorted by (cx, cy).
     pub fn chunks(&self) -> Vec<(i64, i64)> {
         let mut out: Vec<(i64, i64)> = self.owners.iter().map(|&o| self.chunk_at(o)).collect();

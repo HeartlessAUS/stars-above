@@ -1,0 +1,34 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- gravity-waves-heavy   (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "On a heavy planet the ripples from a jump-in roll out fast",
+    description: "Gravity everywhere S2 (G-0049): `waves-calm` at 2.5 g. The player runs and jumps into the dive pool. With `water.waves_follow_gravity` (on) the surface springs pull back and spread × 2.5, so a ripple runs at √2.5 = 1.6 × Earth's speed: within one second of the kick a ripple 1 px or taller gets at least 26 px from where it started (31 measured; 18 with the setting off, as before S2; 22 at 1 g). The ripples calm, this window's springs equal the server's on every tick, and nothing is made or lost.",
+    scenario: "dive-pool",
+    steps: [
+        Debug(Gravity(2.5)),
+        // No splash drops: their landings kick ripples of their own all over the pool, and this script measures how
+        // fast ONE ripple travels (splashes at other gravities: `gravity-splash-*`, `gravity-player-splash-*`).
+        Debug(Particles(SplashAmount(Off))),
+        Wait(30),
+        Check(Springs(min: 0, max: 0)),
+        Mark("jump"),
+        Hold(Right),
+        Wait(6),
+        Hold(Jump),
+        Wait(12),
+        Release(Jump),
+        Wait(14),
+        Release(Right),
+        WaitUntil(Springs(min: 1, max: 100000), 900),
+        Mark("kick"),
+        Wait(60),
+        Screenshot("ripple after 1 s"),
+        Check(SpringsPeak(min: 20, max: 400)),
+        Check(RippleReach(min_px: 26, max_px: 80)),  // fast ripples (31 px; 18 off)
+        Check(WavesMatch(client: 0)),
+        Check(WavesMatchLate(client: 0)),
+        WaitUntil(Springs(min: 0, max: 0), 900),
+        Check(WaterTotal),
+    ],
+)

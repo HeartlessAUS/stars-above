@@ -57,6 +57,37 @@ impl Server {
         Ok(id)
     }
 
+    /// Plan G-0045 slice 2: make a loose body DRAWN in ship letters (`layout`, see `ship/layout.rs`: `W` planks, `K`
+    /// stone, `H` hull, `.` empty, or a built-in name such as `"RAFT"`) with its picture's top-left at world pixel
+    /// `top_left`, as a falling piece (debris), and remember it as the scenario's next loose piece. It isn't a ship:
+    /// whether it has rooms is decided by its shape (`floating/body_rooms.rs`). A seat (S) or thruster (T) is refused
+    /// (those make a ship); a doorway (D) or crate spot (C) is just an empty cell. Returns its piece id.
+    pub fn add_loose_layout(
+        &mut self,
+        layout: &[String],
+        top_left: (i64, i64),
+    ) -> Result<u32, String> {
+        let shape = crate::ship::read_layout(layout)?;
+        if layout.is_empty() || shape.has_seat || shape.has_thruster {
+            return Err(
+                "a drawn loose piece can't have a seat (S) or thruster (T): make it a ship".into(),
+            );
+        }
+        if shape.bitmap.count() == 0 {
+            return Err("a drawn loose piece needs at least one solid block".into());
+        }
+        let id = self.crumble.add_body(
+            shape.bitmap,
+            top_left,
+            BodyKind::Debris,
+            &self.materials,
+            &self.tuning,
+            &self.world,
+        );
+        self.floating.loose.push(id);
+        Ok(id)
+    }
+
     /// The scenario's loose pieces' ids, in the order the scenario listed them (one that has since settled back into
     /// pixels keeps its place in the list but is no longer a piece).
     pub fn loose_pieces(&self) -> &[u32] {

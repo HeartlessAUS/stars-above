@@ -75,6 +75,9 @@ pub struct ReportKey {
     agent: bool,
     /// Dumby (bench/dumby): its report button's press and answer (`report/dumby_hooks.rs`).
     dumby: dumby_hooks::DumbyReports,
+    /// Fix run 12 (E-0069): built inside an agent's worktree copy: its name and `worktree <name>, branch <branch>`
+    /// for the reports' "Where and when" and the "Report saved" line. None = the main checkout.
+    worktree: Option<(String, String)>,
 }
 
 impl ReportKey {
@@ -128,6 +131,9 @@ impl ReportKey {
             message: None,
             agent,
             dumby: Default::default(),
+            worktree: (stamp.worktree.as_ref())
+                .map(|(name, _)| name.clone())
+                .zip(stamp.worktree_words()),
         }
     }
 
@@ -150,6 +156,8 @@ impl ReportKey {
     /// This frame's keys: F9 asks for the box (opened after the draw, so the picture has no box in it); while it's
     /// open, typing, Enter and Esc.
     pub fn keys(&mut self, settings: &Settings) {
+        // Gravity everywhere S3 (G-0049): F5 → Movement → "detectors follow gravity" works at once, not after a restart.
+        self.detectors.settings.follow_gravity = settings.bool("dev.detectors_follow_gravity");
         let Some(t) = self.typing.as_mut() else {
             report_box::drain_typed();
             if self.base.is_some() && crate::input::pressed(settings, "keys.report") {
@@ -288,7 +296,13 @@ impl ReportKey {
         let req = (ReportSource::F9, words, String::new(), String::new());
         match self.write(session, settings, req, t.shot, extra) {
             Ok(folder) => self.say(
-                format!("Report saved: {}", folder_name(&folder)),
+                // Fix run 12 (E-0069): where it went, and which worktree copy when it isn't main.
+                saved_message(
+                    &folder,
+                    &self.project_root,
+                    self.worktree_name(),
+                    redact::home_dir().as_deref(),
+                ),
                 GREEN,
                 SAVED_MESSAGE_S,
             ),
@@ -374,6 +388,12 @@ impl ReportKey {
     ) -> Result<PathBuf, String> {
         let base = self.base.clone().ok_or("reports are off")?;
         dumby_hooks::before_write(&base, settings, &mut extra_where)?; // Dumby: sandbox + night cap (else nothing)
+        if let Some((_, words)) = &self.worktree {
+            // Fix run 12 (E-0069): a report from an agent's worktree copy says so in "Where and when".
+            extra_where.push(format!(
+                "build: {words} (an agent's working copy, not main; this report was saved in that copy)"
+            ));
+        }
         let time = report_crash::local_now();
         let r = Request {
             source,
@@ -406,6 +426,11 @@ impl ReportKey {
     /// Show a message for `secs` seconds.
     fn say(&mut self, text: String, colour: Color, secs: f64) {
         self.message = Some((text, colour, get_time() + secs));
+    }
+
+    /// Fix run 12 (E-0069): the worktree copy's name, when this build came from one.
+    fn worktree_name(&self) -> Option<&str> {
+        self.worktree.as_ref().map(|(name, _)| name.as_str())
     }
 
     /// The box (or the agent script's box) and the message.
@@ -445,19 +470,47 @@ fn folder_name(folder: &Path) -> String {
         .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
 }
 
+/// Fix run 12 (E-0069): the "Report saved" line: the report folder's name and the folder it is in, relative to the
+/// project folder when it's inside it (`notes/issues/incoming`), else as written (home folder shown as `~`). A build
+/// from an agent's worktree copy (`worktree`: its name) says so, and that the gateway won't see it there: Hearty's
+/// reports from such a build once sat unseen in the copy for an hour. `home`: the home folder to show as `~`.
+fn saved_message(
+    folder: &Path,
+    project_root: &Path,
+    worktree: Option<&str>,
+    home: Option<&Path>,
+) -> String {
+    let parent = folder.parent().unwrap_or(Path::new(""));
+    let place = match parent.strip_prefix(project_root) {
+        Ok(rel) => rel.to_string_lossy().replace('\\', "/"),
+        Err(_) => redact::strip_home(&parent.to_string_lossy(), home),
+    };
+    let name = folder_name(folder);
+    match worktree {
+        None => format!("Report saved: {name} in {place}"),
+        Some(wt) => format!(
+            "Report saved: {name} in worktree {wt}'s {place} (an agent's copy: main's gateway won't see it)"
+        ),
+    }
+}
+
 /// `found_in:`: the commit, plus the program file's date in local time (`7675bef (exe 2026-12-20 18:02)`) and the
 /// build profile (a play build and a dev build can differ). Fix run 9 (E-0054): a stale stamp says so, with the
 /// commit HEAD moved to before the build (`d32cd5f (exe 2026-12-21 22:26, play, STALE STAMP: built after 235a55f)`).
+/// Fix run 12 (E-0069): a build from an agent's worktree copy says which (`…, play, worktree dumby, branch fix-run-12)`).
 fn found_in(stamp: &BuildStamp) -> String {
     let profile = if cfg!(debug_assertions) {
         "dev"
     } else {
         "play"
     };
-    let profile = match &stamp.stale {
+    let mut profile = match &stamp.stale {
         Some(newer) => format!("{profile}, STALE STAMP: built after {newer}"),
         None => profile.to_string(),
     };
+    if let Some(words) = stamp.worktree_words() {
+        profile = format!("{profile}, {words}");
+    }
     let exe = stamp
         .built
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
@@ -474,5 +527,55 @@ fn found_in(stamp: &BuildStamp) -> String {
             )
         }
         None => format!("{} ({profile})", stamp.commit),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Fix run 12 (E-0069): the "Report saved" line names the folder the report went into, and, for a build from an
+    /// agent's worktree copy, which copy and that the gateway won't see it there.
+    #[test]
+    fn the_saved_line_names_the_folder_and_the_worktree() {
+        let home = Path::new(r"C:\Users\example");
+        let main = Path::new(r"C:\Users\example\AGENTS\projects\stars-above");
+        let folder = main.join(r"notes\issues\incoming\2026-12-22-145915-f9");
+        assert_eq!(
+            saved_message(&folder, main, None, Some(home)),
+            "Report saved: 2026-12-22-145915-f9 in notes/issues/incoming"
+        );
+        let wt = Path::new(r"C:\Users\example\AGENTS\.worktrees\dumby\projects\stars-above");
+        let folder = wt.join(r"notes\issues\incoming\2026-12-22-145915-f9");
+        assert_eq!(
+            saved_message(&folder, wt, Some("dumby"), Some(home)),
+            "Report saved: 2026-12-22-145915-f9 in worktree dumby's notes/issues/incoming (an agent's copy: main's gateway won't see it)"
+        );
+        // Outside the project (the reports folder setting): the folder as written, home shown as `~`.
+        let elsewhere = Path::new(r"C:\Users\example\Desktop\reports\2026-12-22-145915-f9");
+        let line = saved_message(elsewhere, main, None, Some(home));
+        assert!(line.contains(r"~\Desktop\reports"), "{line}");
+        assert!(!line.contains("example"), "{line}");
+    }
+
+    /// Fix run 12 (E-0069): `found_in:` names the worktree and branch after the build profile; main's is unchanged.
+    #[test]
+    fn found_in_names_a_worktree_build() {
+        let stamp = BuildStamp::new(
+            "0123456789abcdef0123456789abcdef01234567",
+            None,
+            Path::new("/no/such/folder"),
+        );
+        let profile = if cfg!(debug_assertions) {
+            "dev"
+        } else {
+            "play"
+        };
+        assert_eq!(found_in(&stamp), format!("0123456 ({profile})"));
+        let stamp = stamp.with_worktree("dumby", "fix-run-12");
+        assert_eq!(
+            found_in(&stamp),
+            format!("0123456 ({profile}, worktree dumby, branch fix-run-12)")
+        );
     }
 }

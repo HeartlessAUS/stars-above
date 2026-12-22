@@ -89,6 +89,20 @@ mod deck_water;
 mod beside_ceiling;
 // Fix run 10a (E-0051/E-0065): the player's push reads the same sea surface (`water.rs` `sea_ceiling`).
 pub(crate) use beside_ceiling::{sea_surface_open, sea_top_at};
+// Gravity everywhere S1 (G-0049, detector #15): a floating body resting at the wrong depth for its weight
+// (`floating/depth_watch.rs`; watching only).
+mod depth_watch;
+pub use depth_watch::DepthOff;
+// Gravity everywhere S1: a change of gravity or of the gravity model wakes the sleeping floating bodies
+// (`floating/gravity_change.rs`).
+mod gravity_change;
+// Fix run 13 (item A): reading one world column a chunk at a time, for the sea-top scan (`floating/column_read.rs`).
+mod column_read;
+// Plan G-0045 slice 2 (one kind of body): rooms by shape for any enclosed body (`floating/body_rooms.rs`).
+mod body_rooms;
+pub use body_rooms::RoomFinderStats;
+// Plan G-0045 slice 2: chips and crushing through the rooms' dig rule, and wet settling (`floating/body_settle.rs`).
+mod body_settle;
 
 use crate::Server;
 use sa_net::FloatingCmd;
@@ -119,7 +133,8 @@ pub(crate) struct FloatingState {
     float_stats: buoyancy::FloatingStats,
     /// Fix run 10a (E-0058): each floating piece's angle last tick and its recent net turn (radians, signed, fading
     /// over about 10 s), for the flight log and detector #12 (`floating/buoyancy.rs` `watch_turns`). Watching only.
-    turns: BTreeMap<u32, (f64, f64)>,
+    /// Fix run 11 (E-0070/E-0071): and the ticks since a player last touched it (turning a player causes isn't counted).
+    turns: BTreeMap<u32, (f64, f64, u32)>,
     /// Slice D (D1): each ship's rooms, by piece id (`floating/rooms.rs`).
     rooms: BTreeMap<u32, sa_sim::rooms::ShipRooms>,
     /// Slice D (D3): each ship's room water, by piece id (`floating/room_water.rs`).
@@ -135,6 +150,14 @@ pub(crate) struct FloatingState {
     /// can't come aboard it through an opening again until they've moved out of the opening's reach (the hysteresis
     /// that stops a swimmer dropping out of a hole from being handed back and forth every tick).
     left_through: BTreeMap<sa_net::PlayerId, u32>,
+    /// Gravity everywhere S1 (detector #15): how long each floating body has been still (`floating/depth_watch.rs`).
+    /// Watching only.
+    depth_still: BTreeMap<u32, depth_watch::StillFor>,
+    /// Gravity everywhere S1: the planet's gravity and the gravity model last tick (None before the first), so a
+    /// change wakes the sleeping floating bodies (`floating/gravity_change.rs`).
+    gravity_key: Option<gravity_change::GravityKey>,
+    /// Plan G-0045 slice 2: the room finder's memory: bodies checked, and the queue (`floating/body_rooms.rs`).
+    finder: body_rooms::RoomFinder,
 }
 
 impl Server {

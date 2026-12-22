@@ -52,31 +52,41 @@ impl Session {
         self.srv().map(ServerRead::crumb_stats).unwrap_or_default()
     }
 
-    /// The F3 line (see the file header).
+    /// The F3 line (see the file header). I-0162: ends with the rumble's last shake (crumbs moved of those looked at)
+    /// and its total so far.
     pub fn crumbs_f3_line(&self) -> String {
         let s = self.crumb_stats();
         format!(
-            "Crumbs: collected {} | dropped {}, {} flying in | search {} px, {:.2} ms",
+            "Crumbs: collected {} | dropped {}, {} flying in | search {} px, {:.2} ms | rumble {}/{} last shake, {} \
+             moved",
             self.collected().words(name),
             by_material(s.dropped_total(), &s.dropped),
             s.pulling,
             s.searched_px,
-            s.search_us as f64 / 1000.0
+            s.search_us as f64 / 1000.0,
+            s.rumble_moved,
+            s.rumble_looked,
+            s.rumbled
         )
     }
 
-    /// The bug report's line (see the file header).
+    /// The bug report's line (see the file header). I-0162: plus the rumble's numbers (strays should be 0).
     pub fn crumbs_report_line(&self) -> String {
         let s = self.crumb_stats();
         format!(
             "mining crumbs: we collected {}; since the start: dropped {}, {} from back walls, {} back-wall px with no \
-             room for a crumb; collected {} blocks, {} px",
+             room for a crumb; collected {} blocks, {} px; rumble: {} shakes moved {} crumbs ({} px), {} stray mining \
+             points",
             self.collected().words(name),
             by_material(s.dropped_total(), &s.dropped),
             s.dropped_back,
             s.back_no_room,
             s.collected_blocks,
-            by_material(s.collected_total(), &s.collected_px)
+            by_material(s.collected_total(), &s.collected_px),
+            s.rumble_shakes,
+            s.rumbled,
+            s.rumbled_px,
+            s.rumble_strays
         )
     }
 }

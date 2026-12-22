@@ -55,7 +55,9 @@ pub(crate) fn sky_line(t: &Tuning) -> Option<i64> {
 /// below the edge of space (sky-lab, a loaded save) gets its band while the server is made, not in its first tick
 /// (`Support::with_sky_line` says why). With an untouched sky it's exactly the old `Support::new`.
 pub(crate) fn support_for(world: &World, table: &MaterialTable, t: &Tuning) -> Support {
-    Support::with_sky_line(world, table, &t.support, sky_line(t))
+    let mut st = t.support;
+    st.band_headroom_rows = t.sky.band_headroom_rows; // fix run 10c (E-0062): the band's headroom, as every tick
+    Support::with_sky_line(world, table, &st, sky_line(t))
 }
 
 /// Every chunk's change counter when the world started (or, after a load, when the untouched world was generated

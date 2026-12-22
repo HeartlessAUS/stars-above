@@ -126,5 +126,50 @@ class CleanTests(unittest.TestCase):
             self.assertEqual(top["what"], "moving very fast vx")
 
 
+class GravityTests(unittest.TestCase):
+    """Gravity everywhere S3 (G-0049): focus gravity, the window flag, the view's gravity, the night table's label."""
+
+    def test_the_gravity_focuses_name_their_gravity(self):
+        import dumby
+
+        self.assertEqual(dumby.read_focus("harbour")[1:], ("harbour", None))
+        self.assertEqual(dumby.read_focus("harbour-moon")[1:], ("harbour", 0.16))
+        self.assertEqual(dumby.read_focus("harbour-heavy")[1:], ("harbour", 2.5))
+        # The variants keep the harbour's bot weights (every verb on the menu).
+        for name in ("harbour-moon", "harbour-heavy"):
+            weights = bot.read_weights(dumby.read_focus(name)[0])
+            self.assertTrue(set(weights) <= set(bot.DEFAULT_WEIGHTS), name)
+
+    def test_labels_and_gravity_words(self):
+        import dumby
+
+        self.assertEqual(game.gravity_text(0.16), "0.16 g")
+        self.assertEqual(game.gravity_text(2.5), "2.5 g")
+        self.assertEqual(game.gravity_text(1.0), "1 g")
+        self.assertEqual(dumby.run_label("bot", "x", None), "bot")
+        self.assertEqual(dumby.run_label("bot", "x", 0.16), "bot at 0.16 g")
+        self.assertEqual(dumby.run_label("model", "qwen3:8b", 2.5), "model qwen3:8b at 2.5 g")
+
+    def test_the_view_says_the_gravity(self):
+        lines = list(VIEW)
+        lines[1] = "tick 5321 | scenario harbour | gravity 0.16 g (Moon) | resets 2 | 88 s"
+        v = game.parse_view(lines)
+        self.assertEqual((v["tick"], v["scenario"], v["gravity"]), (5321, "harbour", "0.16 g (Moon)"))
+        self.assertNotIn("gravity", game.parse_view(VIEW))  # an older window's view: no gravity, nothing breaks
+
+    def test_the_night_table_labels_each_runs_gravity(self):
+        import night_table
+
+        runs = [
+            {"label": "bot", "mode": "bot", "minutes": 5.0, "actions": 300},
+            {"label": "bot at 0.16 g", "mode": "bot", "minutes": 5.0, "actions": 290, "gravity": "0.16 g"},
+        ]
+        cols = night_table.columns(runs, {"groups": []})
+        self.assertEqual(list(cols), ["bot", "bot at 0.16 g"])
+        self.assertEqual(cols["bot"]["gravity"], "scenario's")
+        self.assertEqual(cols["bot at 0.16 g"]["gravity"], "0.16 g")
+        self.assertIn("| gravity | scenario's | 0.16 g |", night_table.table(cols))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,26 @@
+// A Stars Above F5 preset: load it from the F5 Space tab (or a script's `Preset("gravity-today")`). Every field is
+// optional; what isn't here takes its default.
+// GRAVITY TODAY (gravity everywhere S3, plan G-0049): every "follows gravity" law that gravity everywhere switched on
+// is OFF again, so the game behaves as it did before 22 Dec at every gravity. Compare it side by side with the
+// defaults (the `defaults` preset) on the Moon or a heavy world:
+//   - waves:    ripples run at Earth's speed on every planet        (water.waves_follow_gravity, S2)
+//   - splashes: splash, kick and drip speeds tuned for Earth, so
+//               nothing splashes on the Moon or Mars                 (water.splashes_follow_gravity, S2)
+//   - drag:     Earth's water drag, so a Moon boat stops dead        (floating.drag_follows_gravity, S1)
+//   - slosh:    the same slosh lag on every planet                   (floating.slosh_follows_gravity, S1)
+// Left as they are (they were already on before gravity everywhere): water flow (sim.water_follows_gravity), sky
+// sand, thrust, and the boats' gravity model (real). Detector #12's window (dev.detectors_follow_gravity) is YOUR
+// window's setting, not the world's, so no preset can hold it: untick it in F5 -> Movement -> Gravity follows.
+// NOTE: like every preset, loading this one puts every other number back to its default, gravity included (1 g).
+// Load it FIRST, then press Moon (or Heavy) on the Movement tab. To switch only these rows, use the Movement tab's
+// "all off (as before)" button instead, which keeps the gravity and everything else.
+(
+    water: (
+        waves_follow_gravity: false,
+        splashes_follow_gravity: false,
+    ),
+    floating: (
+        drag_follows_gravity: false,
+        slosh_follows_gravity: false,
+    ),
+)

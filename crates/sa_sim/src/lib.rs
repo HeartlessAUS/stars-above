@@ -40,6 +40,8 @@
 mod crumbs;
 mod mask;
 mod motion;
+mod rumble; // I-0162: crumbs shuffle sideways while someone mines near them
+pub use rumble::{RumbleResult, RumbleRule};
 // Spike 1 M2 (G-0023; outside review E-01): the generic "which cells are connected" engine. Water bodies use it now;
 // M3's ship rooms will.
 pub mod regions;
@@ -58,6 +60,7 @@ pub mod water;
 pub use mask::PixelMask;
 pub use sky::{SkySimState, sky_row_middle_y};
 pub use snapshot::SimState;
+pub use support::BAND_HEADROOM_ROWS; // fix run 10c (E-0062): the sky band's default headroom
 pub use support::{Kind as SupportKind, Support, SupportStats, SupportTuning};
 pub use water::WaterRules;
 

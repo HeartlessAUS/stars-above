@@ -15,7 +15,6 @@
 //! surface can only be standing on the ship. A sinking ship's deck goes under, and then its water counts as sea.
 
 use crate::Server;
-use crate::crumble::BodyKind;
 use sa_sim::PixelMask;
 use sa_world::{Behaviour, MaterialTable, World};
 
@@ -33,7 +32,7 @@ impl Server {
         let mask = self.crumble.mask();
         let mut n = 0;
         for (id, info) in &self.floating.bodies {
-            let Some(p) = (self.crumble.pieces().get(id)).filter(|p| p.kind() == BodyKind::Ship)
+            let Some(p) = (self.crumble.pieces().get(id)).filter(|p| self.body_caps(p.id).aboard)
             else {
                 continue;
             };

@@ -111,7 +111,40 @@ pub(crate) fn dev_defs() -> Vec<SettingDef> {
     .chain(m3_run_6a_defs())
     .chain(fix_run_9_defs())
     .chain(fix_run_10a_defs())
+    .chain(m3_run_6b_defs())
+    .chain(fix_run_11_defs())
+    .chain(gravity_s2_defs())
+    .chain(gravity_s1_defs())
     .collect()
+}
+
+/// Gravity everywhere S2 (G-0049): detector #12's window follows gravity. Appended last, so older settings files
+/// still load.
+fn gravity_s2_defs() -> Vec<SettingDef> {
+    vec![dev_bool(
+        "dev.detectors_follow_gravity",
+        "Detectors: time windows follow gravity",
+        "On (default): detector #12's \"water above the sea\" window is × 1/√g of the gravity where you are (75 ticks on the Moon, 15 at 4 g), because splashed water rises higher and falls back slower on a light planet. Exactly the set ticks at 1 g. Off: the set ticks on every planet.",
+        true,
+        Some("Off: a big splash on the Moon can warn and file an auto-report (a false alarm)."),
+    )]
+}
+
+/// Gravity everywhere S1 (G-0049): detector #15, a floating body at rest at the wrong depth for its weight (buoyancy
+/// reading a stale or Earth gravity, or something holding it down). Appended last, so older settings files still load.
+fn gravity_s1_defs() -> Vec<SettingDef> {
+    vec![SettingDef {
+        key: "dev.float_depth_pts",
+        category: "Developer",
+        label: "Detectors: floats at wrong depth (points)",
+        help: "Detector #15 warns (and the game files an auto-report), and the gameplay log notes it, when a floating body that has been still for a while (\"depth watch: still for\", F5 Floating) has this many percentage points more or less of itself under water than its weight says: planks 70%, the test boat about 62%, on every planet (the arcade gravity model: that times g). Nobody may be touching it, and nothing resting on it.",
+        default: Value::Float(25.0),
+        range: Some((2.0, 100.0)),
+        choices: &[],
+        risk: Some(
+            "Low values: a tilted block that fell asleep before it had quite settled (15-18 points off, seen in old test scripts) or a boat resting against a quay can warn (false alarms).",
+        ),
+    }]
 }
 
 /// Fix run 10a (E-0051, E-0065): detector #12, water standing above the sea (pillars and towers). Appended last, so
@@ -141,6 +174,75 @@ fn fix_run_10a_defs() -> Vec<SettingDef> {
             risk: Some(
                 "Low values: a piece rolling over once as it lands can warn (more false alarms).",
             ),
+        },
+    ]
+}
+
+/// M3 run 6b: the gameplay log notes a ship that hangs almost under water without sinking (a holed boat that stays
+/// nose-down instead of going down). Appended last, so older settings files still load.
+fn m3_run_6b_defs() -> Vec<SettingDef> {
+    vec![
+        SettingDef {
+            key: "dev.ship_hang_s",
+            category: "Developer",
+            label: "Gameplay log: ship hanging (s)",
+            help: "The gameplay log notes a ship that has been at least the share below under water for this many seconds without counting as sunk: a holed boat hanging nose-down, or resting on a shallow bottom.",
+            default: Value::Int(10),
+            range: Some((1.0, 300.0)),
+            choices: &[],
+            risk: None,
+        },
+        SettingDef {
+            key: "dev.ship_hang_pct",
+            category: "Developer",
+            label: "Gameplay log: ship hanging (% under)",
+            help: "How much of a ship must be under water for the note above. With \"ships can sink\" off a ship stops at its own limit (90% by default), so keep this above that.",
+            default: Value::Float(95.0),
+            range: Some((50.0, 100.0)),
+            choices: &[],
+            risk: Some(
+                "At or below the \"ships can sink: off\" limit, every flooded unsinkable ship gets the note.",
+            ),
+        },
+    ]
+}
+
+/// Fix run 11: the gameplay log's ship lines. D: "sunk" / "back up" and "decks dry again" wait until the new state
+/// has held a moment (a rocking boat flipped them every 2-5 ticks). G (Hearty's call, 22 Dec): a boat hanging awash
+/// (almost all under, rooms flooded) counts as sunk and says so. Appended last, so older settings files still load.
+fn fix_run_11_defs() -> Vec<SettingDef> {
+    vec![
+        SettingDef {
+            key: "dev.ship_log_hold_ticks",
+            category: "Developer",
+            label: "Gameplay log: ship line hold (ticks)",
+            help: "The gameplay log writes \"ship N sunk\" / \"back up\" and \"ships' decks dry again\" only once the new state has held this many ticks (60 a second). A boat rocking at the line otherwise wrote them every few ticks. 0 = every change.",
+            default: Value::Int(30),
+            range: Some((0.0, 600.0)),
+            choices: &[],
+            risk: Some(
+                "Long holds: a ship that really sank and came back up quickly isn't told at all.",
+            ),
+        },
+        SettingDef {
+            key: "dev.ship_awash_pct",
+            category: "Developer",
+            label: "Gameplay log: awash = sunk (% under)",
+            help: "A ship at least this much under water with its rooms flooded (the share below) counts as sunk in the gameplay log, written \"sunk (hanging awash)\": a holed boat held up nose-down by air in a sealed hold has gone down. The game's own \"sunk\" (its highest pixel under the sea) doesn't change.",
+            default: Value::Float(99.0),
+            range: Some((50.0, 100.0)),
+            choices: &[],
+            risk: Some("Low values: a boat floating low with a wet hold is logged as sunk."),
+        },
+        SettingDef {
+            key: "dev.ship_awash_flooded_pct",
+            category: "Developer",
+            label: "Gameplay log: awash rooms full (%)",
+            help: "How full a ship's rooms (all of them added up) must be for the \"hanging awash\" rule above.",
+            default: Value::Float(50.0),
+            range: Some((0.0, 100.0)),
+            choices: &[],
+            risk: Some("0: any ship deep enough under counts as sunk, flooded or not."),
         },
     ]
 }
@@ -374,5 +476,18 @@ fn report_defs() -> Vec<SettingDef> {
                 "The window still flashes up for a moment while it opens (Windows shows it before the game can move it).",
             ),
         ),
+        // Fix run 10c: the free camera's place in recordings (`sa_client` `view_events.rs`).
+        SettingDef {
+            key: "dev.recorder_view_px",
+            category: "Developer",
+            label: "Recorder: free camera written every (px)",
+            help: "Recordings and the gameplay log note the camera's zoom and the free camera (F4) whenever they change, so a replay in a window shows what you saw. The free camera's place is written again once it has moved this many world pixels.",
+            default: Value::Int(64),
+            range: Some((1.0, 4096.0)),
+            choices: &[],
+            risk: Some(
+                "Low values write many view lines while you pan the free camera (a bigger recording and a busier gameplay log); high values replay the free camera's place less closely.",
+            ),
+        },
     ]
 }

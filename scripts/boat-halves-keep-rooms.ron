@@ -1,0 +1,26 @@
+#![enable(implicit_some)]
+// Plan G-0045 slice 2 (pass criterion 5). Fail-first: with `--body-model today` the halves have no rooms
+// (`BodyRooms`, `BodyRoomWater`).
+(
+    title: "Boat halves: each half keeps its own room; a hole floods only that half",
+    description: "Plan G-0045 slice 2: two halves of the harbour boat's hull (loose pieces, not ships) each get one room by their shape and float. A block cut from the left half's side below the water floods only the left half (it sinks; the right half stays dry and afloat). Nothing made or lost.",
+    scenario: "boat-halves",
+    steps: [
+        Wait(300),
+        Check(BodyRooms(body: Piece(0), min: 1, max: 1)),
+        Check(BodyRooms(body: Piece(1), min: 1, max: 1)),
+        Mark("afloat"),
+        Wait(120),                                            // after the drop's splash
+        Check(BodySubmergedPeak(body: Piece(0), min_pct: 55, max_pct: 92)),
+        Mark("hole"),
+        Debug(Floating(OpenHole(ship: 100, bx: 0, by: 3))),   // the left half's left side, just above its keel
+        Wait(600),                                            // 10 s
+        Screenshot("left half flooding, right half dry"),
+        Check(BodyRoomWaterPeak(body: Piece(0), min: 100, max: 1344)),
+        Check(BodyRoomWaterPeak(body: Piece(1), min: 0, max: 0)),
+        Check(BodySubmergedPeak(body: Piece(1), min_pct: 55, max_pct: 92)),
+        Check(BodyIsPiece(body: Piece(1), piece: true)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

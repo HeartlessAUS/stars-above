@@ -1,0 +1,25 @@
+#![enable(implicit_some)]
+// Plan G-0045 slice 2: a guard (passes with both body models): solid rubble never gets rooms, and the room finder
+// only pre-checks it (no room build).
+(
+    title: "Rubble gets no rooms: the collapse lab's tower falls and the room finder only glances at it",
+    description: "Plan G-0045 slice 2: the player digs the neck under the collapse lab's stone tower; it breaks off as one solid piece. The room finder pre-checks it (a few microseconds: no closed pocket), queues nothing and builds no rooms, so the tower falls and settles exactly as before. Nothing made or lost.",
+    scenario: "collapse-lab",
+    steps: [
+        Debug(Set(key: "mining.drops_crumbs", value: Bool(false))),
+        Wait(120),
+        AimStart(28, -4),                                     // the middle of the neck (block 3, -1)
+        Hold(Dig),
+        WaitUntil(BrokenOff(min: 1, max: 1), 240),
+        Release(Dig),
+        Wait(10),
+        Check(BodiesWithRooms(min: 0, max: 0)),
+        Check(RoomBuilds(min: 0, max: 0, per_tick_max: 0)),
+        Wait(300),
+        Check(Settled(min: 1, max: 1)),
+        Check(BodiesWithRooms(min: 0, max: 0)),
+        Check(RoomBuilds(min: 0, max: 0, per_tick_max: 0)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

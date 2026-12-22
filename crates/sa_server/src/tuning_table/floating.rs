@@ -3,7 +3,7 @@
 //! walking aboard a ship; slice C: density and buoyancy; run 4: flooding; run 5a: digging and sinking.
 
 use super::{TuningRow, choice_row};
-use sa_net::{AboardFrame, DensityModel, FloatingModel, JumpOff, SeatExit};
+use sa_net::{AboardFrame, DensityModel, FloatGravityModel, FloatingModel, JumpOff, SeatExit};
 
 /// The rows, in the order they appear.
 pub(super) fn rows() -> Vec<TuningRow> {
@@ -14,7 +14,30 @@ pub(super) fn rows() -> Vec<TuningRow> {
     rows.extend(digging_and_sinking()); // run 5a (E0, E2, design gap 8(3))
     rows.extend(own_splash()); // run 6a (E-0026)
     rows.extend(back_walls()); // background walls part B (G-0039 step 12)
+    rows.extend(gravity()); // gravity everywhere S1 (G-0049)
     rows
+}
+
+/// How floating feels gravity (gravity everywhere S1, plan G-0049; `floating/tuning.rs` `push_factor`,
+/// `drag_factor`, `slosh_lag_here`; `floating/depth_watch.rs`).
+fn gravity() -> Vec<TuningRow> {
+    vec![
+        choice_row!("floating.gravity_model", FloatGravityModel, floating.gravity_model)
+            .label("boats and gravity (!)")
+            .help("Real (default): on a heavier planet a boat weighs more, but the water it pushes aside weighs more by exactly as much, so it floats at the same level on the Moon, on Earth and on a 4 g world; only the timing changes (slow lazy bobs on the Moon, quick short ones on a heavy world). Arcade: the water pushes as if it were always Earth's gravity while the boat's weight still grows, so Heavy (2.5 g) and Crush (4 g) sink the test boat and the Moon lifts it high.")
+            .risk("arcade: heavy planets sink boats, and every plank above 1.43 g; on the Moon floating things ride high, almost out of the water"),
+        TuningRow::switch("floating.drag_follows_gravity", |t| &mut t.floating.drag_follows_gravity)
+            .label("water drag follows gravity")
+            .help("Water slows floating things in proportion to the square root of gravity, so a boat's bob dies away in the same number of bobs on every planet: lazy and long on the Moon, quick on a heavy world. Off: the drag tuned for Earth everywhere, so on the Moon a dropped boat sinks in and stops dead with no bob. Real model only (arcade's water acts as on Earth)."),
+        TuningRow::switch("floating.slosh_follows_gravity", |t| &mut t.floating.slosh_follows_gravity)
+            .label("slosh lag follows gravity")
+            .help("Water inside a ship takes longer to run across a tilting room on a light planet and less long on a heavy one (the lag above times 1 over the square root of gravity: 0.75 s on the Moon, 0.19 s at 2.5 g). Off: the same lag on every planet."),
+        TuningRow::float("floating.depth_watch_still_s", 0.5, 30.0, |t| {
+            &mut t.floating.depth_watch_still_s
+        })
+        .label("depth watch: still for (s)")
+        .help("The \"floats at the wrong depth\" warning (detector #15) looks at a floating body only once it has been still this long, then compares how much of it is under water with how much its weight says should be. Only the warning changes, never how anything moves."),
+    ]
 }
 
 /// Ships' back walls (background walls part B, G-0039 step 12; `floating/flooding.rs` `back_hole_flows`).
@@ -83,6 +106,12 @@ fn own_splash() -> Vec<TuningRow> {
             .label("wall-less rooms dissolve (!)")
             .help("A ship's room with no walls left (no hull beside it or above it, only its floor; doorways aren't walls) and no water in it stops being a room when your digging leaves it so: a cabin whose roof you dug away no longer draws its dark room on the deck. Off: as before fix run 10a, rooms stay for ever.")
             .risk("off: a cabin with its roof and walls dug away still draws a dark rectangle on the deck"),
+        // Fix run 11 (E-0070/E-0071): the spin watch leaves out turning a player caused (watching only).
+        TuningRow::float("floating.spin_watch_hands_off_s", 0.0, 30.0, |t| {
+            &mut t.floating.spin_watch_hands_off_s
+        })
+        .label("spin watch: hands-off time (s)")
+        .help("The \"floating piece keeps turning\" warning (detector #13) counts a piece's turning only once no player has touched it for this many seconds, so a block you jump on or swim against and roll over isn't reported as spinning by itself. 0 = count every turn, as fix run 10a built it. Only the warning changes, never how anything moves."),
     ]
 }
 
@@ -221,5 +250,33 @@ fn aboard() -> Vec<TuningRow> {
         .label("seat exit: room search (px)")
         .help("When the spots beside a ship are blocked (it landed in a sand pile), getting out of the seat looks this far round the seat for room, level with it or higher and to the sides, never below. Nothing that close: you stay seated and a message says there's no room. 0 = off: you stay seated, as before fix run 7.")
         .risk("over 48: you may step out somewhere well away from the ship"),
+        // Fix run 11 (E-0072): aboard a sunk ship lying on a slope, out of the hill the world's way up (append only).
+        TuningRow::switch("floating.aboard.unstick_world_up", |t| {
+            &mut t.floating.aboard.unstick_world_up
+        })
+        .label("aboard: lift out world-up")
+        .help("Standing on a ship, if your body ends up inside the world's ground (a sunk ship lying tilted on a slope), you're lifted out along the world's up. Off (before fix run 11): along the ship's own up, which on a ship lying on its side runs through the hill and can carry you away for ever."),
+        TuningRow::int("floating.aboard.leave_search_px", 0, 64, |t| {
+            &mut t.floating.aboard.leave_search_px
+        })
+        .label("aboard: step-off search (px)")
+        .help("When you walk, jump or are carried off a ship but the spot you'd be at in the world is blocked (rock, another piece), the game looks this far round it for the nearest free spot and puts you there. 0 = off: you stay aboard until there's room, as before fix run 11.")
+        .risk("over 32: stepping off a ship can move you well away from where you were"),
+        TuningRow::int("floating.aboard.lost_px", 0, 256, |t| &mut t.floating.aboard.lost_px)
+            .label("aboard: lost after (px)")
+            .help("A player still counted as aboard a ship but this far outside its picture, with no free spot near, is put back on the planet anyway (the ground then pushes them out upward) and the log says so. 0 = off: kept aboard for ever, as before fix run 11 (Hearty fell through the floor).")
+            .risk("0: a player who lost their ship can be carried through the ground"),
+        // Fix run 11 (the 43 px pillar in E-0072's session): push water out of the box the world sees.
+        TuningRow::switch("floating.aboard.push_world_box", |t| {
+            &mut t.floating.aboard.push_world_box
+        })
+        .label("aboard: push water from your box")
+        .help("Standing on a ship, your body pushes the world's water out of the same box the world sees you in. Off (before fix run 11): out of a box round your middle, which on a tilted ship sits a few px to one side; water flowed into that strip and was pushed up over you again and again, a thin pillar 40-60 px tall."),
+        // Fix run 11 (F): the test bench's PutOnDeck on a capsized ship.
+        TuningRow::switch("floating.aboard.deck_world_up", |t| {
+            &mut t.floating.aboard.deck_world_up
+        })
+        .label("put on deck: the side facing up")
+        .help("The test bench's \"put on deck\" stands you on whichever side of the ship faces up in the world: the keel of a capsized boat, a side of one lying on it. Off (before fix run 11): always on the ship's own roof, which on a capsized boat is underneath it."),
     ]
 }

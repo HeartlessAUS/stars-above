@@ -70,6 +70,13 @@ impl Server {
         let Some(physics) = self.crumble.physics() else {
             return Vec::new();
         };
+        // Gravity everywhere S2: "slow" × √g (a body bobs √g as fast on a heavier planet; `gravity_here.rs`).
+        let here = self.tuning.gravity_planet();
+        let slow = f.own_splash_speed
+            * here.scale_when(
+                &crate::gravity_here::OWN_SPLASH,
+                self.tuning.water.splashes_follow_gravity,
+            );
         let mut zones = Vec::new();
         for id in self.floating.bodies.keys() {
             let (Some(p), Some(m)) = (self.crumble.pieces().get(id), physics.piece_motion(*id))
@@ -80,7 +87,7 @@ impl Server {
             // Its fastest point: the centre's speed plus the spin times the farthest corner's distance.
             let reach = (((x1 - x0).pow(2) + (y1 - y0).pow(2)) as f64).sqrt() / 2.0;
             let fastest = m.vx.hypot(m.vy) + m.spin.abs() * reach;
-            if fastest < f.own_splash_speed {
+            if fastest < slow {
                 zones.push(QuietZone {
                     x0: x0 - grow,
                     y0: y0 - grow,

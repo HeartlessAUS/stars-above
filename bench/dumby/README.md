@@ -36,6 +36,11 @@ From the project folder, with Python 3 (standard library only) and nothing else 
    python bench/dumby/dumby.py --mode model --focus harbour --minutes 40 --model qwen3:8b
    ```
    Add `--stop-at 03:00` to stop at a fixed time whatever happens.
+
+   **At another gravity** (gravity everywhere S3): `--focus harbour-moon` (0.16 g) or `--focus harbour-heavy` (2.5 g)
+   play the same harbour with notes on what's normal and what's wrong at that gravity; the window keeps the gravity
+   after every reset, and the run is labelled ("bot at 0.16 g": its own column in the night table, with a `gravity`
+   row). `--gravity <g>` sets any gravity for any focus.
 3. In the morning:
    ```
    python bench/dumby/clean.py          # groups tonight's reports: target/dumby/reports/<date>/clean.md
@@ -58,6 +63,7 @@ game side's (including the shared menu cases in `menu_cases.txt`).
 | `--report-gap <s>` | 20 | at least this long between two report presses (a model can't spam) |
 | `--seed <n>` | random | the bot's random seed (the same seed plays the same choices) |
 | `--stop-at HH:MM` | none | stop at this time at the latest |
+| `--gravity <g>` | the focus's `gravity:` line, else the scenario's | play at this gravity (0.16 = the Moon); the window keeps it after every reset |
 | `--no-launch` | off | connect to a Dumby window that's already running |
 | `--exe`, `--settings` | the agent build, `target/dumby/settings.ron` | relative to the project |
 

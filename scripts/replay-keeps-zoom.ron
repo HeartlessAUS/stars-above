@@ -1,0 +1,33 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Made for the agent window (the zoom lives in the window):
+//   cargo run --profile play --target-dir target/agent -p mq_client -- --agent --script replay-keeps-zoom
+// Headless (`--all`) it still plays and passes: `Zoom` steps are noted, `DrawnZoom` checks are skipped, and the
+// window has no view to record, so the replay is an ordinary exact replay.
+//
+// Fix run 10c: a replay used to draw at the scenario's own zoom whatever you had zoomed to, so a report made while
+// zoomed (E-0062, zoom 2 high in space) couldn't be replayed as you saw it. The window now writes its view (zoom,
+// free camera) into the recording as view events (`sa_client` `view_events.rs`), and a replay in the window applies
+// them. Here: float-boat starts at 2x; zoom in two notches (4x), then out three (1x); then three notches in as the
+// replay starts (never recorded); replaying the recording must end at the recorded 1x again. With the window not
+// applying the views (a probe build) the last check read 4.0x: the wheel's zoom stayed.
+#![enable(implicit_some)]
+(
+    title: "A replay in the window shows the zoom you had",
+    description: "Fix run 10c: float-boat at 2x, recorder on; zoom in two notches (4x), then out three (1x); three notches in as the replay starts; replaying the recording ends at 1x, the zoom the recording had, not the wheel's 4x.",
+    scenario: "float-boat",
+    steps: [
+        Record(true),
+        Wait(10),
+        Check(DrawnZoom(min: 1.99, max: 2.01)),   // the scenario's zoom
+        Zoom(2),
+        Wait(90),                                 // the zoom glides (`camera.zoom_smoothing`) and lands on the step
+        Check(DrawnZoom(min: 3.99, max: 4.01)),
+        Zoom(-3),
+        Wait(90),
+        Check(DrawnZoom(min: 0.99, max: 1.01)),
+        Zoom(3),                                  // turned as the replay starts, so it never goes into the recording
+        Replay("self"),                           // a fresh session at the recording's start, then its every tick
+        Wait(5),
+        Check(DrawnZoom(min: 0.99, max: 1.01)),   // the recorded views came back (without them: 4x, the wheel's)
+    ],
+)

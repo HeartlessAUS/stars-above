@@ -15,11 +15,12 @@
     scenario: "harbour",
     // Fix run 10a: the harbour's small planks blocks now come to rest on sloping water instead of spinning for ever
     // (`floating.slope_buoyancy_px`). That changes the water round the boat a little, and from there how the boat
-    // lands: measured, it comes to rest bow-down on the harbour floor at -46° with its sealed (dry) stern hold up to
-    // 8 px above the water, so it never counts as sunk (`ShipSunk`: its highest pixel under the waterline). With the
-    // blocks' old rule (0) it sinks as before (2,039 ticks), but then the old spinning block sets off detector #12.
-    // Left for a decision rather than loosened or hidden: is a boat lying on the bottom with its stern out "sunk"?
-    expect_fail: (until: "it's decided whether a boat on the harbour floor with its dry stern out of the water counts as sunk", checks: ["WaitUntil"]),
+    // lands: measured, it ends bow-down at -46° with its sealed (dry) stern hold just out of the water, so it doesn't
+    // always count as `ShipSunk` (its highest pixel under the waterline).
+    // Fix run 11 (G, Hearty's call 22 Dec: "a is fine"): a boat hanging AWASH like that has gone down. `ShipAwash`
+    // (99% under, rooms half full, still 2 s) passes whichever way the ~1 s dig's knife edge falls (measured: dug 58
+    // or 61 ticks, ShipSunk true; 59 or 60, false at 99.6-99.7% under; ShipAwash passes all four), and the gameplay
+    // log says "sunk (hanging awash)". `ShipSunk` and the physics are unchanged.
     steps: [
         Wait(600),                                            // the boats settle (10 s)
         Hold(Left),
@@ -39,9 +40,10 @@
         Wait(595),                                            // tick 1195: just under 20 s since the dig started
         Check(ShipTilt(min: -90, max: -5)),                   // listing toward the bow (anticlockwise = -)
         Check(ShipSunk(false)),                               // not sunk within 20 s
-        WaitUntil(ShipSunk(true), 2400),                      // sunk by 60 s
+        WaitUntil(ShipAwash(min_under_pct: 99, min_flooded_pct: 50, still_ticks: 120), 2400), // gone down by 60 s
         Wait(60),
         Screenshot("sunk"),
+        Check(FlightLogged("sunk")),                          // the gameplay log says it went down
         Check(Suspicious(max: 0)),                            // no detector fires on a normal sinking
         Check(WaterTotal),                                    // world + particles + room water, exact every tick
         Check(MaterialTotal),                                 // the hole's planks went through the ledger (a tool)

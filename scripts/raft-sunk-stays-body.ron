@@ -1,0 +1,21 @@
+#![enable(implicit_some)]
+// Plan G-0045 slice 2: the ⚠ choice of `bodies.wet_settle`. Fail-first: with `--body-model today` the keel raft has
+// no rooms, so it holds no water (`BodyRoomWater`) and settles as dry debris (`BodyIsPiece`).
+(
+    title: "Raft lab, wet bodies stay bodies: the sunk keel raft keeps its water and its piece",
+    description: "Plan G-0045 slice 2: with 'wet body settles' set to 'stay a body' (F5 Floating > More, marked ⚠: a sunk wreck keeps a piece slot for ever), the stone-keel raft (loose piece 1), holed, floods and sinks to the bottom of its pool, and stays a body there holding its room water: it never settles into blocks. Nothing made or lost.",
+    scenario: "raft-lab",
+    steps: [
+        Debug(Set(key: "bodies.wet_settle", value: Choice("StayBody"))),
+        Wait(300),
+        Debug(Floating(OpenHole(ship: 101, bx: 0, by: 2))),
+        Wait(3000),                                           // 50 s
+        Screenshot("keel raft sunk, still a body"),
+        Check(BodySunk(body: Piece(1), sunk: true)),
+        Check(BodyIsPiece(body: Piece(1), piece: true)),
+        Check(BodyRoomWater(body: Piece(1), min: 900, max: 1344)),
+        Check(WetSettled(min: 0, max: 0)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

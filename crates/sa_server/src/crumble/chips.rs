@@ -58,8 +58,13 @@ impl Crumble {
                 continue;
             }
             let away = (hit.dv.0 / size, hit.dv.1 / size); // the way the hit pushed the piece
+            // Plan G-0045 slice 2: on a body with rooms, chips come off its OUTSIDE only (a pixel beside a room isn't
+            // an edge: a chip thrown into a room would start inside the mask), and what they take goes through the
+            // rooms' dig rule (`room_cuts`, `floating/body_settle.rs`).
+            let rooms = self.rooms.get(&hit.id).map(|r| r.cells());
             let chosen = chip_pixels(
                 &p.bitmap,
+                rooms,
                 p.pose.angle,
                 (-away.0, -away.1),
                 n,
@@ -67,6 +72,9 @@ impl Crumble {
             );
             if chosen.is_empty() {
                 continue;
+            }
+            if rooms.is_some() {
+                self.room_cuts.push((hit.id, chosen.clone()));
             }
             let (mut bitmap, pose, vel) = (p.bitmap.clone(), p.pose, (p.motion.vx, p.motion.vy));
             let kick = hit.lost * t.particles.chip_speed_share;
@@ -111,8 +119,11 @@ pub(super) fn chip_count(impulse: f64, threshold: f64, max: u32) -> usize {
 /// Which `n` bitmap pixels chip off: outline pixels (one of their 4 sides empty) on the face towards `contact` (a
 /// unit direction in WORLD coordinates, y down; the piece is turned by `angle`). The 3n most forward are the
 /// candidates; a dice roll seeded by `seed` and the position picks n of them. Sorted, so the order repeats.
+/// `rooms` (plan G-0045 slice 2: a body with rooms; its room pixels, the bitmap's size): a side that is a room pixel
+/// doesn't count as empty, so only the outside's outline chips. None: exactly as before.
 pub(super) fn chip_pixels(
     bitmap: &Bitmap,
+    rooms: Option<&Bitmap>,
     angle: f64,
     contact: (f64, f64),
     n: usize,
@@ -131,9 +142,10 @@ pub(super) fn chip_pixels(
             if bitmap.get(lx, ly) == 0 {
                 continue;
             }
-            let edge = [(1, 0), (-1, 0), (0, 1), (0, -1)]
-                .iter()
-                .any(|(ox, oy)| bitmap.get(lx + ox, ly + oy) == 0);
+            let edge = [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|(ox, oy)| {
+                let (nx, ny) = (lx + ox, ly + oy);
+                bitmap.get(nx, ny) == 0 && rooms.is_none_or(|r| r.get(nx, ny) == 0)
+            });
             if edge {
                 let forward = (lx as f64 + 0.5 - hw) * dx + (ly as f64 + 0.5 - hh) * dy;
                 outline.push((forward, ly, lx));
@@ -191,13 +203,13 @@ mod tests {
                 b.set(x, y, 3);
             }
         }
-        let chips = chip_pixels(&b, 0.0, (0.0, 1.0), 4, 7);
+        let chips = chip_pixels(&b, None, 0.0, (0.0, 1.0), 4, 7);
         assert_eq!(chips.len(), 4);
         assert!(chips.iter().all(|&(_, y)| y == 7), "{chips:?}");
-        let flipped = chip_pixels(&b, std::f64::consts::PI, (0.0, 1.0), 4, 7);
+        let flipped = chip_pixels(&b, None, std::f64::consts::PI, (0.0, 1.0), 4, 7);
         assert!(flipped.iter().all(|&(_, y)| y == 0), "{flipped:?}");
         // The same call gives the same chips (repeatable).
-        assert_eq!(chips, chip_pixels(&b, 0.0, (0.0, 1.0), 4, 7));
+        assert_eq!(chips, chip_pixels(&b, None, 0.0, (0.0, 1.0), 4, 7));
         // A pixel's world position: the bitmap's top-left pixel of a piece centred at (100, 50).
         let pose = Pose {
             x: 100.0,

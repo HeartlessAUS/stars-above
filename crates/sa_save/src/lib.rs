@@ -55,6 +55,8 @@ pub use file::{
     remove_save_files, save_path, valid_name, write_last, write_save,
 };
 pub use floating::{FloatingSection, ShipRoomsSave, from_runs, runs_of};
+// Plan G-0045 slice 2: `!floating` version 1's structs (still written when every entry is a ship; frozen tests).
+pub use floating::v1 as floating_v1;
 pub use format::{
     BodySave, ChunkSave, FORMAT_VERSION, LoadedSave, MAGIC, MotionSave, PieceSave, PiecesSection,
     PlayerSave, SaveError, SaveFile, SaveInfo, SimSection, WorldSection, sections_in,

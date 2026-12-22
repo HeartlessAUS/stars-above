@@ -1,0 +1,24 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- gravity-slosh-earth            (no window, prints PASS/FAIL)
+//
+// Gravity everywhere S1 (plan G-0049): `gravity-slosh-moon` at 1 g, the yardstick. With the slosh lag 0.3 s (as before
+// S1: every law is × 1.0 at 1 g) the hold's water lags less far behind the ±20° roll than on the Moon. MEASURED: see
+// the checks.
+#![enable(implicit_some)]
+(
+    title: "Earth: water in a rolling ship's hold lags a little behind the roll (the yardstick)",
+    description: "Gravity everywhere S1 (G-0049): aboard-pad at 1 g, 200 water pixels in the tiny ship's hold, the ship rolled +-20 degrees every 2 s. The water's roll lags less behind the ship's than on the Moon. The hold keeps exactly 200 pixels; the water total is exact every tick.",
+    scenario: "aboard-pad",
+    steps: [
+        Wait(28),
+        Debug(Floating(FillRoom(ship: 0, room: 2, px: 200))),
+        Debug(Floating(TestPath(SlideRoll(lift_px: 80.0, speed: 300.0, roll_deg: 20.0, period_s: 2.0)))),
+        Wait(360),
+        Mark("rolling"),
+        Wait(360),
+        Check(RoomWaterLagPeak(min_deg: 11, max_deg: 16)),    // measured 14.1° (the Moon's 19.8°)
+        Check(RoomWater(room: 2, min: 200, max: 200)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

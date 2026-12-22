@@ -5,6 +5,8 @@
 //! - `Check(CrumbsDropped(material: "stone", min: 64, max: 64, back: false))`: crumbs mining has dropped since the
 //!   start (`back: true` = only those from back walls; `material` is ignored then).
 //! - `Check(CrumbsFlying(min: 1, max: 9999))`: crumbs being pulled into a player right now.
+//! - `Check(CrumbsRumbled(min: 1, max: 99999))` (I-0162): crumb moves the crumbs rumble made since the start;
+//!   `strays: true` counts mining points it was handed for players who weren't mining instead (always 0).
 //!
 //! The dropped and flying numbers are the server's (the host's session).
 
@@ -87,6 +89,24 @@ pub(crate) fn check(c: &Check, host: &Session, who: Option<&Session>) -> (bool, 
             (
                 (*min..=*max).contains(&n),
                 format!("CrumbsFlying {min}..{max}: {n} crumbs being pulled into a player"),
+            )
+        }
+        Check::CrumbsRumbled { min, max, strays } => {
+            let s = host.crumb_stats();
+            let (n, what) = if *strays {
+                (
+                    s.rumble_strays,
+                    "mining points of players who weren't mining",
+                )
+            } else {
+                (s.rumbled, "crumb moves")
+            };
+            (
+                (*min..=*max).contains(&n),
+                format!(
+                    "CrumbsRumbled {min}..{max}: {n} {what} since the start ({} shakes, {} px moved)",
+                    s.rumble_shakes, s.rumbled_px
+                ),
             )
         }
         _ => (false, format!("not a crumb check: {c:?}")),

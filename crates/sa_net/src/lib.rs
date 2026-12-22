@@ -77,7 +77,22 @@ use serde::{Deserialize, Serialize};
 /// 20: background walls part B, mining crumbs (G-0039): `ServerMsg::Collected` (appended: a guest's own collected
 /// tally) and `Tuning.mining` / `Tuning.crumbs` / `floating.back_hole_rate` (appended), which change the
 /// `ServerMsg::Tuning` bytes.
-pub const PROTOCOL_VERSION: u32 = 20;
+/// 21: fix runs 10a and 10c (22 Dec): `water.push_max_rise_px`, `floating.slope_buoyancy_px`,
+/// `floating.wall_less_rooms_go` (10a) and `sky.band_headroom_rows` (10c) appended to `Tuning`, which change the
+/// `ServerMsg::Tuning` bytes. No message changed shape (the wire hash is the same number as 20's). 10a merged without
+/// moving this number; 21 covers both.
+/// 22: gravity everywhere S2 (G-0049): `ServerMsg::Waves` carries `g` (appended: the gravity its springs stepped at,
+/// 2 bytes), and `water.waves_follow_gravity` / `water.splashes_follow_gravity` appended to `Tuning.water` (the
+/// `ServerMsg::Tuning` bytes). Gravity S1 (built beside it) must take 23 if it merges second.
+/// 23: crumbs rumble (I-0162): `crumbs.rumble`, `rumble_px`, `rumble_radius_px`, `rumble_every_ticks` appended to
+/// `Tuning.crumbs`, which changes the `ServerMsg::Tuning` bytes. No message changed shape (the wire hash is 22's).
+/// 24: plan G-0045 slice 1 (one kind of body): `Tuning.bodies` appended, which changes the `ServerMsg::Tuning`
+/// bytes. No message changed shape (the wire hash is 23's).
+/// 25: gravity everywhere S1 (G-0049, merged after S2, the rumble and bodies slice 1): `floating.gravity_model`
+/// (`FloatGravityModel`), `floating.drag_follows_gravity`, `floating.slosh_follows_gravity` and
+/// `floating.depth_watch_still_s` appended to `Tuning.floating`, which change the `ServerMsg::Tuning` bytes. No message
+/// changed shape (the wire hash is 22's).
+pub const PROTOCOL_VERSION: u32 = 25;
 
 mod particles;
 pub use particles::{ParticleCmd, ParticleDot, SplashAmount};
@@ -88,7 +103,10 @@ pub use groundwork::{FarChunks, PlaceIntoLiquid};
 
 // Spike 1 M2 (G-0023): the water settings (model, levelling, falling; run 2: waves, currents) and wave kicks.
 mod water;
-pub use water::{CurrentPush, LevellingSpeed, WaterCmd, WaterModel, WaveKick, WavesPreset};
+pub use water::{
+    CurrentPush, LevellingSpeed, WAVE_G_ONE, WaterCmd, WaterModel, WaveKick, WavesPreset,
+    wave_g_q16, wave_g_to_wire,
+};
 
 // M5 (G-0019): ships' input and F5 Ship tab messages.
 mod ship;
@@ -108,6 +126,8 @@ pub use floating::{
     AboardFrame, DensityModel, FloatingCmd, FloatingModel, JumpOff, RoomWaterNews, SeatExit,
     TestPath,
 };
+// Gravity everywhere S1 (G-0049): how floating feels gravity (`floating.gravity_model`).
+pub use floating::FloatGravityModel;
 
 // Spike 1 bridge (G-0025 T1–T2): one setting's value for `DebugCmd::Set`, and the choice lists the settings table and
 // the F5 panel share.
@@ -616,7 +636,15 @@ pub enum ServerMsg {
     /// numbers, so every copy matches) and draws the waves itself; nothing in the world depends on them. Sent only
     /// on ticks with kicks, on the fast lane like particle frames: a guest gets them inside `burst_share`, and one
     /// older than 6 ticks is dropped (waves are looks).
-    Waves { tick: u64, kicks: Vec<WaveKick> },
+    /// Gravity everywhere S2 (PROTOCOL_VERSION 22): `g` is the gravity this tick's springs stepped at, in 1/2,048 g
+    /// (`water::wave_g_to_wire`; 2,048 = 1 g, also whenever `water.waves_follow_gravity` is off). Every window steps
+    /// at the message's g, never at its own copy of the tuning, so a guest that hears of an F5 gravity change a tick
+    /// late still steps the same springs as the server (2 bytes a message).
+    Waves {
+        tick: u64,
+        kicks: Vec<WaveKick>,
+        g: u16,
+    },
     // ---- Spike 1 M1 run 2 (G-0022 C5) ----
     /// Ships whose re-entry heat changed: (the ship's piece id, heat 0–255 = cold–as hot as it gets). Sent at most
     /// every 6 ticks for the ships whose heat moved by 1/255 or more, and every hot ship to a guest that has just

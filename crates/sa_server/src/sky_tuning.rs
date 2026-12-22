@@ -20,7 +20,7 @@ use sa_net::{SkyBlocksHold, SkySandGravity};
 
 /// The sky's world settings. Saved with the world as part of `Tuning`, so `#[serde(default)]` like it: a save from
 /// before the bridge's run 3 loads with these defaults.
-#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct SkyTuning {
     /// What holds blocks up in the sky: above the edge of space they hold themselves and below it the normal crumble
@@ -29,4 +29,19 @@ pub struct SkyTuning {
     /// How fast loose sand, water and crumbs fall in the sky: at the gravity where they are (default; slow high up,
     /// never below 0.05 g) or the planet's full gravity everywhere.
     pub sand_gravity: SkySandGravity,
+    /// Fix run 10c (E-0062): chunk rows (64 px each) of air support's sky band is built with above the highest block
+    /// in the sky, so something rising through the sky rebuilds the support grid once every few rows instead of at
+    /// every row (each rebuild was ~20 ms). Changes no answer (`sa_sim` `support/band.rs`). Appended last, so older
+    /// saved tunings load with the default. The server copies it into the support numbers every tick.
+    pub band_headroom_rows: u32,
+}
+
+impl Default for SkyTuning {
+    fn default() -> Self {
+        SkyTuning {
+            blocks_hold: SkyBlocksHold::default(),
+            sand_gravity: SkySandGravity::default(),
+            band_headroom_rows: sa_sim::BAND_HEADROOM_ROWS,
+        }
+    }
 }

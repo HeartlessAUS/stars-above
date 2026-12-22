@@ -20,6 +20,7 @@ fn text(source: ReportSource, words: &str) -> ReportText {
         events: vec!["tick 4800: got out of a ship (1)".into()],
         suspicions: Vec::new(),
         notes: Vec::new(),
+        gravity: String::new(), // gravity everywhere (S0): unknown here, so the summary is exactly as before
     }
 }
 
@@ -69,6 +70,15 @@ fn summary_and_helpers() {
     assert_eq!(
         summary(&text(ReportSource::F9, "")),
         "F9 report from float-boat at tick 4,812: (no words)"
+    );
+    // Gravity everywhere (S0): a known gravity goes into the summary, before the words.
+    let moon = ReportText {
+        gravity: "0.16 g (Moon)".into(),
+        ..text(ReportSource::Auto, "water tower")
+    };
+    assert_eq!(
+        summary(&moon),
+        "Auto-report from float-boat at tick 4,812, gravity 0.16 g (Moon): water tower"
     );
     assert_eq!(
         (thousands(0), thousands(999), thousands(1_234_567)),

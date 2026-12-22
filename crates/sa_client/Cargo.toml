@@ -21,3 +21,7 @@ ron.workspace = true
 sa_link.workspace = true
 # Report key (G-0026): the recorder's own types are written with serde (as postcard, through sa_net's codec).
 serde.workspace = true
+
+[dev-dependencies]
+# Fix run 12: the quick air-pocket search is checked against the reference on random worlds (`look/air_pocket.rs`).
+proptest.workspace = true

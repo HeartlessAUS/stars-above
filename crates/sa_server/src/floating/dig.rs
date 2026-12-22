@@ -83,7 +83,7 @@ impl Server {
         let width = self.world.size().width_px() as f64;
         let centre = self.players.get(i)?.world_centre(self.crumble.places());
         let aim = aim_point(centre, (input.aim_x, input.aim_y), width);
-        (self.ships().iter()).find_map(|s| self.target_on(s.id, aim, width))
+        (self.diggable_bodies().iter()).find_map(|&id| self.target_on(id, aim, width))
     }
 
     /// The block(s) of ship `id` under world point `aim`, if the point is inside its picture and they hold hull.
@@ -241,8 +241,9 @@ impl Server {
     /// is dug away, its sides only doorways) and no room water in them stop being rooms, so they stop drawing dark
     /// and stop keeping the sea out (`ShipRooms::wall_less`). WHY only dry ones: a room's water is a count with
     /// nowhere else to go; a wall-less room's water runs out through its openings (flooding) and the room goes at the
-    /// next dig. Off (`floating.wall_less_rooms_go`): rooms stay for ever, as before.
-    fn dissolve_wall_less_rooms(&mut self, id: u32) {
+    /// next dig. Off (`floating.wall_less_rooms_go`): rooms stay for ever, as before. (Plan G-0045 slice 2: chips and
+    /// crushing on a body with rooms use it too, `floating/body_settle.rs`.)
+    pub(super) fn dissolve_wall_less_rooms(&mut self, id: u32) {
         if !self.tuning.floating.wall_less_rooms_go {
             return;
         }

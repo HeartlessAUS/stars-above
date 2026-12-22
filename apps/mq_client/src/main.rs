@@ -46,6 +46,7 @@ mod dumby; // Dumby (bench/dumby): the sandboxed tester's command channel, actio
 mod flight_hud; // Spike 1 M1 run 3 (D3-D4): the path line, heat gauge and glow, flight numbers
 mod font_cache; // fix run 8 (E-0040): every letter in the font's atlas before the first frame
 mod frame_pacing_view; // fix run 4 (G-0034, E-0014): the even game clock, the frame cap, the F3 frames line
+mod gravity_flag; // gravity everywhere S3 (G-0049): `--gravity <g>` keeps a window (Dumby's) at that gravity
 mod groundwork; // Spike 1 M0: F3 zone/picture lines, the "nothing made or lost" warning
 mod input;
 mod lab_view;
@@ -64,6 +65,7 @@ mod sim_view; // G-0037: the world's own thread: its settings, F3 line and "fell
 mod sky_view; // Spike 1 bridge K7: the sky's stored chunks, a small picture each
 mod space_settings; // Spike 1 M1 run 2: the flying camera, the F3 flight line
 mod speed_log;
+mod texture_pool; // fix run 12 (E-0048/E-0055): spare textures for pictures remade often
 mod water_settings; // Spike 1 M2: the F3 water line
 mod water_view; // Spike 1 M2 run 2: surface waves drawn (crests and troughs)
 mod world_saves;
@@ -128,6 +130,8 @@ struct Game {
     seen_generation: u32,
     /// Free camera (look around) instead of following the player.
     free_camera: bool,
+    /// Fix run 10c: when the view (zoom, free camera) last went into the recording and the gameplay log.
+    view_watch: sa_client::view_events::ViewWatch,
     /// Index into `PLACEABLE`.
     material: usize,
     last_mouse: Option<Vec2>,
@@ -188,7 +192,8 @@ async fn main() {
         env!("SA_BUILD_COMMIT"),
         env!("SA_BUILD_STAMPED_AT"),
         &project_root,
-    );
+    )
+    .with_worktree(env!("SA_BUILD_WORKTREE"), env!("SA_BUILD_BRANCH")); // fix run 12 (E-0069)
     println!("Stars Above: {}", stamp.line(SystemTime::now()));
     // Closing the window asks first (is_quit_requested below), so the world can be saved before quitting (M6).
     prevent_quit();
@@ -252,6 +257,7 @@ async fn main() {
         wheel: WheelSteps::default(),
         seen_generation: u32::MAX,
         free_camera: false,
+        view_watch: Default::default(),
         material: 0,
         last_mouse: None,
         fps_smoothed: 60.0,
@@ -312,6 +318,9 @@ async fn main() {
         }
         // Fix run 4 (E-0014): the game's own frame cap (`display.max_fps`, 0 = none), just before the frame is shown.
         g.pacing.wait_for_cap(&g.settings);
+        // Fix run 12 (E-0048): make any textures the pictures will need next, now that the frame is drawn
+        // (`texture_pool.rs`: making one mid-frame made the frame late).
+        g.pieces.end_frame();
         // Fix run 10b (I-0070): stay behind your windows. Any `--agent` window (scripts, replays, Dumby's
         // `--agent --dumby`), not only one running a script.
         g.agent_window.frame(&g.settings, agent::agent_mode());
@@ -392,6 +401,7 @@ fn play_frame(g: &mut Game) {
     // A new world gets your settings that seed it (place into water, the zone, water.*, space.*) as F5 changes
     // (Spike 1 bridge T5: one loop over the settings table, `seed_world.rs`).
     (g.seed).frame(&g.settings, &mut g.session, g.agent.is_some());
+    gravity_flag::frame(&mut g.session); // gravity everywhere S3 (G-0049): `--gravity <g>` on every new world
     // Report key run 2: F9, and the box's typing (report.rs); never while the scenario menu is open (merge).
     if !menu_open {
         g.report.keys(&g.settings);
@@ -442,6 +452,15 @@ fn play_frame(g: &mut Game) {
         }
     };
     let input = dumby::drive(g, input); // Dumby (bench/dumby): its keys instead of the keyboard's, with --dumby only
+    // Fix run 12 (item C): in a `--dumby` window the drawn cursor and the camera's lean follow Dumby's aim, not the
+    // real mouse (looks only: the aim sent to the server is Dumby's either way).
+    let (mouse, aim) = if dumby::on() {
+        let screen = Screen::new(&g.cam, width);
+        let ((x, y), aim) = dumby::pointer(&input, |wx, wy| screen.at(wx, wy));
+        (vec2(x, y), aim)
+    } else {
+        (mouse, aim)
+    };
     let s = &g.settings;
     // Agent mode: the script plays one tick per frame instead of the keyboard and the clock.
     let (aim, material, tools) = match g.agent.as_mut() {
@@ -522,6 +541,10 @@ fn play_frame(g: &mut Game) {
     } else {
         dt
     };
+    // Fix run 10c: a replay in an agent window shows the view it recorded (zoom, free camera; `view_events.rs`).
+    if let Some(v) = g.agent.as_mut().and_then(|a| a.take_replay_view()) {
+        g.free_camera = v.apply(&mut g.cam);
+    }
     if g.free_camera {
         g.cam.no_height(limit);
         g.cam.wheel(steps, limit);
@@ -571,6 +594,13 @@ fn play_frame(g: &mut Game) {
     // Spike 1 M1 run 2 (C7): no top limit but the lost-above line (Spike 0: 256 px above the world).
     g.cam
         .clamp_y_between(g.session.tuning().lost_above_y(), height + 256.0);
+    // Fix run 10c: a changed view (zoom, free camera) goes into the recording and the gameplay log, so a window-cost
+    // report replays at the zoom it was made at (`view_events.rs`; how far the free camera moves first: a setting).
+    let view = sa_client::view_events::ViewEvent::of(&g.cam, g.free_camera);
+    let move_px = s.int("dev.recorder_view_px") as f64;
+    if let Some(v) = (g.view_watch).changed(view, g.session.generation, move_px) {
+        g.session.note_view(v);
+    }
 
     // Draw.
     clear_background(Color::from_rgba(
@@ -704,9 +734,17 @@ fn draw_layer(g: &mut Game, screen: &Screen, layer: Layer) {
         Layer::Waves => water_view::draw_waves(screen, &g.session), // Spike 1 M2: surface waves (looks only)
         Layer::Pieces => {
             // Pieces after the F6 tint: they're not in the grid, so the support colours don't belong on them.
+            // Fix run 12 (E-0048/E-0055): the same pictures for less window time (both on by default).
+            g.pieces.quick_pockets = g.settings.bool("graphics.quick_pockets");
+            g.pieces.reuse_pictures = g.settings.bool("graphics.reuse_piece_pictures");
+            g.pieces.turned.reuse_textures = g.pieces.reuse_pictures;
             g.pieces
                 .sync(&g.session, look_view::gaps_filled(&g.settings));
             g.pieces.turned.threads = g.settings.int("graphics.turn_threads").max(1) as usize; // fix run 10b
+            // Fix run 10c (E-0048/E-0055): turns off the window's thread; an agent window's screenshot frame turns its
+            // pictures itself, so every picture it saves shows the finished turns (exactly as with the setting off).
+            let shot = g.agent.as_ref().is_some_and(|a| a.shot_pending());
+            g.pieces.turned.async_turns = g.settings.bool("graphics.turn_async") && !shot;
             g.pieces.draw(screen, &g.session);
         }
         Layer::ShipParts => ship_view::draw_ships(screen, &g.session), // M5: seats and thruster flames
@@ -911,8 +949,8 @@ fn draw_overlay(g: &mut Game, width: f64) {
     lines.extend(scenario_menu_view::f3_lines(g));
     lines.extend([
         format!(
-            "Gravity: {:.2} g | step-up: {} px | mining: {:?}, {:?} | {}: debug panel",
-            g.session.tuning().planet_g,
+            "Gravity: {} here | step-up: {} px | mining: {:?}, {:?} | {}: debug panel",
+            gravity_at_me(g), // gravity everywhere (S0): "0.16 g (Moon)", from the one source at the player
             g.session.tuning().step_up_px,
             g.session.tuning().mining_mode,
             g.session.tuning().mining_order,
@@ -965,6 +1003,13 @@ fn draw_overlay(g: &mut Game, width: f64) {
     for (i, line) in lines.iter().enumerate() {
         draw_text(line, 16.0, 28.0 + 20.0 * i as f32, 20.0, WHITE);
     }
+}
+
+/// Gravity everywhere (S0): F3's gravity, at the player (a rider's state is at the seat), from the one source:
+/// "0.16 g (Moon)", or "0.73 g" between the F5 presets.
+fn gravity_at_me(g: &Game) -> String {
+    let me = g.session.me();
+    g.session.tuning().gravity_here(me.x, me.y).label()
 }
 
 /// F3's "where are your feet" word. A rider's own box is out of the world (its `on_ground` is false), so without the

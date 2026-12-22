@@ -67,7 +67,32 @@ def summarise(path, hz, top):
         f"work ms with a tick p50 {pct(tick_work, 0.5):.2f} p99 {pct(tick_work, 0.99):.2f}; "
         f"without p50 {pct(idle_work, 0.5):.2f} p99 {pct(idle_work, 0.99):.2f}"
     )
+    parts_block(rows)
     show_slowest(rows, work, top)
+
+
+# Fix run 10c: the window parts worth a percentile line each (µs columns), and how the turn worker did.
+PART_COLUMNS = ["pockets_us", "underlays_us", "turned_us", "turn_cpu_us", "piece_texture_us"]
+
+
+def parts_block(rows):
+    """Fix run 10c: each window part's p50 / p99 / worst over the frames that had any of it (ms), and (with
+    `graphics.turn_async` on) how many piece draws used a stand-in picture and how many frames late the worker's
+    pictures came, so an A/B shows where the window's work went, not only how much there was."""
+    if "turned_us" not in rows[0]:
+        return
+    for name in PART_COLUMNS:
+        v = [x for x in col(rows, name, 0.001) if x > 0]
+        if v:
+            print(f"  {name[:-3]:<14} ms in {len(v):>5} frames: p50 {pct(v, 0.5):.2f} p99 {pct(v, 0.99):.2f} worst {max(v):.2f}")
+    if "turn_stale" in rows[0]:
+        stale = sum(col(rows, "turn_stale"))
+        late = col(rows, "turn_late_frames")
+        worker = [x for x in col(rows, "turn_worker_us", 0.001) if x > 0]
+        print(
+            f"  turn worker: {len(worker)} frames got pictures (worker ms p50 {pct(worker, 0.5):.2f} p99"
+            f" {pct(worker, 0.99):.2f}), {int(sum(late))} frames late in all, {int(stale)} stand-in draws"
+        )
 
 
 def show_slowest(rows, work, top):

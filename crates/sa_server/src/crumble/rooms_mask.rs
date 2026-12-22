@@ -39,6 +39,19 @@ impl RoomShape {
     pub(crate) fn footprint(&self) -> &[(i64, i64)] {
         &self.footprint
     }
+
+    /// The room pixels in the body's own picture (non-zero = a room pixel; plan G-0045 slice 2: chips read it).
+    pub(crate) fn cells(&self) -> &Bitmap {
+        &self.cells
+    }
+}
+
+impl Crumble {
+    /// Plan G-0045 slice 2: body `id`'s room pixels in the world now (None: no rooms), so the floating step can tell
+    /// its own rooms from something it rests on (`floating/buoyancy.rs`).
+    pub(crate) fn room_footprint(&self, id: u32) -> Option<&[(i64, i64)]> {
+        self.rooms.get(&id).map(|r| r.footprint())
+    }
 }
 
 impl Crumble {

@@ -163,21 +163,34 @@ pub struct Scenario {
 ///
 /// Example: `(material: "crate", x: 4, y: -10, w: 2, h: 2)` = a 2 × 2 block of planks (the `crate` material, density
 /// 0.7) 4 blocks right of the start and 10 blocks up.
+///
+/// Plan G-0045 slice 2 ("one kind of body"): a piece can instead be DRAWN, like a ship, with `layout` (one text row
+/// per block row, the ship letters `W` planks, `K` stone, `H` hull, `.` empty; or a built-in name such as `"RAFT"`).
+/// Then `material`, `w` and `h` aren't used. It has no seat and no thruster: it is a loose body (a raft, half a boat),
+/// not a ship. Example: `(x: 6, y: -6, layout: ["RAFT"])`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LoosePiece {
-    /// A solid material name: "stone", "dirt", "grass", "crate" (planks), "hull" (ship metal)…
+    /// A solid material name: "stone", "dirt", "grass", "crate" (planks), "hull" (ship metal)… (unused with a
+    /// `layout`; WHY `default`: a drawn piece leaves it out).
+    #[serde(default)]
     pub material: String,
     /// Left edge, measured from the start (blocks, or pixels with `px: true`).
     pub x: i64,
     /// Top edge, measured from the start's ground row (negative = up).
     pub y: i64,
-    /// Width.
+    /// Width (unused with a `layout`).
+    #[serde(default)]
     pub w: i64,
-    /// Height.
+    /// Height (unused with a `layout`).
+    #[serde(default)]
     pub h: i64,
     /// Units are pixels instead of blocks.
     #[serde(default)]
     pub px: bool,
+    /// Plan G-0045 slice 2: the piece drawn in ship letters (see above). Empty (the default) = a plain rectangle of
+    /// `material`. Left out of the text when empty, so every older scenario's text stays exactly as it was.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub layout: Vec<String>,
 }
 
 impl LoosePiece {

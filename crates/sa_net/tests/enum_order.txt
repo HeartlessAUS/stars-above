@@ -275,3 +275,5 @@ ServerMsg 21 ShipBack
 PlaceTool 2 MineBack
 PlaceTool 3 PlaceBack
 ServerMsg 22 Collected
+FloatGravityModel 0 Real
+FloatGravityModel 1 Arcade

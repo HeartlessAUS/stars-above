@@ -133,6 +133,8 @@ choices_from_all_and_name!(JumpOff);
 choices_from_all_and_name!(DensityModel);
 // Fix run 3 (I-0144): where E out of a seat puts you (`floating.rs`).
 choices_from_all_and_name!(SeatExit);
+// Gravity everywhere S1 (G-0049): real or arcade floating (`floating.rs`).
+choices_from_all_and_name!(crate::FloatGravityModel);
 
 #[cfg(test)]
 mod tests {

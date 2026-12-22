@@ -66,7 +66,7 @@ fn background_rows(ui: &mut Ui, settings: &mut Settings) {
 /// auto-report (Developer), with the short label each shows here (the settings file's labels are longer than the
 /// panel's 33 letters). WHY here: they are this window's settings like the frame pacing above, and before this they
 /// could only be changed in settings.ron.
-const PERFORMANCE_ROWS: [(&str, &str); 6] = [
+const PERFORMANCE_ROWS: [(&str, &str); 9] = [
     ("sim.own_thread", "World on its own thread"),
     ("sim.max_queued_ticks", "Most ticks waiting to draw"),
     ("dev.uneven_frames_report_s", "Report stutter after (s)"),
@@ -77,6 +77,10 @@ const PERFORMANCE_ROWS: [(&str, &str); 6] = [
         "Stutter: missed refreshes per s",
     ),
     ("graphics.turn_threads", "Threads turning ship pictures"),
+    ("graphics.turn_async", "Turn ships off the window"), // fix run 10c (E-0048/E-0055)
+    // Fix run 12 (E-0048/E-0055): the same pictures, less window time.
+    ("graphics.quick_pockets", "Quick air pockets"),
+    ("graphics.reuse_piece_pictures", "Reuse piece pictures"),
 ];
 
 /// The "Performance" rows: a tick box for the on/off setting, a drop-down for a choice, sliders for the numbers,
@@ -308,7 +312,10 @@ mod tests {
                 "dev.uneven_frames_report_s",
                 "dev.uneven_frames_rule",
                 "dev.uneven_frames_missed",
-                "graphics.turn_threads"
+                "graphics.turn_threads",
+                "graphics.turn_async",
+                "graphics.quick_pockets",
+                "graphics.reuse_piece_pictures"
             ]
         );
         for (key, short) in PERFORMANCE_ROWS {

@@ -69,6 +69,9 @@ mod budget;
 // Fix run 8 (E-0041): water a floating body pushes aside goes out beside it, never up through it.
 mod beside;
 pub use kind::BodyKind;
+// Plan G-0045 (one kind of body, slice 1): rooms, walking aboard and digging decided in one place.
+mod caps;
+pub use caps::BodyCaps;
 
 pub(crate) use settle::Motion;
 
@@ -252,9 +255,12 @@ pub struct Crumble {
     ridden: BTreeSet<u32>,
     /// Spike 1 M1 run 2 (C2): every ship's piece (`ship.rs` sets it before the step): with `space.drag_on` = ships
     /// only, these are the pieces the air slows. Run 3: with the crates in each one's hold (slowed with it).
-    ships: BTreeMap<u32, Vec<u32>>,
-    /// Spike 1 M3 (A3): every ship's frame (pose, speed, spin, accelerations) after the last physics step, so a
-    /// player can be aboard one (`place.rs`). Updated by [`Crumble::update_places`].
+    drag_groups: BTreeMap<u32, Vec<u32>>,
+    /// Plan G-0045 slice 1: the bodies players walk on in their own frame (`crumble/caps.rs` decides; the server sets
+    /// it before every step). Split from `drag_groups`, which used to say both.
+    walk_aboard: BTreeSet<u32>,
+    /// Spike 1 M3 (A3): every walk-aboard body's frame (pose, speed, spin, accelerations) after the last physics step,
+    /// so a player can be aboard one (`place.rs`). Updated by [`Crumble::update_places`].
     places: Places,
     /// Spike 1 M3 (C1): a new or reshaped mixed piece gets its mass from its pixels (`physics/mass.rs`); from
     /// `tuning.floating.per_material()`, noted at the start of every step.
@@ -275,6 +281,15 @@ pub struct Crumble {
     /// Fix run 9 (E-0047/E-0051): for each of those bodies, the highest world row its pushed-aside water may go to
     /// (`crumble/beside.rs`; none = no limit).
     beside_ceiling: BTreeMap<u32, i64>,
+    /// Plan G-0045 slice 2: pixels (picture px) chips and crushing took off bodies with rooms this tick; the server
+    /// sends them through the rooms' dig rule after the step (`floating/body_settle.rs`).
+    room_cuts: Vec<(u32, Vec<(i64, i64)>)>,
+    /// Plan G-0045 slice 2 (wet settling, `crumble/settle.rs`): bodies holding room water that settle WITH it (their
+    /// wet picture pixels), and bodies that may not settle while wet (`bodies.wet_settle: stay a body`). The server
+    /// sets both before settling; `wet_settled` lists who settled with water (id, water pixels) for the server.
+    wet: BTreeMap<u32, Vec<(i64, i64)>>,
+    wet_keep: BTreeSet<u32>,
+    wet_settled: Vec<(u32, u64)>,
     pub stats: CrumbleStats,
 }
 
@@ -302,7 +317,8 @@ impl Crumble {
             settled_chunks: Vec::new(),
             ticks: 0,
             ridden: BTreeSet::new(),
-            ships: BTreeMap::new(),
+            drag_groups: BTreeMap::new(),
+            walk_aboard: BTreeSet::new(),
             places: Places::new(world.size().width_px() as f64),
             per_material: t.floating.per_material(),
             afloat: BTreeSet::new(),
@@ -311,6 +327,10 @@ impl Crumble {
             rooms_on: t.floating.rooms_on(),
             water_beside: BTreeSet::new(),
             beside_ceiling: BTreeMap::new(),
+            room_cuts: Vec::new(),
+            wet: BTreeMap::new(),
+            wet_keep: BTreeSet::new(),
+            wet_settled: Vec::new(),
             stats: CrumbleStats::default(),
         };
         if t.support.on && t.break_off {
@@ -337,12 +357,12 @@ impl Crumble {
         &self.places
     }
 
-    /// Spike 1 M3 (A3): measure every ship's frame after this tick's physics step (`dt` s): the ships are the pieces
-    /// `ship.rs` listed before the step. Only reads the pieces; nothing moves.
+    /// Spike 1 M3 (A3): measure every walk-aboard body's frame after this tick's physics step (`dt` s): the bodies the
+    /// server listed before the step (plan G-0045: `crumble/caps.rs`). Only reads the pieces; nothing moves.
     pub(crate) fn update_places(&mut self, dt: f64) {
-        let ships = &self.ships;
+        let aboard = &self.walk_aboard;
         self.places
-            .update(&self.pieces, |p| ships.contains_key(&p.id), dt);
+            .update(&self.pieces, |p| aboard.contains(&p.id), dt);
     }
 
     /// The physics world (None until break-off has been on).
@@ -444,7 +464,7 @@ impl Crumble {
         // crate isn't pressed against the hull off-centre and the air never turns a level ship (`physics/ring.rs`
         // `plan_group_drag`). A crate thrown out still belongs to its ship (the safety net puts it back).
         let every_piece = t.space.drag_on == sa_net::DragOn::EveryPiece;
-        let groups = crate::physics::DragGroups::new(self.ships.clone());
+        let groups = crate::physics::DragGroups::new(self.drag_groups.clone());
         physics.set_air(t.air(), every_piece, groups);
         physics.set_flight(t.flight_rule()); // flight track (G-0027 A): m1a / m1b / m1c for ships in space
         physics.step_in(crate::TICK_DT, &|y| t.gravity_px_at(y)); // the one gravity function (Spike 1 M0)
@@ -521,8 +541,10 @@ impl Crumble {
         let chipped = self.after_physics(table, t);
         if covered_changed || chipped {
             self.rebuild_mask();
-            let splash =
-                SplashRule::new(&t.particles, self.ticks).with_depth(t.water.splash_depth());
+            // Gravity everywhere S2: the planet's gravity (one rule for every piece this tick; `splash.rs`).
+            let splash = SplashRule::new(&t.particles, self.ticks)
+                .with_depth(t.water.splash_depth())
+                .at_gravity(&t.gravity_planet(), t.water.splashes_follow_gravity);
             self.push_aside(
                 world,
                 table,
@@ -1054,8 +1076,32 @@ impl Crumble {
 
     /// Spike 1 M1 run 2 (C2): every ship's piece with the crates in its hold (run 3), for air drag. `ship.rs` sets it
     /// before every step.
-    pub(crate) fn set_ships(&mut self, ships: BTreeMap<u32, Vec<u32>>) {
-        self.ships = ships;
+    pub(crate) fn set_drag_groups(&mut self, ships: BTreeMap<u32, Vec<u32>>) {
+        self.drag_groups = ships;
+    }
+
+    /// Plan G-0045 slice 1: the bodies that get a frame to walk aboard in (`crumble/caps.rs` decides which). The server
+    /// sets it before every step and after a load.
+    pub(crate) fn set_walk_aboard(&mut self, ids: BTreeSet<u32>) {
+        self.walk_aboard = ids;
+    }
+
+    /// Plan G-0045 slice 2: the pixels chips and crushing took off bodies with rooms since the last call (picture px),
+    /// for the rooms' dig rule (`floating/body_settle.rs`).
+    pub(crate) fn take_room_cuts(&mut self) -> Vec<(u32, Vec<(i64, i64)>)> {
+        std::mem::take(&mut self.room_cuts)
+    }
+
+    /// Plan G-0045 slice 2 (wet settling): before settling, which bodies settle WITH their room water (`wet`: each
+    /// one's wet picture pixels) and which may not settle while wet (`keep`). Set every tick by the server.
+    pub(crate) fn set_wet(&mut self, wet: BTreeMap<u32, Vec<(i64, i64)>>, keep: BTreeSet<u32>) {
+        (self.wet, self.wet_keep) = (wet, keep);
+    }
+
+    /// Plan G-0045 slice 2: the bodies that settled with their room water since the last call (id, water pixels
+    /// written into the world or thrown as drops).
+    pub(crate) fn take_wet_settled(&mut self) -> Vec<(u32, u64)> {
+        std::mem::take(&mut self.wet_settled)
     }
 }
 

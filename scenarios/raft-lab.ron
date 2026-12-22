@@ -1,0 +1,27 @@
+#![enable(implicit_some)]
+// Plan G-0045 slice 2 ("one kind of body"): rafts that aren't ships get rooms by their shape. The harbour's beach,
+// quay and basin, with two LOOSE rafts (no seat, no thruster) instead of its boats:
+//   loose piece 0 (`OpenHole(ship: 100, ...)` in scripts): a hollow planks raft with two rooms, moored at the quay's end
+//   loose piece 1 (`ship: 101`): a one-room raft with a stone keel, further out
+(
+    title: "Raft lab (rafts get rooms by their shape)",
+    category: "Ships and floating",
+    tags: ["G-0045", "bodies"],
+    description: "Plan G-0045 slice 2: the harbour's quay with two rafts that are NOT ships. The near one is hollow planks with two rooms; the far one has a stone keel. Neither was made as a ship, yet both keep the sea out because they are closed. Stand at the quay's end, aim at the near raft's side below the water and dig: that room floods and the raft lists toward the hole. Dig into the keel raft (or set F5 Floating > More > 'Rooms for' to 'ships only' to see the old game) and it floods and sinks.",
+    seed: 1,
+    start_block_x: 606,
+    zoom: 2,
+    planet: (sea_level_px: 40),
+    structures: [
+        (material: "water", x: -36, y: 1, w: 19, h: 16),                    // the basin: dug deeper beside the quay
+        (material: "stone", x: -66, y: 1, w: 24, h: 18),                    // a stone-lined pool for the keel raft
+        (material: "water", x: -64, y: 1, w: 20, h: 16),                    // ... its water: deep enough to go under
+        (material: "stone", x: -144, y: -5, w: 144, h: 8, px: true),        // the quay: top 5 px above the beach
+        (material: "stone", x: -136, y: 3, w: 8, h: 133, px: true),         // its far leg, beside the basin
+        (material: "stone", x: -64, y: 3, w: 8, h: 80, px: true),           // its near leg, down to the sea floor
+    ],
+    pieces: [
+        (x: -31, y: -3, layout: ["RAFT"]),                                  // hollow planks, two rooms: floats
+        (x: -60, y: -3, layout: ["RAFT_KEEL"]),                             // one room, stone keel: floats sealed
+    ],
+)

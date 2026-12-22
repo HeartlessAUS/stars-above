@@ -232,6 +232,8 @@ impl Crumble {
                 // Spike 1 M3 (C4): a piece floating on water doesn't settle (`crumble/kind.rs`).
                 pc.kind.can_settle(self.is_afloat(pc.id)) && pc.motion.slow_ticks >= p.rest_ticks
             })
+            // Plan G-0045 slice 2: nor one holding room water with `bodies.wet_settle: stay a body` ⚠.
+            .filter(|pc| !self.wet_keep.contains(&pc.id))
             // Spike 1 bridge K5: the sky is world, so a piece resting up there settles into sky cells (M0's "never
             // above the top edge" filter is gone). Only a piece poking above the sky's ceiling stays a piece (it can
             // only get there past the lost-above line, which freezes it anyway).
@@ -285,7 +287,11 @@ impl Crumble {
         self.outbox.push(ServerMsg::PieceRemoved { id });
         self.rebuild_mask(); // now only the OTHER pieces: a cell they cover is a clash
         let angle = settle_angle(piece.pose.angle, t.particles.snap_angle_deg);
-        let turned = shear::turn(&piece.bitmap, angle);
+        // Plan G-0045 slice 2 (wet settling): a body holding room water settles WITH it: its wet room pixels join the
+        // picture as water, so the same three shears put each one in exactly one world cell beside the hull's.
+        let wet = self.wet.remove(&id);
+        let picture = with_room_water(&piece.bitmap, wet.as_deref());
+        let turned = shear::turn(&picture, angle);
         let mut centre = (piece.pose.x, piece.pose.y);
         let (k, rest) = shear::quarter_turns(angle);
         if rest == 0.0 && t.particles.snap_to_blocks {
@@ -309,11 +315,20 @@ impl Crumble {
         }
         let mut written = Vec::new();
         let mut clashes = Vec::new();
+        let mut water_px = 0u64;
         for (i, &(x, y, cell)) in targets.iter().enumerate() {
+            let water = wet.is_some() && is_room_water(cell);
+            water_px += water as u64;
             match self.place_pixel(world, table, sim, &taken, boxes, (x, y, cell), dirty) {
+                // WHY water stays out of `written`: the hold check turns settled pixels it can't hold into rubble,
+                // and water isn't held up by blocks anyway (it flows where it is now).
+                Placed::Written if water => {}
                 Placed::Written => written.push((x, y, cell)),
                 Placed::Clash => clashes.push(self.clash_particle(t, centre, (x, y, cell), i)),
             }
+        }
+        if wet.is_some() {
+            self.wet_settled.push((id, water_px));
         }
         let (x0, y0, x1, y1) = piece.bounds();
         sim.wake_rect(x0 - 2, y0 - 2, x1 + 2, y1 + 2); // rubble and anything resting on the piece may move now
@@ -392,8 +407,14 @@ impl Crumble {
             dice(self.ticks, CLASH_SALT, x, y, i),
             dice(self.ticks, CLASH_SALT ^ 1, x, y, i),
         );
+        // Plan G-0045 slice 2: a settling body's room water that can't go where it lay flies as a drop of water.
+        let byte = if is_room_water(cell) {
+            cell
+        } else {
+            debris_byte(cell)
+        };
         Particle::new(
-            debris_byte(cell),
+            byte,
             x as f64 + 0.5,
             y as f64 + 0.5,
             side * speed * (0.3 + 0.7 * r1),
@@ -536,6 +557,27 @@ pub(super) fn settle_angle(angle: f64, snap_deg: f64) -> f64 {
 /// (both bits), which stays put. Liquids (never in a piece today) stay as they are.
 pub(super) fn debris_byte(cell: u8) -> u8 {
     (cell & ID_MASK) | LOOSE
+}
+
+/// Plan G-0045 slice 2 (wet settling): is this settling pixel a room's water (not the body's own pixels)? A body's
+/// picture never holds water (break-off moves rock only), so a water byte in a settling picture is room water.
+fn is_room_water(cell: u8) -> bool {
+    cell & ID_MASK == sa_world::Material::Water as u8
+}
+
+/// Plan G-0045 slice 2 (wet settling): the body's picture with its room water's pixels (`wet`, picture px; None: dry)
+/// filled with water, so settling writes both. Without water: the picture as it is.
+fn with_room_water(
+    bitmap: &crate::piece::Bitmap,
+    wet: Option<&[(i64, i64)]>,
+) -> crate::piece::Bitmap {
+    let mut picture = bitmap.clone();
+    for &(x, y) in wet.unwrap_or_default() {
+        if picture.get(x, y) == 0 {
+            picture.set(x, y, sa_world::Material::Water as u8);
+        }
+    }
+    picture
 }
 
 /// Run 4 (wrap-up finding 2): does piece `pc` rest on a body that never settles (`keepers`: their world pixels, x

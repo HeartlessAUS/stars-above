@@ -465,8 +465,8 @@ mod tests {
 
     /// Everything both modes must agree on, as text (no timings: those differ from run to run).
     fn digest(s: &Session) -> String {
-        let ships: Vec<u32> = s.server_ships().iter().map(|sh| sh.id).collect();
-        let rooms: Vec<Vec<u32>> = ships.iter().map(|&id| s.room_water(id)).collect();
+        let roomed = s.bodies_with_rooms(); // plan G-0045: every roomed body's water (slice 1: the ships)
+        let rooms: Vec<Vec<u32>> = roomed.iter().map(|&id| s.room_water(id)).collect();
         let floats: Vec<_> = (s.server_pieces().keys())
             .map(|&id| s.float_info(id))
             .collect();

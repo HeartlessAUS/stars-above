@@ -22,7 +22,16 @@
 //! "splashing" all the way down, and every drop that deep searched through the sea for air to start in (55–97 ms
 //! ticks). Now only water within `water.splash_depth_px` (6) of the surface above it may fly
 //! ([`SplashRule::near_surface`]); deeper water is pushed aside like any other. Spike 0's water keeps the old rule.
+//!
+//! **Gravity everywhere S2: splashes follow gravity** ([`SplashRule::at_gravity`], setting
+//! `water.splashes_follow_gravity`, on). Before it, the 1-g numbers made splashes vanish on light worlds: on the Moon
+//! a slab dropped 88 px hits the water at 159 px/s, under the 300 px/s splash speed, and threw nothing (fall lab:
+//! 0 drops; now 177). On heavy worlds a body falls √g as far in a tick, so more of the water it newly covers is
+//! already deeper than the 6 px window: at 4 g the same slab threw 192 drops (1 g: 350; now 334, with the window
+//! × √g). (The audit's "0 at 2.5 g" was the `splash` script counting from too late: at 2.5 g the slab lands before
+//! the dig ends; counted from the dig it threw 303, now 423.)
 
+use crate::gravity_here::{GravityHere, LONE_DRIP, SPLASH_SPEED};
 use crate::particle_tuning::ParticleTuning;
 use crate::particles::{Particle, dice};
 use crate::player::{PLAYER_H, PLAYER_W};
@@ -69,6 +78,32 @@ impl SplashRule {
     /// The same rule, splashing only near the surface (`depth_px`; None = any depth). See [`SplashRule::near_surface`].
     pub fn with_depth(self, depth_px: Option<i64>) -> SplashRule {
         SplashRule { depth_px, ..self }
+    }
+
+    /// Gravity everywhere S2: the same rule on a planet whose gravity is `here`, while `on`
+    /// (`water.splashes_follow_gravity`). The splash speed and the lone-drip cap × √g (a body dropped from the same
+    /// height hits √g as fast, and a drip then flies as HIGH as on Earth), and the depth window × √g on heavy worlds
+    /// (a body falls √g as far in a tick; never below the set window). Call it after [`SplashRule::with_depth`]. At
+    /// 1 g, or with `on` false, the rule is exactly what it was (every factor is exactly 1.0).
+    pub fn at_gravity(self, here: &GravityHere, on: bool) -> SplashRule {
+        let depth = here.splash_depth_factor(on);
+        SplashRule {
+            speed: self.speed * here.scale_when(&SPLASH_SPEED, on),
+            lone_top: self.lone_top * here.scale_when(&LONE_DRIP, on),
+            depth_px: self.depth_px.map(|d| (d as f64 * depth).round() as i64),
+            ..self
+        }
+    }
+
+    /// Gravity everywhere S2: the same rule with its splash speed no higher than `cap` (px/s). WHY (players): a
+    /// player's top falling speed (`max_fall`, 500 px/s) doesn't follow gravity (a feel choice in the law table), so
+    /// on a heavy planet a dive can't hit the water faster than on Earth; a splash speed raised × √g (600 at 4 g) would
+    /// then never be beaten. Players' splash speed stops at Earth's.
+    pub fn speed_at_most(self, cap: f64) -> SplashRule {
+        SplashRule {
+            speed: self.speed.min(cap),
+            ..self
+        }
     }
 
     /// Spike 1, review GP-04: is the water pixel at (x, y) near enough to the surface to fly? Walks straight up,
@@ -260,6 +295,42 @@ mod tests {
         assert_eq!(
             off.lone_drip_cap(&w, &table, (10, 10), (-300.0, -400.0)),
             (-300.0, -400.0)
+        );
+    }
+
+    /// Gravity everywhere S2 (`at_gravity`): at 1 g, and with the setting off at any gravity, the rule is exactly
+    /// what it was. On the Moon the splash speed and lone-drip cap × 0.4 and the depth window stays 6; at 4 g the
+    /// speeds × 2 and the window 12. `speed_at_most` (players) stops the speed at Earth's.
+    #[test]
+    fn splashes_follow_gravity_and_are_unchanged_at_one_g() {
+        let base = rule(SplashAmount::Medium).with_depth(Some(6));
+        let here = |g: f64| {
+            crate::Tuning {
+                planet_g: g,
+                ..crate::Tuning::default()
+            }
+            .gravity_planet()
+        };
+        let same = |a: SplashRule, b: SplashRule| {
+            (a.speed.to_bits(), a.lone_top.to_bits(), a.depth_px)
+                == (b.speed.to_bits(), b.lone_top.to_bits(), b.depth_px)
+        };
+        assert!(same(base.at_gravity(&here(1.0), true), base));
+        for g in [0.16, 0.38, 2.5, 4.0] {
+            assert!(same(base.at_gravity(&here(g), false), base), "off at {g}");
+        }
+        let moon = base.at_gravity(&here(0.16), true);
+        assert!((moon.speed - 120.0).abs() < 1e-9 && (moon.lone_top - 48.0).abs() < 1e-9);
+        assert_eq!(moon.depth_px, Some(6));
+        let crush = base.at_gravity(&here(4.0), true);
+        assert!((crush.speed - 600.0).abs() < 1e-9 && crush.depth_px == Some(12));
+        assert_eq!(crush.speed_at_most(300.0).speed, 300.0);
+        assert_eq!(moon.speed_at_most(300.0).speed, moon.speed);
+        assert_eq!(
+            rule(SplashAmount::Medium)
+                .at_gravity(&here(4.0), true)
+                .depth_px,
+            None
         );
     }
 

@@ -6,13 +6,18 @@
 // boat has sunk and the player stands on it (measured 22 Dec, final code: while it sinks at most 19 px, the same as
 // with the bound on; then detector #11 fires at tick 1540 with a 56 px pillar held for 30 ticks). If this ever stops
 // raising them, the switch no longer switches.
+// Fix run 11: the pillars here came from the same cause as E-0072's 43 px pillar (a player aboard pushed water out of
+// a box round their middle, a few px beside the box the world sees on a tilted deck). With fix run 11's
+// `floating.aboard.push_world_box` on, even the bound off leaves at most 14 px (measured), so this guard switches both
+// off to keep proving the bound's switch still switches.
 #![enable(implicit_some)]
 (
     title: "Guard: with the push bound off, standing on a sunk boat raises pillars of water again",
-    description: "Fix run 10a: water.push_max_rise_px -1 (the push as before fix run 10a); the same ride as pillar-push-ride-down; standing on the sunk boat, water stands at least 50 px above the sea. Nothing made or lost.",
+    description: "Fix run 10a: water.push_max_rise_px -1 (the push as before fix run 10a; fix run 11: and floating.aboard.push_world_box off); the same ride as pillar-push-ride-down; standing on the sunk boat, water stands at least 50 px above the sea. Nothing made or lost.",
     scenario: "harbour",
     steps: [
         Debug(Set(key: "water.push_max_rise_px", value: Int(-1))),
+        Debug(Set(key: "floating.aboard.push_world_box", value: Bool(false))),
         Wait(600),
         Hold(Left),
         WaitUntil(MovedX(min: -9999, max: -250), 400),

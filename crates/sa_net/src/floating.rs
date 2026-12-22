@@ -229,6 +229,33 @@ impl FloatingCmd {
     }
 }
 
+/// Gravity everywhere, slice S1 (plan G-0049): how floating feels a planet's gravity (setting
+/// `floating.gravity_model`). Hearty's reports ("heavy should bob the ship lower, if not sink") expected heavy gravity
+/// to press boats down; real physics says the float level stays the same, so both are offered.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FloatGravityModel {
+    /// Real physics (default): the water's push and a body's weight BOTH grow with gravity, so a boat floats at the
+    /// same level on every planet; only the timing changes (it bobs slowly on the Moon, quickly on a heavy world).
+    #[default]
+    Real,
+    /// ⚠ Arcade: the water pushes as if at Earth's gravity while weight still grows with it, so heavy planets sink
+    /// boats (and planks above 1.43 g) and light ones lift them high. A boat that floats at home may sink elsewhere.
+    Arcade,
+}
+
+impl FloatGravityModel {
+    /// Every choice, in menu order.
+    pub const ALL: [FloatGravityModel; 2] = [FloatGravityModel::Real, FloatGravityModel::Arcade];
+
+    /// The F5 words.
+    pub fn name(self) -> &'static str {
+        match self {
+            FloatGravityModel::Real => "real (same level)",
+            FloatGravityModel::Arcade => "arcade: heavy sinks (!)",
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

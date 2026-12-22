@@ -1,0 +1,29 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- gravity-splash-heavy   (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "On a heavy planet a slab dropped into the bay splashes about as much as on Earth",
+    description: "Gravity everywhere S2 (G-0049): `splash` at 2.5 g (as `gravity-splash-moon`). The slab hits √2.5 times as fast and falls 10+ px a tick, so more of the water it newly covers is already deeper than the 6 px splash window. With `water.splashes_follow_gravity` (on) the window grows × √2.5 (9 px) and the splash speed × √2.5: 423 drops measured (303 before S2; Earth's `splash` throws 350). Counted from the start of the dig: at 2.5 g the slab lands BEFORE the dig ends, which is why `splash` itself counts 0 here (its count starts after the dig). Every drop lands back.",
+    scenario: "fall-lab",
+    steps: [
+        Debug(Gravity(2.5)),
+        Debug(Set(key: "mining.drops_crumbs", value: Bool(false))), // as `splash`: the old mining, no crumbs
+        Debug(CrumbFadeS(0.0)),
+        Wait(120),
+        Check(PixelsTotal(material: "water", min: 1728, max: 1728)),
+        Mark("digging"),
+        AimStart(-12, -92),             // the left neck (-2, -12)
+        Hold(Dig),
+        Wait(60),
+        Release(Dig),
+        Check(BrokenOff(min: 1, max: 1)),
+        Wait(180),                      // landed and thrown by now
+        Screenshot("drops flying"),
+        Check(Splashed(min: 250, max: 1000)),  // 423 measured (303 before S2: this one guards)
+        Check(PixelsTotal(material: "water", min: 1728, max: 1728)),
+        Check(WaterTotal),
+        WaitUntil(Particles(min: 0, max: 0), 1200), // every drop lands back
+        Check(PixelsTotal(material: "water", min: 1728, max: 1728)),
+        Check(WaterTotal),
+    ],
+)

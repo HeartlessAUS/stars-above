@@ -1,0 +1,38 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- save-load-harbour
+//
+// Spike 1 M3 run 6b (F2's own script, plan G-0024, P10): the harbour boat holed, its bow hold half full, you standing
+// on its bow deck as it lists. Save, play on 5 s, load: everything is exactly as saved (pixels, pieces, you aboard in
+// the boat's own frame, every material's total including the room water, the tick); you are still aboard a second
+// later, and the boat carries on flooding and sinks. (`save-load-flooding` does the same on the float-boat test bench
+// with the debug hole; this one is the try-it's own story, with a dug hole.)
+// Ranges come from the plan, not today's exact counts (fix run 10a changes floating after this was written).
+#![enable(implicit_some)]
+(
+    title: "The holed harbour boat with you on its deck comes back exactly from a save",
+    description: "Spike 1 M3 run 6b (F2, P10): you dig the harbour boat's bow below the waterline and stay on the bow deck. Four seconds into the flood the game is saved, played on 5 s and loaded: the same pixels, pieces, players (you aboard), material totals (room water included) and tick. A second after the load you are still aboard, and the boat carries on flooding and sinks. Nothing made or lost on any tick.",
+    scenario: "harbour",
+    steps: [
+        Wait(600),                                            // the boats settle (10 s)
+        Hold(Left),
+        WaitUntil(MovedX(min: -9999, max: -250), 400),        // through the cabin onto the bow deck
+        Release(Left),
+        Wait(30),
+        AimStart(-276, 15),                                   // the bow's outer wall, under water (as in sinks)
+        Hold(Dig), Wait(90), Release(Dig),                    // 1.5 s: sinks reliably (net-harbour's comment)
+        Wait(150),                                            // 4 s since the dig started
+        Check(RoomWater(room: 2, min: 1, max: 1344)),         // the bow hold is filling (1,344 px when full)
+        Save("holed"),
+        Wait(300),
+        Load("holed"),
+        Check(SameAsSaved),                                   // pixels, pieces, players aboard, totals with room water
+        Check(RoomWater(room: 2, min: 1, max: 1344)),
+        Mark("loaded"),
+        Wait(60),
+        Check(AboardShare(min_pct: 100, max_pct: 100)),       // you came back aboard, in the boat's own frame
+        WaitUntil(ShipSunk(true), 3600),                      // and it carries on sinking
+        Check(WaterTotal),
+        Check(MaterialTotal),
+        Check(Suspicious(max: 0)),
+    ],
+)

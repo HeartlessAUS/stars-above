@@ -1,0 +1,29 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- gravity-splash-mars   (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "On Mars a slab dropped into the bay still splashes; every drop lands back",
+    description: "Gravity everywhere S2 (G-0049): `splash` at 0.38 g (as `gravity-splash-moon`). On Mars the slab hits the water at about 245 px/s, under Earth's 300 px/s splash speed, so before S2 it threw nothing (0 drops). With `water.splashes_follow_gravity` (on) the splash speed is 300 × √0.38 = 185 px/s and it splashes (226 drops measured; Earth's `splash` throws 350). Counted from the start of the dig. Every drop lands back: the water total (world + particles) never changes.",
+    scenario: "fall-lab",
+    steps: [
+        Debug(Gravity(0.38)),
+        Debug(Set(key: "mining.drops_crumbs", value: Bool(false))), // as `splash`: the old mining, no crumbs
+        Debug(CrumbFadeS(0.0)),
+        Wait(120),
+        Check(PixelsTotal(material: "water", min: 1728, max: 1728)),
+        Mark("digging"),
+        AimStart(-12, -92),             // the left neck (-2, -12)
+        Hold(Dig),
+        Wait(60),
+        Release(Dig),
+        Check(BrokenOff(min: 1, max: 1)),
+        Wait(180),                      // landed and thrown by now
+        Screenshot("drops flying"),
+        Check(Splashed(min: 100, max: 1000)),  // 226 measured (0 before S2)
+        Check(PixelsTotal(material: "water", min: 1728, max: 1728)),
+        Check(WaterTotal),
+        WaitUntil(Particles(min: 0, max: 0), 1200), // light-world drops fly high and long
+        Check(PixelsTotal(material: "water", min: 1728, max: 1728)),
+        Check(WaterTotal),
+    ],
+)

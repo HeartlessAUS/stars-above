@@ -56,6 +56,15 @@ pub(crate) fn add_scenario_pieces(
     let width = server.world().size().width_px();
     let mut problems = Vec::new();
     for (i, lp) in scenario.pieces.iter().enumerate() {
+        let (x0, y0, x1, y1) = lp.rect_px();
+        let at = (wrap_x(origin.0 + x0, width), origin.1 + y0);
+        // Plan G-0045 slice 2: a piece drawn in ship letters (a raft, half a boat) is made from its layout.
+        if !lp.layout.is_empty() {
+            if let Err(e) = server.add_loose_layout(&lp.layout, at) {
+                problems.push(format!("piece {}: {e}", i + 1));
+            }
+            continue;
+        }
         let Some(m) = sa_world::Material::from_name(&lp.material) else {
             problems.push(format!(
                 "piece {}: '{}' isn't a material",
@@ -64,8 +73,6 @@ pub(crate) fn add_scenario_pieces(
             ));
             continue;
         };
-        let (x0, y0, x1, y1) = lp.rect_px();
-        let at = (wrap_x(origin.0 + x0, width), origin.1 + y0);
         if let Err(e) = server.add_loose_piece(m, at, x1 - x0, y1 - y0) {
             problems.push(format!("piece {}: {e}", i + 1));
         }
@@ -82,6 +89,21 @@ impl Session {
     /// Every ship on the built-in server (piece id, seat, thruster). A guest: none.
     pub fn server_ships(&self) -> Vec<Ship> {
         self.srv().map(ServerRead::ships).unwrap_or_default()
+    }
+
+    /// Plan G-0045: every body with rooms on the built-in server, in id order (slice 1: the ships). A guest: none.
+    pub fn bodies_with_rooms(&self) -> Vec<u32> {
+        self.srv()
+            .map(ServerRead::bodies_with_rooms)
+            .unwrap_or_default()
+    }
+
+    /// Plan G-0045: every body walked aboard in its own frame on the built-in server (slice 1: the ships). A guest:
+    /// none.
+    pub fn walk_aboard_bodies(&self) -> Vec<u32> {
+        self.srv()
+            .map(ServerRead::walk_aboard_bodies)
+            .unwrap_or_default()
     }
 
     /// Every ship's seat: (ship piece id, the seat's middle in the ship's own frame), for drawing. Hosting or alone:
@@ -177,9 +199,9 @@ impl Session {
         self.srv().map_or(0, ServerRead::water_balance)
     }
 
-    /// Spike 1 M3 run 4: all the water in every ship's rooms on the built-in server (pixels; a guest: 0).
+    /// Spike 1 M3 run 4: all the water in every roomed body's rooms on the built-in server (pixels; a guest: 0).
     pub fn room_water_total(&self) -> u64 {
-        let ids: Vec<u32> = self.server_ships().iter().map(|sh| sh.id).collect();
+        let ids = self.bodies_with_rooms(); // plan G-0045 (slice 1: the ships)
         ids.iter()
             .flat_map(|&id| self.room_water(id))
             .map(|c| c as u64)

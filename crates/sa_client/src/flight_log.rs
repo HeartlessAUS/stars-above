@@ -7,8 +7,8 @@
 //! | Ring | How often | Holds (per entry) | Length |
 //! |---|---|---|---|
 //! | ticks | every tick | position, speed, on the ground, facing, riding, aboard (ship, u, v), outside push, wet rows, swimming, the pixel under the feet, inside solid / inside a piece (fix run 3: and how deep the piece reaches) | `dev.flight_log_seconds` (60 s) |
-//! | world | 10× a second | pieces within 256 px (at most 16, nearest first: id, pose, speed, spin, asleep, kind), the flown ship's submerged %, flying particles, awake chunks | the same seconds |
-//! | events | when they happen | get in / out of a ship (and, fix run 1, where getting out put you: aboard at (u, v) or on the planet), exits refused, walking-aboard handovers and their jump, crates put back, players pushed out of pieces, crushing, pieces broken off / settled / lost, chips and splashes, landings (with the speed), into / out of water, a new world, slow ticks, every suspicious event | `dev.flight_log_events` (2,000); at most `dev.flight_log_kind_cap` (30) of one kind in `dev.flight_log_kind_window_s` (10 s), the rest counted in one line (M3 run 6a, `flight_log/kind_cap.rs`) |
+//! | world | 10× a second | pieces within 256 px (at most 16, nearest first: id, pose, speed, spin, asleep, kind), the flown ship's submerged %, flying particles, awake chunks, the gravity at the player (`g`, × 1 g) | the same seconds |
+//! | events | when they happen | get in / out of a ship (and, fix run 1, where getting out put you: aboard at (u, v) or on the planet), exits refused, walking-aboard handovers and their jump, crates put back, players pushed out of pieces, crushing, pieces broken off / settled / lost, chips and splashes, landings (with the speed), into / out of water, a new world, slow ticks, every suspicious event, the planet's gravity changing (from → to) | `dev.flight_log_events` (2,000); at most `dev.flight_log_kind_cap` (30) of one kind in `dev.flight_log_kind_window_s` (10 s), the rest counted in one line (M3 run 6a, `flight_log/kind_cap.rs`) |
 //!
 //! Events are found by watching the server's own running counters (`ShipStats`, `AboardStats`, `CrumbleStats`), so
 //! they cost nothing to detect. [`facts`] also builds the detectors' view of the tick (`detectors.rs`), so the log and
@@ -26,6 +26,7 @@ use serde::Serialize;
 use std::collections::VecDeque;
 
 pub mod kind_cap; // M3 run 6a (E-0025): a cap per kind of event
+mod room_finder; // plan G-0045 slice 2: rooms found by shape, as events
 
 /// How far (px) from the player a piece is logged, and how many at most.
 const NEAR_PX: f64 = 256.0;
@@ -58,6 +59,22 @@ pub struct FlightLogSettings {
     /// Fix run 10a (E-0058): `dev.float_spin_turns`, how many whole turns one way lately a floating piece must make
     /// for the log to note it spinning (default 1; the same line as detector #12).
     pub spin_turns: f64,
+    /// M3 run 6b: `dev.ship_hang_s` as ticks and `dev.ship_hang_pct`: a ship at least this far under water for this
+    /// long without counting as sunk gets one note (a holed boat that hangs nose-down instead of going down).
+    pub ship_hang_ticks: u64,
+    pub ship_hang_pct: f64,
+    /// Fix run 11 (D): `dev.ship_log_hold_ticks`: a ship's "sunk" / "back up" and the decks' "dry again" are told only
+    /// once the new state has held this many ticks (default 30, half a second; 0 = every change, as before). A boat
+    /// rocking at the waterline otherwise flipped them every 2-5 ticks (E-0072's log).
+    pub ship_log_hold_ticks: u64,
+    /// Fix run 11 (G): `dev.ship_awash_pct` and `dev.ship_awash_flooded_pct`: a ship at least this far under water
+    /// with its rooms at least this full counts as sunk in the log ("sunk (hanging awash)"), even with a dry sealed
+    /// hold keeping its highest pixel out of the water (Hearty's call, 22 Dec).
+    pub ship_awash_pct: f64,
+    pub ship_awash_flooded_pct: f64,
+    /// Gravity everywhere S1: `dev.float_depth_pts`, how many percentage points a still floating body must float off
+    /// the depth its weight says for the log to note it (default 25; the same line as detector #15).
+    pub depth_pts: f64,
 }
 
 impl Default for FlightLogSettings {
@@ -69,6 +86,12 @@ impl Default for FlightLogSettings {
             kind_window_ticks: 600,
             water_tower_px: 24,
             spin_turns: 1.0,
+            ship_hang_ticks: 600,
+            ship_hang_pct: 95.0,
+            ship_log_hold_ticks: 30,
+            ship_awash_pct: 99.0,
+            ship_awash_flooded_pct: 50.0,
+            depth_pts: 25.0,
         }
     }
 }
@@ -167,6 +190,8 @@ pub struct WorldRow {
     pub tick_cost: String,
     /// Run 4 (D4): every room of the ships among `pieces` (empty when none has rooms).
     pub rooms: Vec<RoomRow>,
+    /// Gravity everywhere (S0): the gravity at the player, × Earth's (1.0 = 1 g; `sa_server` `gravity_here.rs`).
+    pub g: f64,
 }
 
 /// Something that happened, in a sentence.
@@ -184,7 +209,7 @@ struct Counters {
     vy: f64,
     swimming: bool,
     ship: [u64; 4],
-    aboard: [u64; 4],
+    aboard: [u64; 6],
     handover_jump: f64,
     crumble: [u64; 7],
     /// Fix run 2 (E-0007): falling water is touching the player (it carries them down).
@@ -216,6 +241,20 @@ pub struct FlightLog {
     backs: BackWatch,
     /// Background walls part B (G-0039): mining crumbs dropped and collected, for their events ([`CrumbWatch`]).
     crumbs: CrumbWatch,
+    /// Gravity everywhere (S0): the planet's gravity last tick (None before the first), so a change is an event.
+    planet_g: Option<f64>,
+    /// Fix run 10c (E-0062): the world (generation) and support's sky band height (block rows) last tick, so the band
+    /// being built again (a whole-support rebuild, ~20 ms) is an event with its reason and time.
+    band: Option<(u32, i64)>,
+    /// Gravity everywhere S1 (G-0049): how floating feels gravity last tick (`floating.gravity_model`; None before the
+    /// first), so switching real ↔ arcade is an event; and since which tick a still floating body has rested at the
+    /// wrong depth (detector #15's line), with the most points off so far.
+    float_model: Option<sa_net::FloatGravityModel>,
+    depth_since: Option<u64>,
+    depth_top: f64,
+    /// Plan G-0045 slice 2: the room finder's numbers last tick, so rooms found by shape, refused pockets, water taken
+    /// in and wet bodies settling are events (`flight_log/room_finder.rs`).
+    room_finder: sa_server::RoomFinderStats,
 }
 
 /// Background walls part B (G-0039): what the log remembers about mining crumbs between ticks: our tally last tick,
@@ -227,6 +266,11 @@ struct CrumbWatch {
     dropped: Vec<u64>,
     began: Option<Vec<u64>>,
     last_drop: u64,
+    /// I-0162 (crumbs rumble): the server's "crumbs moved by the rumble" count last tick, when the current burst of
+    /// rumbling began (tick, count then; None: not rumbling) and the last tick it moved a crumb.
+    rumbled: u64,
+    rumble_began: Option<(u64, u64)>,
+    last_rumble: u64,
 }
 
 /// "412 (dirt 380, stone 32)": the crumbs dropped between `from` and `now` (per material id). Saturating: the numbers
@@ -271,6 +315,14 @@ struct ShipWatch {
     /// Fix run 10a (E-0058): since which tick a floating piece has been turning round and round, and the most turns.
     spin_since: Option<u64>,
     spin_top: f64,
+    /// M3 run 6b: per ship, since which tick it has been at least `ship_hang_pct` under water without being sunk, and
+    /// whether that was noted already ([`hang_step`]).
+    hang: std::collections::BTreeMap<u32, (u64, bool)>,
+    /// Fix run 11 (D): per ship, the sunk state the log last told and a change waiting to have held long enough.
+    sunk: std::collections::BTreeMap<u32, SunkLog>,
+    /// Fix run 11 (D): since which tick the decks have been dry while a wet spell is still open (None: wet, or no
+    /// spell): "dry again" waits until they've stayed dry `dev.ship_log_hold_ticks`.
+    deck_dry_since: Option<u64>,
 }
 
 /// What [`FlightLog::to_ron`] writes.
@@ -329,10 +381,16 @@ impl FlightLog {
         self.dig_events(s, facts.tick);
         self.back_events(s, facts.tick); // background walls (G-0039)
         self.crumb_events(s, facts.tick); // part B: mining crumbs
+        self.rumble_events(s, facts.tick); // I-0162: crumbs rumbling while mining
         self.sinking_events(s, facts.tick);
+        self.room_finder_events(s.floating_stats().rooms, facts.tick); // plan G-0045 slice 2
         self.deck_water_events(row.deck_water_px, facts.tick);
         self.water_tower_events(row.water_above_sea_px, facts.tick); // fix run 9
         self.spin_events(row.float_spin_turns, facts.tick); // fix run 10a (E-0058)
+        self.gravity_events(s, facts.tick); // gravity everywhere (S0)
+        self.float_gravity_events(s, facts.tick); // gravity everywhere S1: real ↔ arcade
+        self.depth_events(facts.float_depth, facts.tick); // gravity everywhere S1 (detector #15's line)
+        self.band_events(s, facts.tick, row.generation); // fix run 10c (E-0062)
         let keep = (self.settings.seconds as usize * 60).max(1);
         push_capped(&mut self.ticks, row, keep);
         if facts.tick.is_multiple_of(WORLD_EVERY) {
@@ -374,7 +432,7 @@ impl FlightLog {
 
     /// Run 4 (D4): an event when a ship room's openings change (a hole cut, a doorway) — with its water then.
     fn room_events(&mut self, s: &Session, tick: u64) {
-        let ids: Vec<u32> = s.server_ships().iter().map(|sh| sh.id).collect();
+        let ids = s.bodies_with_rooms(); // plan G-0045: every body with rooms (slice 1: the ships)
         for id in ids {
             for r in s.room_flows(id) {
                 let now = (r.openings, r.breached);
@@ -422,7 +480,11 @@ impl FlightLog {
             // No cut for longer than the slowest cut interval (30 ticks): the dig has stopped.
             if tick > self.ships.last_cut + 31 {
                 self.ships.dig_began = None;
-                let what = format!("stopped digging a ship: {} px dug out", now.px - from);
+                // M3 run 6b: saturating, because a `Load` can put the counters back below where the dig began.
+                let what = format!(
+                    "stopped digging a ship: {} px dug out",
+                    now.px.saturating_sub(from)
+                );
                 self.note(tick, what);
             }
         }
@@ -499,34 +561,97 @@ impl FlightLog {
         }
     }
 
+    /// I-0162 (crumbs rumble): one event per burst of rumbling, once it has moved nothing for a second: how many
+    /// crumb moves, over how long, and how many chunks are still awake then. WHY the awake count: the rumble's obvious
+    /// failure is crumbs that keep jiggling so chunks never sleep; a burst that ends with chunks still awake says so.
+    fn rumble_events(&mut self, s: &Session, tick: u64) {
+        let now = s.crumb_stats().rumbled;
+        let w = &mut self.crumbs;
+        if now < w.rumbled {
+            w.rumble_began = None; // a world was loaded: the server's counts started again
+        }
+        let was = std::mem::replace(&mut w.rumbled, now);
+        if now > was {
+            w.last_rumble = tick;
+            w.rumble_began.get_or_insert((tick, was));
+        } else if let Some((from_tick, from)) = w.rumble_began
+            && tick > w.last_rumble + 60
+        {
+            w.rumble_began = None;
+            let what = format!(
+                "crumbs rumbled while mining: {} moves over {:.1} s; {} chunks still awake 1 s after",
+                now.saturating_sub(from),
+                w.last_rumble.saturating_sub(from_tick) as f64 / 60.0,
+                s.sim_stats().active_chunks
+            );
+            self.note(tick, what);
+        }
+    }
+
     /// Run 5a (E2): an event when a ship goes deeper under water than it has been (by tenths, from 70%), and when it is
     /// sunk or comes back up. WHY only deeper, from 70%: an ordinary boat floats 40-70% under and bobs across a tenth
     /// many times a second; the story worth logging is a ship going down. Back under half, it can be logged again.
     fn sinking_events(&mut self, s: &Session, tick: u64) {
-        let ids: Vec<u32> = s.server_ships().iter().map(|sh| sh.id).collect();
+        let ids = s.bodies_with_rooms(); // plan G-0045: bodies with rooms can sink (slice 1: the ships)
         self.ships.under.retain(|id, _| ids.contains(id));
+        self.ships.hang.retain(|id, _| ids.contains(id));
         for id in ids {
             let Some(info) = s.float_info(id) else {
                 continue;
             };
             let pct = info.submerged_pct();
             let tenth = (pct / 10.0).floor().clamp(0.0, 10.0) as u8;
-            let sunk = s.ship_sunk(id).unwrap_or(false);
-            let (deepest, was_sunk) = self.ships.under.get(&id).copied().unwrap_or((6, sunk));
+            // Fix run 11 (G, Hearty's call 22 Dec: "a is fine"): a holed boat hanging awash (almost all under, its
+            // rooms flooded, held up by air in a sealed hold) counts as sunk too (`awash`).
+            let awash = self.awash(s, id, pct);
+            let sunk = s.ship_sunk(id).unwrap_or(false) || awash;
+            // M3 run 6b: a ship hanging almost under without sinking (see `hang_step`).
+            let (state, line) = hang_step(
+                self.ships.hang.get(&id).copied(),
+                pct,
+                sunk,
+                tick,
+                &self.settings,
+            );
+            match state {
+                Some(st) => self.ships.hang.insert(id, st),
+                None => self.ships.hang.remove(&id),
+            };
+            if let Some(line) = line {
+                self.note(tick, format!("ship {id}: {line}"));
+            }
+            let (deepest, _) = self.ships.under.get(&id).copied().unwrap_or((6, sunk));
             let deepest = if tenth < 5 { 6 } else { deepest };
             if tenth > deepest {
                 self.note(tick, format!("ship {id}: {pct:.0}% under water"));
             }
             self.ships.under.insert(id, (deepest.max(tenth), sunk));
-            if sunk != was_sunk {
-                let what = if sunk {
-                    "sunk"
-                } else {
-                    "back up: no longer sunk"
+            // Fix run 11 (D): "sunk" / "back up" only once the new state has held `dev.ship_log_hold_ticks`.
+            let hold = self.settings.ship_log_hold_ticks;
+            let (st, changed) = sunk_step(self.ships.sunk.get(&id).copied(), sunk, tick, hold);
+            self.ships.sunk.insert(id, st);
+            if let Some(now_sunk) = changed {
+                let what = match (now_sunk, awash) {
+                    (true, true) => "sunk (hanging awash)",
+                    (true, false) => "sunk",
+                    (false, _) => "back up: no longer sunk",
                 };
                 self.note(tick, format!("ship {id} {what} ({pct:.0}% under)"));
             }
         }
+    }
+
+    /// Fix run 11 (G): is ship `id` hanging awash: at least `dev.ship_awash_pct` under water with its rooms at least
+    /// `dev.ship_awash_flooded_pct` full (all rooms added up)? Hearty's call: such a boat has gone down.
+    fn awash(&self, s: &Session, id: u32, pct: f64) -> bool {
+        if pct < self.settings.ship_awash_pct {
+            return false;
+        }
+        let flows = s.room_flows(id);
+        let (water, size) = (flows.iter()).fold((0u64, 0u64), |(w, z), r| {
+            (w + r.count as u64, z + r.size as u64)
+        });
+        size > 0 && 100.0 * water as f64 / size as f64 >= self.settings.ship_awash_flooded_pct
     }
 
     /// Fix run 9 (E-0047, E-0051, E-0057, E-0058): an event when water first stands `dev.water_tower_px` or more above
@@ -547,7 +672,7 @@ impl FlightLog {
             (true, Some(_)) => self.ships.tower_top = self.ships.tower_top.max(px),
             (false, Some(since)) => {
                 self.ships.tower_since = None;
-                let s = (tick - since) as f64 / 60.0;
+                let s = tick.saturating_sub(since) as f64 / 60.0; // a Load can wind the tick back (run 6b)
                 let top = self.ships.tower_top;
                 self.note(tick, format!("no water above the sea beside floating bodies again (up to {top} px for {s:.1} s)"));
             }
@@ -571,7 +696,10 @@ impl FlightLog {
             (true, Some(_)) => self.ships.spin_top = self.ships.spin_top.max(turns),
             (false, Some(since)) if turns < self.settings.spin_turns / 2.0 => {
                 self.ships.spin_since = None;
-                let (s, top) = ((tick - since) as f64 / 60.0, self.ships.spin_top);
+                let (s, top) = (
+                    tick.saturating_sub(since) as f64 / 60.0,
+                    self.ships.spin_top,
+                );
                 self.note(
                     tick,
                     format!("floating pieces turning no more (up to {top:.1} turns, for {s:.1} s)"),
@@ -581,22 +709,124 @@ impl FlightLog {
         }
     }
 
+    /// Fix run 10c (E-0062): support's sky band was built again this tick (its height changed: something stored a sky
+    /// chunk above it, or the edge of space moved), with the reason and support's time this tick. Each such rebuild
+    /// counts and sweeps the whole support grid (~20 ms in Hearty's build); `sky.band_headroom_rows` makes a rising
+    /// body cause one only every few chunk rows. A new world starts again quietly.
+    fn band_events(&mut self, s: &Session, tick: u64, generation: u32) {
+        let rows = s.support_band_rows();
+        let before = self.band.replace((generation, rows));
+        let Some((_, was)) = before.filter(|&(g, r)| g == generation && r != rows) else {
+            return;
+        };
+        let why = match (was, rows) {
+            (0, _) => "the band appeared (a block stored in the sky below the edge of space)",
+            (_, 0) => "the band went (no sky blocks below the edge of space)",
+            (w, r) if r > w => {
+                "the band grew (a sky chunk stored above it, or the edge of space moved up)"
+            }
+            _ => "the band shrank (the edge of space moved down, or the headroom setting changed)",
+        };
+        let ms = s.tick_cost().of(sa_server::TickPart::Support) as f64 / 1000.0;
+        self.note(
+            tick,
+            format!("support rebuilt: band {rows} block rows (was {was}), {why}; support {ms:.1} ms this tick"),
+        );
+    }
+
     /// Fix run 8 (E-0041, E-0034): an event when water starts standing on a floating ship's deck or roof (above the
     /// sea beside it), and when the decks are dry again and for how long they were wet. A resting boat's deck should
     /// stay dry since fix run 8; a report showing these at rest means water climbs aboard again (bug reporting is a
     /// living feature: this keeps the fixed bug visible).
     fn deck_water_events(&mut self, px: u64, tick: u64) {
-        match (px > 0, self.ships.deck_wet_since) {
-            (true, None) => {
+        let hold = self.settings.ship_log_hold_ticks;
+        let Some(since) = self.ships.deck_wet_since else {
+            if px > 0 {
                 self.ships.deck_wet_since = Some(tick);
                 self.note(tick, format!("water on a floating ship's deck: {px} px"));
             }
-            (false, Some(since)) => {
-                self.ships.deck_wet_since = None;
-                let s = (tick - since) as f64 / 60.0;
-                self.note(tick, format!("ships' decks dry again (wet for {s:.1} s)"));
-            }
+            return;
+        };
+        if px > 0 {
+            self.ships.deck_dry_since = None; // still (or wet again within the hold): the same wet spell
+            return;
+        }
+        // Fix run 11 (D): dry; tell it only once the decks have stayed dry `hold` ticks (a `Load` winding the tick
+        // back below either mark ends the spell at once).
+        let dry = match self.ships.deck_dry_since {
+            Some(d) if d <= tick && since <= tick => d,
+            _ if since > tick => tick.saturating_sub(hold),
+            _ => tick,
+        };
+        self.ships.deck_dry_since = Some(dry);
+        if tick - dry >= hold {
+            self.ships.deck_wet_since = None;
+            self.ships.deck_dry_since = None;
+            // M3 run 6b: saturating, because a `Load` winds the tick back to the save's (save-load-harbour
+            // panicked here in a debug build: the deck got wet after the save, then dried after the load).
+            let s = dry.saturating_sub(since) as f64 / 60.0;
+            self.note(tick, format!("ships' decks dry again (wet for {s:.1} s)"));
+        }
+    }
+
+    /// Gravity everywhere (S0): "gravity changed: 1 g (Earth) → 0.16 g (Moon)" when the planet's gravity changes (the
+    /// F5 row or a preset, a scenario or save with another gravity). The first tick only remembers it.
+    fn gravity_events(&mut self, s: &Session, tick: u64) {
+        let now = s.tuning().gravity_planet().g;
+        match self.planet_g.replace(now) {
+            Some(was) if was.to_bits() != now.to_bits() => self.note(
+                tick,
+                format!(
+                    "gravity changed: {} → {}",
+                    sa_server::gravity_label(was),
+                    sa_server::gravity_label(now)
+                ),
+            ),
             _ => {}
+        }
+    }
+
+    /// Gravity everywhere S1 (G-0049): "floating and gravity: real → arcade (!)" when `floating.gravity_model`
+    /// changes, so a report shows why boats sank on a heavy planet. The first tick only remembers it.
+    fn float_gravity_events(&mut self, s: &Session, tick: u64) {
+        let now = s.tuning().floating.gravity_model;
+        match self.float_model.replace(now) {
+            Some(was) if was != now => self.note(
+                tick,
+                format!("floating and gravity: {} → {}", was.name(), now.name()),
+            ),
+            _ => {}
+        }
+    }
+
+    /// Gravity everywhere S1 (detector #15's line): an event when a still floating body starts resting at the wrong
+    /// depth for its weight (`dev.float_depth_pts` points or more off: buoyancy reading a stale gravity, or something
+    /// holding it), and when every still body is back within half that, with the most it was off.
+    fn depth_events(&mut self, d: crate::detectors::FloatDepth, tick: u64) {
+        let (off, line) = (d.off_pts(), self.settings.depth_pts.max(1.0));
+        match self.depth_since {
+            None if off >= line => {
+                (self.depth_since, self.depth_top) = (Some(tick), off);
+                self.note(
+                    tick,
+                    format!(
+                        "floats at the wrong depth: piece {} {:.1}% under water, its weight says {:.1}%",
+                        d.id, d.under_pct, d.expected_pct
+                    ),
+                );
+            }
+            Some(since) if d.id != 0 && off < line / 2.0 => {
+                self.depth_since = None;
+                let s = tick.saturating_sub(since) as f64 / 60.0;
+                let top = self.depth_top;
+                self.note(
+                    tick,
+                    format!("floating bodies back at their depth (up to {top:.1} points off, for {s:.1} s)"),
+                );
+            }
+            // Still off, or no still body to look at (it bobs): the spell goes on.
+            Some(_) => self.depth_top = self.depth_top.max(off),
+            None => {}
         }
     }
 
@@ -660,6 +890,88 @@ impl FlightLog {
     }
 }
 
+/// M3 run 6b: one tick of watching a ship for "hangs almost under but never sinks". `state` = since which tick it has
+/// been at least `ship_hang_pct` under water while not sunk, and whether that was noted; returns the new state (None:
+/// not hanging) and the note to log, once, when it has hung for `ship_hang_ticks`.
+///
+/// WHY a note and not a detector warning: a boat resting on a shallow bottom can hang like this legitimately; but a
+/// holed boat that should have gone down (measured 22 Dec: dug ~1 s, it sometimes stays nose-down at 99.5% under for
+/// ever) is otherwise invisible in a report, whose log stops at "90% under water".
+fn hang_step(
+    state: Option<(u64, bool)>,
+    pct: f64,
+    sunk: bool,
+    tick: u64,
+    settings: &FlightLogSettings,
+) -> (Option<(u64, bool)>, Option<String>) {
+    if sunk || pct < settings.ship_hang_pct {
+        return (None, None);
+    }
+    // A `Load` can wind the tick back below `since`: start counting again from now.
+    let (since, noted) = match state {
+        Some((since, noted)) if since <= tick => (since, noted),
+        _ => (tick, false),
+    };
+    let secs = (tick - since) as f64 / 60.0;
+    if !noted && tick - since >= settings.ship_hang_ticks {
+        let line = format!(
+            "{pct:.1}% under water for {secs:.0} s but not sunk (hanging nose-down, or resting on the bottom?)"
+        );
+        return (Some((since, true)), Some(line));
+    }
+    (Some((since, noted)), None)
+}
+
+/// Fix run 11 (D): what the log remembers about one ship's sunk state: what it last told, and since which tick the
+/// other state has held (None: nothing waiting).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct SunkLog {
+    told: bool,
+    other_since: Option<u64>,
+}
+
+/// Fix run 11 (D): one tick of a ship's "sunk" / "back up" line. Returns the new state and, when the line should be
+/// written, the state to tell. A change is told only once it has held `hold` ticks (0 = at once, as before fix run
+/// 11), so a boat rocking across the line every 2-5 ticks (E-0072's log: "sunk (93%)", "back up (88%)", ...) is one
+/// line. The first look at a ship tells nothing (as before). A `Load` winding the tick back starts the wait again.
+fn sunk_step(prev: Option<SunkLog>, sunk: bool, tick: u64, hold: u64) -> (SunkLog, Option<bool>) {
+    let Some(prev) = prev else {
+        return (
+            SunkLog {
+                told: sunk,
+                other_since: None,
+            },
+            None,
+        );
+    };
+    if sunk == prev.told {
+        return (
+            SunkLog {
+                told: sunk,
+                other_since: None,
+            },
+            None,
+        );
+    }
+    let since = prev.other_since.filter(|&s| s <= tick).unwrap_or(tick);
+    if tick - since >= hold {
+        return (
+            SunkLog {
+                told: sunk,
+                other_since: None,
+            },
+            Some(sunk),
+        );
+    }
+    (
+        SunkLog {
+            told: prev.told,
+            other_since: Some(since),
+        },
+        None,
+    )
+}
+
 /// Push onto a ring, dropping the oldest past `keep`.
 fn push_capped<T>(ring: &mut VecDeque<T>, item: T, keep: usize) {
     if ring.len() >= keep {
@@ -676,11 +988,14 @@ fn counter_changes(was: &Counters, now: &Counters) -> Vec<String> {
         "E refused: no room to get out near the seat (stayed seated)", // fix run 7 (E-0030): the search is wider
         "a crate was put back in its hold",
     ];
-    const ABOARD: [&str; 4] = [
+    const ABOARD: [&str; 6] = [
         "walked aboard a ship",
         "walked off a ship",
         "had to stay aboard (no free spot)",
         "came aboard through an opening (a hole or doorway)", // fix run 7 (E-0032): one of the walk-aboards
+        // Fix run 11 (E-0072): two of the walk-offs, when the spot in the world was blocked.
+        "stepped off a ship onto the nearest free spot (its own was blocked)",
+        "lost aboard: put back on the planet far from the ship (the ground pushes you out)",
     ];
     const CRUMBLE: [&str; 7] = [
         "pushed out of a piece",
@@ -754,7 +1069,14 @@ fn counters(s: &Session, row: &TickRow) -> Counters {
         vy: row.vy,
         swimming: row.swimming,
         ship: [sh.boarded, sh.left, sh.exits_refused, sh.crates_put_back],
-        aboard: [ab.boarded, ab.left, ab.refused, ab.through_opening],
+        aboard: [
+            ab.boarded,
+            ab.left,
+            ab.refused,
+            ab.through_opening,
+            ab.stepped_to_free, // fix run 11 (E-0072)
+            ab.lost_put_back,
+        ],
         handover_jump: ab.handover_jump_max_px,
         crumble: [
             cr.players_moved,
@@ -864,6 +1186,7 @@ fn world_row(s: &Session, f: &TickFacts) -> WorldRow {
         awake_chunks: s.sim_stats().active_chunks,
         tick_cost: String::new(), // filled by `observe` (the slowest tick since the last row)
         rooms,
+        g: s.tuning().gravity_here(f.x, f.y).g, // gravity everywhere (S0)
     }
 }
 
@@ -962,6 +1285,19 @@ pub fn facts_with(s: &Session, sink_px: f64) -> TickFacts {
         water_above_sea_px: s.floating_stats().water_above_sea_px,
         // Fix run 10a (detector #13): a floating piece spinning like a windmill.
         float_spin_turns: s.floating_stats().spin_turns,
+        // I-0162 (detector #14): mining points the rumble was handed for a player who wasn't mining.
+        rumble_strays: s.crumb_stats().rumble_strays,
+        // Gravity everywhere S2 (detector #12's window × 1/√g): the gravity at the player.
+        gravity_g: s.tuning().gravity_here(me.x, me.y).g,
+        // Gravity everywhere S1 (detector #15): a still floating body at the wrong depth for its weight.
+        float_depth: {
+            let d = s.floating_stats().depth;
+            crate::detectors::FloatDepth {
+                id: d.id,
+                under_pct: d.under_pct,
+                expected_pct: d.expected_pct,
+            }
+        },
     }
 }
 
@@ -1010,9 +1346,10 @@ fn ship_facts(
 ) -> Vec<ShipFacts> {
     let feet = (x + PLAYER_W as f64 / 2.0, y + PLAYER_H as f64);
     let pieces = s.server_pieces();
-    (s.server_ships().iter())
-        .filter_map(|sh| {
-            let p = pieces.get(&sh.id)?;
+    // Plan G-0045: every walk-aboard body (slice 1: the ships), as the deck detectors (#3, #8) watch them.
+    (s.walk_aboard_bodies().into_iter())
+        .filter_map(|id| {
+            let p = pieces.get(&id)?;
             let pose = sa_server::PieceAt {
                 x: p.pose.x,
                 y: p.pose.y,
@@ -1039,7 +1376,7 @@ fn ship_facts(
                 to_local(pose, (feet.0, feet.1 - sink), width)
             };
             Some(ShipFacts {
-                id: sh.id,
+                id,
                 feet: (u, v),
                 half,
                 feet_in_hull: solid(above.0, above.1),
@@ -1054,6 +1391,109 @@ mod tests {
     use super::*;
     use sa_net::{DebugCmd, PlayerInput};
     use std::path::PathBuf;
+
+    /// M3 run 6b: a `Load` winds the tick back. The deck got wet after the save and dried after the load, so the
+    /// "dry again" note's tick is earlier than "wet since": this subtracted below zero and panicked in a debug build
+    /// (save-load-harbour, after fix run 10a). A hang counted from before the load starts again too.
+    #[test]
+    fn a_load_winding_the_tick_back_does_not_panic_the_log() {
+        let mut log = FlightLog::new(FlightLogSettings::default());
+        log.deck_water_events(5, 1000);
+        log.deck_water_events(0, 500);
+        assert!(
+            log.events()
+                .iter()
+                .any(|e| e.what.contains("dry again (wet for 0.0 s)")),
+            "{:?}",
+            log.events()
+        );
+        let set = FlightLogSettings::default();
+        let (st, line) = hang_step(Some((1000, false)), 99.0, false, 500, &set);
+        assert_eq!((st, line), (Some((500, false)), None));
+    }
+
+    /// M3 run 6b: a ship hanging at least `ship_hang_pct` under water without sinking is noted once after
+    /// `ship_hang_ticks`; sinking, or rising above the line, clears it (and a later hang is noted again).
+    #[test]
+    fn a_ship_hanging_almost_under_is_noted_once() {
+        let set = FlightLogSettings::default(); // 95%, 600 ticks
+        let mut state = None;
+        let mut notes = Vec::new();
+        for tick in 0..1300 {
+            let (st, line) = hang_step(state, 99.5, false, tick, &set);
+            state = st;
+            notes.extend(line);
+        }
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(
+            notes[0].contains("99.5% under water for 10 s but not sunk"),
+            "{notes:?}"
+        );
+        assert_eq!(
+            hang_step(state, 99.5, true, 1300, &set),
+            (None, None),
+            "sunk: not hanging"
+        );
+        assert_eq!(
+            hang_step(state, 80.0, false, 1300, &set),
+            (None, None),
+            "back up"
+        );
+        let (st, line) = hang_step(None, 96.0, false, 2000, &set);
+        assert_eq!(
+            (st, line),
+            (Some((2000, false)), None),
+            "a new hang starts counting again"
+        );
+    }
+
+    /// Fix run 11 (D): a boat rocking across the sunk line every 3 ticks (E-0072's log) makes no lines; a change
+    /// that holds `ship_log_hold_ticks` (30) makes one, at the tick it has held. 0 = every change, as before.
+    #[test]
+    fn a_ship_rocking_across_the_sunk_line_is_told_once() {
+        let mut st = None;
+        let mut lines = Vec::new();
+        for tick in 0..120u64 {
+            let sunk = (tick / 3) % 2 == 1; // flips every 3 ticks
+            let (s, line) = sunk_step(st, sunk, tick, 30);
+            st = Some(s);
+            lines.extend(line);
+        }
+        assert!(lines.is_empty(), "rocking: {lines:?}");
+        let mut told = Vec::new();
+        for tick in 120..200u64 {
+            let (s, line) = sunk_step(st, true, tick, 30);
+            st = Some(s);
+            told.extend(line.map(|l| (tick, l)));
+        }
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(told[0].1, "told sunk");
+        assert!(told[0].0 <= 150, "{told:?}");
+        // hold 0: every change at once
+        let (s, _) = sunk_step(None, false, 0, 0);
+        assert_eq!(sunk_step(Some(s), true, 1, 0).1, Some(true));
+    }
+
+    /// Fix run 11 (D): decks flickering wet/dry every few ticks make one "wet" line and no "dry again" until they
+    /// have stayed dry `ship_log_hold_ticks`; the "wet for" time ends where they went dry.
+    #[test]
+    fn decks_flickering_wet_and_dry_are_one_spell() {
+        let mut log = FlightLog::new(FlightLogSettings::default());
+        for tick in 0..120u64 {
+            log.deck_water_events(if (tick / 2) % 2 == 0 { 3 } else { 0 }, tick);
+        }
+        for tick in 120..200u64 {
+            log.deck_water_events(0, tick);
+        }
+        let lines: Vec<&str> = log.events().iter().map(|e| e.what.as_str()).collect();
+        let wet = lines
+            .iter()
+            .filter(|l| l.contains("water on a floating"))
+            .count();
+        let dry: Vec<_> = lines.iter().filter(|l| l.contains("dry again")).collect();
+        assert_eq!((wet, dry.len()), (1, 1), "{lines:?}");
+        assert!(dry[0].contains("wet for 2.0 s"), "{dry:?}");
+    }
 
     /// Fix run 7 (E-0033, E-0030): a piece leaving as driftmail past the lost-above line, and E finding no room to
     /// get out, are each said in the gameplay log (so a report shows where debris went, and why you stayed in).
@@ -1104,6 +1544,30 @@ mod tests {
             !rows.is_empty() && rows.iter().all(|r| r.tick_cost.contains(" ms: ")),
             "{rows:?}"
         );
+    }
+
+    /// Gravity everywhere (S0): every world row says the gravity at the player, and an F5 gravity change is one event
+    /// with from and to (the first tick only remembers it; no change, no event).
+    #[test]
+    fn the_log_says_the_gravity_and_when_it_changes() {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../scenarios");
+        let (mut s, _) = Session::start(dir, "sea");
+        let mut log = FlightLog::new(FlightLogSettings::default());
+        for t in 0..60u64 {
+            if t == 30 {
+                s.debug(DebugCmd::Gravity(0.16));
+            }
+            s.step(PlayerInput::default());
+            let f = facts(&s);
+            log.observe(&s, &f, None);
+        }
+        let said: Vec<&str> = (log.events().iter())
+            .map(|e| e.what.as_str())
+            .filter(|e| e.starts_with("gravity changed"))
+            .collect();
+        assert_eq!(said, ["gravity changed: 1 g (Earth) → 0.16 g (Moon)"]);
+        let gs: Vec<f64> = log.world.iter().map(|r| r.g).collect();
+        assert_eq!((gs.first(), gs.last()), (Some(&1.0), Some(&0.16)), "{gs:?}");
     }
 
     /// Walk to the ship pad's ship, get in, thrust: the log keeps only its seconds, names the boarding and the

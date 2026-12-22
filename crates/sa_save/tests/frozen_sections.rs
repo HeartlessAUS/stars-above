@@ -23,7 +23,7 @@ use sa_save::{
     BackChunkSave, BackgroundSection, BodySave, ChunkSave, CollectedSave, CrateSave, CrumbsSection,
     FloatingSection, MotionSave, PieceSave, PiecesSection, PlayerSave, SaveFile, SaveInfo,
     ShipBackSave, ShipRoomsSave, ShipSave, ShipsSection, SimSection, SkyChunkSave, SkySection,
-    WorldSection,
+    WorldSection, floating_v1,
 };
 use std::path::PathBuf;
 
@@ -44,11 +44,13 @@ const WRITTEN: [(&str, u16); 8] = [
 /// sky holds something; an empty sky writes exactly [`WRITTEN`]; Spike 1 M3 F2: `!floating`, only when a ship's
 /// rooms or room water hold something an older build would lose; background walls: `!background`, only when a back
 /// wall differs from the natural one; mining crumbs: `crumbs`, only when someone collected something).
-const WRITTEN_WHEN_USED: [(&str, u16); 4] = [
+const WRITTEN_WHEN_USED: [(&str, u16); 5] = [
     ("!sky", 1),
     ("!floating", 1),
     ("!background", 1),
     ("crumbs", 1),
+    // Plan G-0045 slice 2: `!floating` at version 2, only when a body that isn't a ship has rooms worth saving.
+    ("!floating", 2),
 ];
 
 /// Where the committed section bytes live. A critical tag's `!` is left out of the file name (`sky-v1.bin`).
@@ -72,9 +74,10 @@ fn samples() -> Vec<(&'static str, u16, Vec<u8>)> {
         ("tuning", 1, enc(&"(planet_g: 0.38)".to_string())),
         ("ships", 1, enc(&ships())),
         ("!sky", 1, enc(&sky())),
-        ("!floating", 1, enc(&floating())),
+        ("!floating", 1, enc(&floating_as_v1())),
         ("!background", 1, enc(&background())),
         ("crumbs", 1, enc(&crumbs())),
+        ("!floating", 2, enc(&floating_v2())),
     ]
 }
 
@@ -245,8 +248,30 @@ fn floating() -> FloatingSection {
             lag_angle: 0.125,
             changed: true,
             carry: vec![(1, 0, -0.25), (2, 1, 0.5)],
+            made_as_ship: true,
         }],
     }
+}
+
+/// [`floating`] as `!floating` version 1 writes it (a ship's entry has no "made as a ship" flag there).
+fn floating_as_v1() -> floating_v1::FloatingSection {
+    floating_v1::FloatingSection::from(&floating())
+}
+
+/// Plan G-0045 slice 2: `!floating` version 2: the same entry for a body that isn't a ship (a raft), plus a ship's.
+fn floating_v2() -> FloatingSection {
+    let mut f = floating();
+    f.ships[0].made_as_ship = false;
+    f.ships.push(ShipRoomsSave {
+        id: 9,
+        w: 1,
+        h: 1,
+        kinds: vec![(0, 1)],
+        rooms: vec![(1, 1)],
+        water: vec![1],
+        ..ShipRoomsSave::default()
+    });
+    f
 }
 
 /// Background walls (G-0039): one changed back-wall chunk (a built stone pixel, a mined one, natural dirt).
@@ -352,10 +377,18 @@ fn the_frozen_bytes_decode_into_the_samples() {
         take("!sky", 1)
     );
     assert_eq!(
-        postcard::from_bytes::<FloatingSection>(&read("!floating", 1)).ok(),
+        postcard::from_bytes::<floating_v1::FloatingSection>(&read("!floating", 1))
+            .ok()
+            .map(FloatingSection::from),
         Some(floating()),
         "{}",
         take("!floating", 1)
+    );
+    assert_eq!(
+        postcard::from_bytes::<FloatingSection>(&read("!floating", 2)).ok(),
+        Some(floating_v2()),
+        "{}",
+        take("!floating", 2)
     );
     assert_eq!(
         postcard::from_bytes::<BackgroundSection>(&read("!background", 1)).ok(),
@@ -447,10 +480,29 @@ fn a_save_with_collected_crumbs_holds_the_crumbs_section_last() {
         ..SaveFile::default()
     };
     let now = sa_save::sections_in(&file.to_bytes().unwrap()).unwrap();
-    let frozen: Vec<(String, u16)> = (WRITTEN.iter().chain(&WRITTEN_WHEN_USED))
+    // Plan G-0045 slice 2: every optional section at the version these samples write (`!floating` v1: ships only),
+    // so the list's last row (`!floating` v2) isn't one of them.
+    let frozen: Vec<(String, u16)> = (WRITTEN.iter().chain(&WRITTEN_WHEN_USED[..4]))
         .map(|&(t, v)| (t.to_string(), v))
         .collect();
     assert_eq!(now, frozen);
+}
+
+/// Plan G-0045 slice 2: a save holding a body that isn't a ship (a raft) has `!floating` at version 2, in the same
+/// place, and comes back exactly.
+#[test]
+fn a_save_with_a_rafts_rooms_writes_floating_version_2() {
+    let file = SaveFile {
+        floating: floating_v2(),
+        ..SaveFile::default()
+    };
+    let bytes = file.to_bytes().unwrap();
+    let now = sa_save::sections_in(&bytes).unwrap();
+    let frozen: Vec<(String, u16)> = (WRITTEN.iter().chain(&WRITTEN_WHEN_USED[4..]))
+        .map(|&(t, v)| (t.to_string(), v))
+        .collect();
+    assert_eq!(now, frozen);
+    assert_eq!(SaveFile::from_bytes(&bytes).unwrap().0, file);
 }
 
 /// Not a check: writes any missing fixture (never overwrites one: a fixture rewritten by a changed struct proves

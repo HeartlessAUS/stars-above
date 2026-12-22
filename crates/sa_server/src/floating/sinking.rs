@@ -41,12 +41,13 @@ impl Server {
             return;
         }
         let max = (f.unsinkable_max_pct / 100.0).clamp(0.0, 1.0);
-        for s in self.ships() {
-            let Some(plan) = plans.get_mut(&s.id) else {
+        for id in self.bodies_with_rooms() {
+            // Plan G-0045: every body with rooms (`crumble/caps.rs`; slice 1: the ships, as before).
+            let Some(plan) = plans.get_mut(&id) else {
                 continue;
             };
             let Some(mass) = (self.crumble.physics())
-                .and_then(|p| p.piece_motion(s.id))
+                .and_then(|p| p.piece_motion(id))
                 .map(|m| m.mass)
             else {
                 continue;

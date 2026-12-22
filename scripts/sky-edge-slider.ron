@@ -6,6 +6,8 @@
 // of space goes to the slider's top (8,000 px): the band is 160 block rows (it was 928, ~190 ms to rebuild in the
 // dev build; now ~70 ms), and dragging the slider on (7,990, 6,000, 3,000 px: all above sky-lab's highest block)
 // rebuilds nothing at all (no full sweep). Back at the default 1,600 px it is the band it always was (128 rows).
+// Fix run 10c (E-0062): the band is built with `sky.band_headroom_rows` (default 4) chunk rows of air to spare, so the
+// capped band is 160 + 4 × 8 = 192 rows; with the headroom at 0 it is exactly 5b's 160 again (the last checks).
 #![enable(implicit_some)]
 (
     title: "Moving the edge of space high above the sky's blocks costs nothing",
@@ -16,7 +18,7 @@
         Check(SupportBand(min_rows: 128, max_rows: 128)),     // the default edge of space (1,600 px)
         Debug(Set(key: "space.atmosphere_top_px", value: Float(8000.0))),
         Wait(5),
-        Check(SupportBand(min_rows: 160, max_rows: 160)),     // capped: the air row above the highest sky block
+        Check(SupportBand(min_rows: 192, max_rows: 192)),     // capped: the air row above the highest sky block + 4 (10c)
         Mark("dragging"),
         Debug(Set(key: "space.atmosphere_top_px", value: Float(7990.0))),
         Wait(2),
@@ -25,10 +27,14 @@
         Debug(Set(key: "space.atmosphere_top_px", value: Float(3000.0))),
         Wait(2),
         Check(FullSweeps(min: 0, max: 0)),                    // nothing rebuilt while the edge stayed above the blocks
-        Check(SupportBand(min_rows: 160, max_rows: 160)),
+        Check(SupportBand(min_rows: 192, max_rows: 192)),
         Debug(Set(key: "space.atmosphere_top_px", value: Float(1600.0))),
         Wait(5),
         Check(SupportBand(min_rows: 128, max_rows: 128)),
+        Debug(Set(key: "sky.band_headroom_rows", value: Int(0))), // fix run 10c: no headroom = 5b's band exactly
+        Debug(Set(key: "space.atmosphere_top_px", value: Float(8000.0))),
+        Wait(5),
+        Check(SupportBand(min_rows: 160, max_rows: 160)),
         Check(MaterialTotal),
     ],
 )

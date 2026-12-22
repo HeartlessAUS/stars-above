@@ -142,6 +142,9 @@ pub struct ReportText {
     pub suspicions: Vec<String>,
     /// Anything else worth a section of its own (a crash's backtrace, "no recording: the recorder was off").
     pub notes: Vec<String>,
+    /// Gravity everywhere (S0): the gravity at the player when the report was made, as [`sa_server::gravity_label`]
+    /// prints it ("0.16 g (Moon)"); empty when unknown (crash reports). Goes into the summary line.
+    pub gravity: String,
 }
 
 /// The report's title: the sentence's first ~60 characters cut at a word (F9), "Auto: <message>" or
@@ -207,8 +210,9 @@ pub fn yaml_unquote(quoted: &str) -> String {
     out
 }
 
-/// The `summary:` line's text: "F9 report from float-boat at tick 4,812: <words>" (or "Auto-report…",
-/// "Crash report…").
+/// The `summary:` line's text: "F9 report from float-boat at tick 4,812, gravity 0.16 g (Moon): <words>" (or
+/// "Auto-report…", "Crash report…"). Gravity everywhere (S0): the gravity part only when it's known, so the agent
+/// reading a report from its phone knows at once which gravity it was.
 pub fn summary(t: &ReportText) -> String {
     let what = match t.source {
         ReportSource::F9 => "F9 report",
@@ -220,8 +224,12 @@ pub fn summary(t: &ReportText) -> String {
     } else {
         one_line(&t.words)
     };
+    let gravity = match t.gravity.is_empty() {
+        true => String::new(),
+        false => format!(", gravity {}", t.gravity),
+    };
     format!(
-        "{what} from {} at tick {}: {words}",
+        "{what} from {} at tick {}{gravity}: {words}",
         t.scenario,
         thousands(t.tick)
     )

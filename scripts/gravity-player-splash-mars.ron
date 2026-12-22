@@ -1,0 +1,27 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- gravity-player-splash-mars   (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "On the Moon a dive off the high tower still splashes; every drop lands back",
+    description: "Gravity everywhere S2 (G-0049): `player-splash` at 0.16 g. The player walks off the high-dive tower and falls 9 blocks into the pool. On the Moon they hit the water at about 0.4 × Earth's speed, under Earth's 300 px/s splash speed, so before S2 nothing flew (0 drops). With `water.splashes_follow_gravity` (on) the splash speed is × √0.16 and the dive splashes; the drops fly as high as on Earth's dive relative to the fall, and much longer. The fall takes 2.5 times as long, so the script waits for the splash (WaitUntil) instead of a fixed tick. Every drop lands back: the water total (world + particles) never changes.",
+    scenario: "high-dive",
+    steps: [
+        Debug(Gravity(0.38)),
+        Wait(60),
+        Check(OnGround(true)),
+        Check(PixelsTotal(material: "water", min: 3200, max: 3200)),
+        Mark("on the tower"),
+        Hold(Right),
+        Wait(20),
+        Release(Right),
+        WaitUntil(Splashed(min: 4, max: 400), 600), // the dive splashes (0 before S2)
+        Wait(30),
+        Screenshot("splash"),
+        Check(Splashed(min: 4, max: 400)),
+        Check(PixelsTotal(material: "water", min: 3200, max: 3200)),
+        Check(WaterTotal),
+        WaitUntil(Particles(min: 0, max: 0), 1200),
+        Check(PixelsTotal(material: "water", min: 3200, max: 3200)),
+        Check(WaterTotal),
+    ],
+)

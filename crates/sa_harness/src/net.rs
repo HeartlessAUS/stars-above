@@ -217,6 +217,11 @@ impl Guests {
                     springs: who.map_or(0, |s| s.waves.springs.len()),
                     wave_bytes: host.net_stats(c).map_or(0, |n| n.wave_bytes),
                     matches: who.is_some_and(|s| Some(&s.waves.springs) == server),
+                    // Gravity everywhere S2 (`WavesMatchLate`).
+                    stepped_to: who.map_or(0, |s| s.waves.stepped_to()),
+                    springs_hash: who
+                        .map_or(0, |s| crate::water_checks::springs_hash(&s.waves.springs)),
+                    g: who.map_or(0, |s| s.waves.last_g()),
                 }
             })
             .collect()

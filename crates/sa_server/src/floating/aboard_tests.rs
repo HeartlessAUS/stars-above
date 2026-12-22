@@ -308,3 +308,80 @@ fn water_resting_on_a_deck_is_a_body_for_a_player_aboard() {
         "more than half the box is beside held-up water"
     );
 }
+
+/// Fix run 11 (E-0072): put guest (player 1, aboard) at ship-frame (-5, -120): about 98 px above the tiny ship's
+/// picture. Returns their box's world top-left there, in whole pixels.
+fn guest_far_above(s: &mut Server) -> (i64, i64) {
+    let i = s.players.iter().position(|p| p.id == 1).unwrap();
+    (s.players[i].x, s.players[i].y) = (-5.0, -120.0);
+    (s.players[i].vx, s.players[i].vy) = (0.0, 0.0);
+    let (x, y) = s.players[i].world_pos(s.crumble.places());
+    (x.floor() as i64, y.floor() as i64)
+}
+
+/// Fix run 11 (E-0072): fill world columns `xs` × rows `ys` with bedrock.
+fn rock(s: &mut Server, xs: std::ops::Range<i64>, ys: std::ops::Range<i64>) {
+    for y in ys {
+        for x in xs.clone() {
+            s.world.set(x, y, sa_world::Material::Bedrock);
+        }
+    }
+}
+
+/// Fix run 11 (E-0072, Hearty's "fell through floor"): a player the game still counts aboard but far outside their
+/// ship's picture, whose spot in the world is deep in rock with nothing free near, is put back on the planet (and
+/// counted, so the flight log says so). With `floating.aboard.lost_px` 0 they stay aboard, refused, as before the fix
+/// (Hearty was kept aboard 456 px from the boat until they fell through the floor).
+#[test]
+fn a_player_lost_far_from_their_ship_in_rock_is_put_back_on_the_planet() {
+    for lost_px in [32, 0] {
+        let (mut s, ship) = ship_with_guest(FloatingModel::Spike1, true);
+        s.tuning.floating.aboard.lost_px = lost_px;
+        assert_eq!(s.player_place(1), Some(Place::Ship(ship)));
+        let (x, y) = guest_far_above(&mut s);
+        rock(&mut s, x - 40..x + 50, y - 40..y + 60); // nothing free within 16 px of the box
+        run(&mut s, PlayerInput::default(), PlayerInput::default(), 1);
+        let st = s.aboard_stats();
+        if lost_px > 0 {
+            assert_eq!(s.player_place(1), Some(Place::Planet), "put back");
+            assert_eq!((st.lost_put_back, st.stepped_to_free), (1, 0), "{st:?}");
+        } else {
+            assert_eq!(s.player_place(1), Some(Place::Ship(ship)), "kept aboard");
+            assert_eq!((st.lost_put_back, st.refused), (0, 1), "{st:?}");
+        }
+    }
+}
+
+/// Fix run 11 (E-0072): a player who has left their ship's outline but whose spot in the world is blocked steps off
+/// onto the nearest free spot within `floating.aboard.leave_search_px` (here 13 px to the left of a rock block), and
+/// the move doesn't count as a handover jump (detector #5's number stays 0). With the search off (0) they stay
+/// aboard, refused, until room opens (`lost_px` is off here too).
+#[test]
+fn leaving_with_the_spot_blocked_steps_off_onto_the_nearest_free_spot() {
+    for search in [16, 0] {
+        let (mut s, ship) = ship_with_guest(FloatingModel::Spike1, true);
+        s.tuning.floating.aboard.leave_search_px = search;
+        s.tuning.floating.aboard.lost_px = 0;
+        let (x, y) = guest_far_above(&mut s);
+        // Rock from 3 px left of the box to well right of it, and well above and below: free 13 px to the left.
+        rock(&mut s, x - 3..x + 30, y - 40..y + 60);
+        run(&mut s, PlayerInput::default(), PlayerInput::default(), 1);
+        let st = s.aboard_stats();
+        if search > 0 {
+            assert_eq!(s.player_place(1), Some(Place::Planet), "stepped off");
+            assert_eq!(st.stepped_to_free, 1, "{st:?}");
+            let me = s.players().into_iter().find(|p| p.id == 1).unwrap();
+            // The box's whole pixels end just left of the rock (the spot keeps the old spot's fraction of a pixel).
+            let edge = (x - 3 - PLAYER_W) as f64;
+            assert!(
+                me.x.floor() <= edge && me.x >= edge - 2.0,
+                "{} vs {edge}",
+                me.x
+            );
+            assert!(st.handover_check_max_px < 1e-6, "{st:?}");
+        } else {
+            assert_eq!(s.player_place(1), Some(Place::Ship(ship)), "kept aboard");
+            assert_eq!((st.stepped_to_free, st.refused), (0, 1), "{st:?}");
+        }
+    }
+}

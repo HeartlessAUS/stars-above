@@ -226,6 +226,7 @@ impl Server {
         );
         warnings.extend(problems);
         s.ships_from_save(&save.ships, &mut warnings); // M5: ships, crates, riders back in their seats
+        s.find_rooms_after_load(); // plan G-0045 slice 2: every body's rooms by shape, at once (`floating/body_rooms.rs`)
         s.floating_from_save(&save.floating, &mut warnings); // Spike 1 M3 F2: rooms and room water back
         s.aboard_from_save(&save.aboard, &mut warnings); // Spike 1 M3: players back aboard their ships
         let pieces: Vec<NewPiece> = s.crumble.pieces().values().map(new_piece).collect();

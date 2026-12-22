@@ -13,13 +13,33 @@ In this folder (cargo's full path is `%USERPROFILE%\.cargo\bin\cargo.exe`):
 | What | Command | Window? |
 |---|---|---|
 | One script, no window | `cargo run -p sa_harness -- dig-hole` | no |
-| Every script, no window | `cargo run -p sa_harness -- --all` | no |
-| Every script as a test | `cargo test -p sa_harness` (also part of `cargo test`) | no |
+| Every script, no window | `cargo run -p sa_harness -- --all` (side by side, see "Running many scripts") | no |
+| Every script can be read | `cargo test -p sa_harness` (also part of `cargo test`; it only READS the scripts and checks each one's scenario exists, it doesn't play them) | no |
 | One script in the agent window, with screenshots | `cargo run --profile play --target-dir target/agent -p mq_client -- --agent --script dig-hole` | yes: "Stars Above (agent)" |
 
 Reports land in `target/agent/reports/`, screenshots in `target/agent/shots/<script>/`. The agent window has its
 own settings (`target/agent/settings.ron`) and its own build folder, so it never touches Hearty's game, settings or
 build. It closes by itself when the script ends.
+
+### Running many scripts
+`--all` (or several script names) runs the scripts **side by side**: `--jobs <n|auto>` says how many at once. `auto`
+(the default) is half the PC's processor threads, at most 16; `--jobs 1` is the old one-after-another run. The
+environment variable `SA_HARNESS_JOBS` sets it for every run (handy when several agents gate at once; the flag wins).
+The output is the same as one after another, line for line and in name order, with the same fingerprints, plus two
+closing lines: `RAN …` (how many, how long, how many ran alone first) and `SLOWEST: …` (the five dearest scripts).
+`--gravity-sweep` runs side by side too (one script's row of gravities per piece of work). `--cost` and `--record`
+always run one after another.
+
+**`cargo test` no longer plays the scripts** (it only checks they can be read): only `--all` proves they pass, so a
+gate run needs both. Rules that keep side-by-side runs honest:
+- **A script must not write to a fixed path outside its own saves folder** (the harness gives every run its own,
+  `saves.rs`). A shared file would let two scripts running at once change each other's results.
+- **A check that measures real time** (reads the PC's clock, like `TickBudget`) **goes in `TIMING_CHECKS` in
+  `crates/sa_harness/src/lib.rs`.** `measures_real_time` in `main.rs` reads that list, and every script holding such a
+  check runs alone, before the others start, so its neighbours can't slow it.
+- **A script that fails in `--all` is rerun alone (`cargo run -p sa_harness -- <name>`) before anyone believes
+  it.** A failure from a real-time check alone also prints a `TIMING only: …` line under the script, as a reminder.
+  A script that crashes becomes one `ERROR <name>` line; the others still run and are reported.
 
 ### Agent window options
 Add these after `--agent --script <name>` (or `--agent --replay <folder>`):
@@ -251,7 +271,8 @@ and, for floating (Spike 1 M3 run 3, slices C–D; `floating_checks.rs`; `body` 
 and, for flooding (Spike 1 M3 run 4, D4–D6, `floating/flooding.rs`, `floating/room_news.rs`):
 - `RoomWaterPeak(room: 3, min: 0, max: 0)` the most water in room 3 of the first ship on any tick since the last `Mark`
   (room 0 = all its rooms added up) · `RoomWaterLagPeak(max_deg: 60)` the furthest the room water's lagged roll was
-  from the ship's own, the short way round · `SeesRoomWater(client: 1, min: 1100, max: 2600, exact: true)` the room
+  from the ship's own, the short way round (optional `min_deg`, gravity S1) · `BobPeriod(body: Ship, min_s: 1.0,
+  max_s: 1.5)` one bob of the body since the last `Mark`, seconds (gravity S1) · `SeesRoomWater(client: 1, min: 1100, max: 2600, exact: true)` the room
   water pixels client 1 draws in the first ship now, and (`exact`) that they are the host's own pixels (a guest's
   news is up to 4 ticks old: ask for `exact` once the water is still).
 - Actions: `Debug(Floating(OpenHole(ship: 0, bx: 0, by: 7)))` cuts block (0, 7) of ship 0's picture out of its hull
@@ -809,6 +830,7 @@ Checks (the scenario's FIRST ship unless it says otherwise):
 - Scripts: `right-click-tap-sky` (E-0061: quick right clicks in open sky with water selected place nothing; the place
   key still places), `player-tilts-ship-in-space` (E-0013 re-created as a script: the boat held 5,800 px up, you stand
   at its left end 12 s: at most 6°, the old full weight turned it 91°; no longer a replay, no longer XFAIL).
+
 ### Fix run 10a (water above the sea, the spinning block, wall-less rooms)
 - Check `WaterAboveSeaPeakAtLeast(min: 50)`: the most water standing above the sea round a floating body OR a player
   on any tick since the last `Mark` was at least this (guard scripts that prove a switch still switches;
@@ -830,3 +852,244 @@ Checks (the scenario's FIRST ship unless it says otherwise):
   report-made (private) `pillar-over-sunk-ship`, `pillar-by-sinking-ship`, `floating-block-rests` (no `expect_fail`
   now) and `water-settles-by-crumbs` (from a report's end save: the water by a gravel heap is still; XFAIL on the
   moored boat's loop: its bob pushes one water pixel out and the leveller sends it back, for ever).
+### Gravity everywhere, slice S0 (every script at other gravities)
+- `--gravity <g>` runs every script (or the named ones) at that gravity: sugar for `--first 'Debug(Gravity(<g>))'`,
+  added after any other `--first` step, so a script's own gravity step still wins. Each line ends
+  `| at 0.16 g (Moon)` (after the fingerprint, so `bench/agent/fingerprints.sh` still reads it).
+- `--gravity-sweep 0.16,0.38,1,2.5,4 [<scripts…> | --all]` runs each script at each gravity and prints one table
+  (script × g → PASS / FAIL n / XFAIL, a pass count per gravity, then each failing run's first failed check), also
+  written to `target/agent/gravity-sweep.md`. **A report, not a gate:** most scripts were written with Earth's
+  timings, so they fail elsewhere for honest reasons. Exit code 1 only if a script couldn't run at all.
+  Side by side since 22 Dec (`--jobs`, see "Running many scripts"); its `SWEEP` lines stay in name order.
+- All gravity reads go through `sa_server` `gravity_here.rs` (the one source and its law table). Slice S0 changes no
+  outcome: every fingerprint is identical at 1 g and in the gravity scripts. The flight log's world rows say the
+  gravity at the player (`g`), a change is an event ("gravity changed: 1 g (Earth) → 0.16 g (Moon)"), and every
+  F9/auto report's summary and "Where and when" say it.
+
+### Gravity everywhere, slice S1 (floating follows gravity)
+- **Real (default) or arcade ⚠** (`floating.gravity_model`, F5 → Floating and beside the gravity presets in F5 →
+  Movement). Real: weight and the water's push both grow with g, so a boat floats at the same level everywhere
+  (62 % under at 0.16, 1 and 2.5 g) and only the timing changes. ⚠ Arcade: the water pushes as at 1 g, so Heavy sinks
+  the test boat and the Moon lifts it to ~10 % under.
+- **What follows gravity now** (each behind a switch, on by default; off = before S1): the water drag on floating
+  bodies × √g (`floating.drag_follows_gravity`, real model only) and the room water's slosh lag × 1/√g
+  (`floating.slosh_follows_gravity`). Both are law-table rows in `gravity_here.rs` (`Follows::Setting`); at 1 g they
+  are exactly × 1, so every Earth fingerprint is unchanged. A change of gravity or of the model wakes sleeping
+  floating bodies (`floating/gravity_change.rs`), or a resting boat would sleep through it.
+- **New check** `BobPeriod(body: Ship, min_s: 2.5, max_s: 4.0)`: one bob of the body since the last `Mark`, seconds
+  (twice the mean time between its turning points; a turn counts once y has come back 0.25 px). No bob at all fails.
+  `RoomWaterLagPeak` takes an optional `min_deg` too.
+- **Detector #15, floats at the wrong depth** (`dev.float_depth_pts`, 25 points): a floating body awake and still for
+  `floating.depth_watch_still_s` (2 s), touched by nothing, whose share under water (averaged over the still spell)
+  is that far from what its weight says. The flight log notes the start and the end of each spell and any change of
+  the gravity model.
+- Scripts: `gravity-boat-moon` (XFAIL on `BobPeriod`: the Moon bob is only ~1.7× Earth's, not 2.5×),
+  `gravity-boat-earth`, `gravity-boat-heavy`, `gravity-arcade-heavy-sinks`, `gravity-arcade-moon-rides-high`,
+  `gravity-arcade-switch-sinks`, `gravity-boat-change-mid-float`, `gravity-slosh-moon`, `gravity-slosh-earth`.
+
+### Fix run 10c (ship pictures off the frame, sky band headroom, zoom in replays)
+- Scripts: `replay-keeps-zoom` (made for the agent window: float-boat, recorder on, zoom in and out, then the
+  recording replayed: the window ends at the recorded zoom, not the wheel's; headless it is a plain exact replay).
+  `sky-edge-slider` now expects the capped sky band 4 chunk rows taller (192 rows: `sky.band_headroom_rows`, default
+  4) and checks the old 160 rows again with the headroom at 0.
+- `--replay` (and every `Replay` step) now ends its log with what the gameplay log saw during the replay, e.g.
+  `flight log after the replay: 200 events, support rebuilt 3 times; most: …`.
+- Recordings made by a game window hold view events (zoom, free camera; `sa_client` `view_events.rs`); an agent
+  window's `--replay` applies them. Older recordings have none and replay exactly as before.
+### Spike 1 M3 run 6b: the harbour over the network, the soak, saving the holed boat (`harbour_checks.rs`)
+New checks (since the last `Mark`; player 0 is the host's player, the scenario's FIRST ship unless it says otherwise):
+- `GuestFeetOnDeck(client: 1, max_px: 1.0)` on every tick player 0 had stood aboard for 10+ ticks, guest 1's window
+  drew them aboard with their feet within that many px of the deck of ITS OWN drawn copy of the ship (B4) ·
+  `SeesAboard(client: 1, min_pct: 100)` the share of those ticks guest 1's copy of player 0 says aboard ·
+  `SeesRoomWaterWithin(client: 1, max_ticks: 4)` on every tick, guest 1's room water per room equals the host's from
+  at most that many ticks before (D6: room water news at most every 4 ticks; fails if there was no room water at all).
+- Soak counts (repeat exactly run to run; the microseconds are printed, never gated): `FloatingBodies(min: 2, max: 8)`
+  the most bodies the floating pass looked at in one tick (its line also says "floating work avg … µs") ·
+  `OpeningsChecked(min: 1, max: 1440000)` room openings flooding looked at, added up · `ShipRoomWaterPeak(ship: 1,
+  max: 0)` the most water in the rooms of ship number `ship` (0 = the first; the harbour's sealed boat is 1).
+- `ShipWrecked(min_flooded_pct: 50, still_ticks: 120)` the first ship has gone down and stays down NOW: a hull pixel
+  within 2 px above solid ground, its rooms at least that full of water, and it moved under 1 px and 1° over the last
+  `still_ticks` ticks (its line says the gap to the ground). Beside `ShipSunk`, whose meaning is kept: a holed boat
+  resting bow-down on the harbour floor with a dry sealed hold keeping its stern out of the water has gone down too.
+- Scripts: `net-harbour` (2 clients: the guest joins on the quay, the host stands on the bow deck, then digs the bow
+  1.5 s; the guest draws the host on its own deck within 1 px, sees the hold's water at most 4 ticks late, gets ≤ 90 KB
+  in any second and ≤ 30 KB/s on average from the dig to sunk, and is only a few ticks behind afterwards; measured 22
+  Dec after fix run 10a: feet 0.00 px, room water ≤ 3 ticks late, peak 20.2 KB/s, average 13.8 KB/s, sunk 13.5 s
+  after the dig) ·
+  `net-harbour-host` / `net-harbour-guest` (the same story in two agent windows over UDP; commands in the host's
+  header; the guest's window joins ~20 s after the host's starts) · `harbour-soak` (2 minutes, 2 players: drops,
+  bobbing, the guest splashing by the sealed boat, the host digging the boat and jumping on the quay while it sinks;
+  water and every material exact every tick, the sealed boat dry; measured 22 Dec in an optimised build (`cargo run
+  --profile play -p sa_harness -- harbour-soak --cost`): before fix run 10a server tick avg 1.57 ms, p99 6.3 ms, worst
+  18.2 ms, floating work avg 0.52 ms a tick; after it avg 2.8-3.1 ms, p99 8.0-8.8 ms, worst 9.9-19.0 ms, floating
+  work avg 1.7-1.8 ms (over P1's 2 ms / 8 ms / 0.2 ms: reported, not gated); 4 bodies in water; ~80 openings looked
+  at a tick) · `save-load-harbour` (the holed boat 4 s
+  into its flood with you on the bow deck: saved, played on, loaded: exactly as saved, you still aboard, and it sinks).
+- WHY these scripts dig for 1.5 s: a ~1 s dig (the `sinks` script's) is a knife edge in a two-player harbour: dug for
+  59 or 61 ticks the boat ends nose-down at ~46°, 99.7% under, held up by the air in its stern hold, and never counts
+  as sunk (after fix run 10a that's where `sinks` ends too, 56-61 px above the harbour floor, so `ShipWrecked` doesn't
+  fire either).
+- Gameplay log (`dev.ship_hang_s` 10, `dev.ship_hang_pct` 95, settings.ron only): a ship at least that far under water
+  for that long without counting as sunk gets one note ("… but not sunk (hanging nose-down, or resting on the
+  bottom?)"), so a report shows a boat that should have gone down.
+
+### Crumbs rumble (idea I-0162; `crumb_checks.rs`) and a report-name fix (E-0073)
+- `CrumbsRumbled(min: 1, max: 99999)` crumb moves the crumbs rumble made since the start (one per crumb per shake; its
+  line also says the shakes and the px moved) · `CrumbsRumbled(strays: true, min: 0, max: 0)` mining points the rumble
+  was handed for players who weren't mining (always 0; detector #14 watches the same number in the game).
+- Settings through `Set`: `crumbs.rumble` (on; only with `mining.drops_crumbs` on: the old mining has no rumble, so
+  scripts that switch mining crumbs off keep their old fingerprints), `crumbs.rumble_px` (2), `crumbs.rumble_radius_px` (48),
+  `crumbs.rumble_every_ticks` (4); F5 Crumbs tab, under the collecting rows. `crumbs.collect_radius_px` is now 24
+  (was 48; the old range: `Debug(Set(key: "crumbs.collect_radius_px", value: Float(48.0)))`).
+- Scenario `crumbs-cut`: a dirt bank 6 blocks high, 4 blocks right of you, on the arena's stone floor.
+- Scripts: `crumbs-rumble-opens-cut` (tunnel 2 blocks into the bank at chest height for 5 s: 3 s after letting go 91 of
+  the 105 px inside the tunnel are air, every chunk asleep 1 tick after letting go, materials exact; with
+  `--first 'Debug(Set(key: "crumbs.rumble", value: Bool(false)))'` only 19 are air: its fail-first proof) ·
+  `crumbs-pit-beside-you` (a 2-block pit in the floor right beside you: collected, so open 2 s later; with
+  `--first 'Debug(Set(key: "crumbs.collect_radius_px", value: Float(12.0)))'` it stays full: why the default is 24).
+- Measured on `crumbs-cut` (tunnel: crumbs left of the 105 px inside it 3 s later; pit: the same, dug afterwards):
+
+  | collect radius | rumble | tunnel crumbs | crumbs left lying near the bank | pit crumbs |
+  |---|---|---|---|---|
+  | 12 | on / off | 22 / 86 | 138 / 138 | 105 / 105 |
+  | 24 | on / off | 14 / 86 | 74 / 138 | 12 / 3 |
+  | 32 | on / off | 6 / 66 | 10 / 74 | 15 / 38 |
+  | 48 | on / off | 2 / 9 | 10 / 10 | 17 / 19 |
+
+- E-0073: an agent window started with a script PATH (`--script scripts/x.ron`) now saves its report and shots under
+  the script's plain name (`x`); it used to end "couldn't save the report: os error 3" (the name carried a folder).
+### Fix run 11 (G-0050): lost aboard a sunk boat, the pillar beside a tilted deck, spin alarms, awash = sunk
+- New harness flag `--replay <report folder> --save-at <tick>`: replays the recording to that tick and saves the world
+  into `target/agent/replay-saves/<tick>/` (run it on the code BEFORE a fix, so the save holds the broken moment). WHY:
+  E-0072's recording is 42,819 ticks; a fail-first script starting from a save near the bug runs in seconds.
+- New check `ShipAwash(min_under_pct: 99, min_flooded_pct: 50, still_ticks: 120)`: the first ship hangs awash now: that
+  far under water (its own floating reading), its rooms that full, and still (under 1 px and 1° over the last
+  `still_ticks` ticks since the last `Mark`). Hearty's call (22 Dec, "a is fine"): a holed boat held up bow-down by the
+  air in its sealed hold has gone down. `ShipSunk` keeps its meaning; the physics doesn't change.
+- `sinks` has no `expect_fail` now: it waits for `ShipAwash` (passes at tick 2,377, 99.7% under, `ShipSunk` false) and
+  checks the gameplay log says "ship 1 sunk (hanging awash)". The ~1 s dig's knife edge (measured: dug 58 or 61 ticks,
+  `ShipSunk` true; 59 or 60, false at 99.6-99.7% under) now gives one outcome: `ShipAwash` passes all four.
+  `harbour-soak` (M3 run 6b's) still waits for `ShipSunk` with its 1.5 s dig.
+- Gameplay log (Developer settings): `dev.ship_awash_pct` 99 and `dev.ship_awash_flooded_pct` 50 (⚠ low values log a
+  low-floating boat as sunk): such a ship is logged "sunk (hanging awash)". `dev.ship_log_hold_ticks` 30 (⚠ long holds
+  hide a quick sink-and-rise): "sunk" / "back up" and "ships' decks dry again" are written only once the new state has
+  held that long (E-0072's log flipped them every 2-5 ticks). Two new aboard counts in the log: "stepped off a ship onto
+  the nearest free spot" and "lost aboard: put back on the planet".
+- `lost-aboard-sunk-ship` (E-0072, PRIVATE: from a `--save-at 42656` save of Hearty's recording): aboard the sunk boat
+  lying at 57° on the harbour slope, just landed with the box in the slope; 3 s standing. Before the fix (the three
+  settings below off): carried 363.6 px right and 124.5 px down through the hill, not standing, detector #8 "lost
+  aboard … 65 px outside its picture". Now: lifted out the world's way up and onto the boat's side, standing, aboard.
+  Settings (Floating tab, aboard): `floating.aboard.unstick_world_up` (on), `floating.aboard.leave_search_px` (16: a
+  blocked hand-back steps to the nearest free spot), `floating.aboard.lost_px` (32, ⚠ 0: kept aboard for ever).
+- `pillar-beside-tilted-deck` (+ `-guard`; E-0072's session, detector #12 at tick 41,471, PRIVATE: from a `--save-at
+  41200` save): standing still at the end of the sealed boat as it sinks at 17°. Before: a 1-2 px pillar grew beside
+  the player to 57 px above the sea (the guard, with the old box, checks ≥ 50 px and detector #12). Cause: a player
+  aboard pushed water out of a box round their MIDDLE while the world sees them standing on their FEET, 3 px apart on
+  a tilted deck. Now `floating.aboard.push_world_box` (on): peak 16 px (what stood there at the save), no event.
+- `floating-piece-tumble` (E-0070 + E-0071, PRIVATE, `ReplayInputs`): Hearty swimming against and jumping on the small
+  planks block rolled it a whole turn in 2 s; detector #13 called it a windmill. `floating.spin_watch_hands_off_s` (2 s):
+  the watch counts only turning nobody has touched lately (watching only: both recordings replay tick for tick with
+  fix run 11's aboard settings off, end fingerprints as recorded, no event; 0 brings both events back).
+- Test bench: `PutOnDeck` on a capsized ship stands you on its keel (whichever side faces up in the world;
+  `floating.aboard.deck_world_up`, on). Before: under the hull, "lost aboard 66 px".
+- Speed (fix run 10a's regression): the pillar read in the "water above the sea" number now reads each column up from
+  the sea instead of down through 160 px of air (unit test: the same answer in every column of a messy world).
+  `harbour-soak --cost`: floating work avg 1.77 → 0.78 ms, server tick avg 2.93 → 1.93 ms, p99 7.9 → 6.8 ms.
+### One kind of body, slice 1 (plan G-0045: capability questions, same answers)
+- `--body-model today` (or `by-shape`, the default) puts `Debug(Set(key: "bodies.model", value: Choice("Today")))`
+  before every script's first step: rooms, walking aboard and digging on the old "made as a ship" rules. Slice 1 is a
+  pure refactor (`sa_server` `crumble/caps.rs` answers every capability question exactly as before), so every script
+  prints main's exact fingerprint with no flag, with `--body-model today` and with `--floating-model spike0`. Later
+  slices must keep `--body-model today` identical to that baseline.
+- Saves grow by 123 bytes and each `ServerMsg::Tuning` by 10 (the appended `Tuning.bodies`); a `#[serde(skip)]`
+  probe build gave back every old PASS line exactly, so that field is the whole difference (apart from ±1-2 guest
+  bytes in `net-harbour`, `net-sky`, `net-splash`, which vary run to run on the same build: the host's timing numbers
+  in `ServerMsg::Stats`). No new scripts.
+
+### Gravity everywhere, slice S2: the water surface follows gravity (`water_checks.rs`)
+Waves, splashes, wave kicks, lone drips and detector #12 now follow the planet's gravity (`sa_server`
+`gravity_here.rs`, the law table's S2 rows), each behind a setting that is on by default and changes NOTHING at 1 g
+(every 1-g fingerprint is identical). Settings: `water.waves_follow_gravity` (⚠ off: Earth's waves everywhere),
+`water.splashes_follow_gravity`, `dev.detectors_follow_gravity` (⚠ off: Moon splashes can raise #12).
+- Laws: springs' pull-back and spread × g (a ripple runs at √g); splash speed, wave-kick speed, lone-drip cap and the
+  floating bodies' own-splash speed × √g; the splash depth window × √g on heavy worlds only (never below 6 px); a
+  PLAYER's splash speed stops at Earth's 300 px/s, because the player's top falling speed (500 px/s) doesn't follow
+  gravity. Detector #12's 30-tick window × 1/√g of the gravity at the player (75 ticks on the Moon).
+- The `Waves` message carries the gravity its springs stepped at (`g`, 1/2,048 g, 2 bytes; PROTOCOL_VERSION 22): every
+  window steps at the message's gravity, never at its own copy of the settings.
+- New checks: `RippleReach(min_px, max_px)` (how far a ripple 1 px or taller got from where the first ripple since the
+  mark started, server springs), `WavesMatchLate(client)` (the window's springs = the server's at the tick it had
+  stepped to; exact for the host's window, a guest's drift a little because its world near the player lags),
+  `WaveGravity(client)` (the window stepped at the server's gravity on every compared tick).
+- Scripts (12 new; the slab and dive counts are counted from the start of the dig / the walk-off, so they don't depend
+  on when the body lands): `gravity-splash-moon` (177 drops; 0 before S2), `-mars` (226; 0), `-heavy` (423; 303: a
+  guard), `-crush` (334; 192). `gravity-player-splash-moon`, `-mars` (0 before S2), `-heavy`, `-crush` (guards: the
+  player's splash speed stops at Earth's). `gravity-waves-moon` (`RippleReach` ≤ 12 px one second after the kick: 9;
+  19 with the setting off), `gravity-waves-heavy` (≥ 26: 31; 18 off). `net-gravity-waves` (2 clients, the host picks
+  the Moon mid-ripple: `WaveGravity` for both windows, `WavesMatchLate` for the host's; fail-first with the windows
+  stepping at 1 g: 90 of 90 ticks at the wrong gravity). `gravity-moon-no-false-alarm` (float-boat at 0.16 g: the
+  drop's splash stands 24+ px above the sea for more than 30 ticks; before S2 #12 fired at tick 59, now 0 events).
+- `splash` at 2.5 and 4 g counts 0 because the slab lands before its dig ends (its count starts after the dig): the
+  audit's "0 drops at 2.5 g" was that, not the depth window; `gravity-splash-heavy` counts from the dig.
+- `moon-big-pool-swim`: on the Moon a swimmer bobbing out and falling back now splashes, and 17 drops land on top of
+  the tank's walls; its end count reaches ±140 px (was ±100) and `WaterTotal` proves nothing is lost.
+
+### Fix run 13: the sea-top read is faster, and timing checks don't fail the debug test
+- Speed (same behaviour, less time): the "sea's surface from the sky" read (`floating/beside_ceiling.rs`
+  `column_top_open`, used round every floating body and every player, ~200 rows of air per column) now finds each
+  column's chunk once per 64 rows (`floating/column_read.rs`, plus `PixelMask::chunk_bits`) instead of once per pixel.
+  Unit tests: the column read equals `World::get_cell` + `PixelMask::contains` for every pixel of a messy world (sky,
+  ceiling, below the bottom, both ends of the strip), and the new sea-top read gives the old one's answer in every
+  column from 12 starting rows. Every `--all` fingerprint is identical (255 scripts). `harbour-soak --cost` (play
+  build, 4 alternating rounds, medians): floating work avg 0.66 → 0.45 ms, players 118 → 53 µs, server tick avg
+  1.61 → 1.35 ms, p50 1.12 → 0.77 ms. Floating is still about twice P1's 0.2 ms: the waterline beside each piece
+  (~0.19 ms) and flooding (~0.17 ms) are what's left.
+- Timing checks: `TickBudget` is the only check that reads the PC's clock (`TIMING_CHECKS` in `lib.rs`; every other
+  check counts things that repeat exactly). The debug `every_script_passes` test prints a script that fails ONLY on
+  timing checks as `TIMING (not gated in this debug test; …)` and goes on; any other failure still fails it, and its
+  panic message now names every failed script on its first line (all scripts run first). The release harness
+  (`sa_harness --all`, the gates' harness step) still fails a script on `TickBudget`.
+- Later the same day (scripts side by side): the debug test no longer plays the scripts at all (it became
+  `every_script_loads`, see "Running many scripts"), so the `TIMING (not gated …)` line is gone. `--all` now runs
+  `TickBudget` scripts alone first, and prints `TIMING only: …` under a script that failed only on timing checks
+  (still a FAIL: rerun it alone).
+
+### One kind of body, slice 2: rooms by shape (plan G-0045; `body_checks.rs`)
+- Any closed body (not only things made as ships) gets rooms by its shape when it is made (`sa_server`
+  `floating/body_rooms.rs`): a pre-check (size, a pocket of at least `bodies.room_min_px`), a queue
+  (`bodies.room_builds_per_tick`), and the matter-inside rule (sand or rock inside: not a room; water inside: room
+  water). Every pre-existing script prints main's exact fingerprint both with no flag and with `--body-model today`
+  (264 lines, `bench/agent/fingerprints.sh`).
+- New checks (`body` = `Ship` or `Piece(n)`, the scenario's loose piece n; the `Peak` ones sample Piece(0..3) every
+  tick): `BodyRooms`, `BodyRoomWater`, `BodyRoomWaterPeak`, `BodySubmergedPeak`, `BodyTilt`, `BodySunk`,
+  `BodyIsPiece`; the room finder's counts `BodiesWithRooms`, `RoomPrechecks`, `RoomBuilds(min, max, per_tick_max)`,
+  `RoomsRefused`, `RoomWaterIn`, and `WetSettled` (bodies that settled with their room water).
+- Scenario pieces can be drawn: `LoosePiece.layout` (ship letters, or `"RAFT"`, `"RAFT_KEEL"`, `"HALF_BOAT_L"`,
+  `"HALF_BOAT_R"`; no seat or thruster). The test tools `OpenHole`, `Tip` and `FillRoom` take `ship: 100` for the
+  scenario's first loose piece, 101 for the second… (no new message).
+- Scenarios `raft-lab` (the harbour quay, a two-room planks raft and a one-room stone-keel raft in a stone pool),
+  `boat-halves` (float-lab's basin, the harbour boat's hull in two loose halves), `flooded-chunk` (a hollow rock
+  with water sealed inside, on a neck).
+- Scripts (each FAILS with `--body-model today`, except the guard): `raft-sealed-stays-dry` (60 s dry, ~47% under),
+  `raft-floods` (a side hole: the left room floods within 1 s, lists ≥ 5° toward it, stays afloat), `raft-keel-sinks`
+  (floods, under within 20 s, settles on the pool floor WITH its water: the plan's `raft-settles-with-water`),
+  `raft-keel-unsinkable` (ships can't sink: ≤ 90% under for 60 s), `raft-sunk-stays-body` (⚠ `bodies.wet_settle`:
+  stay a body), `boat-halves-keep-rooms` (a hole floods only one half), `flooded-cave-breaks-off` (256 px of world
+  water become room water the tick the chunk breaks off), `rubble-no-rooms` (guard: a solid tower is pre-checked,
+  never built).
+### Gravity everywhere, slice S3: Dumby at a gravity, one F5 group, the `gravity-today` preset
+- **The game window takes `--gravity <g>`** (`apps/mq_client/src/gravity_flag.rs`): it sets the planet's gravity on
+  EVERY new world (the first load, Dumby's resets, an F1 scenario, a loaded save), as the F5 Moon button would, so a
+  Dumby night stays at its gravity. Held to 0.05-5 g. Dumby's focus files may say `gravity: 0.16`
+  (`bench/dumby/focus/harbour-moon.md`, `harbour-heavy.md` at 2.5); `dumby.py --gravity` overrides; the text view's
+  first line, the run's label ("bot at 0.16 g") and the night table's `gravity` row say it.
+- **F5 → Movement → "Gravity follows"** (`debug_panel/gravity_follows.rs`): every setting that makes a system follow
+  gravity in one place (the boats' model, float drag, slosh, waves, splashes, water flow, sky sand, thrust, and your
+  `dev.detectors_follow_gravity`), plus "all on (default)" / "all off (as before)" buttons for the four laws gravity
+  everywhere added. The rows keep their keys and their places on their own tabs. A test checks every
+  `Follows::Setting` row of the law table is in the group.
+- **`presets/gravity-today.ron`**: the defaults with those four laws off (the game before 22 Dec), for side-by-side
+  comparing. Like every preset it also sets gravity back to 1 g: load it first, then press Moon.
+- Script (1 new): `gravity-today-preset` (fall-lab, 2 s of play, the preset, then the Moon: the slab throws 0 drops, as
+  before S2; the same script with the `defaults` preset throws 324). Found on the way (not fixed here): loading ANY
+  preset before fall-lab's first tick breaks 13 slabs off its walls; after 2 s of play nothing breaks.

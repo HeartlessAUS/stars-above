@@ -1,0 +1,37 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. The HOST half of the Spike 1 M3 two-window check in the harbour (plan G-0024 F3): run it in
+// an agent window that hosts over UDP, then start the guest half in a second agent window a few seconds later:
+//   cargo run --profile play --target-dir target/agent -p mq_client -- --agent --host 7792 --script net-harbour-host
+//   cargo run --profile play --target-dir target/agent -p mq_client -- --agent --join 127.0.0.1:7792
+//       --settings target/agent/settings-guest.ron --script net-harbour-guest
+// Pictures: target/agent/shots/net-harbour-host/ and net-harbour-guest/. Without a window
+// (cargo run -p sa_harness -- net-harbour-host) it just plays alone and passes. The headless two-client version with
+// the checks is net-harbour.
+#![enable(implicit_some)]
+(
+    title: "Two windows in the harbour: the host's half (dig the boat, it sinks)",
+    description: "Spike 1 M3 run 6b F3, host side. The guest appears on the quay where the host starts. While the boats settle the guest window joins; the host then walks through the boat's cabin onto the bow deck, digs out the bow's hull below the waterline (1.5 s), walks back to the quay and watches the boat flood and sink, taking pictures; then waits for the guest's last pictures before closing. Nothing is made or lost.",
+    scenario: "harbour",
+    steps: [
+        Debug(GuestSpawn(ScenarioStart)),
+        Wait(1800),                                           // the boats settle; the guest window joins (measured:
+                                                              // ~20 s after this window starts), so wait 30 s
+        Screenshot("host, on the quay with the guest"),
+        Hold(Left),
+        WaitUntil(MovedX(min: -9999, max: -250), 400),        // through the cabin onto the bow deck
+        Release(Left),
+        Wait(30),
+        Screenshot("host, on the bow deck"),
+        AimStart(-276, 15),
+        Hold(Dig), Wait(90), Release(Dig),                    // as net-harbour: a 1.5 s dig sinks it reliably
+        Screenshot("host, the hole dug, the bow hold flooding"),
+        Hold(Right), Wait(120), Release(Right),               // back onto the quay, the boat still in view
+        Screenshot("host, back on the quay, the bow going down"),
+        WaitUntil(ShipSunk(true), 3600),
+        Wait(60),
+        Screenshot("host, sunk"),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+        Wait(900),                                            // the guest takes its last pictures
+    ],
+)

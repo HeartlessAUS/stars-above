@@ -11,7 +11,7 @@
 //!        ▼
 //!   crumbs land; a cell of them packs after `crumbs.pack_after_s` (sa_sim crumbs.rs); they never fade (A-bg2)
 //!        ▼  every tick, per player, a local search round the player's box (only where the sim has crumbs)
-//!   `crumbs.collect_px` (64) or more within `crumbs.collect_radius_px` (48, about your mining reach) of the box?
+//!   `crumbs.collect_px` (64) or more within `crumbs.collect_radius_px` (24; 48 before the crumbs rumble) of the box?
 //!        ▼ yes: the nearest 64 leave the world as a HAUL
 //!   pulled towards the player for `crumbs.collect_s` (drawn as dots in the particle frame, every window sees them)
 //!        ▼
@@ -58,7 +58,10 @@ pub struct CrumbsTuning {
     /// A block's worth: this many crumbs near a player are collected at once (64 = a block's pixels). 0 = never
     /// collect (then mining crumbs fade again, the M3 rule).
     pub collect_px: u32,
-    /// How close (px) to a player's box a crumb must be to count (Hearty: "a tiny range around the player").
+    /// How close (px) to a player's box a crumb must be to count (Hearty: "a tiny range around the player"). 24 since
+    /// the crumbs rumble (I-0162; Hearty: the rumble "allows our pickup range to go back down"), measured on
+    /// crumbs-cut: with the rumble on, 24 px keeps a 2-block tunnel 87% open and a 2-block pit beside you 89% open 3 s
+    /// after mining; 12 leaves the pit full. It was 48 (about your mining reach, Hearty 22 Dec) before the rumble.
     pub collect_radius_px: f64,
     /// How long (s) the collected crumbs take to fly into the player (0 = at once).
     pub collect_s: f64,
@@ -68,16 +71,31 @@ pub struct CrumbsTuning {
     /// Collect every loose crumb, not only those mining dropped (off). On also takes rubble from collapses and
     /// poured crumbs (a test bench's heap goes into your tally).
     pub collect_any: bool,
+    // ---- Crumbs rumble (idea I-0162; `rumble.rs`). Appended. ----
+    /// While someone mines, loose crumbs near the mining point shuffle sideways (on, Hearty: "crumbs are effected by
+    /// mining, rumble randomly, move left and right a few pixels"), so a cut opens instead of staying full.
+    pub rumble: bool,
+    /// The furthest (px) one crumb moves sideways in one shake (2; 0 = none).
+    pub rumble_px: u32,
+    /// How far (px) from the mining point crumbs are shaken (48, the default collect radius before the rumble:
+    /// about your mining reach).
+    pub rumble_radius_px: f64,
+    /// Ticks between shakes (4: 15 a second).
+    pub rumble_every_ticks: u32,
 }
 
 impl Default for CrumbsTuning {
     fn default() -> Self {
         CrumbsTuning {
             collect_px: 64,
-            collect_radius_px: 48.0, // Hearty (22 Dec): about your mining reach, so crumbs fly to you as you mine
+            collect_radius_px: 24.0, // I-0162: measured with the rumble on; was 48 (Hearty, 22 Dec)
             collect_s: 0.3,
             pack_after_s: 10.0,
             collect_any: false,
+            rumble: true,
+            rumble_px: 2,
+            rumble_radius_px: 48.0,
+            rumble_every_ticks: 4,
         }
     }
 }
@@ -107,6 +125,18 @@ pub struct CrumbStats {
     /// The last tick's collection search: pixels read and time taken (µs).
     pub searched_px: u32,
     pub search_us: u32,
+    // ---- Crumbs rumble (idea I-0162, `rumble.rs`). Appended. ----
+    /// Crumbs the rumble has moved since the start (one per crumb per shake), and the pixels they moved.
+    pub rumbled: u64,
+    pub rumbled_px: u64,
+    /// Shakes since the start (ticks the rumble ran with someone mining).
+    pub rumble_shakes: u64,
+    /// The last shake: crumbs looked at and moved.
+    pub rumble_looked: u32,
+    pub rumble_moved: u32,
+    /// Mining points the rumble was handed for a player who wasn't mining on that tick (always 0; anything else is a
+    /// bug that would keep crumbs jittering and chunks awake: detector #14 watches it). They are never shaken.
+    pub rumble_strays: u64,
 }
 
 impl Default for CrumbStats {
@@ -120,6 +150,12 @@ impl Default for CrumbStats {
             pulling: 0,
             searched_px: 0,
             search_us: 0,
+            rumbled: 0,
+            rumbled_px: 0,
+            rumble_shakes: 0,
+            rumble_looked: 0,
+            rumble_moved: 0,
+            rumble_strays: 0,
         }
     }
 }
@@ -156,6 +192,9 @@ pub(crate) struct CrumbState {
     due: BTreeSet<PlayerId>,
     /// The last particle frame carried haul dots (so one more frame clears them when the hauls end).
     dots_sent: bool,
+    /// Crumbs rumble (I-0162, `rumble.rs`): this tick's mining points, (player, x, y), noted while the players' tools
+    /// run and used up by the shake in the same tick (so the rumble stops the tick mining stops).
+    pub(crate) rumble_spots: Vec<(PlayerId, f64, f64)>,
 }
 
 /// One block's worth of collected crumbs: how many pixels of each material (index = material id).

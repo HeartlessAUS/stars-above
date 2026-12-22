@@ -9,7 +9,7 @@
 //! numbers `walk_to` and `dig_at` take.
 //!
 //! ```text
-//!  tick 5321 | scenario harbour | resets 2 | 88 s
+//!  tick 5321 | scenario harbour | gravity 0.16 g (Moon) | resets 2 | 88 s
 //!  you: x -120 y -8 | on the ground | swimming: no | riding: no | aboard: ship 1 | can board: no
 //!  speed: vx 0 vy 0 px/s | inside rock: no | inside a piece: no
 //!  water within 64 px: 1234 px; its top from y -10 to y -6 (spread 4 px)
@@ -63,9 +63,10 @@ pub fn view(s: &Session, x: &Extras) -> String {
     let ship = |id: Option<u32>| id.map_or("no".to_string(), |i| format!("ship {i}"));
     let mut lines = vec![
         format!(
-            "tick {} | scenario {} | resets {} | {:.0} s",
+            "tick {} | scenario {} | gravity {} | resets {} | {:.0} s",
             s.tick_count(),
             s.scenario_name,
+            sa_server::gravity_label(s.tuning().planet_g), // gravity S3 (G-0049): a night's views say the gravity
             x.resets,
             x.seconds
         ),

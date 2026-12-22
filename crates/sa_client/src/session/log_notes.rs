@@ -46,6 +46,7 @@ impl Session {
             RecEvent::Saved => "the world was saved (flying particles landed first)".to_string(),
             RecEvent::MaterialsReloaded { .. } => "data/materials.ron was reloaded".to_string(),
             RecEvent::Driftmail(on) => format!("driftmail {}", if *on { "on" } else { "off" }),
+            RecEvent::View(v) => v.words(), // fix run 10c
         };
         self.log_note(what);
     }

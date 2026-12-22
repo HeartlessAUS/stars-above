@@ -52,7 +52,7 @@ use crate::physics::Drive;
 use crate::piece::Pose;
 use crate::place::{Place, transfer};
 use crate::player::{PLAYER_H, PLAYER_W, Player, box_blocked, box_in_piece};
-use crate::{BodyKind, Piece, Server, obstacle_of};
+use crate::{BodyCaps, BodyKind, Piece, Server, obstacle_of};
 use sa_net::{PlayerId, PlayerInput, PlayerState, ShipControls};
 use sa_world::{BLOCK_PX, shortest_dx};
 use std::collections::{BTreeMap, BTreeSet};
@@ -143,6 +143,17 @@ pub struct Ships {
 }
 
 impl Ships {
+    /// Plan G-0045: was piece `id` made as a ship (from a layout, or a saved one)? One of the facts
+    /// `crumble/caps.rs` decides a body's capabilities from.
+    pub(crate) fn made_as_ship(&self, id: u32) -> bool {
+        self.ships.contains_key(&id)
+    }
+
+    /// Plan G-0045: every ship's piece id, in id order (`crumble/caps.rs` lists bodies from these and the pieces).
+    pub(crate) fn ship_ids(&self) -> impl Iterator<Item = u32> + '_ {
+        self.ships.keys().copied()
+    }
+
     /// The ship player `id` is riding, if any.
     pub fn riding(&self, id: PlayerId) -> Option<u32> {
         self.riders.get(&id).map(|r| r.ship)
@@ -252,7 +263,10 @@ impl Server {
             &self.tuning,
             &self.world,
         );
-        self.register_rooms(id, &picture, &shape.doors); // Spike 1 M3 (D1): `floating/rooms.rs`
+        // Plan G-0045 (`crumble/caps.rs`): a body made as a ship gets rooms (slice 1: always, as before).
+        if BodyCaps::decide(true, false, &self.tuning.bodies).rooms {
+            self.register_rooms(id, &picture, &shape.doors); // Spike 1 M3 (D1): `floating/rooms.rs`
+        }
         self.ships.ships.insert(
             id,
             Ship {
@@ -541,7 +555,8 @@ impl Server {
         let groups = (self.ships.ships.keys())
             .map(|&s| (s, self.ships.crates_of(s)))
             .collect();
-        self.crumble.set_ships(groups);
+        self.crumble.set_drag_groups(groups);
+        self.refresh_walk_aboard(); // plan G-0045: the bodies with a frame to walk aboard in (`crumble/caps.rs`)
     }
 
     /// Step 5 of the tick (see the file header): every rider's box to their ship's seat, moving with the ship. A

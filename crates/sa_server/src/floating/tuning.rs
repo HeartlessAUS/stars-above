@@ -23,7 +23,7 @@
 //! **Slice C: density and buoyancy** (the fields below `aboard`): how a piece's mass comes from its materials, whether
 //! water holds things up, how strongly it slows them, and whether a floating piece may settle into blocks.
 
-use sa_net::{AboardFrame, DensityModel, FloatingModel, JumpOff, SeatExit};
+use sa_net::{AboardFrame, DensityModel, FloatGravityModel, FloatingModel, JumpOff, SeatExit};
 
 /// M3's world settings. Saved with the world as part of [`Tuning`], so `#[serde(default)]` like it: a save from
 /// before M3 loads with these defaults.
@@ -123,6 +123,28 @@ pub struct FloatingTuning {
     /// aren't walls) and no water in it stops being a room when a dig leaves it so (`floating/dig.rs`). Off = before
     /// fix run 10a: rooms stay for ever, so a cabin with its roof dug away still drew its dark room on the deck.
     pub wall_less_rooms_go: bool,
+    /// Fix run 11 (E-0070, E-0071): the "floating piece keeps turning" watch (`FloatingStats::spin_turns`, detector
+    /// #13) counts a piece's turning only once no player has touched it for this long (s; 0 = count every turn, as
+    /// fix run 10a built it). WHY: Hearty jumping on and swimming against the small planks block rolled it a whole
+    /// turn in a couple of seconds, a fair tumble the detector reported as a windmill. Watching only: nothing moves
+    /// differently.
+    pub spin_watch_hands_off_s: f64,
+    /// Gravity everywhere S1 (G-0049): how floating feels gravity. Real (default): the water's push and weight both
+    /// grow with gravity, so things float at the same level on every planet and only the timing changes. ⚠ Arcade:
+    /// the water pushes as if at 1 g, so heavy planets sink boats and light ones lift them high (Hearty's reports
+    /// expected that; it isn't real physics). See [`FloatingTuning::push_factor`].
+    pub gravity_model: FloatGravityModel,
+    /// Gravity everywhere S1: water drag on floating bodies × √g (on, default), so a boat's bob dies away in the same
+    /// number of bobs on every planet. Off = before S1: the drag tuned at 1 g everywhere, which on the Moon is so
+    /// strong that a dropped boat sinks in and stops dead with no bob (measured, plan G-0049's audit).
+    pub drag_follows_gravity: bool,
+    /// Gravity everywhere S1: the room water's slosh lag (`slosh_lag_s`) × 1/√g (on, default): water in a hold runs
+    /// across slower on light planets and faster on heavy ones. Off = before S1: 0.3 s everywhere.
+    pub slosh_follows_gravity: bool,
+    /// Gravity everywhere S1 (detector #15): how long (s; 2 default, 0.5–30) a floating body must have been still
+    /// before the "floats at the wrong depth" watch compares its depth with its weight (`floating/depth_watch.rs`).
+    /// Watching only: nothing moves differently.
+    pub depth_watch_still_s: f64,
 }
 
 impl Default for FloatingTuning {
@@ -153,6 +175,11 @@ impl Default for FloatingTuning {
             dug_holes_stay_outside: true,
             slope_buoyancy_px: 48,
             wall_less_rooms_go: true,
+            spin_watch_hands_off_s: 2.0,
+            gravity_model: FloatGravityModel::Real,
+            drag_follows_gravity: true,
+            slosh_follows_gravity: true,
+            depth_watch_still_s: 2.0,
         }
     }
 }
@@ -190,6 +217,35 @@ impl FloatingTuning {
     /// Run 5a (E0): can a player's dig cut a ship's hull (Spike 1 and the setting both say so)?
     pub fn ships_dig_on(&self) -> bool {
         self.spike1() && self.ships_diggable
+    }
+
+    /// Gravity everywhere S1 (G-0049): what the water's push on a floating body is multiplied by on a planet of
+    /// `planet_g` (in g). Real model: exactly 1 (the push is the live pull × the water pushed aside, like weight, so
+    /// the float level stays the same everywhere). ⚠ Arcade: 1 / planet_g, so the push is the one Earth's gravity
+    /// would give while weight still grows with g: at 2.5 g a boat needs 2.5× the water under it and sinks. Exactly
+    /// 1.0 at 1 g either way, so Earth's fingerprints don't move. WHY a floor on planet_g: at 0 g there is no pull at
+    /// all (the push is 0 × this), and the floor keeps the factor finite so 0 × it stays 0, never NaN.
+    pub fn push_factor(&self, planet_g: f64) -> f64 {
+        match self.gravity_model {
+            FloatGravityModel::Real => 1.0,
+            FloatGravityModel::Arcade => 1.0 / planet_g.max(crate::gravity_here::TIMING_MIN_G),
+        }
+    }
+
+    /// Gravity everywhere S1: what the water drag on a floating body is multiplied by here: √g with
+    /// `drag_follows_gravity` on (the default) and the real model, else exactly 1 (before S1). WHY √g: a bob's
+    /// speed grows with √g, so drag × √g damps it away in the same number of bobs on every planet. WHY 1 with
+    /// arcade: the water then pushes as at 1 g, so its bob is Earth's and so is the drag that calms it.
+    pub fn drag_factor(&self, here: &crate::gravity_here::GravityHere) -> f64 {
+        let on = self.drag_follows_gravity && self.gravity_model == FloatGravityModel::Real;
+        here.scale_when(&crate::gravity_here::FLOAT_DRAG, on)
+    }
+
+    /// Gravity everywhere S1: the room water's slosh lag here, seconds: `slosh_lag_s` × 1/√g with
+    /// `slosh_follows_gravity` on (the default), else `slosh_lag_s` (before S1). Exactly `slosh_lag_s` at 1 g.
+    pub fn slosh_lag_here(&self, here: &crate::gravity_here::GravityHere) -> f64 {
+        self.slosh_lag_s
+            * here.scale_when(&crate::gravity_here::SLOSH_LAG, self.slosh_follows_gravity)
     }
 }
 
@@ -242,6 +298,24 @@ pub struct AboardTuning {
     /// it and to the sides, when the usual spots beside the ship are blocked (`ship.rs` `nearest_exit_near_seat`).
     /// Nothing free that close: you stay seated and the HUD says there's no room. 0 = off (before fix run 7).
     pub exit_search_px: i64,
+    /// Fix run 11 (E-0072): a player aboard is lifted out of the WORLD's ground (a hillside a sunk ship lies on)
+    /// along the world's up (on, default), not the ship's own up (off: before fix run 11). On a boat lying at 57° the
+    /// ship's up runs along inside the hill, so the old lift carried Hearty 3 px a tick through the ground for ever.
+    pub unstick_world_up: bool,
+    /// Fix run 11 (E-0072): when a player has left a ship's outline but their spot in the world is blocked, how far
+    /// (px) round it to look for the nearest free spot to step off onto. 0 = off (before fix run 11: stay aboard).
+    pub leave_search_px: i64,
+    /// Fix run 11 (E-0072): a player aboard this far (px) outside their ship's picture with no free spot in reach is
+    /// put back on the planet anyway, where the ground pushes them out straight up (logged). 0 = off: kept aboard
+    /// for ever, as before fix run 11 (detector #8 "lost aboard" at 64 px).
+    pub lost_px: i64,
+    /// Fix run 11 (the 43 px pillar in E-0072's session): a player aboard pushes the world's water out of the same
+    /// box the world sees them in, standing on their feet (on, default). Off: run 4's box round their middle, which
+    /// on a tilted ship sits a few px to one side; water flowed into that strip and was pushed up over and over.
+    pub push_world_box: bool,
+    /// Fix run 11 (F): the test bench's `PutOnDeck` puts the player on whichever side of the ship faces up in the
+    /// world (on, default: the keel of a capsized boat); off, always on the ship's own roof (under a capsized hull).
+    pub deck_world_up: bool,
 }
 
 impl Default for AboardTuning {
@@ -261,6 +335,11 @@ impl Default for AboardTuning {
             enter_reach_px: 2,
             unstick_px: 3,
             exit_search_px: 32,
+            unstick_world_up: true,
+            leave_search_px: 16,
+            lost_px: 32,
+            push_world_box: true,
+            deck_world_up: true,
         }
     }
 }
@@ -300,12 +379,14 @@ mod tests {
         let text = ron::to_string(&t).unwrap();
         let part = ",floating:(model:Spike0,aboard:(frame:Ship,feel:100.0,feel_smoothing_s:0.25,\
                     jump_off:Keep,player_weight:1.0,air_reach_px:48,leave_margin_px:4,player_weight_space:0.05,exit_mode:Auto,\
-                    push_water:true,snap_to_deck:true,enter_reach_px:2,unstick_px:3,exit_search_px:32),\
+                    push_water:true,snap_to_deck:true,enter_reach_px:2,unstick_px:3,exit_search_px:32,\
+                    unstick_world_up:true,leave_search_px:16,lost_px:32,push_world_box:true,deck_world_up:true),\
                     density_model:PerMaterial,buoyancy:true,water_drag:1.0,settle_afloat:false,\
                     room_water_weight:true,slosh_lag_s:0.3,leak_speed:1.0,leak_k:0.03,leak_cap:32,settle_on_ships:false,\
                     ships_diggable:true,dig_every_ticks:6,ships_can_sink:true,unsinkable_max_pct:90.0,room_water_min_g:0.1,\
                     own_splash_px:0,own_splash_speed:30.0,water_out_beside:true,back_hole_rate:0.125,beside_max_rise_px:3,dug_holes_stay_outside:true,\
-                    slope_buoyancy_px:48,wall_less_rooms_go:true)";
+                    slope_buoyancy_px:48,wall_less_rooms_go:true,spin_watch_hands_off_s:2.0,\
+                    gravity_model:Real,drag_follows_gravity:true,slosh_follows_gravity:true,depth_watch_still_s:2.0)";
         assert!(text.contains(part), "{text}");
         let back: Tuning = ron::from_str(&text).unwrap();
         assert_eq!(back.floating, t.floating);
@@ -315,7 +396,8 @@ mod tests {
              room_water_weight:true,slosh_lag_s:0.3,leak_speed:1.0,leak_k:0.03,leak_cap:32,settle_on_ships:false,\
              ships_diggable:true,dig_every_ticks:6,ships_can_sink:true,unsinkable_max_pct:90.0,room_water_min_g:0.1,\
              own_splash_px:0,own_splash_speed:30.0,water_out_beside:true,back_hole_rate:0.125,beside_max_rise_px:3,dug_holes_stay_outside:true,\
-             slope_buoyancy_px:48,wall_less_rooms_go:true",
+             slope_buoyancy_px:48,wall_less_rooms_go:true,spin_watch_hands_off_s:2.0,\
+             gravity_model:Real,drag_follows_gravity:true,slosh_follows_gravity:true,depth_watch_still_s:2.0",
             "",
         );
         let back: Tuning = ron::from_str(&slice_b).unwrap();

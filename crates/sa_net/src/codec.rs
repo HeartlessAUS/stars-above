@@ -270,6 +270,17 @@ mod tests {
                     px: 192,
                 }],
             }),
+            // Gravity everywhere S2: wave kicks with the gravity they stepped at (the Moon's, 0.16 g).
+            ServerMsg::Waves {
+                tick: 99,
+                kicks: vec![crate::WaveKick {
+                    x: 40,
+                    y: 300,
+                    width: 6,
+                    strength: -512,
+                }],
+                g: crate::wave_g_to_wire(0.16),
+            },
         ]
     }
 
@@ -287,16 +298,21 @@ mod tests {
         }
         assert_eq!(
             (PROTOCOL_VERSION, h),
-            (20, WIRE_HASH_20),
+            (25, WIRE_HASH_25),
             "the wire changed: move PROTOCOL_VERSION and re-measure (new hash {h:#018x})"
         );
     }
 
-    /// The wire hash measured for protocol version 20 (background walls part B: `ServerMsg::Collected` appended to the
-    /// sample above). 19 measured 0xb9c5_fc2d_8c8b_f984 (background walls: `ChunkBack` and `ShipBack` appended); 18
-    /// measured 0x82d4_6c84_36bd_16ba (run 5b: the same as 16's; 18 moved for the `Tuning` bytes, which this sample
-    /// carries as opaque bytes).
-    const WIRE_HASH_20: u64 = 0x3aa6_4469_d9ff_2ba5;
+    /// The wire hash for protocol version 25 (gravity everywhere S1: only `Tuning.floating` grew, which this sample
+    /// carries as opaque bytes, so it's 22's number). 24 (bodies slice 1) and 23 (crumbs rumble, I-0162: only
+    /// `Tuning.crumbs` grew) were 22's number too. 22 measured 0xd2f4_f64a_3d44_e741 (gravity everywhere S2:
+    /// `ServerMsg::Waves` gained `g`, and a `Waves` sample is appended above; before S2 the sample had none). 21
+    /// measured 0x3aa6_4469_d9ff_2ba5 (fix runs 10a and 10c: only `Tuning` grew, which this sample carries as opaque
+    /// bytes, so it's 20's number). 20 measured 0x3aa6_4469_d9ff_2ba5 (background walls part B:
+    /// `ServerMsg::Collected` appended to the sample above). 19 measured 0xb9c5_fc2d_8c8b_f984 (background walls:
+    /// `ChunkBack` and `ShipBack` appended); 18 measured 0x82d4_6c84_36bd_16ba (run 5b: the same as 16's; 18 moved for
+    /// the `Tuning` bytes, which this sample carries as opaque bytes).
+    const WIRE_HASH_25: u64 = 0xd2f4_f64a_3d44_e741;
 
     #[test]
     fn every_server_message_round_trips_and_encoded_len_is_exact() {

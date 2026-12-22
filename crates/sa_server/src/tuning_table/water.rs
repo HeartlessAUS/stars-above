@@ -12,7 +12,22 @@ pub(super) fn rows() -> Vec<TuningRow> {
     rows.extend(waves());
     rows.extend(currents());
     rows.extend(player_and_water()); // fix run 2 (G-0032): E-0007, I-0135
+    rows.extend(gravity_follows()); // gravity everywhere S2 (G-0049)
     rows
+}
+
+/// Gravity everywhere S2 (G-0049): the water surface follows the planet's gravity (`gravity_here.rs`, the law
+/// table's S2 rows). Set-only rows under More; slice S3 gathers every "follows gravity" row into one F5 group.
+fn gravity_follows() -> Vec<TuningRow> {
+    vec![
+        TuningRow::switch("water.waves_follow_gravity", |t| &mut t.water.waves_follow_gravity)
+            .label("waves follow gravity (!)")
+            .help("On (default): surface ripples roll slower on a light planet and faster on a heavy one (the springs pull back and spread × g, so a ripple runs at √g; the same everywhere at 1 g). Off: Earth's waves on every planet, as before gravity S2.")
+            .risk("off: ripples on the Moon run as fast as on Earth"),
+        TuningRow::switch("water.splashes_follow_gravity", |t| &mut t.water.splashes_follow_gravity)
+            .label("splashes follow gravity")
+            .help("On (default): the splash speed, the wave-kick speed, the lone-drip cap and the floating bodies' own-splash speed × √g, and on heavy planets the splash depth window × √g, so the same drop splashes about the same on every planet (exactly as before at 1 g). Off: Earth's numbers, so nothing splashes on the Moon or Mars and fast bodies throw fewer drops on heavy planets."),
+    ]
 }
 
 /// The player and water (fix run 2, G-0032): falling water carries you down (E-0007) and water flows past a player

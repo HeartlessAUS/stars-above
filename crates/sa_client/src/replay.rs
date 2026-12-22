@@ -35,6 +35,8 @@ pub struct Replay {
     first_difference: Option<u64>,
     /// Things worth knowing (a changed preset, driftmail with no outbox…).
     pub warnings: Vec<String>,
+    /// Fix run 10c: the newest recorded view (zoom, free camera) the window hasn't taken yet ([`Replay::take_view`]).
+    view: Option<crate::view_events::ViewEvent>,
 }
 
 /// What a replay found.
@@ -123,8 +125,15 @@ impl Replay {
             ticks: 0,
             first_difference: None,
             warnings,
+            view: None,
         };
         Ok((replay, session))
+    }
+
+    /// Fix run 10c: the newest recorded view the replay has reached since the last call (the agent window applies it
+    /// to its camera; headless replays ignore it). None if no view event came.
+    pub fn take_view(&mut self) -> Option<crate::view_events::ViewEvent> {
+        self.view.take()
     }
 
     /// Read a recording from `path`: a `.rec` file, or a folder holding one ([`find_recording`]): a report folder
@@ -162,6 +171,9 @@ impl Replay {
                 }
                 Some(Err(e)) => return Err(e),
                 Some(Ok(ReplayItem::Event(e))) => {
+                    if let crate::recorder::RecEvent::View(v) = &e {
+                        self.view = Some(*v); // fix run 10c: for the window; the server never sees it
+                    }
                     if let Some(w) = s.replay_event(&e, self.outbox.as_deref()) {
                         self.warnings.push(w);
                     }

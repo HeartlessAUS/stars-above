@@ -85,6 +85,7 @@ impl Crumble {
         }
         let (mut bitmap, pose) = (p.bitmap.clone(), p.pose);
         let mut moved = 0;
+        let mut cut = Vec::new(); // plan G-0045 slice 2: what left a body with rooms (its rooms' dig rule)
         for (x, y) in inside {
             let Some((lx, ly)) = pixel_under(&bitmap, pose, x, y) else {
                 continue;
@@ -103,8 +104,12 @@ impl Crumble {
             dirty.insert(world.chunk_of(tx, ty));
             self.disturbed.push((tx, ty)); // a change: held generated sand near it lets go (Q-0019)
             moved += 1;
+            cut.push((lx, ly));
         }
         if moved > 0 {
+            if self.rooms.contains_key(&id) {
+                self.room_cuts.push((id, cut));
+            }
             self.reshape(id, bitmap, table, hold_px);
         }
         moved

@@ -552,8 +552,16 @@ fn hash(t: &Tuning) -> u64 {
             f.back_hole_rate,
             f.beside_max_rise_px,
             f.dug_holes_stay_outside,
-            f.slope_buoyancy_px,  // fix run 10a (E-0058), after fix run 9's
-            f.wall_less_rooms_go, // fix run 10a (E-0059)
+            f.slope_buoyancy_px,      // fix run 10a (E-0058), after fix run 9's
+            f.wall_less_rooms_go,     // fix run 10a (E-0059)
+            f.spin_watch_hands_off_s, // fix run 11 (E-0070/E-0071)
+        ),
+        // Gravity everywhere S1 (G-0049), after fix run 11's: the 16th and last slot of this tuple (nest the next).
+        (
+            f.gravity_model,
+            f.drag_follows_gravity,
+            f.slosh_follows_gravity,
+            f.depth_watch_still_s,
         ),
     ));
     let floating_tail = tail.len();
@@ -565,6 +573,8 @@ fn hash(t: &Tuning) -> u64 {
     // Background walls part B appended `mining` and `crumbs` after it: part of the tail too.
     tail.extend(sa_net::codec::to_bytes(&t.mining));
     tail.extend(sa_net::codec::to_bytes(&t.crumbs));
+    // Plan G-0045 slice 1 appended `bodies` after `crumbs`: part of the tail too.
+    tail.extend(sa_net::codec::to_bytes(&t.bodies));
     assert!(
         all.ends_with(&tail),
         "M3's floating settings, the sky and the permanent piece budget are the last fields"
@@ -664,6 +674,11 @@ fn hash(t: &Tuning) -> u64 {
         ),
         "a legacy command changed a mining-crumb setting"
     );
+    assert_eq!(
+        t.bodies,
+        Tuning::default().bodies,
+        "a legacy command changed a bodies setting (plan G-0045)"
+    );
     fnv64(&head)
 }
 
@@ -738,8 +753,10 @@ fn without_player_water_fields(t: &Tuning, head: &[u8], floating_tail: usize) ->
         w.head_look_px,
         w.flows_past_px,
         w.fall_push_swim_top,
-        w.flows_round_px,   // fix run 9 (E-0049), appended after fix run 3's
-        w.push_max_rise_px, // fix run 10a (E-0051/E-0065), after fix run 9's
+        w.flows_round_px,          // fix run 9 (E-0049), appended after fix run 3's
+        w.push_max_rise_px,        // fix run 10a (E-0051/E-0065), after fix run 9's
+        w.waves_follow_gravity,    // gravity everywhere S2 (G-0049), after fix run 10a's
+        w.splashes_follow_gravity, // gravity everywhere S2
     ));
     let flight = sa_net::codec::to_bytes(&(
         s.flight_model,
@@ -787,6 +804,11 @@ fn without_player_water_fields(t: &Tuning, head: &[u8], floating_tail: usize) ->
     assert_eq!(
         w.push_max_rise_px, d.push_max_rise_px,
         "a legacy command changed fix run 10a's water setting"
+    );
+    assert_eq!(
+        (w.waves_follow_gravity, w.splashes_follow_gravity),
+        (d.waves_follow_gravity, d.splashes_follow_gravity),
+        "a legacy command changed a gravity S2 water setting"
     );
     let mut out = head[..start].to_vec();
     out.extend_from_slice(&head[end_of_water..]);

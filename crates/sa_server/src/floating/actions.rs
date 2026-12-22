@@ -18,6 +18,10 @@
 use crate::Server;
 use crate::piece::Pose;
 
+/// Plan G-0045 slice 2: test-tool "ship numbers" from here on name the scenario's loose pieces (see `nth_ship`).
+/// WHY 100: no scenario has anywhere near 100 ships, and it reads plainly in a script (`OpenHole(ship: 100, ...)`).
+pub const LOOSE_FROM: u32 = 100;
+
 impl Server {
     /// The `OpenHole` tool (see `sa_net::FloatingCmd::OpenHole`): cut block (`bx`, `by`) of ship number `n`'s picture
     /// out of its hull. Its pixels leave through the ledger like dug pixels (a tool), the body is reshaped, and the
@@ -44,8 +48,14 @@ impl Server {
         self.cut_ship_pixels(id, &cut);
     }
 
-    /// The scenario's ship number `n` (0 = the first made): its piece id, if it exists.
+    /// The scenario's ship number `n` (0 = the first made): its piece id, if it exists. Plan G-0045 slice 2: numbers
+    /// from [`LOOSE_FROM`] on name the scenario's LOOSE pieces instead (100 = its first `pieces` entry), so the test
+    /// tools (`OpenHole`, `Tip`, `FillRoom`) reach a raft with rooms too, without a new message (no protocol change).
     pub(crate) fn nth_ship(&self, n: u32) -> Option<u32> {
+        if n >= LOOSE_FROM {
+            let id = *self.floating.loose.get((n - LOOSE_FROM) as usize)?;
+            return self.crumble.pieces().contains_key(&id).then_some(id);
+        }
         self.ships().get(n as usize).map(|s| s.id)
     }
 

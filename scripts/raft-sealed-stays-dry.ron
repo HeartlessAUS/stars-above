@@ -1,0 +1,25 @@
+#![enable(implicit_some)]
+// Plan G-0045 slice 2 (pass criterion 3, first half). Fail-first: with `--body-model today` (no rooms by shape) the
+// raft has no rooms, so `BodyRooms` fails and it sits lower in the water (`BodySubmergedPeak`).
+(
+    title: "Raft lab: a sealed raft stays dry for 60 s in the waves",
+    description: "Plan G-0045 slice 2: the hollow planks raft (loose piece 0, not a ship) gets two rooms by its shape. For 60 s in the harbour's waves, with the player jumping on the quay beside it, no water gets into its rooms and it floats about half under (35-55%, worked from its layout: 22.4 kg against 48 blocks of outline). Nothing made or lost.",
+    scenario: "raft-lab",
+    steps: [
+        Wait(300),                                            // the rafts drop in and settle (5 s)
+        Check(BodyRooms(body: Piece(0), min: 2, max: 2)),     // two rooms, either side of the bulkhead
+        Check(BodyRooms(body: Piece(1), min: 1, max: 1)),     // the keel raft: one room
+        Mark("sealed"),
+        Hold(Left), Wait(40), Release(Left),                  // along the quay towards the raft
+        Hold(Jump), Wait(3600), Release(Jump),                // 60 s of jumping beside it
+        Screenshot("sealed raft, dry"),
+        Check(BodyRoomWaterPeak(body: Piece(0), min: 0, max: 0)),
+        Check(BodySubmergedPeak(body: Piece(0), min_pct: 35, max_pct: 55)),
+        Check(BodyIsPiece(body: Piece(0), piece: true)),      // a floating raft never settles into blocks
+        Check(BodiesWithRooms(min: 2, max: 2)),
+        Check(RoomBuilds(min: 2, max: 2, per_tick_max: 1)),   // each raft's rooms found once, one a tick
+        Check(Suspicious(max: 0)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

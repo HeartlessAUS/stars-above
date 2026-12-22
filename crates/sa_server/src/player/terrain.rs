@@ -42,6 +42,12 @@ pub(crate) trait Terrain {
     fn unstick_limit_px(&self, _x: f64, _y: f64) -> i64 {
         UNSTICK_MAX_PX
     }
+    /// Fix run 11 (E-0072): which way (this terrain's px per step, about 1 px long) `unstick` moves a box at (x, y)
+    /// out of the ground. Default: straight up. A ship's own frame lifts a box out of the WORLD's ground along the
+    /// world's up turned into the ship's axes: the ship's own "up" on a boat lying at 57° runs along inside a hill.
+    fn unstick_step(&self, _x: f64, _y: f64) -> (f64, f64) {
+        (0.0, -1.0)
+    }
     /// Does the box at (x, y) overlap a piece?
     fn in_piece(&self, x: f64, y: f64) -> bool;
     /// Is pixel (x, y) part of a piece?

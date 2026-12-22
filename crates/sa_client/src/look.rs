@@ -29,6 +29,7 @@ pub mod attached; // fix run 4 (E-0015): a ship's seat and rider drawn on the hu
 pub mod ground_first; // fix run 4 (E-0012): waves and splash drops never drawn over ground
 pub mod picture_stamp; // fix run 6 (E-0019): a new world redraws every cached piece picture
 pub mod pixel_turn; // pixel-locked and RotSprite turning (steps 3-4)
+pub mod turn_async; // fix run 10c (E-0048/E-0055): the turns on a helper thread, so the window never waits
 pub mod turn_fast; // fix run 10b (E-0048): RotSprite with the same pixels in less time (rows in parallel)
 pub mod underlay; // fix run 4 (E-0011): what the world sees of a piece, drawn under its picture (no gaps)
 
@@ -275,6 +276,14 @@ pub fn step_angle(angle: f64, steps: u32) -> f64 {
     }
     let step = TAU / steps as f64;
     (angle / step).round() * step
+}
+
+/// Fix run 10c: the turn (radians, clockwise +) from angle `from` to angle `to` the short way round, in (−π, π]. A
+/// stand-in ship picture made for `from` is drawn turned by this so it sits at the piece's angle `to`
+/// (`world_view.rs`). Exactly 0 when both are the same angle.
+pub fn shortest_turn(from: f64, to: f64) -> f64 {
+    let d = (to - from).rem_euclid(TAU);
+    if d > std::f64::consts::PI { d - TAU } else { d }
 }
 
 /// A named look the preset key (F7) cycles through.

@@ -1,5 +1,6 @@
 //! The **debug panel** (F5): change how the game feels while you play. Sixteen tabs:
-//! - **Movement**: gravity, step-up, run and jump speed.
+//! - **Movement**: gravity, the "Gravity follows" group (gravity everywhere S3: every setting that makes a system
+//!   follow the planet's gravity, in one place), step-up, run and jump speed.
 //! - **Mining**: the block-mining experiment (mode, order, speed, multi-block edge).
 //! - **Sand & water** (M3): pause / single step / speed of the simulation, fall and flow numbers, swimming, and the
 //!   three Q-0014 switches (sand buries you, swimming, placed sand falls). Water-lite (G-0014): push water on/off,
@@ -65,6 +66,7 @@ use sa_net::{DebugCmd, PlaceTool, RemoveTool};
 use sa_server::SupportStats;
 
 mod floating_tab; // Spike 1 M3 run 6a (F1)
+mod gravity_follows; // gravity everywhere S3 (G-0049): Movement tab's "Gravity follows" group
 mod groundwork_tab; // Spike 1 M0
 mod look_tab; // visual bench (G-0028)
 mod particles_tab;
@@ -217,6 +219,9 @@ pub fn show(
                 match *tab {
                     0 => {
                         gravity_section(ui, &t, &mut cmds);
+                        // Gravity everywhere S3 (G-0049): every "follows gravity" row, right under the gravity.
+                        gravity_follows::section(ui, &t, settings, &mut cmds);
+                        ui.separator();
                         movement_section(ui, &t, &mut cmds);
                     }
                     1 => mining_section(ui, &t, &mut cmds),
@@ -320,6 +325,9 @@ fn gravity_section(ui: &mut Ui, t: &sa_server::Tuning, cmds: &mut Vec<DebugCmd>)
             cmds.push(DebugCmd::Gravity(*value));
         }
     }
+    // Gravity everywhere S1 (G-0049): real (boats float at the same level everywhere) or arcade (!) (heavy sinks
+    // them), drawn on the Floating tab with S1's other rows, and since S3 also in the "Gravity follows" group below
+    // (`debug_panel/gravity_follows.rs`, a second view of the same rows).
     ui.separator();
 }
 
@@ -400,6 +408,11 @@ fn mining_crumbs_rows(ui: &mut Ui, t: &sa_server::Tuning, cmds: &mut Vec<DebugCm
     row(ui, t, "crumbs.collect_s", cmds);
     row(ui, t, "crumbs.pack_after_s", cmds);
     row(ui, t, "crumbs.collect_any", cmds);
+    // Idea I-0162: crumbs near where you mine shuffle sideways, so a cut opens. Labelled (!): heaps near you move.
+    row(ui, t, "crumbs.rumble", cmds);
+    row(ui, t, "crumbs.rumble_px", cmds);
+    row(ui, t, "crumbs.rumble_radius_px", cmds);
+    row(ui, t, "crumbs.rumble_every_ticks", cmds);
 }
 
 /// The player's body in sand (M3b plan, G-0013). "Depth" = rows of loose sand pressing on the side you move

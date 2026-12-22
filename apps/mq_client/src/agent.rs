@@ -88,7 +88,9 @@ impl AgentRun {
                 let name = script_from_args()
                     .ok_or("agent mode needs --script <name> or --replay <folder>")?;
                 let script = sa_harness::load(&folder("scripts", fallback_root), &name)?;
-                (name, script)
+                // E-0073: a script given as a path (`--script scripts/x.ron`) is named by its file alone, so its
+                // shots folder and report land straight in target/agent/shots/ and reports/.
+                (sa_harness::report_name(&name), script)
             }
         };
         let scenarios = folder("scenarios", fallback_root);
@@ -201,6 +203,11 @@ impl AgentRun {
     /// Flight track (G-0027 B): the wheel notches the script turned since the last frame (`Zoom(n)` steps), used once.
     pub fn take_zoom(&mut self) -> i32 {
         std::mem::take(&mut self.runner.view.zoom_notches)
+    }
+
+    /// Fix run 10c: the newest view (zoom, free camera) a replay reached since the last frame, used once.
+    pub fn take_replay_view(&mut self) -> Option<sa_client::view_events::ViewEvent> {
+        self.runner.view.replay_view.take()
     }
 
     /// Flight track (G-0027 B): tell the script what zoom this frame drew (its `DrawnZoom` checks read it).

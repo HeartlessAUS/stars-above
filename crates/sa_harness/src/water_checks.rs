@@ -54,6 +54,19 @@ pub struct WaterWatch {
     pub seen: Vec<usize>,
     pub wave_bytes: Vec<(u64, u64)>,
     pub mismatched: Vec<u64>,
+    // ---- Gravity everywhere S2 ----
+    /// The server's springs after each of the last [`LATE_KEEP`] ticks: (tick, [`springs_hash`], the gravity they
+    /// stepped at in 1/2,048 g).
+    pub history: std::collections::VecDeque<(u64, u64, u16)>,
+    /// Per client: ticks its springs could be compared with the server's at the tick they had stepped to, how many
+    /// of those differed (`WavesMatchLate`), and on how many it stepped at another gravity (`WaveGravity`).
+    pub late_checked: Vec<u64>,
+    pub late_mismatched: Vec<u64>,
+    pub late_wrong_g: Vec<u64>,
+    /// `RippleReach`: the middle x of the first springs since the mark, and the farthest (px) a spring at least 1 px
+    /// high or low has been from it since.
+    pub ripple_origin: Option<i64>,
+    pub ripple_reach: i64,
 }
 
 /// One client's waves in one tick (from `net.rs` `Guests::wave_views`).
@@ -62,6 +75,31 @@ pub struct WaveView {
     pub springs: usize,
     pub wave_bytes: u64,
     pub matches: bool,
+    /// Gravity everywhere S2 (`WavesMatchLate`, `WaveGravity`): the server tick this window's springs last stepped
+    /// to, a short number standing for those springs ([`springs_hash`]), and the gravity it stepped at (1/2,048 g).
+    pub stepped_to: u64,
+    pub springs_hash: u64,
+    pub g: u16,
+}
+
+/// Gravity everywhere S2: how many recent ticks of the server's springs `WavesMatchLate` remembers (a guest more
+/// than this far behind is skipped, not failed).
+const LATE_KEEP: usize = 64;
+
+/// A short number standing for a set of springs (every key, height and speed, in order): equal springs give equal
+/// numbers, so `WavesMatchLate` can remember 64 ticks of the server's springs cheaply.
+pub fn springs_hash(sp: &sa_server::Springs) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut eat = |v: i64| {
+        h ^= v as u64;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    };
+    for (&(x, y), s) in sp.iter() {
+        for v in [x, y, s.h as i64, s.v as i64] {
+            eat(v);
+        }
+    }
+    h
 }
 
 impl WaterWatch {
@@ -85,6 +123,57 @@ impl WaterWatch {
         self.kicks += st.wave_kicks as u64;
         self.current_peak = self.current_peak.max(st.current_peak_px_s);
         self.waves_us_total += st.waves_us;
+    }
+
+    /// Gravity everywhere S2: one tick's `RippleReach` and `WavesMatchLate` numbers (the host's session `s` and every
+    /// window's [`WaveView`]). The server's springs are remembered as a short number per tick; each window is
+    /// compared with the server's springs at the tick it had stepped to.
+    pub fn observe_late(&mut self, s: &Session, views: &[WaveView]) {
+        let Some(server) = s.server_springs() else {
+            return;
+        };
+        // The gravity the server's springs stepped at this tick: the same formula as `water_waves.rs`.
+        let t = s.tuning();
+        let g = t
+            .gravity_planet()
+            .waves_g_wire(t.water.waves_follow_gravity);
+        self.history
+            .push_back((s.tick_count(), springs_hash(server), g));
+        while self.history.len() > LATE_KEEP {
+            self.history.pop_front();
+        }
+        if self.late_checked.len() < views.len() {
+            self.late_checked.resize(views.len(), 0);
+            self.late_mismatched.resize(views.len(), 0);
+            self.late_wrong_g.resize(views.len(), 0);
+        }
+        for (c, v) in views.iter().enumerate() {
+            let then = self.history.iter().find(|(t, _, _)| *t == v.stepped_to);
+            if let Some(&(_, h, g)) = then.filter(|_| v.stepped_to > 0) {
+                self.late_checked[c] += 1;
+                self.late_mismatched[c] += u64::from(h != v.springs_hash);
+                self.late_wrong_g[c] += u64::from(g != v.g);
+            }
+        }
+        self.ripple(server, s.world.size().width_px());
+    }
+
+    /// `RippleReach` (see the check): the first springs since the mark set the origin; every spring at least 1 px
+    /// high or low after that counts by its distance from it (the short way round the planet).
+    fn ripple(&mut self, server: &sa_server::Springs, width: i64) {
+        if server.is_empty() {
+            return;
+        }
+        let origin = *self.ripple_origin.get_or_insert_with(|| {
+            let xs = server.iter().map(|(&(x, _), _)| x);
+            let (lo, hi) = xs.fold((i64::MAX, i64::MIN), |(a, b), x| (a.min(x), b.max(x)));
+            (lo + hi) / 2
+        });
+        let px = 1 << 16; // one pixel in the springs' units (`sa_sim` `springs.rs` `PX`)
+        for (&(x, _), _) in server.iter().filter(|(_, sp)| sp.h.abs() >= px) {
+            let d = (x - origin).rem_euclid(width);
+            self.ripple_reach = self.ripple_reach.max(d.min(width - d));
+        }
     }
 
     /// Add one tick's look at every client's waves (see [`WaveView`]).
@@ -300,6 +389,36 @@ fn wave_check(c: &Check, s: &Session, w: &WaterWatch, since: &str) -> (bool, Str
                 bad == 0,
                 format!(
                     "WavesMatch client {c}: its springs differed from the server's on {bad} ticks {since}"
+                ),
+            )
+        }
+        // Gravity everywhere S2.
+        Check::RippleReach { min_px, max_px } => (
+            (min_px..=max_px).contains(&w.ripple_reach),
+            format!(
+                "RippleReach {min_px}..{max_px}: a ripple 1 px or more got {} px from where it started {since}",
+                w.ripple_reach
+            ),
+        ),
+        Check::WavesMatchLate { client: c } => {
+            let n = w.late_checked.get(client(c)).copied().unwrap_or(0);
+            let bad = w.late_mismatched.get(client(c)).copied().unwrap_or(0);
+            (
+                n > 0 && bad == 0,
+                format!(
+                    "WavesMatchLate client {c}: compared with the server's at the tick it had stepped to on {n} \
+                     ticks, {bad} differed {since}"
+                ),
+            )
+        }
+        Check::WaveGravity { client: c } => {
+            let n = w.late_checked.get(client(c)).copied().unwrap_or(0);
+            let bad = w.late_wrong_g.get(client(c)).copied().unwrap_or(0);
+            (
+                n > 0 && bad == 0,
+                format!(
+                    "WaveGravity client {c}: on {n} ticks it stepped its springs, {bad} at another gravity than the \
+                     server's {since}"
                 ),
             )
         }

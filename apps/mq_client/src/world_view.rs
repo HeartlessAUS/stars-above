@@ -22,8 +22,9 @@
 //!   picture of its own in [`WorldView::sky`] (`sky_view.rs`), drawn by `main.rs` after the placeholder planet.
 
 use crate::debug_panel::Tools;
-use crate::look_view::{GapLook, SourceKey, TurnedCache};
+use crate::look_view::{GapLook, SourceKey, Turned, TurnedCache};
 use crate::sky_view::SkyLayer;
+use crate::texture_pool::{self, TexturePool}; // fix run 12
 use macroquad::prelude::*;
 use sa_client::camera::ViewCamera;
 use sa_client::look::air_pocket; // M3 run 6a (E-0021)
@@ -333,9 +334,19 @@ pub fn draw_active_chunks(screen: &Screen, session: &Session) {
     }
 }
 
-/// M3 run 6a (E-0021): one floating piece's air-pocket picture (none when it has no pockets), the tick it was made
-/// for, and its top-left world pixel.
-type PocketPicture = (Option<Texture2D>, u64, (i64, i64));
+/// M3 run 6a (E-0021): one floating piece's air-pocket picture. Fix run 12 (`graphics.quick_pockets`): a struct, with
+/// the part of its (grow-only) texture in use and what it was made from, so an unchanged tick keeps it.
+struct PocketPicture {
+    /// The picture (None: none made yet, or none kept).
+    texture: Option<Texture2D>,
+    /// The part of `texture` this tick's pockets fill (w, h; (0, 0) = no pocket to draw).
+    size: (u16, u16),
+    /// The tick it was made (or last checked) for, and its top-left world pixel.
+    tick: u64,
+    at: (i64, i64),
+    /// Fix run 12: what the quick search read (None when made the old way).
+    input: Option<air_pocket::PocketInput>,
+}
 
 /// Falling pieces' pictures on the graphics card (M4 slice 2): one small see-through texture per piece, made once
 /// when the piece appears ([`sa_client::view::piece_rgba`]) and dropped when it goes. Visual bench (G-0028): with
@@ -364,6 +375,13 @@ pub struct PieceLayer {
     pocket_px: i64,
     /// Visual bench: the pixel styles' turned copies, per piece and angle step (bounded, `look_view.rs`).
     pub turned: TurnedCache,
+    /// Fix run 12 (E-0048/E-0055, set by `main.rs` every frame): `graphics.quick_pockets` (pockets kept while nothing
+    /// they depend on changed, a quicker search, one grow-only texture each) and `graphics.reuse_piece_pictures` (a
+    /// piece's new picture written into its old texture when the size is the same). Same pixels either way.
+    pub quick_pockets: bool,
+    pub reuse_pictures: bool,
+    /// Fix run 12: spare textures for air pockets and remade piece pictures (`texture_pool.rs`).
+    pool: TexturePool,
 }
 
 /// What an underlay was made from: the piece's pixels (version), colours (materials) and its tick pose (bits).
@@ -376,11 +394,22 @@ type UnderlayKey = (u32, u32, [u64; 3]);
 const UNDERLAY_MAX_MOVE_PX: f64 = 2.0;
 
 impl PieceLayer {
+    /// Fix run 12 (E-0048): call once the frame is drawn, just before it is shown: makes the textures the next
+    /// pictures will need (`texture_pool.rs`), so no picture has to make one mid-frame. Only with the matching
+    /// settings on (with them off the pools are never asked).
+    pub fn end_frame(&mut self) {
+        if self.quick_pockets || self.reuse_pictures {
+            self.pool.refill();
+        }
+        self.turned.end_frame();
+    }
+
     /// Make pictures for new pieces, drop the ones whose pieces are gone. `gaps.filled` = `look.ship_gaps` is
     /// "filled"; `gaps.air_pocket_px` (M3 run 6a) how near a floating piece air pockets are drawn as water.
     /// A new world, a materials reload or a rooms-setting change drops every cached picture first (the turned copies
     /// too): fix run 6 (E-0019), a new world's piece 1 was drawn with the last world's piece-1 picture, stretched.
     pub fn sync(&mut self, session: &Session, gaps: GapLook) {
+        self.pool.next_frame(); // fix run 12: spares rest a few frames before reuse
         let filled = gaps.filled;
         if gaps.air_pocket_px != self.pocket_px {
             self.pockets.clear();
@@ -395,24 +424,48 @@ impl PieceLayer {
             self.built = Some(now);
             self.built_filled = filled;
         }
-        self.textures.retain(|id, (_, v, wk)| {
-            (session.pieces.get(id)).is_some_and(|p| p.version == *v)
-                && session.room_water_key(*id) == *wk // run 4 (D6): its room water moved: redraw
+        // Fix run 12 (`graphics.reuse_piece_pictures`): a remade or dropped piece picture's texture goes to the spare
+        // pool; a remade picture of the same size takes a rested spare instead of a new texture.
+        let (pool, reuse) = (&mut self.pool, self.reuse_pictures);
+        self.textures.retain(|id, (t, v, wk)| {
+            let keep = (session.pieces.get(id)).is_some_and(|p| p.version == *v)
+                && session.room_water_key(*id) == *wk; // run 4 (D6): its room water moved: redraw
+            if !keep && reuse {
+                pool.give(t.clone());
+            }
+            keep
         });
         self.underlays
             .retain(|id, _| session.pieces.contains_key(id));
-        self.pockets.retain(|id, _| session.pieces.contains_key(id));
+        let (pool, quick) = (&mut self.pool, self.quick_pockets);
+        self.pockets.retain(|id, q| {
+            let keep = session.pieces.contains_key(id);
+            if !keep
+                && quick
+                && let Some(t) = q.texture.take()
+            {
+                pool.give(t); // fix run 12: its piece is gone; the texture may serve another pocket
+            }
+            keep
+        });
         for p in session.pieces.values() {
             if self.textures.contains_key(&p.id) || p.w <= 0 || p.h <= 0 {
                 continue;
             }
             let started = std::time::Instant::now(); // fix run 10b (E-0048): the remake's time, for the speed CSV
             let bytes = piece_bytes(p, session, filled, true);
+            // Fix run 12: the pixels' share of the remake's time.
+            crate::speed_log::note_part(
+                crate::speed_log::Part::PieceBytesUs,
+                started.elapsed().as_micros() as u64,
+            );
             // Fix run 10b (E-0048): count the pictures remade, for the agent's speed CSV.
             crate::speed_log::note_part(crate::speed_log::Part::PieceTextures, 1);
             crate::speed_log::note_part(crate::speed_log::Part::PieceTexturePx, (p.w * p.h) as u64);
-            let t = Texture2D::from_rgba8(p.w as u16, p.h as u16, &bytes);
-            t.set_filter(FilterMode::Nearest); // crisp pixels, even turned
+            let spare = (self.reuse_pictures)
+                .then(|| self.pool.take(p.w as u16, p.h as u16, true))
+                .flatten();
+            let t = picture_texture(spare, p.w as u16, p.h as u16, &bytes);
             let wk = session.room_water_key(p.id);
             self.textures.insert(p.id, (t, p.version, wk));
             let us = started.elapsed().as_micros() as u64;
@@ -467,7 +520,8 @@ impl PieceLayer {
 
     /// M3 run 6a (E-0021): draw piece `p`'s air pockets as water (`look/air_pocket.rs`) if it floats and pockets are
     /// on, remaking them once a tick (the water refills tick by tick). Drawn before every piece, so underlays and
-    /// pictures lie on top.
+    /// pictures lie on top. Fix run 12 (`graphics.quick_pockets`): kept as they are when nothing they depend on
+    /// changed, else the quicker search into the piece's grow-only texture ([`quick_pocket`]).
     fn draw_pockets(&mut self, screen: &Screen, session: &Session, p: &ClientPiece) {
         let Some(info) = session.float_info(p.id).filter(|_| self.pocket_px > 0) else {
             return;
@@ -476,44 +530,35 @@ impl PieceLayer {
             return;
         };
         let tick = session.tick_count();
-        if self.pockets.get(&p.id).is_none_or(|(_, t, _)| *t != tick) {
+        if self.pockets.get(&p.id).is_none_or(|q| q.tick != tick) {
             let zone = air_pocket::Zone::around(server.bounds(), self.pocket_px);
-            let height = session.world.size().height_px();
-            let colour = |x: i64, y: i64| {
-                sa_client::view::pixel_colour(&session.world, &session.materials, x, y, 0, height)
+            let old = self.pockets.remove(&p.id);
+            let mut made = if self.quick_pockets {
+                quick_pocket(session, zone, info.waterline, old, &mut self.pool)
+            } else {
+                slow_pocket(session, zone, info.waterline)
             };
-            let u = air_pocket::air_pockets(
-                &session.world,
-                &session.materials,
-                zone,
-                info.waterline,
-                colour,
-            );
-            // No pocket at all (the usual case for a resting boat): no picture to make or draw.
-            let any = u.sprite.px.iter().any(|px| px[3] != 0);
-            if any {
-                crate::speed_log::note_part(crate::speed_log::Part::Pockets, 1); // fix run 10b (E-0048)
-            }
-            let t = any.then(|| {
-                let t = Texture2D::from_rgba8(
-                    u.sprite.w.max(1) as u16,
-                    u.sprite.h.max(1) as u16,
-                    &u.sprite.to_bytes(),
-                );
-                t.set_filter(FilterMode::Nearest);
-                t
-            });
-            self.pockets.insert(p.id, (t, tick, (u.left, u.top)));
+            made.tick = tick;
+            self.pockets.insert(p.id, made);
         }
-        let Some((Some(t), _, (left, top))) = self.pockets.get(&p.id) else {
+        let Some(PocketPicture {
+            texture: Some(t),
+            size: (w, h),
+            at: (left, top),
+            ..
+        }) = self.pockets.get(&p.id)
+        else {
             return;
         };
+        if *w == 0 || *h == 0 {
+            return;
+        }
         let (sx, sy) = screen.at(*left as f64, *top as f64);
+        // Fix run 12: only the top-left w × h of a (grow-only) texture is this tick's picture; the old way's texture
+        // is exactly w × h, so the source is the whole of it, as before.
         let params = DrawTextureParams {
-            dest_size: Some(vec2(
-                screen.len(t.width() as f64),
-                screen.len(t.height() as f64),
-            )),
+            dest_size: Some(vec2(screen.len(*w as f64), screen.len(*h as f64))),
+            source: Some(Rect::new(0.0, 0.0, *w as f32, *h as f32)),
             ..Default::default()
         };
         draw_texture_ex(t, sx.round(), sy.round(), WHITE, params);
@@ -569,17 +614,54 @@ impl PieceLayer {
             let turn = screen.look().turn;
             let filled = self.built_filled;
             let t = std::time::Instant::now();
-            let turned =
+            let (turned, stand_in) =
                 self.turned
                     .get(key, || piece_sprite(p, session, filled, true), turn, step);
             note_part(Part::TurnedUs, t.elapsed().as_micros() as u64);
+            if stand_in {
+                // Fix run 10c: its new turn is still running on the worker; this is its newest ready picture.
+                note_part(Part::TurnStale, 1);
+                draw_stand_in(screen, turned, &at);
+                continue;
+            }
             let params = DrawTextureParams {
                 dest_size: Some(vec2(w, h)),
+                source: Some(turned.source()), // fix run 12: its corner of a (maybe bigger) texture
                 ..Default::default()
             };
             draw_texture_ex(&turned.texture, sx, sy, WHITE, params);
         }
     }
+}
+
+/// Fix run 10c (`graphics.turn_async`): draw a stand-in turned picture (a piece's newest ready one, made for an older
+/// angle step or older pixels) while the piece's new one turns on the worker. It goes at the piece's CURRENT place
+/// (`at`'s middle), turned on the graphics card by the angle between the step it was made for and `at`'s step (one
+/// step or so, for a frame or two), so the picture never lags behind the piece or its seats. Same step and size (only
+/// the pixels changed, e.g. room water): drawn exactly where the new picture will be.
+fn draw_stand_in(screen: &Screen, turned: &Turned, at: &PiecePlace) {
+    let (w, h) = (screen.len(turned.w as f64), screen.len(turned.h as f64));
+    let delta = sa_client::look::shortest_turn(turned.angle(), at.angle);
+    if delta == 0.0 && turned.w as f64 == at.w && turned.h as f64 == at.h {
+        let (sx, sy) = screen.at(at.left, at.top);
+        let params = DrawTextureParams {
+            dest_size: Some(vec2(w, h)),
+            source: Some(turned.source()), // fix run 12
+            ..Default::default()
+        };
+        draw_texture_ex(&turned.texture, sx, sy, WHITE, params);
+        return;
+    }
+    let (cx, cy) = at.centre();
+    let (sx, sy) = screen.at(cx, cy);
+    let params = DrawTextureParams {
+        dest_size: Some(vec2(w, h)),
+        source: Some(turned.source()), // fix run 12
+        rotation: delta as f32,        // clockwise on screen, like the server's angle
+        pivot: Some(vec2(sx, sy)),
+        ..Default::default()
+    };
+    draw_texture_ex(&turned.texture, sx - w / 2.0, sy - h / 2.0, WHITE, params);
 }
 
 /// Fix run 7 (E-0039): a picture on the graphics card holding `bytes` (`w` × `h`), reusing `old` (filling it in place)
@@ -611,6 +693,113 @@ fn upload_grow(old: Option<Texture2D>, w: u16, h: u16, bytes: Vec<u8>) -> Textur
         }
     };
     t.update_part(&image, 0, 0, w as i32, h as i32);
+    t
+}
+
+/// The colour of world pixel (x, y) as the window's world pictures draw it (what an air pocket's water takes).
+fn world_colour(session: &Session, x: i64, y: i64) -> [u8; 3] {
+    let height = session.world.size().height_px();
+    sa_client::view::pixel_colour(&session.world, &session.materials, x, y, 0, height)
+}
+
+/// M3 run 6a (E-0021), the old way (`graphics.quick_pockets` off): the air pockets in `zone` worked out from scratch
+/// into a new texture of exactly their size (none when there is no pocket: the usual case for a resting boat).
+fn slow_pocket(session: &Session, zone: air_pocket::Zone, waterline: f64) -> PocketPicture {
+    use crate::speed_log::{Part, note_part};
+    let started = std::time::Instant::now();
+    let colour = |x: i64, y: i64| world_colour(session, x, y);
+    let u = air_pocket::air_pockets(&session.world, &session.materials, zone, waterline, colour);
+    note_part(Part::PocketsSearchUs, started.elapsed().as_micros() as u64); // fix run 12
+    let any = u.sprite.px.iter().any(|px| px[3] != 0);
+    if !any {
+        return PocketPicture {
+            texture: None,
+            size: (0, 0),
+            tick: 0,
+            at: (u.left, u.top),
+            input: None,
+        };
+    }
+    note_part(Part::Pockets, 1); // fix run 10b (E-0048)
+    let started = std::time::Instant::now();
+    let (w, h) = (u.sprite.w.max(1) as u16, u.sprite.h.max(1) as u16);
+    let t = Texture2D::from_rgba8(w, h, &u.sprite.to_bytes());
+    t.set_filter(FilterMode::Nearest);
+    note_part(Part::PocketsUploadUs, started.elapsed().as_micros() as u64); // fix run 12
+    PocketPicture {
+        texture: Some(t),
+        size: (w, h),
+        tick: 0,
+        at: (u.left, u.top),
+        input: None,
+    }
+}
+
+/// Fix run 12 (E-0048/E-0055, `graphics.quick_pockets`): the air pockets in `zone`, the same pixels as
+/// [`slow_pocket`] for less time. When everything the search reads ([`air_pocket::PocketInput`]: the pixels in and
+/// just round the zone, the waterline, the materials) equals what `old` was made from, `old` is kept as it is: no
+/// search, no upload. Otherwise the quicker search ([`air_pocket::air_pockets_from`]), and the picture goes into a
+/// rested spare texture from `pool` (`texture_pool.rs`) while `old`'s texture goes back to rest. WHY: in the harbour
+/// replays the window spent up to ~7 ms of a tick frame here: making a new texture each time held the window up, and
+/// writing into the texture the card was still drawing sometimes held a frame up ~90 ms.
+fn quick_pocket(
+    session: &Session,
+    zone: air_pocket::Zone,
+    waterline: f64,
+    old: Option<PocketPicture>,
+    pool: &mut TexturePool,
+) -> PocketPicture {
+    use crate::speed_log::{Part, note_part};
+    let started = std::time::Instant::now();
+    let input =
+        air_pocket::PocketInput::read(&session.world, zone, waterline, session.materials_version);
+    let old = match old {
+        Some(o) if o.input.as_ref() == Some(&input) => {
+            note_part(Part::PocketsReused, 1);
+            note_part(Part::PocketsSearchUs, started.elapsed().as_micros() as u64);
+            return o; // the same input makes the same picture: keep it
+        }
+        other => other,
+    };
+    let colour = |x: i64, y: i64| world_colour(session, x, y);
+    let u = air_pocket::air_pockets_from(&input, &session.materials, colour);
+    note_part(Part::PocketsSearchUs, started.elapsed().as_micros() as u64);
+    if let Some(t) = old.and_then(|o| o.texture) {
+        pool.give(t);
+    }
+    let any = u.sprite.px.iter().any(|px| px[3] != 0);
+    let (texture, size) = if any {
+        note_part(Part::Pockets, 1); // fix run 10b (E-0048)
+        let started = std::time::Instant::now();
+        let (w, h) = (u.sprite.w.max(1) as u16, u.sprite.h.max(1) as u16);
+        let (t, _) = pool.take_or_make(w, h);
+        texture_pool::fill_corner(&t, &u.sprite.to_bytes(), w, h);
+        note_part(Part::PocketsUploadUs, started.elapsed().as_micros() as u64);
+        (Some(t), (w, h))
+    } else {
+        (None, (0, 0)) // no pocket: nothing to draw
+    };
+    PocketPicture {
+        texture,
+        size,
+        tick: 0,
+        at: (u.left, u.top),
+        input: Some(input),
+    }
+}
+
+/// A piece's picture on the graphics card, `w` × `h` with `bytes`. Fix run 12 (`graphics.reuse_piece_pictures`):
+/// `spare` (a rested texture of exactly that size from the pool, when the setting is on and one is there) is filled
+/// instead of making a new texture. WHY: a flooding boat's picture is remade every tick its room water moves, and
+/// making a new texture held the window up ~5-7 ms each time in the harbour replays. Otherwise a new one, as before.
+fn picture_texture(spare: Option<Texture2D>, w: u16, h: u16, bytes: &[u8]) -> Texture2D {
+    if let Some(t) = spare {
+        crate::speed_log::note_part(crate::speed_log::Part::PieceTexturesReused, 1);
+        t.update_from_bytes(w as u32, h as u32, bytes);
+        return t;
+    }
+    let t = Texture2D::from_rgba8(w, h, bytes);
+    t.set_filter(FilterMode::Nearest); // crisp pixels, even turned
     t
 }
 

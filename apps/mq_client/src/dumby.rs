@@ -181,7 +181,12 @@ impl Dumby {
             }
             Command::Reset => {
                 self.reset(g);
-                self.reply_ok(g, "reset", &format!("loaded {} again", self.focus));
+                // Gravity S3: say the flag's gravity here, because the view below is drawn before the first tick of
+                // the fresh world, when the change is still on its way to the server (it shows the scenario's).
+                let at = crate::gravity_flag::from_args().map_or(String::new(), |v| {
+                    format!(" at {}", sa_server::gravity_label(v))
+                });
+                self.reply_ok(g, "reset", &format!("loaded {} again{at}", self.focus));
             }
             Command::Report { words } => {
                 g.report.dumby_press(format!("[dumby {}] {words}", label()));
@@ -204,6 +209,8 @@ impl Dumby {
         }
         crate::camera_to_new_world(&mut g.cam, &mut g.seen_generation, &g.session);
         (g.seed).frame(&g.settings, &mut g.session, false);
+        // Gravity everywhere S3 (G-0049): a Moon night stays on the Moon after a reset (`--gravity`), before the reply.
+        crate::gravity_flag::frame(&mut g.session);
         self.resets += 1;
         self.stuck.forget();
     }
@@ -296,5 +303,45 @@ fn idle(here: &Here) -> PlayerInput {
         aim_x: here.centre.0,
         aim_y: here.centre.1,
         ..Default::default()
+    }
+}
+
+/// Fix run 12 (item C): where Dumby "points" this frame, for the drawn cursor and the camera's lean (looks only).
+/// Returns the screen position of its aim (`to_screen`: world pixel → screen, e.g. `Screen::at`) and the aim itself.
+/// WHY: Dumby's keys came from its actions but the cursor and the lean still followed the real mouse, so a
+/// recording or screenshot of a Dumby window showed a cursor far from where it was digging.
+pub fn pointer(
+    input: &PlayerInput,
+    to_screen: impl Fn(f64, f64) -> (f32, f32),
+) -> ((f32, f32), (f64, f64)) {
+    (
+        to_screen(input.aim_x, input.aim_y),
+        (input.aim_x, input.aim_y),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Fix run 12 (item C): the pointer is Dumby's aim, put on screen the way it's given.
+    #[test]
+    fn the_pointer_follows_dumbys_aim() {
+        let input = PlayerInput {
+            aim_x: 1008.0,
+            aim_y: 120.0,
+            ..Default::default()
+        };
+        // A made-up camera: 2× zoom, world (1000, 100) at the middle of an 800 × 600 window.
+        let to_screen = |x: f64, y: f64| {
+            (
+                ((x - 1000.0) * 2.0 + 400.0) as f32,
+                ((y - 100.0) * 2.0 + 300.0) as f32,
+            )
+        };
+        assert_eq!(
+            pointer(&input, to_screen),
+            ((416.0, 340.0), (1008.0, 120.0))
+        );
     }
 }

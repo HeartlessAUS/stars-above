@@ -201,4 +201,35 @@ mod tests {
         assert_eq!(load(&dir, "spike1-defaults").unwrap(), (spike1, vec![]));
         assert_eq!(load(&dir, "thick-air").unwrap().0.space.air_drag, 2.0);
     }
+
+    /// Gravity everywhere S3 (G-0049): the shipped `gravity-today` preset is the defaults with every law switch the
+    /// law table names (`Follows::Setting`, world rows only) OFF: the game before gravity everywhere, for comparing.
+    #[test]
+    fn the_gravity_today_preset_switches_every_law_off() {
+        use sa_server::gravity_here::{Follows, LAWS};
+        use sa_server::tuning_table;
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../presets");
+        let (t, warnings) = load(&dir, "gravity-today").unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let mut keys = 0;
+        for row in LAWS {
+            let Follows::Setting(text) = row.follows else {
+                continue;
+            };
+            let key = text.split_whitespace().next().unwrap_or("");
+            let Some(r) = tuning_table::row(key) else {
+                continue; // a window setting (dev.detectors_follow_gravity): no preset can hold it
+            };
+            assert_eq!(r.get(&t), sa_net::TuneValue::Bool(false), "{key}");
+            keys += 1;
+        }
+        assert!(keys >= 4, "only {keys} law switches found");
+        // Everything else is the defaults (gravity 1 g included: load it before pressing Moon).
+        let mut expected = Tuning::default();
+        expected.water.waves_follow_gravity = false;
+        expected.water.splashes_follow_gravity = false;
+        expected.floating.drag_follows_gravity = false;
+        expected.floating.slosh_follows_gravity = false;
+        assert_eq!(t, expected);
+    }
 }

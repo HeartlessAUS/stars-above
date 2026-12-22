@@ -1,0 +1,31 @@
+#![enable(implicit_some)]
+// Plan G-0045 slice 2 (pass criterion 4, first half; also the plan's `raft-settles-with-water`). Fail-first: with
+// `--body-model today` the keel raft has no rooms, so it sinks at once, nothing floods (`BodyRoomWater`) and nothing
+// settles with water (`WetSettled`).
+(
+    title: "Raft lab: the stone-keel raft, holed, floods and sinks, then settles with its water",
+    description: "Plan G-0045 slice 2: the one-room raft with a stone keel (loose piece 1, not a ship) floats while sealed because its room keeps the sea out. A block cut from its side lets the sea in; it floods, goes under within 20 s and sinks to the bottom of its pool. Resting there it settles back into blocks WITH its water (setting 'wet body settles', default): the water is written into the world where it lay, so it doesn't hold a piece slot for ever. Nothing made or lost on any tick.",
+    scenario: "raft-lab",
+    steps: [
+        Wait(300),                                            // the rafts drop in and settle (5 s)
+        Hold(Left), Wait(45), Release(Left),                  // along the quay, so the window shows both rafts
+        Zoom(-1),                                             // (the window only) one notch out: the keel raft too
+        Check(BodyRooms(body: Piece(1), min: 1, max: 1)),
+        Check(BodySubmergedPeak(body: Piece(1), min_pct: 60, max_pct: 92)),  // sealed: afloat (72.5% worked out)
+        Mark("hole"),
+        Debug(Floating(OpenHole(ship: 101, bx: 0, by: 2))),   // loose piece 1's left side, lower block row
+        Wait(60),
+        Check(BodyRoomWater(body: Piece(1), min: 1, max: 9999)),
+        Wait(1140),                                           // 20 s after the hole
+        Screenshot("keel raft flooded and going under"),
+        Check(BodySubmergedPeak(body: Piece(1), min_pct: 97, max_pct: 100)),
+        Wait(1800),                                           // 50 s after the hole
+        Screenshot("keel raft sunk and settled"),
+        Check(BodyIsPiece(body: Piece(1), piece: false)),     // settled back into blocks
+        Check(WetSettled(min: 1, max: 1)),                    // ... with its water written into the world
+        Check(BodiesWithRooms(min: 1, max: 1)),               // only the hollow raft keeps rooms
+        Check(BodyIsPiece(body: Piece(0), piece: true)),      // the hollow raft is still afloat
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

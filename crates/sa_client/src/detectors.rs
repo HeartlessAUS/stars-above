@@ -17,8 +17,10 @@
 //! | 9 | uneven frames | the window's frame times spread past `dev.uneven_frames_ms` (8 ms) for `dev.uneven_frames_report_s` (10) seconds in a row (window only; `detectors/frames.rs`) | fix run 5 |
 //! | 10 | water aboard | on a tick a ship holds room water, the water balance (world + particles + room water, less the tools' ledger) moves: water appeared or vanished aboard (exact: no threshold) | M3 run 4 |
 //! | 11 | place tool switched | the place key's tool changed while it stayed held (E-0061: a quick right click reached the tick as "place the selected block"; `session/place_watch.rs`) | fix run 10b |
-//! | 12 | water above the sea | water stands `water_tower_px` (24) or more above the sea round a floating body or the player (a pillar or a tower: `FloatingStats::water_above_sea_px`) for `water_tower_ticks` (30) ticks in a row | `dev.water_tower_px`, `dev.water_tower_ticks` (fix run 10a) |
+//! | 12 | water above the sea | water stands `water_tower_px` (24) or more above the sea round a floating body or the player (a pillar or a tower: `FloatingStats::water_above_sea_px`) for `water_tower_ticks` (30) ticks in a row (gravity S2: × 1/√g of the gravity at the player, so 75 on the Moon) | `dev.water_tower_px`, `dev.water_tower_ticks` (fix run 10a), `dev.detectors_follow_gravity` |
 //! | 13 | floating piece spins | a floating piece has turned `float_spin_turns` (1) whole turns one way over the last 10 s or so (`FloatingStats::spin_turns`: a windmill; a rocking boat stays near 0) | `dev.float_spin_turns` (fix run 10a) |
+//! | 14 | crumbs rumble with nobody mining | the server handed the crumbs rumble a mining point for a player who wasn't mining (`CrumbStats::rumble_strays` rose; exact, no threshold): left alone, crumbs would jiggle and chunks never sleep | I-0162 |
+//! | 15 | floats at the wrong depth | a floating body still for `floating.depth_watch_still_s` (2 s), touched by nothing, has `float_depth_pts` (25) percentage points more or less of itself under water than its weight says (`FloatingStats::depth`; buoyancy reading a stale or Earth gravity, or something holding it down) | `dev.float_depth_pts` (gravity everywhere S1) |
 //!
 //! Each fires ONCE when its condition starts, and again only after it has cleared (a player stuck in rock for ten
 //! seconds is one event, not 600). While riding, the box is out of the world (it sits in the seat), so only #5 looks.
@@ -82,6 +84,13 @@ pub struct DetectorSettings {
     pub water_tower_ticks: u32,
     /// #13 (fix run 10a, E-0058): whole turns one way lately (`dev.float_spin_turns`, 1) a floating piece must make.
     pub float_spin_turns: f64,
+    /// Gravity everywhere S2 (`dev.detectors_follow_gravity`, on): detector #12's time window × 1/√g of the gravity
+    /// at the player (`sa_server` `gravity_here.rs` `WATER_TOWER`): splashed water falls back slower on a light
+    /// planet, so a Moon splash standing tall for 30 ticks is no tower. Exactly 30 ticks at 1 g either way.
+    pub follow_gravity: bool,
+    /// #15 (gravity everywhere S1): how many percentage points (`dev.float_depth_pts`, 25) a still floating body may
+    /// float off the depth its weight says.
+    pub float_depth_pts: f64,
 }
 
 impl Default for DetectorSettings {
@@ -99,6 +108,8 @@ impl Default for DetectorSettings {
             water_tower_px: 24,
             water_tower_ticks: 30,
             float_spin_turns: 1.0,
+            follow_gravity: true,  // gravity everywhere S2
+            float_depth_pts: 25.0, // gravity everywhere S1 (#15)
         }
     }
 }
@@ -178,6 +189,35 @@ pub struct TickFacts {
     /// Fix run 10a (detector #13): the most whole turns any floating piece has made one way lately
     /// (`FloatingStats::spin_turns`; 0 for a guest).
     pub float_spin_turns: f64,
+    /// I-0162 (detector #14): mining points the crumbs rumble was handed for a player who wasn't mining, so far
+    /// (`CrumbStats::rumble_strays`, the server's own count; always 0 unless the rumble is broken; 0 for a guest).
+    pub rumble_strays: u64,
+    /// Gravity everywhere S2: the gravity at the player, × Earth's (`gravity_here(x, y).g`; 1.0 = 1 g), for detector
+    /// #12's gravity-scaled window. 0 (an older or hand-made state) is read as 1 g.
+    pub gravity_g: f64,
+    /// Gravity everywhere S1 (detector #15): the still floating body furthest from the depth its weight says
+    /// (`FloatingStats::depth`; all 0 with none, and for a guest).
+    pub float_depth: FloatDepth,
+}
+
+/// Detector #15's view of one floating body (gravity everywhere S1; the server's `DepthOff`, copied so this file
+/// stays session-free): its piece id (0 = none), its share under water now and the share its weight says, percent.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
+pub struct FloatDepth {
+    pub id: u32,
+    pub under_pct: f64,
+    pub expected_pct: f64,
+}
+
+impl FloatDepth {
+    /// How many percentage points it floats off where its weight says (0 with no body).
+    pub fn off_pts(&self) -> f64 {
+        if self.id == 0 {
+            0.0
+        } else {
+            (self.under_pct - self.expected_pct).abs()
+        }
+    }
 }
 
 /// Which detector fired.
@@ -239,6 +279,18 @@ pub enum SuspicionKind {
     FloatSpin {
         turns: f64,
     },
+    /// #14 (I-0162): the crumbs rumble was handed `spots` mining points for players who weren't mining (left alone
+    /// would mean crumbs jiggling with nobody mining, and chunks that never sleep).
+    RumbleStray {
+        spots: u64,
+    },
+    /// #15 (gravity everywhere S1): floating body `id`, still, has `under_pct` of itself under water where its weight
+    /// says `expected_pct`.
+    FloatDepth {
+        id: u32,
+        under_pct: f64,
+        expected_pct: f64,
+    },
 }
 
 /// One suspicious event: when, which detector, and a sentence for people.
@@ -275,6 +327,8 @@ pub struct Detectors {
     tower_fired: bool,
     /// #13 (fix run 10a): fired since the last time no floating piece was spinning.
     spin_fired: bool,
+    /// #15 (gravity everywhere S1): fired since the last time every still floating body was back near its depth.
+    depth_fired: bool,
     /// Every event so far.
     pub events: Vec<Suspicion>,
 }
@@ -304,6 +358,8 @@ impl Detectors {
         self.place_tool_switched(f, &mut out); // fix run 10b (#11)
         self.water_above_sea(f, &mut out); // fix run 10a (#12): the world round the player, riding or not
         self.float_spin(f, &mut out); // fix run 10a (#13): any floating piece
+        self.rumble_stray(f, &mut out); // I-0162 (#14): the crumbs rumble with nobody mining
+        self.float_depth(f, &mut out); // gravity everywhere S1 (#15): any still floating body
         if f.riding.is_none() {
             self.inside(f, &mut out);
             self.decks(f, &mut out);
@@ -336,6 +392,33 @@ impl Detectors {
         self.lost_fired = false;
         (self.tower_run, self.tower_fired) = (0, false);
         self.spin_fired = false;
+        self.depth_fired = false;
+    }
+
+    /// #15 (gravity everywhere S1, plan G-0049): a still floating body has `float_depth_pts` (25) percentage points
+    /// more or less of itself under water than its weight says (`TickFacts::float_depth`): buoyancy read a stale or
+    /// Earth gravity, or something is holding it down or up. Fires once, and again only after a still body has been
+    /// seen back within half that (WHY not on "no still body": a body that starts bobbing reads as none, and the
+    /// warning would come back every time it settled again).
+    fn float_depth(&mut self, f: &TickFacts, out: &mut Vec<Suspicion>) {
+        let line = self.settings.float_depth_pts.max(1.0);
+        let d = f.float_depth;
+        let off = d.off_pts();
+        if d.id != 0 && off < line / 2.0 {
+            self.depth_fired = false;
+        } else if off >= line && !self.depth_fired {
+            self.depth_fired = true;
+            let text = format!(
+                "a floating body rests at the wrong depth: piece {} is {:.1}% under water, its weight says {:.1}% ({off:.1} points off)",
+                d.id, d.under_pct, d.expected_pct
+            );
+            let kind = SuspicionKind::FloatDepth {
+                id: d.id,
+                under_pct: d.under_pct,
+                expected_pct: d.expected_pct,
+            };
+            out.push(event(f, kind, text));
+        }
     }
 
     /// #13 (fix run 10a, E-0058): a floating piece has turned `float_spin_turns` whole turns one way lately
@@ -364,11 +447,18 @@ impl Detectors {
             return;
         }
         self.tower_run = self.tower_run.saturating_add(1);
-        if self.tower_run >= s.water_tower_ticks.max(1) && !self.tower_fired {
+        let window = tower_window_ticks(s, f.gravity_g); // gravity everywhere S2: × 1/√g
+        if self.tower_run >= window && !self.tower_fired {
             self.tower_fired = true;
             let px = f.water_above_sea_px;
+            // Gravity everywhere S2: say when the window isn't the set one, so a report shows why it took longer.
+            let why = if window != s.water_tower_ticks.max(1) {
+                format!(" (window {window} ticks at {:.2} g)", f.gravity_g)
+            } else {
+                String::new()
+            };
             let text = format!(
-                "water standing {px} px above the sea (a pillar or a tower) for {} ticks",
+                "water standing {px} px above the sea (a pillar or a tower) for {} ticks{why}",
                 self.tower_run
             );
             out.push(event(f, SuspicionKind::WaterAboveSea { px }, text));
@@ -394,6 +484,23 @@ impl Detectors {
             f.room_water_px
         );
         out.push(event(f, SuspicionKind::WaterAboard { px }, text));
+    }
+
+    /// #14 (I-0162): the server's count of mining points handed to the crumbs rumble for players who weren't mining
+    /// went up. Fires on every tick it rises (each is a bug: the server drops those points, but something kept a
+    /// mining point after mining stopped, which would keep crumbs jiggling and chunks awake).
+    fn rumble_stray(&mut self, f: &TickFacts, out: &mut Vec<Suspicion>) {
+        let before = self
+            .last
+            .as_ref()
+            .map_or(f.rumble_strays, |l| l.rumble_strays);
+        if f.rumble_strays > before {
+            let spots = f.rumble_strays - before;
+            let text = format!(
+                "the crumbs rumble was asked to shake round {spots} mining point(s) of players who weren't mining"
+            );
+            out.push(event(f, SuspicionKind::RumbleStray { spots }, text));
+        }
     }
 
     /// #11 (fix run 10b, E-0061): the place key's tool changed while it was held (the session's count went up). Fires
@@ -650,6 +757,19 @@ fn event(f: &TickFacts, kind: SuspicionKind, text: String) -> Suspicion {
     }
 }
 
+/// Gravity everywhere S2: detector #12's window in ticks at gravity `g` (× Earth's): `water_tower_ticks` × 1/√g
+/// while `follow_gravity` is on (the law table's `WATER_TOWER` row), else the setting as it is. Exactly
+/// `water_tower_ticks` at 1 g, and for a `g` of 0 (a state with no gravity filled in). Moon: 30 → 75 ticks.
+pub fn tower_window_ticks(s: &DetectorSettings, g: f64) -> u32 {
+    let base = s.water_tower_ticks.max(1);
+    if !s.follow_gravity || g <= 0.0 {
+        return base;
+    }
+    let row = sa_server::gravity_here::WATER_TOWER;
+    let k = sa_server::gravity_here::factor_at_g(row.law, g);
+    ((base as f64 * k).round() as u32).max(1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -706,6 +826,99 @@ mod tests {
         assert_eq!(run(&mut d, again).len(), 1, "down, then up again");
     }
 
+    /// Gravity everywhere S2: on the Moon (0.16 g) #12 waits 75 ticks (30 × 1/√0.16 = 30 × 2.5): a splash standing
+    /// 25 px tall for 60 ticks (slow Moon water) is no tower, a pillar still fires once at its 75th tick. At 1 g and
+    /// with the setting off the window is exactly 30; a state with no gravity filled in (0) reads as 1 g.
+    #[test]
+    fn the_water_tower_window_follows_gravity() {
+        let s = DetectorSettings::default();
+        let off = DetectorSettings {
+            follow_gravity: false,
+            ..s
+        };
+        assert_eq!(tower_window_ticks(&s, 1.0), 30);
+        assert_eq!(tower_window_ticks(&s, 0.0), 30);
+        assert_eq!(tower_window_ticks(&s, 0.16), 75);
+        assert_eq!(tower_window_ticks(&s, 4.0), 15);
+        assert_eq!(tower_window_ticks(&off, 0.16), 30);
+        let mut d = Detectors::default();
+        let moon = |t, px| TickFacts {
+            water_above_sea_px: px,
+            gravity_g: 0.16,
+            ..still(t)
+        };
+        let splash = (0..60).map(|t| moon(t, 25)).chain([moon(60, 0)]);
+        assert!(run(&mut d, splash).is_empty(), "a slow Moon splash");
+        let pillar: Vec<_> = (100..300).map(|t| moon(t, 64)).collect();
+        let fired: Vec<u64> = pillar
+            .iter()
+            .flat_map(|f| d.observe(f))
+            .map(|e| e.tick)
+            .collect();
+        assert_eq!(fired, vec![174], "once, at its 75th tick");
+        let text = &d.events.last().expect("the pillar's event").text;
+        assert!(text.contains("window 75 ticks at 0.16 g"), "{text}");
+        let mut earth = Detectors::new(off);
+        let splash = (0..60).map(|t| moon(t, 25));
+        assert_eq!(
+            run(&mut earth, splash).len(),
+            1,
+            "off: the old 30-tick window fires"
+        );
+    }
+
+    /// #15 (gravity everywhere S1): a still boat 62% under where its weight says 62% never fires, nor 20 points off
+    /// (a tilted block that fell asleep early: 15-18.5 measured in old scripts); 30 points off (its push read a stale
+    /// gravity) fires once, and again only after it was back within 12.5 points. No body (id 0) never fires.
+    #[test]
+    fn a_floating_body_at_the_wrong_depth() {
+        let mut d = Detectors::default();
+        let tick = |t, under_pct| TickFacts {
+            float_depth: FloatDepth {
+                id: 3,
+                under_pct,
+                expected_pct: 62.0,
+            },
+            ..still(t)
+        };
+        assert!(
+            run(&mut d, (0..100).map(|t| tick(t, 62.1))).is_empty(),
+            "where it should be"
+        );
+        assert!(
+            run(&mut d, (100..200).map(|t| tick(t, 82.0))).is_empty(),
+            "20 points: asleep early"
+        );
+        let held = (200..300).map(|t| tick(t, 92.0));
+        assert_eq!(
+            run(&mut d, held),
+            vec![SuspicionKind::FloatDepth {
+                id: 3,
+                under_pct: 92.0,
+                expected_pct: 62.0
+            }],
+            "30 points off: once"
+        );
+        let again = [tick(300, 63.0)]
+            .into_iter()
+            .chain((301..310).map(|t| tick(t, 30.0)));
+        assert_eq!(run(&mut d, again).len(), 1, "back, then too high");
+        let none = (310..400).map(|t| TickFacts {
+            float_depth: FloatDepth {
+                id: 0,
+                under_pct: 0.0,
+                expected_pct: 99.0,
+            },
+            ..still(t)
+        });
+        assert!(run(&mut d, none).is_empty(), "no body");
+        let settles_again = (400..450).map(|t| tick(t, 30.0));
+        assert!(
+            run(&mut d, settles_again).is_empty(),
+            "bobbing (no still body) and still again, as far off: not a new warning"
+        );
+    }
+
     /// #13 (fix run 10a, E-0058): a floating piece past 1 whole turn one way lately fires once; a rocking boat's
     /// 0.3 never does; it fires again only after the spin has dropped under half a turn.
     #[test]
@@ -728,6 +941,25 @@ mod tests {
         );
         let again = [tick(450, 0.2), tick(451, 1.5)];
         assert_eq!(run(&mut d, again).len(), 1, "stopped, then spinning again");
+    }
+
+    /// #14 (I-0162): the rumble's stray count rising fires (with how many); a steady count never does, nor does a
+    /// non-zero count already there at the start (a report made later in a session).
+    #[test]
+    fn the_crumbs_rumble_with_nobody_mining() {
+        let mut d = Detectors::default();
+        let tick = |t, strays| TickFacts {
+            rumble_strays: strays,
+            ..still(t)
+        };
+        assert!(
+            run(&mut d, (0..100).map(|t| tick(t, 3))).is_empty(),
+            "steady"
+        );
+        assert_eq!(
+            run(&mut d, [tick(100, 5), tick(101, 5)]),
+            vec![SuspicionKind::RumbleStray { spots: 2 }]
+        );
     }
 
     /// #10 (run 4): water vanishing on a tick a ship holds room water fires (with the pixels lost); a steady balance

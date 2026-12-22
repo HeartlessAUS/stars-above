@@ -1,0 +1,70 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. `clients: 2` = this session hosts and client 1 joins it over renet's in-memory link (M7).
+// Run it:  cargo run -p sa_harness -- harbour-soak            (no window, prints PASS/FAIL)
+// Speed numbers for the report (release build, where the time went):  cargo run --release -p sa_harness --
+//   harbour-soak --cost
+//
+// Spike 1 M3 run 6b (F4, plan G-0024, P1 and P3): two minutes of everything the harbour does, with two players.
+// The planks and stone blocks drop in and the boats bob; the guest runs the length of the quay and the boat, jumps
+// off the bow and swims out to the sealed boat, splashing beside it; the host walks onto the bow deck, digs the hull
+// below the waterline, walks back to the quay and jumps about while the boat floods, lists and sinks; then the
+// harbour carries on until two minutes are up.
+// Gated on what repeats exactly run to run: water and every material exact on every tick (P3); the sealed boat never
+// takes a pixel; the boat sinks; the floating pass never looks at more bodies in one tick than the harbour holds,
+// and flooding looks at a bounded number of openings. NOT gated on microseconds (they vary with the PC): the PASS
+// line's tick times and `FloatingBodies`' "floating work avg … µs" are the report's speed numbers (plan: server tick
+// ≤ 2 ms average and ≤ 8 ms worst in a release build; floating work ≤ 0.2 ms a tick on average).
+// Ranges come from the plan's numbers and the harbour's layout, not from today's exact counts (fix run 10a changes the
+// floating code after this script was written): see each check's comment.
+#![enable(implicit_some)]
+(
+    title: "Harbour soak: two minutes of bobbing, a hole, sinking, the sealed boat and two players jumping",
+    description: "Spike 1 M3 run 6b (F4): two players in the harbour for two minutes. The drops land and the boats bob; the guest swims out to the sealed boat and splashes beside it; the host digs the moored boat's bow below the waterline, walks back to the quay and jumps about while it floods and sinks. Water and every material are exact on every tick, the sealed boat never takes a pixel, the holed boat sinks, the floating work stays within the harbour's size (counts, never microseconds) and the guest keeps up.",
+    scenario: "harbour",
+    clients: 2,
+    steps: [
+        Debug(GuestSpawn(ScenarioStart)),
+        Join(1),
+        WaitUntilAgree(300),
+        Mark("soak"),                                         // the counts below are for the whole soak
+        Wait(600),                                            // the drops land, the boats settle and bob (10 s)
+        // The guest: the length of the quay and the boat, off the bow's end, then on out to the sealed boat.
+        As(1),
+        Hold(Left),
+        Wait(240),
+        Hold(Jump), Wait(40), Release(Jump),
+        // The host: onto the bow deck (the guest is swimming away from it by now), dig, back to the quay.
+        As(0),
+        Hold(Left),
+        WaitUntil(MovedX(min: -9999, max: -250), 400),
+        Release(Left),
+        Wait(30),
+        AimStart(-276, 15),
+        Hold(Dig), Wait(90), Release(Dig),                    // 1.5 s: sinks reliably (net-harbour's comment)
+        Hold(Right), Wait(240), Release(Right),
+        // Both jump about: the guest beside the sealed boat, the host on the quay.
+        As(1), Release(Left), Hold(Jump),
+        As(0), Hold(Jump), Wait(20), Release(Jump), Wait(100),
+        Hold(Jump), Wait(20), Release(Jump), Wait(100),
+        Hold(Jump), Wait(20), Release(Jump), Wait(100),
+        As(1), Release(Jump),
+        As(0),
+        WaitUntil(ShipSunk(true), 3600),                      // the holed boat goes down
+        Check(ShipSunk(true)),
+        As(1), Hold(Right), Hold(Jump), Wait(300), Release(Jump), Release(Right), // the guest swims back a little
+        As(0),
+        Wait(4970),                                           // the rest of the two minutes (7,200-odd ticks in all)
+        Check(WaterTotal),                                    // P3: world + particles + room water, every tick
+        Check(MaterialTotal),
+        Check(ShipRoomWaterPeak(ship: 1, max: 0)),            // the sealed boat (the second ship) never took a pixel
+        // The harbour has 2 boats and 2 dropped blocks in water, so the floating pass looks at 4 bodies a tick; a
+        // few more are allowed for anything that breaks off into the water. More would mean bodies piling up.
+        Check(FloatingBodies(min: 2, max: 8)),
+        // Flooding looks at the holed boat's openings each tick while it floods (the sealed boat has none): at least
+        // one, and at most 200 a tick on average over the soak's 7,200-odd ticks. Measured 22 Dec before fix run 10a:
+        // 606,832 in all, about 84 a tick (at most 88); after it: 574,870, at most 81 a tick.
+        Check(OpeningsChecked(min: 1, max: 1440000)),
+        Check(GuestsBehind(max_ticks: 10)),                   // the guest only a few ticks behind, pieces exact
+        Check(Suspicious(max: 0)),
+    ],
+)

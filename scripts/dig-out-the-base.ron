@@ -28,7 +28,7 @@
         Wait(30),
         Check(CountAround(what: Firm("stone"), dx: 28, dy: -4, rx: 2, ry: 2, min: 0, max: 0, from: Start)), // the base is gone
         Check(Unsupported(dx: 28, dy: -24, rx: 3, ry: 23, min: 5, max: 5, from: Start)),
-        Check(SupportVisits(min: 1, max: 600)), // 270 when written: the searches go down through the floor to bedrock
+        Check(SupportVisits(min: 1, max: 900)), // 270 when written: the searches go down through the floor to bedrock. 536 before the crumbs rumble (I-0162), 806 with it: crumbs shaken from block to block while you mine change those blocks' counts, so the support check looks at them again
         Check(FullSweeps(min: 0, max: 0)),
         Check(ClientSupportMatches),
         Check(ClientMatchesServer),

@@ -1,0 +1,31 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- gravity-today-preset   (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "The gravity-today preset brings back the game before gravity everywhere: no splash on the Moon",
+    description: "Gravity everywhere S3 (G-0049): `presets/gravity-today.ron` switches every law gravity everywhere added OFF (waves, splashes, float drag, slosh), for comparing side by side. This is `gravity-splash-moon` with the preset loaded first: on the Moon the slab hits the water at about 159 px/s, under Earth's 300 px/s splash speed, so with the old numbers it throws NOTHING (0 drops; the same script with the `defaults` preset throws 324). The preset puts gravity back to 1 g like every preset, so Moon is pressed after it (the try-it says the same). Loaded after 2 s of play, as a player would. The water total never changes either way.",
+    scenario: "fall-lab",
+    steps: [
+        // WHY the wait first: loading ANY preset (even `defaults`) before fall-lab's first ticks breaks 13 slabs off
+        // the lab's walls (a whole-tuning swap at tick 0; an older bug found by this slice, reported separately).
+        // Hearty loads presets mid-play, which this matches; after 2 s nothing breaks.
+        Wait(120),
+        Preset("gravity-today"),        // load it FIRST: a preset is a whole set of numbers, gravity (1 g) included
+        Debug(Gravity(0.16)),
+        Debug(Set(key: "mining.drops_crumbs", value: Bool(false))), // as `splash`: the old mining, no crumbs
+        Debug(CrumbFadeS(0.0)),
+        Wait(120),
+        Check(PixelsTotal(material: "water", min: 1728, max: 1728)),
+        Mark("digging"),
+        AimStart(-12, -92),             // the left neck (-2, -12)
+        Hold(Dig),
+        Wait(60),
+        Release(Dig),
+        Check(BrokenOff(min: 1, max: 1)),
+        Wait(180),                      // as gravity-splash-moon: landed (and, with the defaults, thrown) by now
+        Screenshot("no drops"),
+        Check(Splashed(min: 0, max: 0)),  // the game before S2: nothing splashes on the Moon (`defaults` preset: 324)
+        Check(PixelsTotal(material: "water", min: 1728, max: 1728)),
+        Check(WaterTotal),
+    ],
+)

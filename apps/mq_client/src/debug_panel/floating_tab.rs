@@ -77,6 +77,12 @@ fn floats_rows(ui: &mut Ui, t: &sa_server::Tuning, cmds: &mut Vec<DebugCmd>) {
     row(ui, t, "floating.dug_holes_stay_outside", cmds); // fix run 9 (E-0029/E-0056)
     row(ui, t, "floating.slope_buoyancy_px", cmds); // fix run 10a (E-0058)
     row(ui, t, "floating.wall_less_rooms_go", cmds); // fix run 10a (E-0059)
+    row(ui, t, "floating.spin_watch_hands_off_s", cmds); // fix run 11 (E-0070/E-0071)
+    // Gravity everywhere S1 (G-0049): how floating feels gravity, and detector #14's watch.
+    row(ui, t, "floating.gravity_model", cmds);
+    row(ui, t, "floating.drag_follows_gravity", cmds);
+    row(ui, t, "floating.slosh_follows_gravity", cmds);
+    row(ui, t, "floating.depth_watch_still_s", cmds);
 }
 
 /// Walking aboard a ship: its frame, how much of its motion you feel, getting off and out of the seat.
@@ -96,6 +102,11 @@ fn aboard_rows(ui: &mut Ui, t: &sa_server::Tuning, cmds: &mut Vec<DebugCmd>) {
     row(ui, t, "floating.aboard.enter_reach_px", cmds); // fix run 7 (E-0032)
     row(ui, t, "floating.aboard.unstick_px", cmds); // fix run 7 (E-0037)
     row(ui, t, "floating.aboard.exit_search_px", cmds); // fix run 7 (E-0030)
+    row(ui, t, "floating.aboard.unstick_world_up", cmds); // fix run 11 (E-0072)
+    row(ui, t, "floating.aboard.leave_search_px", cmds);
+    row(ui, t, "floating.aboard.lost_px", cmds);
+    row(ui, t, "floating.aboard.push_world_box", cmds);
+    row(ui, t, "floating.aboard.deck_world_up", cmds);
 }
 
 /// Water inside a ship's rooms: its weight, how it sloshes, and what it does in free fall.
@@ -143,6 +154,15 @@ fn counts(ui: &mut Ui, c: Counts) {
         &format!(
             "dug from ships {} px | water made or lost: {}",
             c.dig.px, c.balance
+        ),
+    );
+    // Plan G-0045 slice 2: the room finder (rooms by shape): bodies with rooms found, the queue, and its cost.
+    let r = f.rooms;
+    ui.label(
+        None,
+        &format!(
+            "rooms by shape: {} bodies | queue {} (most {}) | {} us (most {})",
+            r.bodies_given_rooms, r.queued, r.max_queued, r.us, r.max_us
         ),
     );
 }

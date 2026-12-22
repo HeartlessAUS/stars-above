@@ -72,7 +72,7 @@ pub fn zoom_limit(
 /// C8: the F3 overlay's flight line (None when you're not riding a ship).
 pub fn f3_line(session: &Session) -> Option<String> {
     let ship = session.me().riding?;
-    let (_, y, vx, vy) = ship_motion(session, ship)?;
+    let (x, y, vx, vy) = ship_motion(session, ship)?;
     let ring = session.ring();
     let t = session.tuning();
     let h = ring.height(y);
@@ -85,7 +85,7 @@ pub fn f3_line(session: &Session) -> Option<String> {
     let lost = session.crumble_stats().lost_above;
     Some(format!(
         "Flight: {h:.0} px up | {vx:.0} px/s over the ground | gravity {:.3} g | air {:.3} | heat {:.0}% | path {path} | L {l:.0} | top speed {} ticks | lost above {lost}, posted {}",
-        t.gravity_px_at(y) / 900.0,
+        t.gravity_here(x, y).g, // gravity everywhere (S0): the one source
         t.air_density_at_y(y),
         session.ship_heat(ship) * 100.0,
         st.top_speed_ticks,

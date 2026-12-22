@@ -36,14 +36,24 @@ fn ron_text_of(v: &TuneValue) -> String {
 /// Fix run 9 adds `water.flows_round_px` (Water tab), `particles.lone_drip_speed` (Particles tab) and
 /// `floating.beside_max_rise_px` (after `water_out_beside`). Fix run 10a adds `water.push_max_rise_px` (Water tab,
 /// after `flows_round_px`), `floating.slope_buoyancy_px` and `floating.wall_less_rooms_go` (after
-/// `dug_holes_stay_outside`).
-const SET_ONLY: [&str; 62] = [
+/// `dug_holes_stay_outside`). Fix run 10c adds `sky.band_headroom_rows` (after `sky.sand_gravity`). Fix run 11 adds
+/// five aboard rows (after `exit_search_px`) and `floating.spin_watch_hands_off_s` (after `wall_less_rooms_go`).
+/// Gravity everywhere S2 adds `water.waves_follow_gravity` and `water.splashes_follow_gravity` (after
+/// `push_max_rise_px`). Crumbs rumble (I-0162) adds four `crumbs.rumble*` rows at the end
+/// of the Crumbs tab (after `crumbs.collect_any`).
+/// Plan G-0045 slice 1 appends the nine `bodies.*` rows at the very end (the Floating tab's last rows).
+/// Gravity everywhere S1 adds four floating rows (after `back_hole_rate`, before the `bodies.*` rows).
+const SET_ONLY: [&str; 88] = [
     "mining.drops_crumbs", // background walls part B (G-0039): Crumbs tab
     "crumbs.collect_px",
     "crumbs.collect_radius_px",
     "crumbs.collect_s",
     "crumbs.pack_after_s",
     "crumbs.collect_any",
+    "crumbs.rumble", // crumbs rumble (I-0162): end of the Crumbs tab
+    "crumbs.rumble_px",
+    "crumbs.rumble_radius_px",
+    "crumbs.rumble_every_ticks",
     "background.hold_px", // background walls (G-0039): Crumble tab, the earliest tab with a set-only row
     "max_permanent_pieces",
     "particles.lone_drip_speed", // fix run 9 (E-0050)
@@ -54,10 +64,13 @@ const SET_ONLY: [&str; 62] = [
     "water.head_look_px",
     "water.flows_past_px",
     "water.fall_push_swim_top",
-    "water.flows_round_px",   // fix run 9 (E-0049)
-    "water.push_max_rise_px", // fix run 10a (E-0051/E-0065)
+    "water.flows_round_px",          // fix run 9 (E-0049)
+    "water.push_max_rise_px",        // fix run 10a (E-0051/E-0065)
+    "water.waves_follow_gravity",    // gravity everywhere S2 (G-0049)
+    "water.splashes_follow_gravity", // gravity everywhere S2 (G-0049)
     "sky.blocks_hold",
     "sky.sand_gravity",
+    "sky.band_headroom_rows", // fix run 10c (E-0062)
     "space.flight_model",
     "space.landing_assist",
     "space.landing_assist_height_px",
@@ -73,10 +86,15 @@ const SET_ONLY: [&str; 62] = [
     "floating.aboard.player_weight_space",
     "floating.aboard.exit_mode",
     "floating.aboard.push_water",
-    "floating.aboard.snap_to_deck",   // M3 run 5a (E-0022)
-    "floating.aboard.enter_reach_px", // fix run 7 (E-0032)
-    "floating.aboard.unstick_px",     // fix run 7 (E-0037)
-    "floating.aboard.exit_search_px", // fix run 7 (E-0030)
+    "floating.aboard.snap_to_deck",     // M3 run 5a (E-0022)
+    "floating.aboard.enter_reach_px",   // fix run 7 (E-0032)
+    "floating.aboard.unstick_px",       // fix run 7 (E-0037)
+    "floating.aboard.exit_search_px",   // fix run 7 (E-0030)
+    "floating.aboard.unstick_world_up", // fix run 11 (E-0072)
+    "floating.aboard.leave_search_px",
+    "floating.aboard.lost_px",
+    "floating.aboard.push_world_box",
+    "floating.aboard.deck_world_up",
     "floating.density_model",
     "floating.buoyancy",
     "floating.water_drag",
@@ -99,7 +117,21 @@ const SET_ONLY: [&str; 62] = [
     "floating.dug_holes_stay_outside", // fix run 9 (E-0029/E-0056)
     "floating.slope_buoyancy_px",      // fix run 10a (E-0058)
     "floating.wall_less_rooms_go",     // fix run 10a (E-0059)
+    "floating.spin_watch_hands_off_s", // fix run 11 (E-0070/E-0071)
     "floating.back_hole_rate",         // background walls part B (G-0039 step 12)
+    "floating.gravity_model",          // gravity everywhere S1 (G-0049)
+    "floating.drag_follows_gravity",   // gravity everywhere S1
+    "floating.slosh_follows_gravity",  // gravity everywhere S1
+    "floating.depth_watch_still_s",    // gravity everywhere S1 (detector #15)
+    "bodies.model", // plan G-0045 slice 1: after the floating rows, on the same tab
+    "bodies.rooms",
+    "bodies.aboard",
+    "bodies.dig",
+    "bodies.wet_settle",
+    "bodies.min_size_blocks",
+    "bodies.room_min_px",
+    "bodies.rooms_max_area_px",
+    "bodies.room_builds_per_tick",
 ];
 
 /// T1: about 143 rows, every key unique and found at its path in `Tuning::default()`'s RON with the same value.

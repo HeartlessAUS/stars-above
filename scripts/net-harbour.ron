@@ -1,0 +1,57 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. `clients: 2` = this session hosts and client 1 joins it over renet's in-memory link (M7).
+// Run it:  cargo run -p sa_harness -- net-harbour            (no window, prints PASS/FAIL)
+// The same story in two real windows over UDP: net-harbour-host and net-harbour-guest (their headers).
+//
+// Spike 1 M3 run 6b (F3, plan G-0024, P2): the harbour over the network. A guest joins and stays on the quay; the
+// host walks through the boat's cabin onto its bow deck, stands there, then digs out the bow's hull below the
+// waterline (as the sinks script does). The sea pours into the bow hold, the boat lists toward the bow and goes down
+// while the host walks back to the quay and the guest watches.
+// WHY GuestsBehind and not ClientsAgree: the harbour never sleeps with the default `floating.own_splash_px` 0 (a
+// bobbing boat churns the water at its ends every tick, E-0026), and a guest gets a chunk at most every
+// `net.chunk_gap` ticks, so the two worlds are never equal on one tick; GuestsBehind proves the guest is only that
+// far behind, with every piece exact (run 5b, E-0023).
+// Ranges are the plan's numbers (P2: ≤ 90 KB/s peak, ≤ 30 KB/s average for a sinking ship; B4: feet within 1 px of
+// the deck; D6: room water news at most every 4 ticks), not today's measured values: fix run 10a changes floating.
+#![enable(implicit_some)]
+(
+    title: "Harbour over the network: the host digs the boat, it floods and sinks while the guest watches",
+    description: "Spike 1 M3 run 6b (F3, P2): a guest joins the harbour and stays on the quay. The host walks onto the boat's bow deck and stands there: the guest's window draws the host's feet on its own copy of the deck (within 1 px) and shows them aboard. The host digs the bow below the waterline: within 4 ticks of the first water in the bow hold the guest draws water there too. The boat sinks while the host walks back to the quay; from the first dig to sunk the guest is sent at most 90 KB in any second and at most 30 KB/s on average. Afterwards the guest's world is the host's but for chunks on their way, every piece exact; nothing made or lost.",
+    scenario: "harbour",
+    clients: 2,
+    steps: [
+        Debug(GuestSpawn(ScenarioStart)),                     // the guest appears where the host starts: the quay
+        Join(1),                                              // joins at once, while the boats settle
+        WaitUntilAgree(300),                                  // before the drops land, the two worlds agree exactly
+        Wait(600),                                            // the boats settle (10 s)
+        Check(GuestsBehind(max_ticks: 10)),                   // joined: only what changed lately is on its way
+        Hold(Left),
+        WaitUntil(MovedX(min: -9999, max: -250), 400),        // quay, stern deck, cabin, out onto the bow deck
+        Release(Left),
+        Mark("on deck"),
+        Wait(30),                                             // the host stands on the bobbing bow deck
+        Check(GuestFeetOnDeck(client: 1, max_px: 1.0)),       // B4: drawn standing on the guest's own deck
+        Check(SeesAboard(client: 1, min_pct: 100)),
+        Mark("dig"),
+        AimStart(-276, 15),                                   // the bow's outer wall, under water (as in sinks)
+        // WHY 1.5 s and not sinks' 1 s: measured 22 Dec, a ~1 s dig is a knife edge in this script (dug for 58 or
+        // 60 ticks the boat sinks; for 59 or 61 it hangs nose-down at 99.5% under, held up by the air in its stern
+        // hold, and never counts as sunk). From 62 ticks on it sank every time, so 90 keeps a margin. After fix run
+        // 10a it still counts as sunk (its top corner just under the surface) and then hangs there, 57 px above the
+        // harbour floor; the knife edge and the hang are reported for the plan.
+        Hold(Dig), Wait(90), Release(Dig),
+        Check(ShipDug(min: 64, max: 192)),                    // about a block and a half of planks
+        Check(RoomWater(room: 2, min: 1, max: 1344)),         // the bow hold is flooding
+        Check(GuestFeetOnDeck(client: 1, max_px: 1.0)),       // still glued while the bow starts to dip
+        Hold(Right), Wait(240), Release(Right),               // back through the cabin to the quay
+        WaitUntil(ShipSunk(true), 3600),                      // sunk (sinks: 20-60 s after the dig)
+        Check(SeesRoomWaterWithin(client: 1, max_ticks: 4)),  // D6: the guest's room water ≤ 4 ticks old, every tick
+        Check(BytesPerSecond(client: 1, max: 90000)),         // P2 peak, from the first dig to sunk
+        Check(BytesAverage(client: 1, max: 30000)),           // P2's sinking ship: ≤ 30 KB/s on average
+        Wait(120),
+        Check(GuestsBehind(max_ticks: 10)),                   // after it sank: the guest only a few ticks behind
+        Check(Suspicious(max: 0)),                            // no detector fires on the host's side
+        Check(WaterTotal),                                    // world + particles + room water, exact every tick
+        Check(MaterialTotal),
+    ],
+)

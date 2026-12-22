@@ -32,7 +32,7 @@ def main(argv=None):
     p.add_argument("--focus", default="harbour")
     p.add_argument("--exe", default="target/agent/play/stars-above-mq.exe")
     args = p.parse_args(argv)
-    _, scenario = dumby.read_focus(args.focus)
+    _, scenario, gravity = dumby.read_focus(args.focus)
     project = dumby.PROJECT
     night = game.night_folder(project, dt.date.today().isoformat())
     before = set(dumby.report_folders(night))
@@ -41,7 +41,7 @@ def main(argv=None):
     if not settings.exists():
         settings.write_text(dumby.DEFAULT_SETTINGS, encoding="utf-8")
     log = project / "target" / "dumby" / "smoke-game.txt"
-    proc = game.launch(project, project / args.exe, args.port, scenario, "target/dumby/settings.ron", log)
+    proc = game.launch(project, project / args.exe, args.port, scenario, "target/dumby/settings.ron", log, gravity)
     window = None
     try:
         window = game.Window(args.port)

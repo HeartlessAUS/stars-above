@@ -15,13 +15,21 @@ from pathlib import Path
 PORTS = range(7810, 7820)
 
 
-def launch(project, exe, port, scenario, settings, log_path):
-    """Start the game window (our own process: the driver stops it at the end). Returns the Popen handle."""
+def launch(project, exe, port, scenario, settings, log_path, gravity=None):
+    """Start the game window (our own process: the driver stops it at the end). Returns the Popen handle.
+    `gravity` (g, e.g. 0.16): the window's `--gravity`, which it applies on every world start, resets included."""
     if port not in PORTS:
         raise ValueError(f"Dumby's port must be 7810-7819, not {port}")
     args = [str(exe), "--agent", "--dumby", str(port), "--scenario", scenario, "--settings", str(settings)]
+    if gravity is not None:
+        args += ["--gravity", f"{gravity:g}"]
     log = open(log_path, "w", encoding="utf-8", errors="replace")
     return subprocess.Popen(args, cwd=str(project), stdout=log, stderr=subprocess.STDOUT)
+
+
+def gravity_text(g):
+    """0.16 -> "0.16 g", 2.5 -> "2.5 g", 1 -> "1 g" (two decimals at most, as the game writes it)."""
+    return f"{g:.2f}".rstrip("0").rstrip(".") + " g"
 
 
 class Window:
@@ -70,14 +78,17 @@ _NUM = r"([+-]?\d+(?:\.\d+)?)"
 
 
 def parse_view(lines):
-    """The reply's text view as a dict (whatever is missing stays out). Keys: ok, head, tick, scenario, x, y,
-    footing, swimming, riding, aboard, can_board, vx, vy, inside_rock, inside_piece, water_spread, near (list of
-    (kind, id, dx, dy, tilt)), events, suspicious."""
+    """The reply's text view as a dict (whatever is missing stays out). Keys: ok, head, tick, scenario, gravity
+    (the game's words, e.g. "0.16 g (Moon)"), x, y, footing, swimming, riding, aboard, can_board, vx, vy,
+    inside_rock, inside_piece, water_spread, near (list of (kind, id, dx, dy, tilt)), events, suspicious."""
     v = {"ok": bool(lines) and lines[0].startswith("ok"), "head": lines[0] if lines else ""}
     text = "\n".join(lines)
     m = re.search(r"^tick (\d+) \| scenario (\S+)", text, re.M)
     if m:
         v["tick"], v["scenario"] = int(m.group(1)), m.group(2)
+    m = re.search(r"^tick \d+ \| scenario \S+ \| gravity ([^|]+?) \|", text, re.M)  # gravity S3 (G-0049)
+    if m:
+        v["gravity"] = m.group(1)
     m = re.search(rf"^you: x {_NUM} y {_NUM} \| ([^|]+) \| swimming: (\w+) \| riding: ([^|]+) \| aboard: ([^|]+) "
                   rf"\| can board: (.+)$", text, re.M)
     if m:

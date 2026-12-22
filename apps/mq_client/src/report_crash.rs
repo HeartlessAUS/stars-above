@@ -221,6 +221,7 @@ fn write_crash_report(job: &CrashJob) -> Result<PathBuf, String> {
             format!("## Backtrace\n```text\n{}\n```", private(&job.backtrace)),
             "No screenshot, end save or recording: a crash report is best effort (the world may be half-changed). The home folder is shown as ~.".into(),
         ],
+        gravity: String::new(), // gravity everywhere (S0): not in the crash context (best effort)
     };
     let shown = folder.strip_prefix(&ctx.project_root).unwrap_or(&folder);
     let shown = private(&shown.to_string_lossy().replace('\\', "/"));

@@ -26,6 +26,12 @@ fn main() {
         None => "unknown".into(),
     };
     println!("cargo:rustc-env=SA_BUILD_COMMIT={commit}");
+    // Fix run 12 (E-0069): built inside an agent's worktree copy (`.worktrees/<name>`)? Then its name and branch, so
+    // the window title, F3, the console and every report say so (empty in the main checkout). The worktree's own HEAD
+    // is already watched above, so switching branch there stamps again.
+    let (worktree, branch) = git_head::linked_worktree(&manifest).unwrap_or_default();
+    println!("cargo:rustc-env=SA_BUILD_WORKTREE={worktree}");
+    println!("cargo:rustc-env=SA_BUILD_BRANCH={branch}");
     // Fix run 9 (the stale stamp's fallback): when this script ran, in seconds since 1970. The game compares it with
     // HEAD's history (`git_head::moved_between`): if HEAD moved after this and before the program file was written,
     // this stamp missed a commit, and the F3 line and bug reports say so instead of naming the wrong commit quietly.

@@ -46,3 +46,5 @@ pub mod support_view;
 pub mod view;
 // Spike 1 M2 run 2 (D3): this window's copy of the surface springs.
 pub mod waves;
+// Fix run 10c: the camera's zoom and free camera written into recordings and the gameplay log, applied by replays.
+pub mod view_events;

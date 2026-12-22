@@ -234,6 +234,9 @@ pub(crate) struct ShipTerrain<'a> {
     /// can carry a player's box into a heap of crumbs; lifting them out of it all at once was Hearty's "teleports you
     /// up" (30 px in a tick). Out of the ship's own hull it is still at once.
     pub(crate) unstick_px: i64,
+    /// Fix run 11 (E-0072): lift a box out of the WORLD's ground along the world's up (on, default) rather than the
+    /// ship's own up (off: before fix run 11; see `unstick_step`).
+    pub(crate) unstick_world_up: bool,
 }
 
 impl ShipTerrain<'_> {
@@ -287,6 +290,17 @@ impl Terrain for ShipTerrain<'_> {
         } else {
             self.unstick_px
         }
+    }
+
+    /// Fix run 11 (E-0072): out of the ship's own hull, straight up in its frame (its deck is under you); out of the
+    /// WORLD's ground, the world's up turned into the ship's axes (`floating.aboard.unstick_world_up`). WHY: the box
+    /// meets world ground as an upright box in the world, and on a boat lying at 57° on the harbour slope the ship's
+    /// own up runs along inside the hill: the old unstick carried Hearty 3 px a tick through it, for ever.
+    fn unstick_step(&self, x: f64, y: f64) -> (f64, f64) {
+        if !self.unstick_world_up || hull_in_box(self.bitmap, x, y) {
+            return (0.0, -1.0);
+        }
+        into_ship(self.frame.pose.angle, (0.0, -1.0))
     }
 
     fn in_piece(&self, x: f64, y: f64) -> bool {
@@ -648,6 +662,7 @@ mod tests {
             },
             room_water,
             unstick_px: 3,
+            unstick_world_up: true,
         };
         // Local y = picture row − 32: a box from row 38 down to the floor (row 59) is wholly under water.
         let deep = terrain(Some(&cells));
@@ -728,6 +743,7 @@ mod tests {
                 },
                 room_water: None,
                 unstick_px,
+                unstick_world_up: true,
             };
             let mut p = Player::new(0, -5.0, -38.0);
             p.step_on(
@@ -747,5 +763,73 @@ mod tests {
         );
         let at_once = rise_in_one_tick(256);
         assert!(at_once >= 33.0, "before fix run 7: {at_once} px at once");
+    }
+
+    /// Fix run 11 (E-0072): aboard a ship turned 57° (Hearty's sunk boat on the harbour slope), a box in the WORLD's
+    /// ground is lifted out along the world's up: its world x stays put and its world y goes up. With
+    /// `unstick_world_up` off (before fix run 11) it went along the ship's own up, mostly sideways (on the harbour
+    /// slope that ran inside the hill for ever).
+    #[test]
+    fn a_box_in_world_ground_aboard_a_tilted_ship_rises_the_world_way_up() {
+        use crate::player::Player;
+        use crate::water_fall::{FallRule, Nearby as WaterNearby};
+        use sa_net::PlayerInput;
+        let b = ship();
+        let mut world = World::new_filled(
+            sa_world::WorldSize {
+                chunks_x: 8,
+                chunks_y: 4,
+            },
+            0,
+            sa_world::Material::Air,
+        );
+        let frame = Frame {
+            pose: Pose {
+                x: 200.0,
+                y: 150.0,
+                angle: 1.0,
+            },
+            ..Frame::default()
+        };
+        // The box at ship-frame (-5, -60): find its upright world box and bury it in a flat 30 px layer of rock.
+        let (bx, by) = world_box_corner(&frame, world.size().width_px() as f64, -5.0, -60.0);
+        for y in (by as i64 - 8)..(by as i64 + 30) {
+            for x in 0..world.size().width_px() {
+                world.set(x, y, sa_world::Material::Bedrock);
+            }
+        }
+        let t = Tuning::default();
+        let table = MaterialTable::builtin();
+        let moved = |world_up: bool| {
+            let mut terrain = ShipTerrain {
+                bitmap: &b,
+                frame,
+                world: &world,
+                others: Vec::new(),
+                down: 900.0,
+                water_near: WaterNearby {
+                    rule: FallRule::of(&t),
+                    ..WaterNearby::default()
+                },
+                room_water: None,
+                unstick_px: 256,
+                unstick_world_up: world_up,
+            };
+            let mut p = Player::new(0, -5.0, -60.0);
+            let input = PlayerInput::default();
+            p.step_on(&mut terrain, &table, &input, &t, 0.0, &[]);
+            let now = world_box_corner(&frame, world.size().width_px() as f64, p.x, p.y);
+            (now.0 - bx, now.1 - by)
+        };
+        let (dx, dy) = moved(true);
+        assert!(
+            dx.abs() < 0.01 && dy <= -8.0,
+            "world up: moved ({dx:.2}, {dy:.2})"
+        );
+        let (dx, dy) = moved(false);
+        assert!(
+            dx > 5.0,
+            "ship up (before fix run 11): moved ({dx:.2}, {dy:.2})"
+        );
     }
 }

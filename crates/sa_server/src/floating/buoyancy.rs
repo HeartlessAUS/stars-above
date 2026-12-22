@@ -31,6 +31,7 @@ use super::waterline::{WaterView, Waterline, waterline_beside};
 use crate::Server;
 use crate::physics::FloatPlan;
 use crate::piece::{Bitmap, Pose};
+use crate::player::{PLAYER_H, PLAYER_W};
 use sa_sim::PixelMask;
 use sa_sim::water::liquid_lut;
 use sa_world::{Behaviour, MaterialTable, World};
@@ -51,6 +52,10 @@ pub struct FloatInfo {
     pub waterline: f64,
     /// Touching water with nothing solid under it (C4: it may not settle into blocks).
     pub afloat: bool,
+    /// Gravity everywhere S1 (detector #15): the water its whole outline (hull and rooms) would push aside, kg, × the
+    /// arcade push ([`crate::FloatingTuning::push_factor`]; 1 with the real model). Its mass ÷ this is the share it
+    /// should float with under water (`floating/depth_watch.rs`).
+    pub full_kg: f64,
 }
 
 impl FloatInfo {
@@ -78,6 +83,11 @@ pub struct FloatingStats {
     /// fading over about 10 s, ÷ a full turn; `watch_turns`). A boat rocking on waves stays near 0; a block spinning
     /// like a windmill climbs past 1 (the flight log and detector #12).
     pub spin_turns: f64,
+    /// Gravity everywhere S1 (detector #15): the floating body that rests furthest from the depth its weight says,
+    /// once it has been still `floating.depth_watch_still_s` (`floating/depth_watch.rs`; all 0: none).
+    pub depth: super::depth_watch::DepthOff,
+    /// Plan G-0045 slice 2: the room finder's numbers (`floating/body_rooms.rs`).
+    pub rooms: super::body_rooms::RoomFinderStats,
 }
 
 /// One piece's floating plan and what the harness and settling are told about it.
@@ -91,6 +101,9 @@ impl Server {
     /// pieces are afloat for settling.
     pub(crate) fn floating_before_physics(&mut self) {
         let started = Instant::now();
+        // Plan G-0045 slice 2: new bodies get their rooms by shape first, so buoyancy sees them this tick
+        // (`floating/body_rooms.rs`; nothing with `bodies.model: today`).
+        self.find_body_rooms();
         let mut plans = BTreeMap::new();
         let mut infos = BTreeMap::new();
         if self.tuning.floating.buoyancy_on() {
@@ -101,6 +114,8 @@ impl Server {
                 }
             }
         }
+        // Gravity everywhere S1: a gravity or model change wakes sleeping floaters (`floating/gravity_change.rs`).
+        self.wake_floaters_on_gravity_change(&mut plans);
         let woken = plans.values().filter(|p| p.wake).count() as u64;
         let gone = self.forget_gone_ships_rooms(); // run 4 (finding 5): a gone ship takes its rooms and water
         self.floating.flood.stats.left_with_ship += gone;
@@ -117,6 +132,8 @@ impl Server {
         st.woken += woken;
         self.floating.last_waterline = (infos.iter()).map(|(id, i)| (*id, i.waterline)).collect();
         self.floating.bodies = infos;
+        // Gravity everywhere S1 (detector #15): any body at rest at the wrong depth for its weight (watching only).
+        self.floating.float_stats.depth = self.watch_depths(&plans);
         self.crumble.set_float_plans(plans);
         let no_settle = if self.tuning.floating.settle_afloat {
             BTreeSet::new()
@@ -145,9 +162,16 @@ impl Server {
     ///   each tick: net = net × 0.9983 + (angle now − angle last tick, the short way round)
     ///   a steady spin of w rad/s settles at net ≈ 10 × w  (so 0.63 rad/s, a turn every 10 s, reads 1 turn)
     /// ```
+    ///
+    /// Fix run 11 (E-0070, E-0071): a tick's turn isn't added while a player touches the piece, nor for
+    /// `floating.spin_watch_hands_off_s` after (it still fades). Hearty jumping on and swimming against the small
+    /// planks block rolled it a whole turn in two seconds: a fair tumble, which the watch reported as a windmill.
     fn watch_turns(&mut self) -> f64 {
-        const FADE: f64 = 1.0 - 1.0 / 600.0; // about 10 s at 60 ticks a second
         let tau = std::f64::consts::TAU;
+        let hands_off =
+            (self.tuning.floating.spin_watch_hands_off_s.max(0.0) * 60.0).round() as u32;
+        let boxes = self.player_world_boxes();
+        let width = self.world.size().width_px();
         let mut turns = BTreeMap::new();
         let mut most: f64 = 0.0;
         for id in self.floating.bodies.keys() {
@@ -155,14 +179,23 @@ impl Server {
                 continue;
             };
             let angle = p.pose.angle;
-            let (last, net) = self.floating.turns.get(id).copied().unwrap_or((angle, 0.0));
+            let (last, net, quiet) =
+                (self.floating.turns.get(id).copied()).unwrap_or((angle, 0.0, u32::MAX));
+            let touched = boxes.iter().any(|&b| touches(p.bounds(), b, width));
+            let quiet = if touched { 0 } else { quiet.saturating_add(1) };
             let step = (angle - last + std::f64::consts::PI).rem_euclid(tau) - std::f64::consts::PI;
-            let net = net * FADE + step;
+            let net = watch_step(net, step, hands_off == 0 || quiet > hands_off);
             most = most.max(net.abs() / tau);
-            turns.insert(*id, (angle, net));
+            turns.insert(*id, (angle, net, quiet));
         }
         self.floating.turns = turns;
         most
+    }
+
+    /// Fix run 11: every player's box in world pixels (top-left), for the spin watch (and S1's depth watch).
+    pub(super) fn player_world_boxes(&self) -> Vec<(i64, i64)> {
+        let places = self.crumble.places();
+        self.players.iter().map(|p| p.world_box(places)).collect()
     }
 
     /// The pieces water can hold up: every piece but those frozen by a safety net (`BodyKind::floats`).
@@ -197,12 +230,26 @@ impl Server {
         let kg_per_px = water_kg_per_px(&self.materials, &piece.bitmap, mass);
         let moved =
             (self.floating.last_waterline.get(&id)).is_none_or(|&was| (top - was).abs() >= 1.0);
-        let afloat = !on_solid_ground(&piece.footprint, &self.world, &self.materials, &mask);
+        // Plan G-0045 slice 2: a body whose rooms were found by its shape doesn't rest on its OWN rooms (a dug hole that
+        // joined a room sits under a wall pixel, and the mask holds room pixels): without this a holed raft "rests on
+        // ground" in open water and settles. WHY not ships too: ships never settle, and the depth watch reads this for
+        // them (`depth_watch.rs`), so they keep exactly today's answer (a follow-up for main to look at).
+        let own: &[(i64, i64)] = if self.has_found_rooms(id) {
+            self.crumble.room_footprint(id).unwrap_or_default()
+        } else {
+            &[]
+        };
+        let afloat = !on_solid_ground(&piece.footprint, &self.world, &self.materials, &mask, own);
+        // Gravity everywhere S1 (G-0049): the arcade model's push (exactly 1 with the real model, and at 1 g), and the
+        // water drag × √g where the body is (exactly 1 at 1 g, or with the setting off: before S1).
+        let f = &self.tuning.floating;
+        let push = f.push_factor(self.tuning.planet_g);
+        let here = self.tuning.gravity_here(piece.pose.x, piece.pose.y);
         let plan = FloatPlan {
-            displaced_kg: under * kg_per_px,
+            displaced_kg: under * kg_per_px * push,
             centre,
             share: under / total.max(1) as f64,
-            drag_per_s: WATER_DRAG_PER_S * self.tuning.floating.water_drag,
+            drag_per_s: WATER_DRAG_PER_S * f.water_drag * f.drag_factor(&here),
             wake: moved,
             // Fix run 10a (E-0058): on sloping water the push turns a small body as if square to the surface.
             slope: if piece.bounds().2 - piece.bounds().0 <= self.tuning.floating.slope_buoyancy_px
@@ -218,6 +265,7 @@ impl Server {
             total,
             waterline: top,
             afloat,
+            full_kg: total as f64 * kg_per_px * push,
         };
         Some(Found { plan, info })
     }
@@ -291,15 +339,17 @@ fn water_kg_per_px(table: &MaterialTable, bitmap: &Bitmap, mass: f64) -> f64 {
 }
 
 /// C4: does some bottom pixel of the footprint rest on something solid (rock, sand or another piece; not water or
-/// air)? A column's bottom pixel is its lowest footprint pixel.
+/// air)? A column's bottom pixel is its lowest footprint pixel. Plan G-0045 slice 2: `own_rooms` (world pixels of the
+/// body's own rooms, empty for every ship and rooms-less body) count as part of the body, so it never rests on them.
 fn on_solid_ground(
     footprint: &[(i64, i64)],
     world: &World,
     table: &MaterialTable,
     mask: &PixelMask,
+    own_rooms: &[(i64, i64)],
 ) -> bool {
     let mut lowest: BTreeMap<i64, i64> = BTreeMap::new();
-    for &(x, y) in footprint {
+    for &(x, y) in footprint.iter().chain(own_rooms) {
         let e = lowest.entry(x).or_insert(y);
         *e = (*e).max(y);
     }
@@ -308,6 +358,28 @@ fn on_solid_ground(
         let solid = below != 0 && table.kind(below) != Behaviour::Liquid;
         solid || mask.contains(x, y + 1)
     })
+}
+
+/// Fix run 10a (E-0058): how fast the spin watch forgets a turn (about 10 s at 60 ticks a second).
+const TURN_FADE: f64 = 1.0 - 1.0 / 600.0;
+
+/// One tick of the spin watch for one piece (see `watch_turns`): last tick's net turn faded, plus this tick's `step`
+/// (radians) when it `counts` (fix run 11: not while a player is touching it).
+fn watch_step(net: f64, step: f64, counts: bool) -> f64 {
+    net * TURN_FADE + if counts { step } else { 0.0 }
+}
+
+/// Fix run 11: does a player box with its top-left at `player` (world px) touch a piece within `bounds` (x0, y0, x1,
+/// y1; world px, x1/y1 one past the end), with a 2 px margin? Across the wrap seam too (`width` px round).
+pub(super) fn touches(bounds: (i64, i64, i64, i64), player: (i64, i64), width: i64) -> bool {
+    const MARGIN: i64 = 2; // a box resting on (or pressing against) a piece is a pixel or two off its bounds
+    let (x0, y0, x1, y1) = bounds;
+    let (px, py) = player;
+    let rows = py < y1 + MARGIN && py + PLAYER_H > y0 - MARGIN;
+    // Columns: the player's left edge from the piece's left edge less the box and margin, the short way round.
+    let span = (x1 - x0) + PLAYER_W + 2 * MARGIN;
+    let off = (px - (x0 - PLAYER_W - MARGIN)).rem_euclid(width.max(1));
+    rows && off < span
 }
 
 #[cfg(test)]
@@ -438,5 +510,49 @@ mod tests {
         let b = block(16, 16, sa_world::Material::Crate as u8);
         let got = water_kg_per_px(&t, &b, 0.7 * 4.0);
         assert!((got - 4.0 / 256.0).abs() < 1e-6, "{got}");
+    }
+
+    /// Fix run 11 (E-0070, E-0071): the spin watch. A piece left alone turning 0.63 rad/s (a turn every 10 s) climbs
+    /// past detector #13's 1 turn within a minute, as fix run 10a built it (a windmill is still seen); the same turning
+    /// while a player touches it (they roll it) counts nothing, and a turn counted before fades.
+    #[test]
+    fn the_spin_watch_counts_only_turning_nobody_is_touching() {
+        let step = 0.63 / 60.0;
+        let mut alone = 0.0;
+        let mut rolled = 0.0;
+        for _ in 0..3600 {
+            alone = watch_step(alone, step, true);
+            rolled = watch_step(rolled, step, false);
+        }
+        let turn = std::f64::consts::TAU;
+        assert!(alone / turn > 1.0, "alone: {:.2} turns", alone / turn);
+        assert_eq!(rolled, 0.0, "rolled by a player: nothing");
+        let mut fading = turn;
+        for _ in 0..600 {
+            fading = watch_step(fading, 0.5, false);
+        }
+        assert!(fading < 0.4 * turn, "{fading}");
+    }
+
+    /// Fix run 11: a player box touching a piece's bounds (within 2 px, any side, across the wrap seam) counts as
+    /// touching it; 3 px away doesn't.
+    #[test]
+    fn a_player_box_touches_a_piece_within_two_px() {
+        let piece = (100, 50, 116, 66); // a 16 × 16 block
+        let w = 1000;
+        assert!(touches(piece, (104, 50 - PLAYER_H), w), "standing on it");
+        assert!(
+            touches(piece, (100 - PLAYER_W - 2, 55), w),
+            "2 px to its left"
+        );
+        assert!(
+            !touches(piece, (100 - PLAYER_W - 3, 55), w),
+            "3 px to its left"
+        );
+        assert!(touches(piece, (117, 55), w), "beside its right");
+        assert!(!touches(piece, (119, 55), w), "3 px to its right");
+        assert!(!touches(piece, (104, 69), w), "3 px below");
+        let seam = (995, 50, 1011, 66); // a block across the seam
+        assert!(touches(seam, (5, 55), w), "across the seam");
     }
 }

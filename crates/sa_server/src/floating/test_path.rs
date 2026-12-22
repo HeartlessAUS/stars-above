@@ -149,7 +149,12 @@ impl Server {
             _ => piece.pose,
         };
         let roof = -(piece.bitmap.h as f64) / 2.0 - 0.01; // the roof's top, in the ship's frame (v down +)
-        let feet = to_world(pose, (u, roof));
+        let spot = if self.tuning.floating.aboard.deck_world_up {
+            deck_spot(pose.angle, piece.bitmap.w as f64, piece.bitmap.h as f64, u)
+        } else {
+            (u, roof) // before fix run 11: always the ship's own top, even upside down (under the hull)
+        };
+        let feet = to_world(pose, spot);
         let width = self.world.size().width_px() as f64;
         if let Some(p) = self.players.iter_mut().find(|p| p.id == LOCAL_PLAYER) {
             // Slice B: put on the deck from the planet's side (the next handover takes them aboard as they land).
@@ -164,6 +169,42 @@ impl Server {
 }
 
 // (The state's fields are private to `floating.rs`; this file is its child, so it can read them.)
+
+/// Fix run 11 (F): where in a ship's own frame (u, v; v down +) to put a player's feet for `PutOnDeck` on a ship
+/// turned `angle` (radians), `w` × `h` px: a hair outside whichever side of its picture faces up in the WORLD (the
+/// roof when upright, the keel when capsized, a side when lying on it), `u` px along that side from its middle,
+/// measured left to right as the world sees it.
+///
+/// WHY: the old spot was always the ship's own top. On a capsized boat that is under the hull, so the bench put the
+/// player beneath it ("lost aboard: 66 px outside its picture" from detector #8 in M3 run 6b's tests). An upright ship
+/// (the roof faces most up) gets exactly the old spot.
+fn deck_spot(angle: f64, w: f64, h: f64, u: f64) -> (f64, f64) {
+    let (s, c) = angle.sin_cos();
+    // Each side: its outward normal and the axis along it, in the ship's frame, and how far out it is.
+    let sides = [
+        ((0.0, -1.0), (1.0, 0.0), h / 2.0), // roof
+        ((0.0, 1.0), (1.0, 0.0), h / 2.0),  // keel
+        ((-1.0, 0.0), (0.0, 1.0), w / 2.0), // left end
+        ((1.0, 0.0), (0.0, 1.0), w / 2.0),  // right end
+    ];
+    let world_dy = |(nu, nv): (f64, f64)| nu * s + nv * c; // `to_world`'s y part of a frame direction
+    let world_dx = |(tu, tv): (f64, f64)| tu * c - tv * s; // and its x part
+    let mut best = sides[0];
+    for side in sides {
+        if world_dy(side.0) < world_dy(best.0) - 1e-9 {
+            best = side;
+        }
+    }
+    let ((nu, nv), (tu, tv), out) = best;
+    let along = if world_dx((tu, tv)) < 0.0 { -u } else { u }; // left to right in the world
+    if nv < 0.0 {
+        return (along, -h / 2.0 - 0.01); // the roof: exactly the spot before fix run 11
+    }
+    (
+        nu * (out + 0.01) + tu * along,
+        nv * (out + 0.01) + tv * along,
+    )
+}
 
 #[cfg(test)]
 mod tests {
@@ -199,6 +240,44 @@ mod tests {
             d,
             DebugCmd::Floating(FloatingCmd::TestPath(TestPath::Hover { lift_px: 80.0 }))
         );
+    }
+
+    /// Fix run 11 (F): `PutOnDeck`'s spot is on the side facing up in the world, just outside the picture, `u` along
+    /// it left to right: the roof upright (exactly the old spot) and tilted 30°; the keel capsized; an end on its side.
+    /// Every spot, put in the world, is well above the ship's middle (before fix run 11, capsized: 20 px below it).
+    #[test]
+    fn put_on_deck_uses_the_side_facing_up() {
+        use std::f64::consts::{FRAC_PI_2, PI};
+        let (w, h) = (56.0, 40.0);
+        assert_eq!(
+            deck_spot(0.0, w, h, 6.0),
+            (6.0, -h / 2.0 - 0.01),
+            "upright: as before"
+        );
+        assert_eq!(
+            deck_spot(0.5, w, h, 6.0),
+            (6.0, -h / 2.0 - 0.01),
+            "tilted 29°: the roof"
+        );
+        assert_eq!(
+            deck_spot(PI, w, h, 6.0),
+            (-6.0, h / 2.0 + 0.01),
+            "capsized: the keel"
+        );
+        let side = deck_spot(FRAC_PI_2, w, h, 6.0);
+        assert!((side.0 + w / 2.0 + 0.01).abs() < 1e-9, "{side:?}");
+        for a in [0.0, 0.5, 1.2, FRAC_PI_2, 2.0, PI, -PI, -1.0, -2.5] {
+            let pose = Pose {
+                x: 0.0,
+                y: 0.0,
+                angle: a,
+            };
+            let (fx, fy) = to_world(pose, deck_spot(a, w, h, 6.0));
+            assert!(
+                fy < -10.0,
+                "angle {a}: feet at ({fx:.2}, {fy:.2}), not above the middle"
+            );
+        }
     }
 
     /// Spike 004's path, number for number: hover lifted 80 px for 1 s, slide at 300 px/s, then roll ±20° every 2 s.

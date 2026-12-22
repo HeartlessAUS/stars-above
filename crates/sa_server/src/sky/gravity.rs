@@ -40,14 +40,10 @@ impl Server {
 }
 
 /// The gravity (g) sand in sky chunk row `cy` falls at: the share of the planet's full pull at the row's middle,
-/// times the planet's g. Exactly `planet_g` wherever the pull is the full one (below the hold height).
+/// times the planet's g. Exactly `planet_g` wherever the pull is the full one (below the hold height). Gravity
+/// everywhere (S0): this sum now lives in the one source, [`Tuning::gravity_here`]'s `g` (the very same maths).
 pub(crate) fn row_gravity(t: &Tuning, cy: i64) -> f64 {
-    let full = t.gravity * t.planet_g;
-    if full <= 0.0 || !full.is_finite() {
-        return t.planet_g; // no pull to compare with: the planet's number
-    }
-    let here = t.gravity_px_at(sa_sim::sky_row_middle_y(cy));
-    t.planet_g * (here / full)
+    t.gravity_here(0.0, sa_sim::sky_row_middle_y(cy)).g
 }
 
 /// A fingerprint of every number the rows depend on (never 0, so "never set" can't match).

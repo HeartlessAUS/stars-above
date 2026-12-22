@@ -1,0 +1,28 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. AimStart(x, y) is measured from the scenario's start corner, y DOWN. Run it:
+//   cargo run -p sa_harness -- crumbs-pit-beside-you            (no window, prints PASS/FAIL)
+#![enable(implicit_some)]
+(
+    title: "A pit dug beside you is collected, so it opens too (collect radius 24)",
+    description: "Idea I-0162, the collect radius part (Hearty: the rumble 'allows our pickup range to go back down'). The rumble only moves crumbs sideways, so a pit dug straight down stays full of its crumbs; collecting is what empties it. The player digs a 2-block pit in the stone floor right beside them (crumbs-cut). With crumbs.collect_radius_px 24 (the new default) the crumbs are pulled in as they are cut and the pit is open 2 s after mining stops. With 12 (the first range) it stays full: that is this script's fail-first proof, and why the default is 24, not 12.",
+    scenario: "crumbs-cut",
+    steps: [
+        Wait(60),
+        Mark("dig"),
+        // The 2 blocks of the stone floor at x 16..32 (the aim sits on the line between them), y 0..8.
+        AimStart(24, 4),
+        Hold(Dig), Wait(400), Release(Dig),
+        WaitUntil(ActiveChunks(min: 0, max: 0), 60),
+        Wait(120),
+        // Measured: 0 firm stone and 5 crumbs left in the 105 px inside the pit, 2 stone blocks collected; with
+        // collect radius 12: 105 crumbs left, nothing collected.
+        Check(CountAround(what: Firm("stone"), dx: 24, dy: 4, rx: 7, ry: 3, min: 0, max: 0, from: Start)),
+        Check(CountAround(what: Loose, dx: 24, dy: 4, rx: 7, ry: 3, min: 0, max: 20, from: Start)),
+        Check(Collected(material: "stone", min: 2, max: 2)),
+        Check(CrumbsRumbled(strays: true, min: 0, max: 0)),
+        Check(ActiveChunks(min: 0, max: 0)),
+        Check(MaterialTotal),
+        Check(ClientMatchesServer),
+        Screenshot("the pit, 2 s later"),
+    ],
+)

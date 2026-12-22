@@ -118,6 +118,7 @@ pub(crate) fn act(
     let width = world.size().width_px() as f64;
     let aim = aim_point(p.centre(), (input.aim_x, input.aim_y), width);
     if input.mine_back() {
+        edits.mining_at.get_or_insert(aim); // I-0162: back-wall crumbs rumble too (`rumble.rs`)
         let corners: Vec<(i64, i64)> = (boxes.iter())
             .map(|&(x, y)| (x.floor() as i64, y.floor() as i64))
             .collect();

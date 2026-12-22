@@ -82,6 +82,8 @@ pub fn trigger_name(kind: &SuspicionKind) -> &'static str {
         SuspicionKind::PlaceToolSwitched => "place_tool_switched", // fix run 10b
         SuspicionKind::WaterAboveSea { .. } => "water_above_sea", // fix run 10a
         SuspicionKind::FloatSpin { .. } => "float_spin",       // fix run 10a
+        SuspicionKind::RumbleStray { .. } => "rumble_stray",   // I-0162
+        SuspicionKind::FloatDepth { .. } => "float_depth",     // gravity everywhere S1 (#15)
     }
 }
 
@@ -104,6 +106,8 @@ pub fn reason_words(kind: &SuspicionKind) -> &'static str {
         SuspicionKind::PlaceToolSwitched => "the place key used the wrong tool",
         SuspicionKind::WaterAboveSea { .. } => "water standing above the sea",
         SuspicionKind::FloatSpin { .. } => "a floating block spinning round",
+        SuspicionKind::RumbleStray { .. } => "crumbs rumbled with nobody mining",
+        SuspicionKind::FloatDepth { .. } => "a floating body at the wrong depth",
     }
 }
 
@@ -118,6 +122,8 @@ pub fn area_guess(kind: &SuspicionKind, swimming: bool) -> &'static str {
         SuspicionKind::PlaceToolSwitched => "input", // fix run 10b (E-0061)
         SuspicionKind::WaterAboveSea { .. } => "water", // fix run 10a: pillars and towers
         SuspicionKind::FloatSpin { .. } => "water",  // fix run 10a: the windmill (E-0058's area)
+        SuspicionKind::RumbleStray { .. } => "sand", // I-0162: the crumbs rumble (crumbs fall like sand)
+        SuspicionKind::FloatDepth { .. } => "ships", // gravity everywhere S1: buoyancy (boats, planks)
         SuspicionKind::FellThroughDeck { .. }
         | SuspicionKind::HandoverJump { .. }
         | SuspicionKind::ExitJump { .. }

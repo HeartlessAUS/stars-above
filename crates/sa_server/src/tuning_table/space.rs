@@ -159,5 +159,15 @@ fn sky() -> Vec<TuningRow> {
         choice_row!("sky.sand_gravity", SkySandGravity, sky.sand_gravity)
             .label("sand in the sky falls at")
             .help("How fast loose sand, water and crumbs fall in the sky: at the gravity where they are (slow high up, default) or the planet's full gravity everywhere."),
+        // Fix run 10c (E-0062). Appended: SkyTuning's last field.
+        TuningRow::uint("sky.band_headroom_rows", 0, 64, |t| &mut t.sky.band_headroom_rows)
+            .label("sky support headroom (rows) (!)")
+            .help(
+                "Chunk rows (64 px each) of air that support's sky band is built with above the highest block in the \
+                 sky. Something rising through the sky (a flown boat's splash, a tower) then rebuilds the whole support \
+                 grid once every this-many-plus-one rows instead of at every new row (about 20 ms each). Changes no \
+                 answer, only how often the grid is rebuilt. 0 = a rebuild at every new row (the old way).",
+            )
+            .risk("high values make every rebuild a little slower (more rows of air to count); 0 = a rebuild at every new sky row"),
     ]
 }

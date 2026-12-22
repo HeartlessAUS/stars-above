@@ -121,6 +121,37 @@ fn mul_q8(a: i32, b: i32) -> i32 {
     ((a as i64 * b as i64) / 256) as i32
 }
 
+/// Earth gravity as a 16-bit fraction (the server's `gravity_here` `g_q16` for 1 g): what [`Springs::step`] uses.
+pub const ONE_G_Q16: i64 = 1 << 16;
+
+/// The springs' pull-back and sharing in the finer unit, 1/65,536 (gravity-everywhere plan, slice S0). WHY finer:
+/// in 1/256, scaling stiffness 8 by the Moon's 0.16 g rounds 1.28 down to 1 (a fifth too weak); in 1/65,536 it is
+/// 327 (true 327.68), close to the real number. At 1 g, `stiffness × 256` in 1/65,536 gives EXACTLY the old `/ 256`
+/// answer (`(a × 256 × h) / 65,536` = `(a × h) / 256` with the same rounding), so Earth's waves stay bit-identical.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct FineParams {
+    stiffness_q16: i64,
+    /// Damping stays per tick in 1/256 (it doesn't follow gravity).
+    damping: i32,
+    spread_q16: i64,
+}
+
+impl FineParams {
+    /// The preset's numbers at gravity `g_q16` (1 g = [`ONE_G_Q16`]): stiffness and spread × g, damping as it is.
+    fn at(p: SpringParams, g_q16: i64) -> FineParams {
+        FineParams {
+            stiffness_q16: (p.stiffness as i64 * g_q16) / 256,
+            damping: p.damping,
+            spread_q16: (p.spread as i64 * g_q16) / 256,
+        }
+    }
+}
+
+/// Whole-number a × b / 65,536 (a in 1/65,536), rounding toward zero like [`mul_q8`].
+fn mul_q16(a_q16: i64, b: i32) -> i32 {
+    ((a_q16 * b as i64) / 65_536) as i32
+}
+
 impl Springs {
     /// No springs.
     pub fn new() -> Springs {
@@ -200,18 +231,32 @@ impl Springs {
         self.note_peaks();
     }
 
-    /// One tick (see the file header): springs follow their surface, pull back and damp, share with their
-    /// neighbours, and calm ones are dropped.
+    /// One tick at Earth gravity (see the file header): springs follow their surface, pull back and damp, share with
+    /// their neighbours, and calm ones are dropped. Gravity everywhere S2: the server and every window now call
+    /// [`Springs::step_at_gravity`] with the gravity the `Waves` message carries (`water.waves_follow_gravity`).
     pub fn step(&mut self, world: &World, liquid: &[bool; 256], p: SpringParams) {
+        self.step_at_gravity(world, liquid, p, ONE_G_Q16);
+    }
+
+    /// One tick at gravity `g_q16` (1 g = [`ONE_G_Q16`]): stiffness and spread × g (so ripples run at √g), damping
+    /// per tick as it is. At [`ONE_G_Q16`] exactly the same as the old 1/256 maths (see [`FineParams`]).
+    pub fn step_at_gravity(
+        &mut self,
+        world: &World,
+        liquid: &[bool; 256],
+        p: SpringParams,
+        g_q16: i64,
+    ) {
         if self.map.is_empty() {
             return;
         }
+        let fine = FineParams::at(p, g_q16);
         self.follow_surfaces(world, liquid);
         for s in self.map.values_mut() {
-            s.v += -mul_q8(p.stiffness, s.h) - mul_q8(p.damping, s.v);
+            s.v += -mul_q16(fine.stiffness_q16, s.h) - mul_q8(fine.damping, s.v);
             s.h = (s.h + s.v).clamp(-4 * MAX_KICK, 4 * MAX_KICK);
         }
-        self.spread(world, liquid, p.spread);
+        self.spread(world, liquid, fine.spread_q16);
         self.map.retain(|_, s| !s.calm());
         self.note_peaks();
     }
@@ -268,9 +313,9 @@ impl Springs {
     /// surface column). Each touching PAIR is counted once and gets equal and opposite pushes, worked out from this
     /// tick's heights before any is added, so the order doesn't matter. WHY pairs: pushing a new neighbour without it
     /// pushing back (it wasn't a spring yet) put a little energy in every tick at the ripple's edge, and the first
-    /// version of the D0 table rang round the planet for ever.
-    fn spread(&mut self, world: &World, liquid: &[bool; 256], spread: i32) {
-        if spread == 0 {
+    /// version of the D0 table rang round the planet for ever. `spread_q16` is in 1/65,536 ([`FineParams`]).
+    fn spread(&mut self, world: &World, liquid: &[bool; 256], spread_q16: i64) {
+        if spread_q16 == 0 {
             return;
         }
         let mut pairs: std::collections::BTreeSet<((i64, i64), (i64, i64))> = Default::default();
@@ -285,7 +330,7 @@ impl Springs {
         let height = |k: &(i64, i64)| self.map.get(k).map_or(0, |s| s.h);
         let mut dv: BTreeMap<(i64, i64), i32> = BTreeMap::new();
         for (a, b) in pairs {
-            let d = mul_q8(spread, height(&a) - height(&b)); // a is higher by that much: b rises, a falls
+            let d = mul_q16(spread_q16, height(&a) - height(&b)); // a is higher by that much: b rises, a falls
             if d != 0 {
                 *dv.entry(b).or_insert(0) += d;
                 *dv.entry(a).or_insert(0) -= d;
@@ -483,5 +528,86 @@ mod tests {
             }],
         );
         assert!(s.is_empty(), "no surface near y 20");
+    }
+
+    /// Gravity everywhere (S0): the finer 1/65,536 unit gives EXACTLY the old 1/256 answers at 1 g, for every
+    /// preset-sized number (0..=256) and heights across the whole range (both signs, rounding toward zero), so
+    /// Earth's waves are bit-identical. Mutation-checked by hand: `/ 255` in `FineParams::at` fails it.
+    #[test]
+    fn the_finer_unit_is_exact_at_one_g() {
+        let mut heights: Vec<i32> = (-3000..=3000).collect();
+        heights.extend([
+            4 * MAX_KICK,
+            -4 * MAX_KICK,
+            MAX_KICK + 12_345,
+            -(MAX_KICK - 77),
+        ]);
+        heights.extend((1..60).map(|k| k * 104_729 % (4 * MAX_KICK)));
+        heights.extend((1..60).map(|k| -(k * 7_919 * 13 % (4 * MAX_KICK))));
+        for a in 0..=256 {
+            let p = SpringParams {
+                stiffness: a,
+                damping: a,
+                spread: a,
+            };
+            let fine = FineParams::at(p, ONE_G_Q16);
+            for &h in &heights {
+                assert_eq!(
+                    mul_q16(fine.stiffness_q16, h),
+                    mul_q8(a, h),
+                    "stiffness {a}, h {h}"
+                );
+                assert_eq!(
+                    mul_q16(fine.spread_q16, h),
+                    mul_q8(a, h),
+                    "spread {a}, h {h}"
+                );
+            }
+        }
+    }
+
+    /// At 1 g `step_at_gravity` is `step`, tick for tick; at the Moon's gravity the same kick moves differently (the
+    /// springs are softer). S0 doesn't call it with another gravity yet; this only proves it's ready for S2.
+    #[test]
+    fn step_at_gravity_is_step_at_one_g() {
+        let (w, l) = (pool(), lut());
+        let (mut a, mut b, mut moon) = (Springs::new(), Springs::new(), Springs::new());
+        for s in [&mut a, &mut b, &mut moon] {
+            s.kick(&w, &l, &[splash(6)]);
+        }
+        let mut differed = false;
+        for t in 0..300 {
+            a.step(&w, &l, CALM);
+            b.step_at_gravity(&w, &l, CALM, ONE_G_Q16);
+            moon.step_at_gravity(&w, &l, CALM, 10_486); // 0.16 g
+            assert_eq!(a.map, b.map, "tick {t}");
+            differed |= moon.map != a.map;
+        }
+        assert!(differed, "the Moon's softer springs move differently");
+    }
+
+    /// Gravity everywhere S2: with stiffness and spread × g a ripple runs at √g. The same 6 px kick, 25 ticks later:
+    /// the farthest column still ½ px or more off the flat is nearer on the Moon and farther on a heavy planet.
+    #[test]
+    fn ripples_run_slower_on_the_moon_and_faster_when_heavy() {
+        let (w, l) = (pool(), lut());
+        let reach = |g_q16: i64| {
+            let mut s = Springs::new();
+            s.kick(&w, &l, &[splash(6)]);
+            let x0 = s.map.keys().map(|&(x, _)| x).sum::<i64>() / s.len() as i64;
+            for _ in 0..25 {
+                s.step_at_gravity(&w, &l, CALM, g_q16);
+            }
+            (s.map.iter())
+                .filter(|(_, sp)| sp.h.abs() >= PX / 2)
+                .map(|(&(x, _), _)| (x - x0).abs())
+                .max()
+                .unwrap_or(0)
+        };
+        let (moon, earth, heavy) = (reach(10_486), reach(ONE_G_Q16), reach(163_840));
+        assert!(
+            moon < earth && earth < heavy,
+            "moon {moon}, earth {earth}, heavy {heavy}"
+        );
     }
 }

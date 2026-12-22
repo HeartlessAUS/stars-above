@@ -110,7 +110,24 @@ pub fn report_text(s: &Session, r: &Request) -> ReportText {
             .collect(),
         suspicions: r.suspicions.iter().map(|e| line(e.tick, &e.text)).collect(),
         notes: Vec::new(),
+        gravity: gravity_at_player(s).label(), // gravity everywhere (S0): into the summary line
     }
+}
+
+/// Gravity everywhere (S0): the gravity at our player, from the one source (`sa_server` `gravity_here.rs`).
+fn gravity_at_player(s: &Session) -> sa_server::GravityHere {
+    let me = s.me();
+    s.tuning().gravity_here(me.x, me.y)
+}
+
+/// The "Where and when" gravity line: "gravity: 0.16 g (Moon) at the player (the planet: 0.16 g (Moon))". The two
+/// differ only above the hold height, where gravity fades.
+fn gravity_line(s: &Session) -> String {
+    format!(
+        "gravity: {} at the player (the planet: {})",
+        gravity_at_player(s).label(),
+        s.tuning().gravity_planet().label()
+    )
 }
 
 /// "Where and when": the scenario, the tick, and what the player was doing; and (run 5b) where the server's ticks
@@ -138,6 +155,7 @@ fn where_lines(s: &Session, extra: &[String], log: &FlightLog) -> Vec<String> {
         ),
         s.background_report_line((me.x, me.y)), // background walls (G-0039): back walls near the player
         s.crumbs_report_line(),                 // part B: crumbs dropped and collected, by material
+        gravity_line(s),                        // gravity everywhere (S0)
     ];
     lines.extend(extra.iter().cloned());
     if let Some(line) = log.tick_cost_line() {
@@ -296,7 +314,12 @@ mod tests {
             "{md}"
         );
         assert!(
-            md.contains("summary: \"F9 report from default at tick 90: The"),
+            md.contains("summary: \"F9 report from default at tick 90, gravity 1 g (Earth): The"),
+            "{md}"
+        );
+        // Gravity everywhere (S0): "Where and when" says the gravity at the player and the planet's.
+        assert!(
+            md.contains("- gravity: 1 g (Earth) at the player (the planet: 1 g (Earth))"),
             "{md}"
         );
         for f in [

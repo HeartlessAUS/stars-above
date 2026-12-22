@@ -35,7 +35,9 @@
 //! piece's "never settles" flag and its rest check's memory); versions 1 and 2 are still read ([`v1`], [`v2`]).
 //! `sim` is at version 2 (M4 slices 3–4: which crumbs mining made, the only ones that may fade); version 1 is still
 //! read ([`sim_v1`]). Every other section is at version 1. `!sky` (Spike 1 bridge, `sky.rs`) is the first critical
-//! section: version 1, written only when the sky holds something.
+//! section: version 1, written only when the sky holds something. `!floating` is read up to version 2 (plan G-0045
+//! slice 2: each entry says whether its body was made as a ship) and written at version 2 only when a body that isn't
+//! a ship is in it; otherwise at version 1, byte for byte as before (`floating.rs`).
 //!
 //! WHY postcard and not RON for the big parts: a chunk is 4,096 bytes and a save can hold hundreds; postcard writes
 //! them as they are (no text), and LZ4 then squeezes the long runs of air and stone. The tuning numbers and the
@@ -74,7 +76,9 @@ const SECTIONS: [(&str, u16, bool); 13] = [
     (SHIPS, 1, false),
     (SKY, 1, false),
     (ABOARD, 1, false),
-    (FLOATING, 1, false),
+    // Plan G-0045 slice 2: `!floating` is READ up to version 2; it is WRITTEN at 1 unless a body that isn't a ship
+    // needs it (`SaveFile::to_bytes`, `floating.rs` `needs_v2`).
+    (FLOATING, 2, false),
     (BACKGROUND, 1, false),
     (CRUMBS, 1, false),
 ];
@@ -605,9 +609,18 @@ impl SaveFile {
         if !self.aboard.is_empty() {
             sections.push(raw(ABOARD, &self.aboard)?);
         }
-        // Spike 1 M3 F2: only when an older build would lose something, so every other save stays as before.
+        // Spike 1 M3 F2: only when an older build would lose something, so every other save stays as before. Plan
+        // G-0045 slice 2: at version 1 (byte for byte as before) unless a body that isn't a ship is in it.
         if !self.floating.is_empty() {
-            sections.push(raw(FLOATING, &self.floating)?);
+            sections.push(if self.floating.needs_v2() {
+                raw_at(FLOATING, 2, &self.floating)?
+            } else {
+                raw_at(
+                    FLOATING,
+                    1,
+                    &crate::floating::v1::FloatingSection::from(&self.floating),
+                )?
+            });
         }
         // Background walls (G-0039): only when a back wall differs from the natural one.
         if !self.background.is_empty() {
@@ -657,6 +670,11 @@ fn check_header(bytes: &[u8]) -> Result<(), SaveError> {
 /// One section's bytes, with the version this game writes it at.
 fn raw<T: Serialize>(tag: &str, value: &T) -> Result<RawSection, SaveError> {
     let version = SECTIONS.iter().find(|s| s.0 == tag).map_or(1, |s| s.1);
+    raw_at(tag, version, value)
+}
+
+/// One section's bytes at a given version (plan G-0045 slice 2: `!floating` is written at 1 or 2 as needed).
+fn raw_at<T: Serialize>(tag: &str, version: u16, value: &T) -> Result<RawSection, SaveError> {
     let data = postcard::to_allocvec(value)
         .map_err(|e| SaveError::Io(format!("couldn't encode the '{tag}' part: {e}")))?;
     Ok(RawSection {
@@ -799,6 +817,10 @@ fn decode_section(
         SHIPS => file.ships = decode_all(data, tag)?,
         SKY => file.sky = decode_all(data, tag)?,
         ABOARD => file.aboard = decode_all(data, tag)?,
+        // Plan G-0045 slice 2: version 1 (every save before it, and every save whose entries are all ships).
+        FLOATING if version == 1 => {
+            file.floating = decode_all::<crate::floating::v1::FloatingSection>(data, tag)?.into()
+        }
         FLOATING => file.floating = decode_all(data, tag)?,
         BACKGROUND => file.background = decode_all(data, tag)?,
         CRUMBS => file.crumbs = decode_all(data, tag)?,
@@ -1056,6 +1078,58 @@ pub(crate) mod tests {
             sample(),
             "no room water: the older build loads it all"
         );
+    }
+
+    /// Plan G-0045 slice 2: a save whose `!floating` holds only ships writes it at version 1 (what every older build
+    /// reads); one holding a body that isn't a ship (a raft) writes version 2, which comes back exactly here and which
+    /// a build reading only version 1 refuses (`NewerSection`: the save is kept aside, never loaded dry).
+    #[test]
+    fn floating_is_written_at_version_2_only_for_a_body_that_isnt_a_ship() {
+        let entry = |made_as_ship: bool| crate::ShipRoomsSave {
+            id: 4,
+            w: 2,
+            h: 1,
+            kinds: vec![(0, 2)],
+            rooms: vec![(1, 2)],
+            water: vec![2],
+            made_as_ship,
+            ..Default::default()
+        };
+        let version_of = |s: &SaveFile| {
+            let bytes = s.to_bytes().unwrap();
+            let all = crate::sections_in(&bytes).unwrap();
+            all.into_iter().find(|t| t.0 == FLOATING).map(|t| t.1)
+        };
+        let mut ship = sample();
+        ship.floating.ships.push(entry(true));
+        assert_eq!(
+            version_of(&ship),
+            Some(1),
+            "only ships: version 1, as before"
+        );
+        let mut raft = sample();
+        raft.floating.ships.push(entry(false));
+        assert_eq!(version_of(&raft), Some(2), "a raft: version 2");
+        let (back, warnings) = SaveFile::from_bytes(&raft.to_bytes().unwrap()).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(back, raft, "version 2 comes back exactly");
+        let (back, _) = SaveFile::from_bytes(&ship.to_bytes().unwrap()).unwrap();
+        assert_eq!(back, ship, "version 1 comes back as ships");
+        let mut older: Vec<(&'static str, u16, bool)> = SECTIONS.to_vec();
+        for row in older.iter_mut().filter(|r| r.0 == FLOATING) {
+            row.1 = 1; // a build from before slice 2 reads `!floating` up to version 1
+        }
+        let holding = unpack_sections(&raft.to_bytes().unwrap()).unwrap();
+        assert_eq!(
+            read_sections_knowing(holding, &older).unwrap_err(),
+            SaveError::NewerSection {
+                tag: FLOATING.into(),
+                found: 2,
+                newest: 1
+            }
+        );
+        let ships_only = unpack_sections(&ship.to_bytes().unwrap()).unwrap();
+        assert!(read_sections_knowing(ships_only, &older).is_ok());
     }
 
     /// Background walls (G-0039): a build from before them (the first eleven rows of the table) refuses a save

@@ -26,7 +26,14 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Section `!floating` (version 1): every ship whose rooms or room water an older build would lose.
+/// Section `!floating` (version 2 since plan G-0045 slice 2; version 1 is still written whenever it's enough): every
+/// body whose rooms or room water an older build would lose.
+///
+/// **Version 2** adds one thing to each entry: whether the body was made as a ship ([`ShipRoomsSave::made_as_ship`]).
+/// Since G-0045 any enclosed body (a raft, a broken boat's half) can have rooms; a build before that would refuse such
+/// an entry and drop the raft's water. So a save holding an entry that ISN'T a ship is written at version 2 (an older
+/// build then stops with "made by a newer version" and keeps the save aside), and every other save is written at
+/// version 1, byte for byte as before ([`FloatingSection::needs_v2`], `format.rs`).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct FloatingSection {
     pub ships: Vec<ShipRoomsSave>,
@@ -37,12 +44,18 @@ impl FloatingSection {
     pub fn is_empty(&self) -> bool {
         self.ships.is_empty()
     }
+
+    /// Plan G-0045 slice 2: does any entry belong to a body that wasn't made as a ship? Then the section must be written
+    /// at version 2; otherwise version 1 says everything.
+    pub fn needs_v2(&self) -> bool {
+        self.ships.iter().any(|s| !s.made_as_ship)
+    }
 }
 
-/// One ship's rooms and room water (see the file header). Sizes in picture pixels.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+/// One body's rooms and room water (see the file header). Sizes in picture pixels.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ShipRoomsSave {
-    /// The ship's piece id.
+    /// The body's piece id.
     pub id: u32,
     /// The picture's size (must match the ship's piece when loading).
     pub w: i64,
@@ -59,6 +72,94 @@ pub struct ShipRoomsSave {
     pub changed: bool,
     /// Flooding's flow not yet a whole pixel: (room, side, pixels; + = into the room). Side 0 = the outside, n = room n.
     pub carry: Vec<(u16, u16, f64)>,
+    /// Version 2 (plan G-0045 slice 2): the body was made as a ship (a version 1 entry always was). False: a body whose
+    /// rooms were found by its shape (a raft).
+    pub made_as_ship: bool,
+}
+
+impl Default for ShipRoomsSave {
+    /// An empty entry for a ship (as every version 1 entry is).
+    fn default() -> Self {
+        ShipRoomsSave {
+            id: 0,
+            w: 0,
+            h: 0,
+            kinds: Vec::new(),
+            rooms: Vec::new(),
+            water: Vec::new(),
+            lag_angle: 0.0,
+            changed: false,
+            carry: Vec::new(),
+            made_as_ship: true,
+        }
+    }
+}
+
+/// Version 1 of `!floating` (before plan G-0045 slice 2): the same entries without `made_as_ship`. Still WRITTEN when
+/// every entry is a ship (so those saves stay readable by older builds, byte for byte as before) and read, turned into
+/// the current version.
+pub mod v1 {
+    use serde::{Deserialize, Serialize};
+
+    /// `!floating` version 1.
+    #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+    pub struct FloatingSection {
+        pub ships: Vec<ShipRoomsSave>,
+    }
+
+    /// One ship's entry in version 1.
+    #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+    pub struct ShipRoomsSave {
+        pub id: u32,
+        pub w: i64,
+        pub h: i64,
+        pub kinds: Vec<(u8, u32)>,
+        pub rooms: Vec<(u16, u32)>,
+        pub water: Vec<u32>,
+        pub lag_angle: f64,
+        pub changed: bool,
+        pub carry: Vec<(u16, u16, f64)>,
+    }
+
+    impl From<FloatingSection> for super::FloatingSection {
+        fn from(v: FloatingSection) -> Self {
+            let ships = (v.ships.into_iter())
+                .map(|s| super::ShipRoomsSave {
+                    id: s.id,
+                    w: s.w,
+                    h: s.h,
+                    kinds: s.kinds,
+                    rooms: s.rooms,
+                    water: s.water,
+                    lag_angle: s.lag_angle,
+                    changed: s.changed,
+                    carry: s.carry,
+                    made_as_ship: true,
+                })
+                .collect();
+            super::FloatingSection { ships }
+        }
+    }
+
+    impl From<&super::FloatingSection> for FloatingSection {
+        /// The version 1 form of a section whose entries are all ships (`needs_v2` false).
+        fn from(v: &super::FloatingSection) -> Self {
+            let ships = (v.ships.iter())
+                .map(|s| ShipRoomsSave {
+                    id: s.id,
+                    w: s.w,
+                    h: s.h,
+                    kinds: s.kinds.clone(),
+                    rooms: s.rooms.clone(),
+                    water: s.water.clone(),
+                    lag_angle: s.lag_angle,
+                    changed: s.changed,
+                    carry: s.carry.clone(),
+                })
+                .collect();
+            FloatingSection { ships }
+        }
+    }
 }
 
 /// Run-length code a row-by-row map: (value, how many in a row).
@@ -104,6 +205,7 @@ mod tests {
                 lag_angle: -0.25,
                 changed: true,
                 carry: vec![(2, 0, 0.375)],
+                made_as_ship: true,
             }],
         }
     }

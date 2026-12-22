@@ -1,0 +1,25 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- gravity-boat-heavy            (no window, prints PASS/FAIL)
+//
+// Gravity everywhere S1 (plan G-0049; Hearty's F9 reports E-0067/E-0068: "heavy should bob the ship lower, if not
+// sink"). Real physics: at 2.5 g the boat weighs 2.5× as much, but so does the water it pushes aside, so it floats at
+// the SAME level as on Earth; what changes is the timing: quick short bobs, 1/√2.5 = 0.63× Earth's 1.25 s, about
+// 0.8 s. (The arcade model, `gravity-arcade-heavy-sinks`, is the one that sinks it.) MEASURED: see the checks.
+#![enable(implicit_some)]
+(
+    title: "Heavy: the test boat floats at Earth's level and bobs quickly (about 0.8 s a bob)",
+    description: "Gravity everywhere S1 (G-0049): float-boat at 2.5 g, real physics (the default). The boat drops in, bobs quickly and briefly (one bob about 0.63 times Earth's), then floats level with the same share under water as on Earth (55-70%). Nothing suspicious, nothing made or lost.",
+    scenario: "float-boat",
+    steps: [
+        Debug(Gravity(2.5)),
+        Mark("drop"),
+        Wait(600),                                            // 10 s
+        Check(BobPeriod(body: Ship, min_s: 0.6, max_s: 1.0)), // measured 0.68 s = 0.61 × Earth's 1.12 (1/√2.5 = 0.63)
+        Check(Submerged(body: Ship, min_pct: 55, max_pct: 70)),   // measured 61.7% (Earth 62.1%)
+        Check(ShipTilt(min: -2, max: 2)),
+        Screenshot("Heavy: afloat at Earth's level"),
+        Check(Suspicious(max: 0)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

@@ -112,6 +112,10 @@ pub(crate) trait ServerRead {
     fn player_boxes(&self) -> usize;
     /// The recorder's check hash after the last tick (`recorder.rs` `check_hash`).
     fn check_hash(&self) -> u32;
+    /// Plan G-0045: every body with rooms, in id order (`crumble/caps.rs` decides; slice 1: the ships).
+    fn bodies_with_rooms(&self) -> Vec<u32>;
+    /// Plan G-0045: every body walked aboard in its own frame, in id order (slice 1: the ships).
+    fn walk_aboard_bodies(&self) -> Vec<u32>;
 }
 
 /// Plain mode: read the server itself. Each method just calls `Server`'s own method of the same name.
@@ -291,6 +295,12 @@ impl ServerRead for Server {
     fn check_hash(&self) -> u32 {
         crate::recorder::check_hash(self)
     }
+    fn bodies_with_rooms(&self) -> Vec<u32> {
+        Server::bodies_with_rooms(self)
+    }
+    fn walk_aboard_bodies(&self) -> Vec<u32> {
+        Server::walk_aboard_bodies(self)
+    }
 }
 
 /// A ship's numbers that are read by ship id (see [`ServerView`]).
@@ -367,14 +377,20 @@ pub(crate) struct ServerView {
     /// Background walls part B (G-0039): see `ServerRead::crumb_stats` and `collected_of` (every player's tally).
     crumb_stats: sa_server::CrumbStats,
     collected: BTreeMap<PlayerId, sa_net::Tally>,
+    /// Plan G-0045: see `ServerRead::bodies_with_rooms` and `walk_aboard_bodies`.
+    bodies_with_rooms: Vec<u32>,
+    walk_aboard_bodies: Vec<u32>,
 }
 
 impl ServerView {
     /// Copy what the window reads from `s` (on the simulation thread, after each tick).
     pub(crate) fn of(s: &Server) -> ServerView {
         let ships = Server::ships(s);
-        let by_ship = (ships.iter())
-            .map(|sh| (sh.id, ship_view(s, sh.id)))
+        let bodies_with_rooms = Server::bodies_with_rooms(s);
+        // Plan G-0045: every ship's and every roomed body's numbers (slice 1: the same ids).
+        let by_ship = (ships.iter().map(|sh| sh.id))
+            .chain(bodies_with_rooms.iter().copied())
+            .map(|id| (id, ship_view(s, id)))
             .collect();
         let pieces = Server::pieces(s).clone();
         let float_info = (pieces.keys())
@@ -444,6 +460,8 @@ impl ServerView {
             background_totals: <Server as ServerRead>::background_totals(s), // background walls (G-0039)
             crumb_stats: Server::crumb_stats(s), // part B: mining crumbs
             collected: Server::collected_tallies(s),
+            bodies_with_rooms,
+            walk_aboard_bodies: Server::walk_aboard_bodies(s),
         }
     }
 }
@@ -625,6 +643,12 @@ impl ServerRead for ServerView {
     }
     fn check_hash(&self) -> u32 {
         self.check_hash
+    }
+    fn bodies_with_rooms(&self) -> Vec<u32> {
+        self.bodies_with_rooms.clone()
+    }
+    fn walk_aboard_bodies(&self) -> Vec<u32> {
+        self.walk_aboard_bodies.clone()
     }
 }
 

@@ -35,6 +35,7 @@
 //! A recording only replays exactly on the same build (commit, profile, PC); the hashes show where a different
 //! build drifts.
 
+use crate::view_events::ViewEvent; // fix run 10c
 use sa_net::{ClientMsg, PlayerState, codec};
 use sa_server::Server;
 use serde::{Deserialize, Serialize};
@@ -90,6 +91,10 @@ pub enum RecEvent {
     /// Driftmail was pointed at a folder (true) or at nowhere (false) (`Session::post_driftmail_to`). WHY it
     /// matters: with a folder, a piece crossing the lost-above line leaves the world; without, it stays frozen.
     Driftmail(bool),
+    /// Fix run 10c: the window's view changed (zoom, free camera; `view_events.rs`). Never reaches the server: a
+    /// replay hands it to the window (an agent window applies it), so window-cost reports replay at the same zoom.
+    /// Appended last, so the kinds above keep their bytes and older recordings read exactly as before.
+    View(ViewEvent),
 }
 
 /// One entry in the packed stream (see the file header). Appended variants only, never reordered.
@@ -634,5 +639,41 @@ mod tests {
         let good = r.finish(None).to_bytes();
         assert!(Recording::from_bytes(&good[..good.len() - 3]).is_err());
         assert!(read_varint(&[0x80, 0x80], &mut 0).is_none());
+    }
+
+    /// Fix run 10c: the view event was appended, so the older event kinds keep exactly their bytes (a recording made
+    /// before it reads exactly as before), and a view event comes back from a recording in its place between ticks.
+    #[test]
+    fn view_events_are_appended_and_come_back_in_order() {
+        assert_eq!(codec::to_bytes(&RecEvent::LandParticles), [0]);
+        assert_eq!(codec::to_bytes(&RecEvent::Saved), [1]);
+        assert_eq!(codec::to_bytes(&RecEvent::Driftmail(true)), [3, 1]);
+        let view = ViewEvent {
+            zoom: 2.0,
+            offset: 1,
+            free: false,
+            at: (10.0, -20.0),
+        };
+        assert_eq!(codec::to_bytes(&RecEvent::View(view))[0], 4);
+        let mut r = Recorder::new(start(), RecorderSettings::default());
+        r.on_event(RecEvent::View(view));
+        r.on_tick(&[input(0, (0.0, 0.0))]);
+        r.on_tick(&[input(0, (0.0, 0.0))]);
+        r.on_event(RecEvent::View(ViewEvent { zoom: 4.0, ..view }));
+        r.on_tick(&[input(0, (0.0, 0.0))]);
+        let rec = Recording::from_bytes(&r.finish(None).to_bytes()).unwrap();
+        let got: Vec<ReplayItem> = rec.cursor().map(Result::unwrap).collect();
+        let tick = ReplayItem::Tick(vec![input(0, (0.0, 0.0))]);
+        assert_eq!(
+            got,
+            [
+                ReplayItem::Event(RecEvent::View(view)),
+                tick.clone(),
+                tick.clone(),
+                ReplayItem::Event(RecEvent::View(ViewEvent { zoom: 4.0, ..view })),
+                tick
+            ]
+        );
+        assert_eq!(rec.ticks, 3);
     }
 }

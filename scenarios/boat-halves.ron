@@ -1,0 +1,22 @@
+#![enable(implicit_some)]
+// Plan G-0045 slice 2 (`boat-halves-keep-rooms`): float-lab's still basin with the harbour boat's hull cut in two at
+// its bulkhead, as two LOOSE bodies (no seat, no cabin): loose pieces 0 and 1 (`OpenHole(ship: 100 / 101, ...)`).
+(
+    title: "Boat halves (two halves of a broken boat, each keeping its hold)",
+    category: "Ships and floating",
+    tags: ["G-0045", "bodies"],
+    description: "Plan G-0045 slice 2: the float-lab basin with two halves of the harbour boat's hull (planks with a stone keel, no cabin or seat), floating apart. Neither is a ship, but each half is closed, so each gets its own room by its shape and floats. Dig a hole in one below the water: only that half floods and sinks.",
+    seed: 1,
+    start_block_x: 512,
+    zoom: 2,
+    structures: [
+        (material: "air", x: -12, y: -40, w: 76, h: 40),     // clear the sky over the lab
+        (material: "stone", x: -12, y: 0, w: 76, h: 24),     // a thick stone slab: quay, basin walls and floor
+        (material: "air", x: 4, y: 0, w: 48, h: 2),          // the basin's freeboard (16 px of air over the water)
+        (material: "water", x: 4, y: 2, w: 48, h: 16),       // the water: 48 × 16 blocks, still
+    ],
+    pieces: [
+        (x: 12, y: -4, layout: ["HALF_BOAT_L"]),
+        (x: 34, y: -4, layout: ["HALF_BOAT_R"]),
+    ],
+)

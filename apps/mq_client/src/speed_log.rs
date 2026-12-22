@@ -106,13 +106,33 @@ pub enum Part {
     TurnCpuUs,
     /// µs spent remaking piece pictures (`piece_textures` of them) this frame.
     PieceTextureUs,
+    /// Fix run 10c (E-0048/E-0055, `graphics.turn_async`): pieces drawn from a stand-in picture this frame (their new
+    /// turn was still running on the worker), the frames late summed over the worker's pictures swapped in this
+    /// frame, and the worker's µs for them (off the window's thread).
+    TurnStale,
+    TurnLateFrames,
+    TurnWorkerUs,
+    /// Fix run 12 (E-0048/E-0055): air pockets kept from last tick (nothing they depend on changed,
+    /// `graphics.quick_pockets`), the µs spent finding pockets (reading the world and the search) and the µs spent
+    /// putting their pictures on the graphics card; then the µs of `PieceTextureUs` spent making the piece pictures'
+    /// pixels (the rest: the graphics card), and the piece pictures written into the texture they already had
+    /// (`graphics.reuse_piece_pictures`).
+    PocketsReused,
+    PocketsSearchUs,
+    PocketsUploadUs,
+    PieceBytesUs,
+    PieceTexturesReused,
+    /// Fix run 12: turned pictures put on the graphics card in a NEW texture, and in a spare one of the same size
+    /// (`graphics.reuse_piece_pictures`), this frame.
+    TurnedTexturesNew,
+    TurnedTexturesReused,
 }
 
 impl Part {
     /// How many parts there are (the CSV's last columns).
-    pub const COUNT: usize = 16;
+    pub const COUNT: usize = 26;
     /// The CSV column names, in order.
-    pub const NAMES: &str = "layer_particles_us,layer_waves_us,layer_pieces_us,layer_ships_us,layer_glow_us,layer_others_us,layer_player_us,piece_textures,piece_texture_px,underlays,pockets,pockets_us,underlays_us,turned_us,turn_cpu_us,piece_texture_us";
+    pub const NAMES: &str = "layer_particles_us,layer_waves_us,layer_pieces_us,layer_ships_us,layer_glow_us,layer_others_us,layer_player_us,piece_textures,piece_texture_px,underlays,pockets,pockets_us,underlays_us,turned_us,turn_cpu_us,piece_texture_us,turn_stale,turn_late_frames,turn_worker_us,pockets_reused,pockets_search_us,pockets_upload_us,piece_bytes_us,piece_textures_reused,turned_textures_new,turned_textures_reused";
 
     /// The part that times drawing moving layer `l`.
     pub fn of_layer(l: sa_client::look::ground_first::Layer) -> Part {

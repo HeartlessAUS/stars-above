@@ -111,8 +111,24 @@ fn join_address(text: &str, address: &str, port: u16) -> Result<SocketAddr, Stri
 }
 
 /// The window's title for how it was started (see the file header). Agent windows keep "(agent)" in it, so nobody
-/// mistakes them for Hearty's game.
+/// mistakes them for Hearty's game. Fix run 12 (E-0069): a game built inside an agent's worktree copy ends with
+/// " (worktree: <name>)" ([`with_worktree`]).
 pub fn window_title(agent: bool) -> String {
+    with_worktree(base_title(agent), env!("SA_BUILD_WORKTREE"))
+}
+
+/// Fix run 12 (E-0069): `title` with " (worktree: <name>)" added when this build came from an agent's worktree copy
+/// (`worktree`: its name, stamped in by `build.rs`; empty = the main checkout, the title is unchanged).
+pub fn with_worktree(title: String, worktree: &str) -> String {
+    if worktree.is_empty() {
+        title
+    } else {
+        format!("{title} (worktree: {worktree})")
+    }
+}
+
+/// [`window_title`] before fix run 12's worktree note.
+fn base_title(agent: bool) -> String {
     let game = if agent {
         "Stars Above (agent)"
     } else {
@@ -230,7 +246,13 @@ impl NetWindow {
             };
             let to = format!("{game}: guest (P{})", session.me_id());
             self.titled = true;
-            if !retitle(&joining_title(game), &to) {
+            // Fix run 12 (E-0069): both titles carry the worktree note, as `window_title` gave it.
+            let wt = env!("SA_BUILD_WORKTREE");
+            let (from, to) = (
+                with_worktree(joining_title(game), wt),
+                with_worktree(to, wt),
+            );
+            if !retitle(&from, &to) {
                 eprintln!("couldn't rename the window to '{to}'");
             }
         }
@@ -441,6 +463,20 @@ pub fn join_or_exit(scenario_dir: PathBuf, addr: SocketAddr) -> Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Fix run 12 (E-0069): a build from an agent's worktree copy says so at the end of its title; the main
+    /// checkout's title is unchanged.
+    #[test]
+    fn a_worktree_build_says_so_in_the_title() {
+        assert_eq!(
+            with_worktree("Stars Above: Spike 1".into(), ""),
+            "Stars Above: Spike 1"
+        );
+        assert_eq!(
+            with_worktree("Stars Above: Spike 1".into(), "dumby"),
+            "Stars Above: Spike 1 (worktree: dumby)"
+        );
+    }
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()

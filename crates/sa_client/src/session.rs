@@ -915,9 +915,10 @@ impl Session {
             // now and then inside its budget (the particles nearest it). Where they land arrives as chunk changes.
             ServerMsg::ParticleFrame { dots, .. } => self.particles = dots,
             // Spike 1 M2 run 2 (D3): wave kicks; this window's springs step on them (`waves.rs`).
-            ServerMsg::Waves { tick, kicks } => {
+            ServerMsg::Waves { tick, kicks, g } => {
                 let params = self.tuning().water.spring_params();
-                (self.waves).on_message(&self.world, &self.materials, tick, &kicks, params);
+                // Gravity everywhere S2: step at the gravity the server's springs stepped at (the message's).
+                (self.waves).on_message(&self.world, &self.materials, (tick, g), &kicks, params);
             }
             // The host's feel numbers, materials and F3 numbers (M7 step C; a guest only: `net_view.rs`).
             m @ (ServerMsg::Tuning { .. }

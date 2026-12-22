@@ -157,6 +157,13 @@ impl Session {
         }
     }
 
+    /// Fix run 10c: the window's view changed (`view_events.rs`; the window's `ViewWatch` decides when): into the
+    /// gameplay log, and into the recording (if on) so a replay in a window can show the same zoom. Changes nothing
+    /// the server does.
+    pub fn note_view(&mut self, v: crate::view_events::ViewEvent) {
+        self.rec_event(RecEvent::View(v));
+    }
+
     /// Hook in [`Session::reload_materials`]: the new table's text, and the rectangle round the player it wakes when
     /// how things move changed (the same rectangle `reload_materials` wakes).
     pub(super) fn rec_materials(&mut self, ron: &str, wakes: bool) {
@@ -236,10 +243,16 @@ impl Session {
     }
 
     /// Replay one recorded event (see [`RecEvent`]). Driftmail goes into `outbox` (a replay's own folder; None: the
-    /// event can't be followed and a warning says so). Returns a warning, if any.
+    /// event can't be followed and a warning says so). Returns a warning, if any. Fix run 10c: a view event changes
+    /// nothing here (it's the window's; `replay.rs` hands it over), so it doesn't bring the server home either.
     pub fn replay_event(&mut self, e: &RecEvent, outbox: Option<&Path>) -> Option<String> {
+        if let RecEvent::View(v) = e {
+            self.log_note(v.words()); // the replay's gameplay log says what the view was, as the original's did
+            return None;
+        }
         self.bring_server_home(); // G-0037: events change the server between ticks
         match e {
+            RecEvent::View(_) => {}
             RecEvent::LandParticles => {
                 self.land_all_particles();
             }
