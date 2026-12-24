@@ -1,0 +1,52 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- rain-harbour-boat      (no window, PASS/FAIL)
+//
+// Spike 1 M4 slice 4c: "rain currently ignores ships and physics, draws over and splashes in water below, land on roof
+// and stop falling, splash on roof". The harbour's two boats, the planks and the stone, in a storm and a heavy storm,
+// afloat, blown about and tipped over; then with the deck cut open. `RainInside` counts drops drawn in a hull, in a
+// room or in the water under a boat, on every tick of the script: before this slice there were dozens at any moment.
+#![enable(implicit_some)]
+(
+    title: "Rain lands on the harbour boat, not in it",
+    description: "Spike 1 M4 slice 4c: harbour, on the quay's end by the boat, a storm and then a heavy storm. Rain splashes on the boat (tipped 25 degrees too) and falls in through a hole in its deck; no drop is ever drawn in or under a body.",
+    scenario: "harbour",
+    steps: [
+        Debug(Set(key: "weather.change_s", value: Float(0.0))),
+        Hold(Left), Wait(90), Release(Left),                   // along the quay, until the boats fill the view
+        Debug(Set(key: "weather.force", value: Choice("Storm"))),
+        Wait(60),
+        Mark("storm"),
+        Wait(300),
+        Check(RainInside(max: 0)),
+        Check(RainOnBodies(min: 100)),
+        Screenshot("storm, level"),
+        Debug(Set(key: "weather.force", value: Choice("HeavyStorm"))),
+        Wait(60),
+        Mark("heavy"),
+        Wait(300),
+        Check(RainInside(max: 0)),
+        Check(RainOnBodies(min: 300)),
+        Screenshot("heavy storm, level"),
+        Debug(Floating(Tip(ship: 0, deg: 25.0))),
+        Wait(12),
+        Screenshot("heavy storm, tipped"),
+        Mark("tipped"),
+        Wait(240),
+        Check(RainInside(max: 0)),
+        Check(RainOnBodies(min: 200)),
+        // An open hold: the bow's deck is gone, so rain falls to the hold's floor; the stern stays dry.
+        Debug(Floating(OpenHole(ship: 0, bx: 1, by: 4))),
+        Debug(Floating(OpenHole(ship: 0, bx: 2, by: 4))),
+        Debug(Floating(OpenHole(ship: 0, bx: 3, by: 4))),
+        Debug(Floating(OpenHole(ship: 0, bx: 4, by: 4))),
+        Debug(Floating(OpenHole(ship: 0, bx: 5, by: 4))),
+        Mark("open"),
+        Wait(240),
+        Screenshot("heavy storm, open hold"),
+        Check(RainInside(max: 0)),
+        Check(RainOnBodies(min: 200)),
+        Check(WaterTotal),                                     // it stays a picture: no water comes of it
+        Check(MaterialTotal),
+        Check(Suspicious(max: 0)),
+    ],
+)

@@ -6,7 +6,7 @@
     title: "Flooded chunk (a hollow rock with water inside breaks off)",
     category: "Breaking and pieces",
     tags: ["G-0045", "bodies"],
-    description: "Plan G-0045 slice 2: right of the start, a 4 x 6 block stone chunk with a 2 x 2 block pocket of water sealed inside, standing on a one-block neck. Dig the neck (block 4, -1): the chunk breaks off as one body, and because its pocket is closed it gets a room by its shape, holding the pocket's water. When it comes to rest it settles back into blocks with its water (F5 Floating > More: 'wet body settles').",
+    description: "Plan G-0045 slice 2: right of the start, a 4 x 6 block stone chunk with a 2 x 2 block pocket of water sealed inside, standing on a one-block neck. Dig the neck (block 4, -1): the chunk breaks off as one body, and because its pocket is closed it gets a room by its shape, holding the pocket's water. When it comes to rest it settles back into blocks with its water (F5 Floating > Rafts, chunks and other bodies: 'wet body resting').",
     seed: 1,
     start_block_x: 600,
     zoom: 2,

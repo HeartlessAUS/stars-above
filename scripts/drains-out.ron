@@ -6,7 +6,12 @@
 // 24 tall), then OpenHole cuts the middle block of the hold's right wall (blocks 6, 2: picture rows 16-23). The water
 // above the hole's bottom runs out onto the floor; what lies below it stays (8 rows of 16 = 128 px, plus about a row
 // that stands in the hole itself). Every pixel that leaves the room appears in the world: the water total is exact.
-// MEASURED (headless): after 10 s the hold holds 188 (the last 2 px above the hole's sill trickle out slowly: the
+// Ship tests S4 (24 Dec, `floating.spill_covered`): water standing over the hole now runs out at the pour speed instead
+// of trickling, so the hold reaches the hole's level inside the 10 s: 104 px, and 196 on the floor. That is the level
+// the header above works out: 8 rows of 16 below the hole = 128 px and about a row in it, less the 48 px the crate takes up
+// (with `floating.room_water_fits_bodies` off, 152 px stay). The two ranges moved with it and are narrower now; with
+// `floating.spill_covered` off it measures 153 and 147, still trickling.
+// MEASURED before S4 (headless): after 10 s the hold holds 188 (the last 2 px above the hole's sill trickle out slowly: the
 // flow goes with the square root of the head) and 112 lie on the floor right of the ship.
 #![enable(implicit_some)]
 (
@@ -21,8 +26,8 @@
         Mark("hole"),
         Debug(Floating(OpenHole(ship: 0, bx: 6, by: 2))),     // the hold's right wall, middle block
         Wait(600),                                            // 10 s
-        Check(RoomWater(room: 2, min: 140, max: 210)),        // down to about the hole's level (measured 188)
-        Check(CountAround(what: Material("water"), dx: 230, dy: -12, rx: 180, ry: 12, min: 90, max: 160, from: Start)),
+        Check(RoomWater(room: 2, min: 90, max: 130)),         // down to the hole's level (measured 104)
+        Check(CountAround(what: Material("water"), dx: 230, dy: -12, rx: 180, ry: 12, min: 170, max: 210, from: Start)),
         Screenshot("the hold drained to the hole's level"),
         Check(Suspicious(max: 0)),                            // incl. detector #10 (water aboard)
         Check(WaterTotal),

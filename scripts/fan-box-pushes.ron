@@ -1,0 +1,32 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- fan-box-pushes      (no window, PASS/FAIL)
+//
+// Spike 1 M4 slice 2: a script's own box of blowing air (what a fan will be) pushes in calm weather too: a column blowing
+// up at 300 px/s lifts a player who jumps into it and holds a block of planks up; the stone beside it just drops; and
+// cleared, everything comes down.
+#![enable(implicit_some)]
+(
+    title: "A column of rising air lifts a player and a block of planks",
+    description: "Spike 1 M4 slice 2: wind-yard, calm, two columns of air blowing up at 300 px/s, at the player and at the first planks: 2 s after a jump the player is 100 px or more up, the planks still in the air above where they hung; cleared, both are down 3 s later.",
+    scenario: "wind-yard",
+    steps: [
+        Debug(Wind(AddSource(x0: 4080, y0: 0, x1: 4120, y1: 2048, vx: 0, vy: -300))),
+        Debug(Wind(AddSource(x0: 4210, y0: 0, x1: 4262, y1: 2048, vx: 0, vy: -300))),
+        Wait(20),
+        Mark("jump"),
+        Hold(Jump),
+        Wait(12),
+        Release(Jump),
+        Wait(110),
+        Check(MovedY(min: -400, max: -100)),
+        Check(MovedX(min: 0, max: 0)),
+        Check(BodyBottomY(body: Piece(0), min: -3000, max: -72)),
+        Debug(Wind(ClearSources)),
+        Wait(180),
+        Check(OnGround(true)),
+        Check(WindAt(min: 0, max: 0)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+        Check(Suspicious(max: 0)),
+    ],
+)

@@ -53,6 +53,21 @@ pub struct RumbleResult {
     /// Both ends of every move (where a crumb was, where it is now), for whoever wants to know where crumbs moved
     /// (the tests; the server deliberately doesn't treat them as changes near held sand).
     pub ends: Vec<(i64, i64)>,
+    /// Fix run 15 (E-0082): how far (px) the furthest crumb that moved was from the nearest mining point (its pixel's
+    /// centre). The reach Hearty sees; never more than `radius_px`.
+    pub far_px: f64,
+}
+
+/// How far (px) the centre of pixel (x, y) is from the nearest of `spots` (across the world's wrap).
+fn nearest_spot_px(world: &World, spots: &[(f64, f64)], (x, y): (i64, i64)) -> f64 {
+    let width = world.size().width_px() as f64;
+    (spots.iter())
+        .map(|&(sx, sy)| {
+            let dx = shortest_dx(sx, x as f64 + 0.5, width);
+            let dy = y as f64 + 0.5 - sy;
+            (dx * dx + dy * dy).sqrt()
+        })
+        .fold(f64::INFINITY, f64::min)
 }
 
 impl Sim {
@@ -80,6 +95,7 @@ impl Sim {
                 self.move_crumb(world, (x, y), (x + dir * steps, y), &mut out);
                 out.moved += 1;
                 out.px += steps as u32;
+                out.far_px = out.far_px.max(nearest_spot_px(world, spots, (x, y))); // fix run 15 (E-0082)
             }
         }
         out
@@ -313,5 +329,25 @@ mod tests {
         assert!(is_loose(w.get_cell(30, 239)), "never into a player's box");
         assert!(is_loose(w.get_cell(200, 239)), "out of reach");
         assert_eq!(count(&w, 0, 0, 256, 256, is_loose), 3);
+    }
+
+    /// Fix run 15 (E-0082): `far_px` is how far the furthest crumb that moved was from the mining point (12.0 px: a
+    /// crumb at pixel (72, 239), centre 72.5, from a spot at (60.5, 239.5)); a crumb past the radius never moves.
+    #[test]
+    fn far_px_is_the_furthest_moved_crumb() {
+        let mut w = floor_world();
+        w.set_cell(72, 239, DIRT | LOOSE); // 12 px from the spot: in reach of 16
+        w.set_cell(90, 239, DIRT | LOOSE); // 30 px: out of reach
+        let mut sim = Sim::new(w.size());
+        for x in [72, 90] {
+            sim.pixel_written(x, 239, DIRT | LOOSE);
+        }
+        let rule = RumbleRule {
+            step_px: 2,
+            radius_px: 16.0,
+        };
+        let r = sim.rumble(&mut w, &[(60.5, 239.5)], &rule, &[], 4);
+        assert_eq!((r.moved, r.far_px), (1, 12.0));
+        assert!(is_loose(w.get_cell(90, 239)), "out of reach: never moved");
     }
 }

@@ -1,0 +1,48 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- wind-foot-storm-camp      (no window, PASS/FAIL)
+//
+// Spike 1 M4 slice 2b: the storm camp in a heavy storm, on foot, for the agent window's pictures (the numbers are
+// `wind-walk-heavy-storm`'s: here blown planks lie in the way). What must hold: nobody is moved while standing, and no
+// detector fires.
+#![enable(implicit_some)]
+(
+    title: "Walking about the storm camp in a heavy storm",
+    description: "Spike 1 M4 slice 2b: storm-camp at 200 px/s blowing left: standing for 5 s moves the player 0 px; then pictures of a walk and a jump each way. No detector fires.",
+    scenario: "storm-camp",
+    steps: [
+        Debug(Set(key: "weather.change_s", value: Float(0.0))),
+        Debug(Set(key: "weather.heavy", value: Float(200.0))),
+        Debug(Set(key: "weather.force", value: Choice("HeavyStorm"))),
+        Wait(120),
+        Mark("standing"),
+        Wait(300),
+        Check(MovedX(min: 0, max: 0)),
+        Mark("with the wind"),
+        Hold(Left),
+        Wait(60),
+        Screenshot("walking with the wind"),
+        Release(Left),
+        Wait(30),
+        Mark("into the wind"),
+        Hold(Right),
+        Wait(60),
+        Screenshot("walking into the wind"),
+        Hold(Jump),
+        Wait(15),
+        Screenshot("jumping into the wind"),
+        Release(Jump),
+        Release(Right),
+        Wait(60),
+        Mark("jump with it"),
+        Hold(Left),
+        Hold(Jump),
+        Wait(15),
+        Screenshot("jumping with the wind"),
+        Release(Jump),
+        Release(Left),
+        Wait(60),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+        Check(Suspicious(max: 0)),
+    ],
+)

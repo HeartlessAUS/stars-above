@@ -1,0 +1,27 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- debris-memory-dug-forgets
+//
+// Idea I-0161 row 3c, run 2 slice S2: only debris still lying exactly as it settled is knocked loose. Scenario
+// ship-ram-debris: you walk up to the settled small planks block and dig into it, so what is left of it is landscape
+// now. The ship thrown into it at 400 px/s (as in ram-debris-resting) doesn't break it loose.
+#![enable(implicit_some)]
+(
+    title: "A settled block you dug into is landscape: it isn't knocked loose",
+    description: "I-0161 row 3c: after digging into the settled small block, the tiny ship thrown into what is left at 400 px/s knocks nothing loose, and the memory has forgotten the block.",
+    scenario: "ship-ram-debris",
+    steps: [
+        Debug(Space(AirDrag(0.0))),
+        Wait(240),                                            // both blocks have landed (and settled)
+        Hold(Left), WaitUntil(MovedX(min: -9999, max: -14), 60), Release(Left),
+        AimStart(-37, -7), Hold(Dig), Wait(20), Release(Dig),      // take the top off the block
+        Check(CountAround(what: Material("crate"), dx: -36, dy: -4, rx: 8, ry: 4, min: 8, max: 60, from: Start)),
+        Hold(Right), WaitUntil(MovedX(min: 0, max: 9999), 60), Release(Right),
+        Debug(Space(PlaceShip(-8.0, 400.0, 0.0))),
+        Wait(1),
+        Mark("thrown"),
+        Wait(12),
+        Check(KnockedLoose(min: 0, max: 0)),
+        Check(BodySpeedX(body: Ship, min: -60, max: 60)),
+        Check(MaterialTotal),
+    ],
+)

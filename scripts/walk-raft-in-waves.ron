@@ -1,0 +1,43 @@
+// Plan G-0045 slice 3 (pass criterion 6, the raft): walk off the quay onto the hollow raft (not a ship) and stand on
+// it while it rocks. P8 as on a ship: the feet slip under 1 px/s in every still second and you're on the ground at
+// least 95% of the time. Fail-first: with `--body-model today` the raft is only an obstacle you stand on, so you are
+// never aboard (`AboardShare` 0) and its rocking slides the deck under your feet.
+// WHY the jump: the hollow raft floats high (its rooms keep the sea out), so its deck is about 12 px above the quay.
+// WHY the Tip: the basin's water is calm once the rafts have dropped in; tipping the raft 10 degrees (the bench tool,
+// loose piece 0 = `ship: 100`) sets it rocking like a wave would, with you on it.
+// Measured (22 Dec, by shape): aboard from tick 426, the feet held at u 2.5 px through the rocking (slip 0.00 px/s).
+#![enable(implicit_some)]
+(
+    title: "Walk onto the raft from the quay and stand on it while it rocks",
+    description: "Plan G-0045 slice 3: in the raft lab, walk left along the quay and jump onto the hollow raft (it isn't a ship). You walk aboard it in its own frame. Tip it 10 degrees so it rocks: your feet stay put on its deck (slip under 1 px/s), you stay on the ground and aboard, never inside anything, then walk about on it. Nothing made or lost. Fails with --body-model today (you're never aboard, and the rocking deck slides under you).",
+    scenario: "raft-lab",
+    steps: [
+        Wait(300),                                            // the rafts drop in and settle (5 s)
+        Hold(Left), Wait(100),                                // along the quay to the raft's side
+        Hold(Jump), Wait(10), Release(Jump),                  // up onto its deck
+        Wait(30), Release(Left),
+        Wait(60),                                             // stand still
+        Check(BoardedBodies(min: 1, max: 1)),
+        Mark("rocking"),
+        Debug(Floating(Tip(ship: 100, deg: 10.0))),
+        Wait(300),                                            // 5 s of rocking and bobbing
+        Screenshot("standing on the rocking raft"),
+        Check(AboardShare(min_pct: 95, max_pct: 100)),
+        Check(BodyFeetSlip(max_px_s: 1.0)),
+        Check(OnGroundShare(min_pct: 95)),
+        Mark("walking about"),
+        Hold(Right), Wait(20), Release(Right),
+        Wait(30),
+        Hold(Left), Wait(30), Release(Left),
+        Wait(30),                                             // come to a stop (a walk coasts for a few ticks)
+        Check(AboardShare(min_pct: 100, max_pct: 100)),       // still aboard after walking about its deck
+        Mark("still again"),
+        Wait(90),
+        Check(BodyFeetSlip(max_px_s: 1.0)),
+        Check(InsideSolid(false)),
+        Check(NeverInsideSolid),
+        Check(Suspicious(max: 0)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

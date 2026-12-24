@@ -64,8 +64,9 @@ const MAX_BODY_BYTES: usize = 256 * 1024 * 1024;
 /// Every section this game knows: its tag, the version it writes (and the newest it reads), and whether a save
 /// without it can still be loaded. Rows are only ever appended (the bridge's `!sky` is the ninth, M3's `aboard`
 /// the tenth, M3 F2's `!floating` the eleventh, background walls' `!background` the twelfth, mining crumbs' `crumbs`
-/// the thirteenth).
-const SECTIONS: [(&str, u16, bool); 13] = [
+/// the thirteenth, fix run 16's `loose` the fourteenth, room cargo's `!cargo` the fifteenth, ship tests S4's
+/// `room_pull` the sixteenth, HS-0's `authors`, `people` and `!out_tray` the seventeenth to nineteenth).
+const SECTIONS: [(&str, u16, bool); 19] = [
     (INFO, 1, false),
     (WORLD, 1, true),
     (CHUNKS, 1, true),
@@ -81,6 +82,12 @@ const SECTIONS: [(&str, u16, bool); 13] = [
     (FLOATING, 2, false),
     (BACKGROUND, 1, false),
     (CRUMBS, 1, false),
+    (LOOSE, 1, false),
+    (CARGO, 1, false),     // plan G-0056 (room cargo)
+    (ROOM_PULL, 1, false), // ship tests S4
+    (AUTHORS, 1, false),   // HS-0
+    (PEOPLE, 1, false),    // HS-0
+    (OUT_TRAY, 1, false),  // HS-0
 ];
 const INFO: &str = "info";
 const WORLD: &str = "world";
@@ -105,6 +112,22 @@ const BACKGROUND: &str = "!background";
 /// Background walls part B (G-0039 step 11): each player's collected tally and the mining crumbs waiting to pack
 /// (`crumbs.rs`). Optional (an older build loses only the tallies), written only when used.
 const CRUMBS: &str = "crumbs";
+/// Fix run 16 (E-0079): the scenario's loose-piece list (`loose.rs`). Optional (an older build loses only which
+/// pieces are the scenario's rafts and blocks, never a pixel), written only when the scenario dropped any.
+const LOOSE: &str = "loose";
+/// Plan G-0056 (room cargo): the grains lying in bodies' rooms (`cargo.rs`). Critical (`!`): cargo is matter. Written
+/// only when some body holds a grain.
+const CARGO: &str = "!cargo";
+/// Ship tests S4: the pull the water and sand in ships' rooms feel (`room_pull.rs`). Optional (an older build works it
+/// out afresh), written only when some room holds something.
+const ROOM_PULL: &str = "room_pull";
+/// HS-0 (server groundwork): who made and touched the bodies, and which blocks players placed (`authors.rs`). Optional
+/// (an older build loses only the names), written only when a player did.
+const AUTHORS: &str = "authors";
+/// HS-0: whose player number is whose (`people.rs`). Optional, written only once someone has joined.
+const PEOPLE: &str = "people";
+/// HS-0: what has left the planet and isn't in a file yet (`out_tray.rs`). Critical: these pixels are nowhere else.
+const OUT_TRAY: &str = "!out_tray";
 
 // ------------------------------------------------------------------------------------------------------------
 // What a save holds
@@ -138,6 +161,23 @@ pub struct SaveFile {
     /// Background walls part B (G-0039): each player's collected tally and mining crumbs waiting to pack (`crumbs.rs`,
     /// section `crumbs`). Empty (and not written) while nobody collected anything.
     pub crumbs: crate::CrumbsSection,
+    /// Fix run 16 (E-0079): the scenario's loose-piece list (`loose.rs`, section `loose`). Empty (and not written)
+    /// when the scenario dropped no loose pieces; a save from before it loads with an empty list.
+    pub loose: crate::LooseSection,
+    /// Plan G-0056 (room cargo): the grains lying in bodies' rooms (`cargo.rs`, section `!cargo`). Empty (and not
+    /// written) while no body holds a grain; a save from before room cargo loads with none.
+    pub cargo: crate::CargoSection,
+    /// Ship tests S4: the pull the water and sand in ships' rooms feel (`room_pull.rs`, section `room_pull`). Empty (and
+    /// not written) while no room holds anything; a save from before it loads with none (worked out afresh).
+    pub room_pull: crate::RoomPullSection,
+    /// HS-0: who made and touched each body, and the blocks players placed (`authors.rs`, section `authors`). Empty (and
+    /// not written) while nobody did; a save from before it loads with everything made by nobody.
+    pub authors: crate::AuthorsSection,
+    /// HS-0: whose player number is whose (`people.rs`, section `people`). Empty (and not written) until a guest joins.
+    pub people: crate::PeopleSection,
+    /// HS-0: pieces on their way off the planet (`out_tray.rs`, section `!out_tray`). Empty (and not written) but for
+    /// the moment one leaves.
+    pub out_tray: crate::OutTraySection,
 }
 
 /// Section `info`: who wrote the save and when (shown in F5, never needed to load).
@@ -630,6 +670,28 @@ impl SaveFile {
         if !self.crumbs.is_empty() {
             sections.push(raw(CRUMBS, &self.crumbs)?);
         }
+        // The scenario's loose-piece list (fix run 16, E-0079): only when the scenario dropped loose pieces.
+        if !self.loose.is_empty() {
+            sections.push(raw(LOOSE, &self.loose)?);
+        }
+        // Room cargo (plan G-0056): only when some body holds a grain.
+        if !self.cargo.is_empty() {
+            sections.push(raw(CARGO, &self.cargo)?);
+        }
+        // Ship tests S4: only when some room holds water or cargo.
+        if !self.room_pull.is_empty() {
+            sections.push(raw(ROOM_PULL, &self.room_pull)?);
+        }
+        // HS-0: only when a player made or touched something.
+        if !self.authors.is_empty() {
+            sections.push(raw(AUTHORS, &self.authors)?);
+        }
+        if !self.people.is_empty() {
+            sections.push(raw(PEOPLE, &self.people)?);
+        }
+        if !self.out_tray.is_empty() {
+            sections.push(raw(OUT_TRAY, &self.out_tray)?);
+        }
         pack(&sections)
     }
 
@@ -824,6 +886,12 @@ fn decode_section(
         FLOATING => file.floating = decode_all(data, tag)?,
         BACKGROUND => file.background = decode_all(data, tag)?,
         CRUMBS => file.crumbs = decode_all(data, tag)?,
+        LOOSE => file.loose = decode_all(data, tag)?, // fix run 16 (E-0079)
+        CARGO => file.cargo = decode_all(data, tag)?, // plan G-0056 (room cargo)
+        ROOM_PULL => file.room_pull = decode_all(data, tag)?, // ship tests S4
+        AUTHORS => file.authors = decode_all(data, tag)?, // HS-0
+        PEOPLE => file.people = decode_all(data, tag)?, // HS-0
+        OUT_TRAY => file.out_tray = decode_all(data, tag)?, // HS-0
         _ => {}
     }
     Ok(())
@@ -975,6 +1043,12 @@ pub(crate) mod tests {
             floating: Default::default(), // M3 F2: its own tests (`floating.rs`, below)
             background: Default::default(), // background walls: its own tests (`background.rs`)
             crumbs: Default::default(),   // mining crumbs: its own tests (`crumbs.rs`)
+            loose: Default::default(),    // fix run 16: its own tests (`loose.rs`)
+            cargo: Default::default(),    // plan G-0056: its own tests (`cargo.rs`)
+            room_pull: Default::default(), // ship tests S4: its own tests (`room_pull.rs`)
+            authors: Default::default(),  // HS-0: its own tests (`authors.rs`)
+            people: Default::default(),   // HS-0: `sa_server` `save.rs`, and the frozen sections
+            out_tray: Default::default(), // HS-0: `sa_server` `space/out_tray.rs`, and the same
         }
     }
 

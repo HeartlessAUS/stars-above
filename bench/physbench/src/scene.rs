@@ -544,21 +544,6 @@ pub fn dig_under_pile() -> Scene {
     s
 }
 
-/// The scenes shown in the live physics lab (front ends), in number-key order.
-pub fn lab_scenes() -> Vec<Scene> {
-    vec![
-        rubble(1000),
-        collapse(12, 40, "collapse"),
-        ship_cargo(false),
-        stack(),
-        heavy_on_light(),
-        dig_under_pile(),
-        rubble(2500),
-        collapse(40, 60, "big-collapse"),
-        rubble(5000),
-    ]
-}
-
 /// Every scene, smallest first.
 pub fn all() -> Vec<Scene> {
     vec![

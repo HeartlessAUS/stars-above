@@ -25,8 +25,8 @@ pub struct SpaceStats {
     /// Pieces sent off as driftmail (written into the outbox and taken out of the world), and their pixels.
     pub exported: u64,
     pub exported_px: u64,
-    /// Pieces that crossed the lost-above line but couldn't be written (no outbox folder set, or the disk said no):
-    /// they stay frozen at the line, nothing lost.
+    /// Pieces that crossed the lost-above line with no outbox folder set: they stay frozen at the line, nothing lost.
+    /// (A disk that says no is `mail_stuck` below, HS-0.)
     pub driftmail_kept: u64,
     /// Ticks the flown ship spent at the pieces' top speed (V-0012 #22: does the 960 px/s clamp bind?).
     pub top_speed_ticks: u64,
@@ -36,6 +36,10 @@ pub struct SpaceStats {
     /// Fix run 7 (E-0033): the server tick the last piece went off as driftmail (0 = never), so the window can say so
     /// for a moment ("debris lost in space" was driftmail working as designed, with nothing on screen to say it).
     pub exported_at_tick: u64,
+    /// HS-0: parcels in the out-tray, not in a file yet (waiting for the next save, or for the disk), and whether the
+    /// disk said no last time.
+    pub mail_waiting: u64,
+    pub mail_stuck: bool,
 }
 
 /// Everything slice C keeps between ticks (see the file header).
@@ -45,6 +49,8 @@ pub struct SpaceState {
     pub(crate) heat: HeatLog,
     /// Where driftmail goes (None: nowhere set, so lost pieces stay frozen at the line instead).
     pub(crate) driftmail: Option<DriftmailOut>,
-    /// Pieces whose driftmail couldn't be written: not tried again (they stay frozen).
+    /// Pieces whose driftmail had nowhere to go: not tried again (they stay frozen).
     pub(crate) driftmail_failed: BTreeSet<u32>,
+    /// HS-0: what has left the planet and isn't in a file yet (`out_tray.rs`). Saved.
+    pub(crate) out_tray: super::out_tray::OutTray,
 }

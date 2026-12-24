@@ -11,7 +11,8 @@
 //!                                                     │ no                      (Spike 1 bridge K5: the sky is world,
 //!                                                     ▼                          so up there it settles into sky cells)
 //!                                      a kind that can't settle (`crumble/kind.rs`: M5 ship or crate, lost
-//!                                      above the world)? ── yes ──► stays a body
+//!                                      above the world), or one with a closed room (a raft; Spike 1 M4 slice 2b,
+//!                                      `floating/body_settle.rs`)? ── yes ──► stays a body
 //!                                                     │ no
 //!                                                     ▼
 //!        settle pose: within snap_angle_deg of a quarter turn → that quarter turn exactly;
@@ -47,7 +48,7 @@ use crate::particle_tuning::ParticleTuning;
 use crate::particles::{BurstKind, Particle, Spawn, dice};
 use crate::physics::{PX_PER_M, PieceMotion};
 use crate::player::{PLAYER_H, PLAYER_W, Player};
-use crate::shear::{self, Turned};
+use crate::shear::{self, SettledAt, Turned};
 use crate::tuning::Tuning;
 use sa_net::ServerMsg;
 use sa_sim::{PixelMask, Sim, Support, SupportKind};
@@ -158,6 +159,8 @@ impl Crumble {
     /// 300 islands used to settle dozens of pieces in one tick (37 ms, over the 16.7 ms tick), each settle jostling
     /// the pieces resting against it into sub-pixel creeping whose poses filled a guest's budget
     /// (`net-many-pieces`; the outbox's side of it is `WEIGHT_POSE_CREEP` in `clients.rs`).
+    ///
+    /// Returns where each settled piece went (fix run 21): the server puts its cargo into the world there.
     #[allow(clippy::too_many_arguments)]
     pub fn settle(
         &mut self,
@@ -168,15 +171,16 @@ impl Crumble {
         players: &[Player],
         t: &Tuning,
         dirty: &mut BTreeSet<(i64, i64)>,
-    ) {
+    ) -> Vec<SettledAt> {
         let p = &t.particles;
         self.stats.settle_waiting = 0;
+        let mut went = Vec::new();
         if !p.settle {
-            return;
+            return went;
         }
         let ready = self.ready_to_settle(players, p, t.floating.settle_on_ships);
         if ready.is_empty() {
-            return;
+            return went;
         }
         let started = std::time::Instant::now();
         let boxes: Vec<(i64, i64)> = players
@@ -193,7 +197,7 @@ impl Crumble {
                 break;
             }
             used += px;
-            written.extend(self.settle_one(id, world, table, sim, &boxes, t, dirty));
+            written.extend(self.settle_one(id, world, table, sim, &boxes, t, dirty, &mut went));
         }
         self.stats.max_settle_waiting =
             self.stats.max_settle_waiting.max(self.stats.settle_waiting);
@@ -202,10 +206,12 @@ impl Crumble {
         if let Some(support) = support {
             self.hold_check(world, table, support, sim, &written, t, dirty);
         }
+        self.remember_settled(world, table, t); // I-0161 run 2 S2: what settled whole can be knocked loose again
         self.stats.pieces = self.pieces.len();
         self.stats.awake = self.pieces.values().filter(|pc| !pc.asleep).count();
         let us = started.elapsed().as_micros() as u64;
         self.stats.max_settle_us = self.stats.max_settle_us.max(us);
+        went
     }
 
     /// The pieces at rest long enough to settle (and allowed to: only debris, `BodyKind::can_settle`; slice A passes
@@ -232,7 +238,8 @@ impl Crumble {
                 // Spike 1 M3 (C4): a piece floating on water doesn't settle (`crumble/kind.rs`).
                 pc.kind.can_settle(self.is_afloat(pc.id)) && pc.motion.slow_ticks >= p.rest_ticks
             })
-            // Plan G-0045 slice 2: nor one holding room water with `bodies.wet_settle: stay a body` ⚠.
+            // Plan G-0045 slice 2: nor one holding room water with `bodies.wet_settle: stay a body` ⚠. Spike 1 M4 slice
+            // 2b: nor one with a closed room (`floating/body_settle.rs`).
             .filter(|pc| !self.wet_keep.contains(&pc.id))
             // Spike 1 bridge K5: the sky is world, so a piece resting up there settles into sky cells (M0's "never
             // above the top edge" filter is gone). Only a piece poking above the sky's ceiling stays a piece (it can
@@ -254,12 +261,12 @@ impl Crumble {
         ready.into_iter().map(|(_, _, id)| id).collect()
     }
 
-    /// Run 4 (finding 2): every world pixel covered by a body that never settles (a ship, a crate, a frozen body),
-    /// x wrapped onto the planet.
+    /// Run 4 (finding 2): every world pixel covered by a body that never settles (a ship, a crate, a frozen body; slice
+    /// 2b: a raft with a closed room), x wrapped onto the planet.
     fn keeper_pixels(&self) -> std::collections::HashSet<(i64, i64)> {
         let width = self.size.width_px();
         (self.pieces.values())
-            .filter(|pc| !pc.kind.can_settle(false))
+            .filter(|pc| !pc.kind.can_settle(false) || self.wet_keep.contains(&pc.id))
             .flat_map(|pc| pc.footprint.iter())
             .map(|&(x, y)| (x.rem_euclid(width), y))
             .collect()
@@ -277,6 +284,7 @@ impl Crumble {
         boxes: &[(i64, i64)],
         t: &Tuning,
         dirty: &mut BTreeSet<(i64, i64)>,
+        went: &mut Vec<SettledAt>,
     ) -> Vec<(i64, i64, u8)> {
         let Some(piece) = self.pieces.remove(&id) else {
             return Vec::new();
@@ -301,6 +309,7 @@ impl Crumble {
                 self.stats.grid_snaps += 1;
             }
         }
+        went.push(SettledAt { id, angle, centre }); // fix run 21: its cargo follows it there
         let targets: Vec<(i64, i64, u8)> = turned
             .iter()
             .map(|&tp| {
@@ -335,6 +344,9 @@ impl Crumble {
         self.stats.settled += 1;
         self.stats.settled_px += written.len() as u64;
         self.stats.clash_px += clashes.len() as u64;
+        // Fix run 17: a big piece settling (a raft, a ship) is counted apart (`CrumbleStats::big_settled`).
+        let piece_px = (written.len() + clashes.len()) as u64 + water_px;
+        self.stats.big_settled += u64::from(piece_px >= super::BIG_SETTLE_PX);
         self.stats.last_settle_deg = angle.to_degrees();
         self.stats.last_settle_ticks = self.ticks - piece.motion.born;
         self.stats.max_settle_ticks = self
@@ -352,6 +364,8 @@ impl Crumble {
             .map(|&(x, y, _)| world.chunk_of(x, y))
             .collect();
         self.settled_chunks.push((id, chunks.into_iter().collect()));
+        self.authors_settled(piece.authors, &written); // HS-0: the ground remembers whose it was (`authors.rs`)
+        self.note_settling(id, piece.bitmap.count(), &written, wet.is_some(), t); // I-0161 run 2 S2 (`knock.rs`)
         written
     }
 

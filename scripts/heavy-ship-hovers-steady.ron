@@ -1,0 +1,39 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- heavy-ship-hovers-steady
+//
+// Ship tests S4: the flying twin of `heavy-hold-does-not-shake`. The tiny ship's two rooms are filled with sand and
+// water (0.43 of the ship's own weight), you fly it on short bursts of thrust, holding it about level: the pull inside
+// goes from the floor to nothing and back with every burst, and must never start swinging from side to side.
+#![enable(implicit_some)]
+(
+    title: "Hovering a heavily loaded ship on bursts of thrust, its load stays put",
+    description: "Ship tests S4: the tiny ship with both rooms full hovers for 10 s on bursts of thrust: its water stays on its floor and the pull inside never swings from side to side.",
+    scenario: "ship-flood-fly",
+    steps: [
+        Debug(Set(key: "ship.thrust", value: Float(2.2))),   // or it couldn't lift this load
+        Wait(30),
+        Hold(Right), Wait(60), Release(Right),
+        Hold(Interact), Wait(1), Release(Interact), Wait(1),
+        Check(RidingShip(true)),
+        Debug(Floating(FillCargo(ship: 0, room: 1, grain: Gravel, px: 330))),
+        Debug(Floating(FillCargo(ship: 0, room: 2, grain: Gravel, px: 200))),
+        Debug(Floating(FillRoom(ship: 0, room: 2, px: 180))),
+        ShipControls(Mouse), Aim(0, -300),
+        Hold(Thrust), Wait(40),
+        Mark("hovering"),
+        Release(Thrust), Wait(17), Hold(Thrust), Wait(33), Release(Thrust), Wait(17), Hold(Thrust), Wait(33),
+        Release(Thrust), Wait(17), Hold(Thrust), Wait(33), Release(Thrust), Wait(17), Hold(Thrust), Wait(33),
+        Release(Thrust), Wait(17), Hold(Thrust), Wait(33), Release(Thrust), Wait(17), Hold(Thrust), Wait(33),
+        Release(Thrust), Wait(17), Hold(Thrust), Wait(33), Release(Thrust), Wait(17), Hold(Thrust), Wait(33),
+        Release(Thrust), Wait(17), Hold(Thrust), Wait(33), Release(Thrust), Wait(17), Hold(Thrust), Wait(33),
+        Release(Thrust), Wait(17), Hold(Thrust), Wait(33), Release(Thrust), Wait(17), Hold(Thrust), Wait(33),
+        Check(RidingShip(true)),
+        Check(ShipHeight(min: 60, max: 1500)),
+        Check(RoomSwings(max: 1)),
+        Check(RoomLeanPeak(min_deg: 0, max_deg: 20)),
+        Check(RoomWater(room: 2, min: 180, max: 180)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+        Release(Thrust),
+    ],
+)

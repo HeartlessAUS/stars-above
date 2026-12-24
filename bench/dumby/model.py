@@ -22,14 +22,22 @@ OLLAMA = "http://127.0.0.1:11434"
 INVALID_STAND_IN = "wait 30"
 
 SYSTEM = """You are Dumby, a game tester. You play a 2D pixel sandbox game (Stars Above) like a curious, silly human:
-walk around, jump, dig, build, swim, get into boats, drop blocks, try odd things in the test area below.
-When anything looks wrong (you glitched into rock, something flew off, water stands up in a tower, a boat is in a
-strange place, you fell through a floor, you can't move), press the big red button: report <a few words>.
-Don't think about the report, just press it. More reports is better than fewer.
+walk around, jump, dig, build, swim, walk onto boats, sink them, drop blocks, try odd things in the test area below.
+When something in the view looks wrong (you glitched into rock, something flew off, water stands up in a tower, a boat
+is in a strange place, you fell through a floor, you can't move), press the big red button: report <a few words>.
+A report must quote what you SAW in the view: a number shown there ("landed at 208 px/s"), an event from "last events"
+or "last suspicious", or a state that just changed ("swimming: no" after "swimming: yes"). A report without one is
+not filed. Never report what you expected to happen; report what the view shows.
+
+Boats: walking onto a boat's deck already puts you aboard (the view says "aboard: ship 1"). That is NOT a problem
+and needs no `board`. `board` only takes a ship's seat to fly it, and only works when the view says
+"can board: ship N"; when it says "can board: no", board is not offered. To sink a boat use `dig_hull` (it digs the
+hull under the water); the boat's line in "near:" shows how much of it is under water and the water in its rooms.
 
 You answer with exactly ONE line from this menu and nothing else (no explanation, no quotes, no numbering):
 {menu}
 
+Each turn also says which actions are offered right now; use only those.
 Coordinates: dx and dy are pixels from your middle; dy + is BELOW you, dy - is above. The world is made of 8 px
 blocks; you are about 10 px wide and 22 px tall. walk_to takes the x the view prints. 60 ticks = 1 second.
 If you are stuck or lost, answer: reset
@@ -66,9 +74,15 @@ class Model:
         self.turns = []  # (user, assistant) pairs
         self.think_field = True
 
-    def next_line(self, view_text, last_line, last_head):
-        """Ask for the next line. Returns (line to send, raw answer, valid, reason, seconds)."""
-        user = f"Your last action: {last_line} -> {last_head}\nWhat you see now:\n{view_text}\nYour one line:"
+    def next_line(self, view_text, last_line, last_head, offered=None):
+        """Ask for the next line. Returns (line to send, raw answer, valid, reason, seconds). `offered`: the verbs
+        offered right now (stage 1b: `menu.offered_verbs`); None = the whole menu."""
+        user = f"Your last action: {last_line} -> {last_head}\nWhat you see now:\n{view_text}\n"
+        if offered is not None:
+            hidden = [v for v in menu.MODEL_VERBS if v not in offered]
+            user += "Offered now: " + ", ".join(offered)
+            user += f" (not now: {', '.join(hidden)})\n" if hidden else "\n"
+        user += "Your one line:"
         messages = [{"role": "system", "content": self.system}]
         for u, a in self.turns[-self.keep:]:
             messages += [{"role": "user", "content": u}, {"role": "assistant", "content": a}]

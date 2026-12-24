@@ -1,0 +1,25 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- tilt-keeps-cargo      (no window, PASS/FAIL)
+//
+// Room cargo slice 3 (plan G-0056, pass criterion 7, the guard beside capsized-boat-pours-out): a boat that only
+// heels keeps its cargo. cargo-lab's boat with 500 px of sand in its cabin is tipped to 20° (under cargo.tip_deg,
+// 45°): the cargo's down stays the cabin floor, the doorways hold it like sills, and not one grain leaves.
+#![enable(implicit_some)]
+(
+    title: "A boat tipped 20° keeps all the sand in its cabin (room cargo)",
+    description: "Room cargo slice 3 (plan G-0056): cargo-lab's boat with 500 px of sand in its cabin, tipped to 20° (less than cargo.tip_deg): 0 px pour out in 5 s, all 500 stay; nothing made or lost.",
+    scenario: "cargo-lab",
+    steps: [
+        Wait(600),
+        Debug(Floating(FillCargo(ship: 0, room: 1, grain: Sand, px: 500))),
+        Wait(120),
+        Mark("tipped"),
+        Debug(Floating(Tip(ship: 0, deg: 20.0))),
+        Wait(300),
+        Check(CargoPoured(min: 0, max: 0)),
+        Check(BodyCargo(body: Ship, room: 1, min: 500, max: 500)),
+        Check(CargoMisplaced(max: 0)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

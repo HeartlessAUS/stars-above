@@ -1,0 +1,48 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- ram-loose-crumbs
+//
+// Idea I-0161 row 3b (Hearty's N-0052: "crumbs and sand indent like character and debris, fling like an impact"), the
+// crumbs half: ram-sand-heap with DIRT CRUMBS THAT ARE STILL LOOSE when the ship arrives. Its twin,
+// `ram-packed-crumbs-heap`, is the same heap and the same throw after the crumbs have packed into firm dirt: then the
+// ship stops (Hearty's choice, 24 Dec: packed crumbs stay firm). Together they replace `ram-crumbs-heap`, which mixed
+// the two (171 loose px of 447) and could only be an expected failure.
+//
+// WHY `sim.crumb_check_ticks` 600 (the most it goes to): crumbs poured in a heap pack within a few ticks of landing (48
+// of a block's 64 px is enough), so on default settings no poured heap is still loose when a ship gets to it. The check
+// that packs them runs every N ticks; made this rare it doesn't come round before the ship does. In play the loose
+// crumbs are the ones mining drops: they stay loose for 10 s (`crumbs.pack_after_s`).
+// `--loose-rules today` fails this script (the proof it tests S1): the ship stops dead (-14.2 px/s), nothing is flung
+// and all 454 px stay in the box.
+#![enable(implicit_some)]
+(
+    title: "A ship thrown into a heap of loose crumbs dents and flings it, and ploughs on",
+    description: "I-0161 row 3b, loose crumbs: the tiny ship thrown at 400 px/s into a 450 px heap of dirt crumbs that haven't packed yet throws crumbs about (at least 20 Plough particles), takes at least 100 px out of the heap's box and keeps at least half its speed; no dirt inside its hull, nothing made or lost, and the momentum ledger balances every tick.",
+    scenario: "ship-ram-grains",
+    steps: [
+        Debug(Space(AirDrag(0.0))),
+        Debug(Set(key: "sim.crumb_check_ticks", value: Int(600))),  // the crumbs stay loose until the ship is there
+        Wait(30),
+        Check(OnGround(true)),
+        Select("dirt"), PlaceTool(Pour), Debug(PourRate(600.0)),    // dirt pours as loose crumbs
+        AimStart(-30, -20),
+        Hold(Place), Wait(90), Release(Place),
+        Wait(20),
+        Check(CountAround(what: Loose, dx: -40, dy: -20, rx: 40, ry: 20, min: 400, max: 9999, from: Start)),  // all of it
+        Debug(Space(PlaceShip(-8.0, 400.0, 0.0))),
+        Wait(1),
+        Mark("thrown"),
+        Check(BodySpeedX(body: Ship, min: 390, max: 410)),
+        Wait(10),
+        Check(BodySpeedX(body: Ship, min: 200, max: 600)),    // today's rules: -14.2 px/s (stopped dead)
+        Check(ParticlesMade(kind: Plough, min: 20, max: 100000)),  // today's rules: 0
+        Check(WorldInBody(body: Ship, what: Material("dirt"), min: 0, max: 0)),
+        Wait(60),
+        Check(CountAround(what: Material("dirt"), dx: -40, dy: -20, rx: 40, ry: 20, min: 0, max: 350, from: Start)),  // today's rules: 454
+        Check(WorldInBody(body: Ship, what: Material("dirt"), min: 0, max: 0)),
+        Check(MaterialTotal),
+        Check(MomentumLedger(max_err: 1e-6)),                 // every tick since the throw
+        Check(PloughGap(max: 2, min_rows: 20)),               // fix run 22: before, 7 px of air ahead of the hull
+        Check(PloughBlocks(max: 100000, per_tick_max: 60)),   // the plan's cost gate for the tiny ship
+        Screenshot("ploughed through the loose crumbs"),
+    ],
+)

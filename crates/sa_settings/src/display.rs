@@ -161,5 +161,40 @@ pub(crate) fn display_defs() -> Vec<SettingDef> {
                 "off is slower: each new picture on the graphics card held the window up ~5-7 ms in the harbour (late frames, stutter).",
             ),
         },
+        // Fix run 15 (E-0085/E-0086): appended last.
+        SettingDef {
+            key: "look.swim_gap",
+            category: "Look",
+            label: "Water round a swimmer",
+            help: "In water your body pushes the water out of its space, and you're drawn smoothly between the game's ticks, up to a tick behind that space: falling fast or walking under water showed a sliver of air at your feet or front. On: that air is drawn as the water round it (only where there's water both sides, so the air above the surface stays air). Off: drawn as the world has it, as before fix run 15.",
+            default: Value::Bool(true),
+            range: None,
+            choices: &[],
+            risk: None,
+        },
+        // Fix run 15 (E-0083): appended last.
+        SettingDef {
+            key: "dev.refresh_guess_steady_pct",
+            category: "Developer",
+            label: "Stutter: steady second (%)",
+            help: "The stutter rule guesses your screen's refresh from the steadiest second of frames so far. Only a second whose average frame is within this many percent of its middle frame counts (3). 0 = every second counts, as before fix run 15: after a hitch the catch-up frames run back-to-back, the guess came out too short, and smooth 144 fps play was reported as stutter (5 'missed' refreshes a second).",
+            default: Value::Float(3.0),
+            range: Some((0.0, 50.0)),
+            choices: &[],
+            risk: Some(
+                "0: one hitch can make every smooth second after it count as stutter (false auto-reports).",
+            ),
+        },
+        // Fix run 22: appended last.
+        SettingDef {
+            key: "look.sand_gap",
+            category: "Look",
+            label: "Sand up to a fast hull",
+            help: "Ships are drawn smoothly between the game's ticks, up to a tick behind the ground they have already pushed away: ploughing through sand at 400 px/s showed about 7 px of air ahead of the hull, as if something invisible did the pushing. On: the grains a fast ship or block has just cleared are drawn until it is drawn over them. Off: drawn as the world has it, as before.",
+            default: Value::Bool(true),
+            range: None,
+            choices: &[],
+            risk: None,
+        },
     ]
 }

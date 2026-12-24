@@ -44,6 +44,7 @@ mod layout;
 mod snapshot;
 mod tuning;
 
+pub(crate) use crates::in_picture; // fix run 17: room space asks which room pixels a body covers
 pub use crates::{Crate, in_hollow};
 pub use layout::{TINY_SHIP, crate_bitmap, read_layout};
 pub use tuning::ShipTuning;
@@ -126,6 +127,8 @@ pub struct ShipStats {
     /// Times a crate thrown out through the hull was put back in its hold (`ship/crates.rs`: a safety net that
     /// should never fire in ordinary flying).
     pub crates_put_back: u64,
+    /// Fix run 17 (E-0095): times a crate fell out of its ship through an opening and was let go (`ship/crates.rs`).
+    pub crates_let_go: u64,
     /// Fix run 7 (E-0030): the server tick of the last refused exit (no room to get out), so the flight HUD can say
     /// so for a moment (0 = never).
     pub refused_at_tick: u64,
@@ -140,6 +143,11 @@ pub struct Ships {
     /// Each player's interact key last tick: E acts when it goes down, not for as long as it's held.
     interact_held: BTreeMap<PlayerId, bool>,
     pub stats: ShipStats,
+    /// Fix run 17 (E-0095, `ship/crates.rs`): crates that fell out of their ship through an opening (loose crates
+    /// now: the safety net leaves them alone and they no longer ride with the ship), and each crate's middle in its
+    /// ship's frame when last seen inside (where the net walks from to tell a hole from the hull).
+    crates_left: BTreeSet<u32>,
+    crate_last: BTreeMap<u32, (f64, f64)>,
 }
 
 impl Ships {
@@ -173,9 +181,11 @@ impl Ships {
         (self.riders.values().map(|r| r.ship).next()).or_else(|| self.ships.keys().next().copied())
     }
 
-    /// Spike 1 M1: the loose crates whose hold is in ship `ship`.
+    /// Spike 1 M1: the loose crates whose hold is in ship `ship`. Fix run 17: not those that fell out through an
+    /// opening (they no longer share its air drag or ride with it).
     pub(crate) fn crates_of(&self, ship: u32) -> Vec<u32> {
-        (self.crates.values().filter(|c| c.ship == ship))
+        (self.crates.values())
+            .filter(|c| c.ship == ship && !self.crates_left.contains(&c.id))
             .map(|c| c.id)
             .collect()
     }
@@ -186,6 +196,8 @@ impl Ships {
     pub(crate) fn forget_piece(&mut self, id: u32) {
         self.ships.remove(&id);
         self.crates.retain(|&c, k| c != id && k.ship != id);
+        self.crates_left.retain(|c| self.crates.contains_key(c));
+        self.crate_last.retain(|c, _| self.crates.contains_key(c));
         self.stats.ships = self.ships.len();
         self.stats.crates = self.crates.len();
     }
@@ -264,7 +276,7 @@ impl Server {
             &self.world,
         );
         // Plan G-0045 (`crumble/caps.rs`): a body made as a ship gets rooms (slice 1: always, as before).
-        if BodyCaps::decide(true, false, &self.tuning.bodies).rooms {
+        if BodyCaps::decide(true, false, false, false, &self.tuning.bodies).rooms {
             self.register_rooms(id, &picture, &shape.doors); // Spike 1 M3 (D1): `floating/rooms.rs`
         }
         self.ships.ships.insert(
@@ -535,8 +547,11 @@ impl Server {
                 self.crumble.assist(id, assist.lift, assist.turn);
             }
             self.crumble.set_spin_damping(id, t.spin_damping);
-            if let Some(r) = rider.and_then(|r| self.ships.riders.get_mut(&r)) {
+            if let Some((who, r)) = rider.and_then(|r| Some((r, self.ships.riders.get_mut(&r)?))) {
                 r.thrusting = thrusting;
+                if thrusting {
+                    self.crumble.touch_body(id, who, crate::How::Steered); // HS-0 (`crumble/authors.rs`)
+                }
             }
         }
         let crates: Vec<u32> = self.ships.crates.keys().copied().collect();

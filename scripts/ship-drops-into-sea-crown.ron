@@ -1,0 +1,42 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- ship-drops-into-sea-crown
+//
+// I-0161 run 2 slice S3 (plan G-0058; what Hearty expects: "a ship dropped into the sea throws a proper crown"). The tiny
+// ship drops into the middle of ship-ram-water's pool, coming down at about 390 px/s. A pool's water has one free side,
+// up: every drop must start upwards, some to each side. And the dive must go on under water: slowed tick by tick, never
+// thrown back up and never stopped dead (a long fast dive must not bounce off the surface).
+#![enable(implicit_some)]
+(
+    title: "A ship dropped into a pool throws a crown and dives on",
+    description: "I-0161 run 2 S3: the tiny ship drops into a pool at about 390 px/s. At least 200 drops fly, all starting upwards; the ship is slowed over many ticks, still sinking at 100 px/s or more 9 ticks after it touched the water, and never thrown back. The momentum ledger balances and no water is made or lost on any tick.",
+    scenario: "ship-ram-water",
+    steps: [
+        Wait(240),                                            // the falling column has landed in the pool
+        Debug(Space(PlaceShip(120.0, 330.0, -100.0))),
+        Wait(1),
+        Mark("thrown"),
+        Wait(41),                                             // just above the water
+        Check(BodySpeedY(body: Ship, min: 350.0, max: 420.0)),
+        Wait(5),
+        Screenshot("it touches the water"),
+        Check(BodySpeedY(body: Ship, min: 200.0, max: 420.0)),// ploughs in: not stopped dead
+        Wait(4),
+        Screenshot("the crown"),
+        Check(BodySpeedY(body: Ship, min: 100.0, max: 350.0)),
+        Wait(6),
+        Screenshot("the crown opens"),
+        Check(BodySpeedY(body: Ship, min: 0.0, max: 250.0)),  // still going down: no bounce
+        Check(Splashed(min: 200, max: 100000)),
+        // Fix run 22: a full crown for a wide hull. The window adds drops of its own (a picture); without them this fails.
+        Check(SplashPeak(min: 400, min_wide: 90)),
+        Check(SplashMeanY(from: Pool, min: -1000.0, max: -50.0)), // up
+        Check(WaterMet(min: 1000, max: 8000)),
+        Check(MomentumLedger(max_err: 1e-6)),
+        Wait(30),
+        Check(BodySpeedY(body: Ship, min: -40.0, max: 40.0)), // it has stopped, or bobs
+        Check(RoomWaterPeak(room: 0, min: 0, max: 0)),
+        Check(Suspicious(max: 0)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

@@ -43,7 +43,27 @@ fn ron_text_of(v: &TuneValue) -> String {
 /// of the Crumbs tab (after `crumbs.collect_any`).
 /// Plan G-0045 slice 1 appends the nine `bodies.*` rows at the very end (the Floating tab's last rows).
 /// Gravity everywhere S1 adds four floating rows (after `back_hole_rate`, before the `bodies.*` rows).
-const SET_ONLY: [&str; 88] = [
+/// Plan G-0045 slice 3 appends `bodies.aboard_max_tilt_deg` (the last row); slice 4 appends `bodies.dig_crumbs`.
+/// Fix run 15 adds six aboard rows (after `deck_world_up`), `sim.water_past_players` and
+/// `sim.powder_moves_water_aside` (end of the Water tab).
+/// Fix run 16 adds `floating.powder_ground_px` (after S1's four floating rows, before the `bodies.*` rows).
+/// Fix run 17 adds six floating rows after it (`pour_rate` … `falling_water_lifts`), before the `bodies.*` rows.
+/// Fix run 18 adds `zone.flooding_near_ticks` (end of the Groundwork tab, between Particles' and Water's rows).
+/// Plan G-0056 (room cargo) slice 1 appends six `cargo.*` rows after the `bodies.*` rows (the table's last); slices 2
+/// and 3 append `cargo.weight`, `cargo.stand`, `cargo.collect` and `cargo.pours_out` after them.
+/// I-0161 run 2 S1 (G-0058) appends twelve `bodies.*` rows at the end of the bodies group (`bodies.grains` …
+/// `bodies.fast_step_apart`), `particles.heavy_sink_in_water` after the particles' water drag and
+/// `floating.aboard.lift_headroom` after the aboard crumb rows.
+/// Spike 1 M4 slice 1 appends the Wind tab's 21 rows (the table's last).
+/// I-0161 run 2 S2 (G-0058) appends seven `bodies.*` rows after S1's (`bodies.knock_loose` … `bodies.bounce_speed`).
+/// I-0161 run 2 S3 adds `particles.splash_way` and `particles.spray_air_drag` (after the splash throw) and
+/// `floating.water_meet` and `floating.meet_speed` (after `falling_water_lifts`).
+/// Spike 1 M4 slice 4b adds thirteen `weather.*` rows after `weather.storm_gusts` (`weather.heavy` …
+/// `weather.drizzle_share`).
+/// Spike 1 M4 slice 2 appends eight `wind.*` rows after `wind.roof_reach` (`wind.pushes` … `wind.particles`).
+/// Spike 1 M4 slice 2b appends four `wind.*` rows after those (`wind.player_from` … `wind.walk_with`) and
+/// `bodies.rooms_stay_body` at the end of the bodies group.
+const SET_ONLY: [&str; 195] = [
     "mining.drops_crumbs", // background walls part B (G-0039): Crumbs tab
     "crumbs.collect_px",
     "crumbs.collect_radius_px",
@@ -56,7 +76,15 @@ const SET_ONLY: [&str; 88] = [
     "crumbs.rumble_every_ticks",
     "background.hold_px", // background walls (G-0039): Crumble tab, the earliest tab with a set-only row
     "max_permanent_pieces",
-    "particles.lone_drip_speed", // fix run 9 (E-0050)
+    "particles.heavy_sink_in_water", // I-0161 run 2 S1: before lone_drip_speed (its row sits after water_drag)
+    "particles.splash_way",          // I-0161 run 2 S3: after the splash throw's legacy row
+    "particles.spray_air_drag",
+    "particles.lone_drip_speed",  // fix run 9 (E-0050)
+    "net.all_players_every_tick", // HS-0 (positions by interest): end of the Network tab
+    "net.players_near_most",
+    "net.players_crowd_every",
+    "net.players_far_every",
+    "zone.flooding_near_ticks", // fix run 18 (E-0100): Groundwork tab
     "water.fall_push",
     "water.flows_past",
     "water.body_px",
@@ -68,6 +96,8 @@ const SET_ONLY: [&str; 88] = [
     "water.push_max_rise_px",        // fix run 10a (E-0051/E-0065)
     "water.waves_follow_gravity",    // gravity everywhere S2 (G-0049)
     "water.splashes_follow_gravity", // gravity everywhere S2 (G-0049)
+    "sim.water_past_players",        // fix run 15 (E-0090)
+    "sim.powder_moves_water_aside",  // fix run 15 (E-0087, E-0091)
     "sky.blocks_hold",
     "sky.sand_gravity",
     "sky.band_headroom_rows", // fix run 10c (E-0062)
@@ -95,6 +125,13 @@ const SET_ONLY: [&str; 88] = [
     "floating.aboard.lost_px",
     "floating.aboard.push_world_box",
     "floating.aboard.deck_world_up",
+    "floating.aboard.push_crumbs", // fix run 15 (E-0084)
+    "floating.aboard.crumbs_lift_px",
+    "floating.aboard.crumb_push_px",
+    "floating.aboard.unstick_not_into_hull",
+    "floating.aboard.push_sand", // fix run 15 (crumbs-under-water)
+    "floating.aboard.push_crumbs_into_water", // fix run 15 (pillar-over-sunk-ship)
+    "floating.aboard.lift_headroom", // I-0161 run 2 S1 finish (crumbs-under-water)
     "floating.density_model",
     "floating.buoyancy",
     "floating.water_drag",
@@ -123,6 +160,18 @@ const SET_ONLY: [&str; 88] = [
     "floating.drag_follows_gravity",   // gravity everywhere S1
     "floating.slosh_follows_gravity",  // gravity everywhere S1
     "floating.depth_watch_still_s",    // gravity everywhere S1 (detector #15)
+    "floating.powder_ground_px", // fix run 16 (E-0088): after S1's rows, before the `bodies.*` rows
+    "floating.pour_rate",        // fix run 17 (E-0093/E-0094)
+    "floating.pour_max_angle_deg",
+    "floating.room_water_fits_bodies", // fix run 17 (E-0096)
+    "floating.room_water_floats_bodies",
+    "floating.crate_net_hull_only",     // fix run 17 (E-0095)
+    "floating.falling_water_lifts",     // fix run 17 (E-0097)
+    "floating.room_water_feels_thrust", // ship tests S4: after fix run 17's six, before the `bodies.*` rows
+    "floating.room_water_feel_min_g",
+    "floating.spill_covered",
+    "floating.water_meet", // I-0161 run 2 S3
+    "floating.meet_speed",
     "bodies.model", // plan G-0045 slice 1: after the floating rows, on the same tab
     "bodies.rooms",
     "bodies.aboard",
@@ -132,6 +181,84 @@ const SET_ONLY: [&str; 88] = [
     "bodies.room_min_px",
     "bodies.rooms_max_area_px",
     "bodies.room_builds_per_tick",
+    "bodies.aboard_max_tilt_deg", // plan G-0045 slice 3
+    "bodies.dig_crumbs",          // plan G-0045 slice 4
+    "bodies.grains",              // I-0161 run 2 S1 (G-0058): bodies meet loose stuff
+    "bodies.plough_speed",
+    "bodies.plough_follows_gravity",
+    "bodies.grains_pin",
+    "bodies.meet_carry",
+    "bodies.fling_share",
+    "bodies.plough_max_px",
+    "bodies.plough_keep_share",
+    "bodies.plough_keep_ticks",
+    "bodies.plough_keep_turn_deg",
+    "bodies.plough_keep_slowing",
+    "bodies.fast_step_apart", // I-0161 run 2 S1 finish: far debris never touches near things
+    "bodies.knock_loose",     // I-0161 run 2 S2: settled debris knocked loose, bodies bounce
+    "bodies.knock_speed",
+    "bodies.knock_max_blocks",
+    "bodies.knock_memory",
+    "bodies.knock_from_above",
+    "bodies.bounce",
+    "bodies.bounce_speed",
+    "bodies.rooms_stay_body", // Spike 1 M4 slice 2b: a raft ashore stays a raft
+    "cargo.model",            // plan G-0056 slice 1 (room cargo): after the bodies rows
+    "cargo.enter_cap_px",
+    "cargo.tip_deg",
+    "cargo.slide",
+    "cargo.dig_inside",
+    "cargo.sleep_ticks",
+    "cargo.weight", // plan G-0056 slice 2
+    "cargo.stand",
+    "cargo.collect",
+    "cargo.pours_out", // plan G-0056 slice 3
+    "wind.model",      // Spike 1 M4 slice 1: the Wind tab, the table's last
+    "weather.force",
+    "weather.storms",
+    "weather.slot_s",
+    "weather.change_s",
+    "weather.calm",
+    "weather.breezy",
+    "weather.windy",
+    "weather.storm",
+    "weather.calm_gusts",
+    "weather.breezy_gusts",
+    "weather.windy_gusts",
+    "weather.storm_gusts",
+    "weather.heavy", // Spike 1 M4 slice 4b
+    "weather.heavy_gusts",
+    "weather.drizzle_least",
+    "weather.drizzle_most",
+    "weather.drizzle_gusts",
+    "weather.drizzle_rain",
+    "weather.storm_rain",
+    "weather.heavy_rain",
+    "weather.drizzle_dark",
+    "weather.storm_dark",
+    "weather.heavy_dark",
+    "weather.heavy_share",
+    "weather.drizzle_share",
+    "wind.strength",
+    "wind.ground_share",
+    "wind.full_height",
+    "wind.gust_big",
+    "wind.gust_small",
+    "wind.shelter",
+    "wind.shelter_reach",
+    "wind.roof_reach",
+    "wind.pushes", // Spike 1 M4 slice 2: what the wind pushes
+    "wind.body_push",
+    "wind.wake_accel",
+    "wind.wake_afloat",
+    "wind.players",
+    "wind.player_model",
+    "wind.player_share",
+    "wind.particles",
+    "wind.player_from", // Spike 1 M4 slice 2b: wind on foot
+    "wind.player_full",
+    "wind.walk_against",
+    "wind.walk_with",
 ];
 
 /// T1: about 143 rows, every key unique and found at its path in `Tuning::default()`'s RON with the same value.

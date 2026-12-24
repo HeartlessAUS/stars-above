@@ -73,6 +73,9 @@ mod edit;
 mod floating;
 mod guests;
 mod held;
+mod meet; // I-0161 run 2 S3 (G-0058): a fast body pays for the water it hits, and where that water flies
+pub use meet::{SplashWay, WaterMeet};
+mod particle_search; // fix run 16 (E-0080): where a new particle starts, the same cell found faster
 mod particle_tuning;
 mod particles;
 mod physics;
@@ -96,8 +99,15 @@ mod sky;
 mod sky_tuning;
 pub use sky_tuning::SkyTuning;
 // Plan G-0045 (one kind of body, slice 1): the `bodies.*` settings; `crumble/caps.rs` reads them.
-mod bodies_tuning;
-pub use bodies_tuning::{AboardRule, BodiesTuning, BodyModel, DigRule, RoomsRule, WetSettle};
+pub mod bodies_tuning; // public for its wire form (`on_the_wire`), which the golden settings test reads
+pub use bodies_tuning::{
+    AboardRule, BodiesTuning, BodyModel, DigRule, GrainsRule, RoomsRule, WetSettle,
+};
+// Plan G-0056 (room cargo, slice 1): the `cargo.*` settings; `floating/room_cargo.rs` reads them.
+mod cargo_tuning;
+pub use cargo_tuning::{CargoModel, CargoTuning, DigInside};
+// Spike 1 M4 (slice 1): the wind field and the weather, nothing pushed yet (`wind.rs`; the formula is `sa_sim::wind`).
+pub mod wind;
 // Spike 1 M1 (G-0022): flying to space: the ring maths, fading gravity, the F5 Space tab (`space.rs`).
 pub mod space;
 mod zone;
@@ -135,9 +145,14 @@ pub use background::{BackgroundTuning, front_is_clear}; // background walls (G-0
 pub use clients::{ClientNetStats, NewPiece, apply_chunk, player_chunk};
 pub use conservation::{ConservationReport, Ledger, Mismatch};
 pub use edit::{DIG_RADIUS_PX, Edits, REACH_PX, act_with, aim_point, mining_cells};
+pub use floating::CargoNewsStats; // plan G-0056 slice 4: room cargo news to guests
 pub use floating::DepthOff; // gravity everywhere S1 (detector #15)
+pub use floating::RoomDownStats; // ship tests S4: the pull inside moving ships
 pub use floating::RoomFinderStats; // plan G-0045 slice 2: rooms by shape (`floating/body_rooms.rs`)
+pub use floating::RoomSpaceStats; // fix run 17 (E-0096): room pixels bodies cover, bodies in room water
 pub use floating::ShipDigStats; // Spike 1 M3 run 5a (E0): digging ships
+pub use floating::bitmap_parts; // plan G-0045 slice 4: a body's separate parts (`floating/body_dig.rs`)
+pub use floating::{BodyCargo, CargoStats}; // plan G-0056: room cargo
 pub use floating::{FloatInfo, FloatingStats, FloatingTuning, WATER_DRAG_PER_S};
 pub use floating::{FloodStats, ONE_G_PX, RoomFlow}; // Spike 1 M3 run 4 (D4): flooding
 pub use particle_tuning::ParticleTuning;
@@ -156,11 +171,16 @@ pub use tuning::{
 use clients::{Clients, News};
 use crumble::Crumble;
 pub use crumble::{BodyCaps, BodyKind, CrumbleStats, PUSH_REACH_PX, Piece};
+// I-0161 run 2 S1: ploughing's numbers (the harness's `MomentumLedger`, `PloughBlocks`; the flight log).
+pub use crumble::{PloughCounts, PloughEvent, PloughLedger, ThrownSum};
+// I-0161 run 2 S2: knocking settled debris loose (the harness's `KnockedLoose`, the flight log, detectors #33 and #34).
+pub use crumble::{KnockBlocked, KnockCounts, KnockEvent};
+// HS-0: which player made a body and who touched it last (`crumble/authors.rs`).
+pub use crumble::{Authors, CameLoose, How, Touch};
 pub use physics::{PX_PER_M, PhysicsStats};
+pub use physics::{PloughStats, is_loose_grain};
 pub use piece::{Bitmap, Pose as PieceAt};
-use sa_net::{
-    Channel, ClientMsg, DebugCmd, PlayerId, PlayerInput, PlayerState, ServerMsg, Welcome,
-};
+use sa_net::{ClientMsg, DebugCmd, PlayerId, PlayerInput, PlayerState, ServerMsg, Welcome};
 use sa_sim::{Obstacle, Sim};
 use sa_world::{BLOCK_PX, ID_MASK, Material, MaterialTable, World};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -223,6 +243,9 @@ pub struct Server {
     start_fingerprint: u64,
     /// How to build this world from scratch (None until the front end says).
     recipe: Option<Recipe>,
+    /// HS-0: whose player number is whose in this world, for good (`sa_net` `people.rs`). Saved with it; whoever holds
+    /// the link lends it to the link while guests say hello.
+    pub people: sa_net::People,
     /// Time the outboxes took in the last tick (all players), microseconds.
     net_us: u64,
     /// Real encoded bytes of every piece message so far (`CrumbleStats::total_bytes`).
@@ -261,6 +284,9 @@ pub struct Server {
     // ---- Background walls part B: mining crumbs (G-0039) ----
     /// Every player's collected tally, the crumbs flying into players, and the crumb numbers (`collect.rs`).
     crumbs: collect::CrumbState,
+    // ---- Spike 1 M4 (wind and weather) ----
+    /// This tick's weather, the local wind sources and the shelter map (`wind.rs`).
+    wind: wind::WindState,
 }
 
 impl Server {
@@ -293,6 +319,7 @@ impl Server {
             held_changes: Vec::new(),
             clients: Clients::default(),
             recipe: None,
+            people: sa_net::People::default(),
             net_us: 0,
             piece_bytes_total: 0,
             particles: Particles::new(),
@@ -306,6 +333,7 @@ impl Server {
             floating: floating::FloatingState::default(),
             tick_cost: TickCost::default(),
             crumbs: collect::CrumbState::default(), // part B: mining crumbs
+            wind: wind::WindState::default(),       // Spike 1 M4
         }
     }
 
@@ -422,6 +450,7 @@ impl Server {
         self.particles.add_totals(&mut out); // and every flying particle (slices 3–4)
         out[sa_world::Material::Water as usize] += self.room_water_total(); // Spike 1 M3 (D3): water in ships' rooms
         self.haul_totals(&mut out); // part B: mining crumbs flying into a player
+        self.cargo_totals(&mut out); // plan G-0056: grains lying in bodies' rooms (`floating/room_cargo.rs`)
         out
     }
 
@@ -450,6 +479,10 @@ impl Server {
         let hauls = self.haul_hash(); // part B: crumbs flying into players (0 = none, nothing mixed)
         if hauls != 0 {
             mix(hauls);
+        }
+        let cargo = self.cargo_hash(); // plan G-0056: grains in rooms (0 = none, nothing mixed)
+        if cargo != 0 {
+            mix(cargo);
         }
         h
     }
@@ -536,7 +569,8 @@ impl Server {
         self.sim
             .player_gone(id, last_box, self.tuning.sim.water_spread.max(1));
         if had {
-            self.clients.tell_others(id, &ServerMsg::PlayerLeft { id });
+            let tick = self.tick;
+            (self.clients).tell_others(id, &ServerMsg::PlayerLeft { id, tick });
         }
         had
     }
@@ -617,13 +651,9 @@ impl Server {
     }
 
     /// Player `id`'s messages for this tick, inside its byte budget (M7). Call once per tick per guest, after
-    /// [`Server::tick`]. `room(channel, bytes)` says whether the link can take a message now (renet's
-    /// `can_send_message`); whatever it refuses keeps waiting.
-    pub fn messages_for(
-        &mut self,
-        id: PlayerId,
-        room: &mut dyn FnMut(Channel, usize) -> bool,
-    ) -> Vec<ServerMsg> {
+    /// [`Server::tick`]. `room` = the bytes the player's link can still take on each lane (HS-0: read once from the link
+    /// by whoever holds it); whatever doesn't fit keeps waiting.
+    pub fn messages_for(&mut self, id: PlayerId, room: sa_net::Room) -> Vec<ServerMsg> {
         let started = Instant::now();
         self.queue_stats(id); // every `stats_every` ticks, the guest's F3 numbers (M7 step C, `guests.rs`)
         let players = self.players();
@@ -668,6 +698,7 @@ impl Server {
             // Spike 1 M3 (A1): the floating test bench's actions (TestPath, PutOnDeck) wait for the next tick
             // (`floating.rs`).
             ClientMsg::Debug(DebugCmd::Floating(c)) if c.is_action() => self.floating_action(c),
+            ClientMsg::Debug(DebugCmd::Wind(c)) => self.wind_command(c), // Spike 1 M4: local winds (`wind.rs`)
             ClientMsg::Debug(cmd) => self.change_tuning(|t| t.apply(cmd)),
             // Spike 1 M1 run 2 (C9): a preset, the whole tuning at once. The planet's shape isn't in it: it always comes
             // from this world. Spike 1 bridge (T3, GP-07): every number is held to its settings-table range first, so a
@@ -695,6 +726,7 @@ impl Server {
     fn change_tuning(&mut self, change: impl FnOnce(&mut Tuning)) {
         let before = self.tuning;
         change(&mut self.tuning);
+        self.stamp_weather_change(&before); // Spike 1 M4: a new weather eases in from what blows now (`wind.rs`)
         for effect in tuning_table::effects_of_change(&before, &self.tuning) {
             self.after_tuning_change(effect);
         }
@@ -746,6 +778,7 @@ impl Server {
         self.tuning.support.band_headroom_rows = self.tuning.sky.band_headroom_rows;
         self.copy_crumb_settings(); // part B: mining crumbs' pack wait, and kept from fading (`collect.rs`)
         self.tick += 1;
+        self.wind_begin_tick(); // Spike 1 M4: this tick's weather and the shelter map (`wind.rs`)
         self.crumble.begin_tick();
         self.particles.begin_tick();
         self.ships_interact(); // M5: E gets players into and out of ships (`ship.rs`)
@@ -756,11 +789,16 @@ impl Server {
         self.ships_drive(); // M5: riders' thrust and tilt, for this physics step
         self.floating_test_bench(); // Spike 1 M3 (A1): a scripted ship path, if a script asked (`floating.rs`)
         clock.lap(T::Players);
+        // Plan G-0045 slice 5: the room finder on its own lap, so a stutter from finding a big body's rooms shows as
+        // "rooms" in the flight log and F9 (it ran inside `floating_before_physics` before; same order, same work).
+        self.find_body_rooms();
+        clock.lap(T::Rooms);
         self.floating_before_physics(); // Spike 1 M3 (C3): the waterline beside every piece; buoyancy for the step
         clock.lap(T::FloatBefore);
         self.crumble.step(
             &mut self.world,
             &self.materials,
+            self.support.as_ref(), // I-0161 run 2 S2: settled debris knocked loose breaks off (`crumble/knock.rs`)
             &mut self.sim,
             &mut self.players,
             &self.tuning,
@@ -794,7 +832,7 @@ impl Server {
         clock.lap(T::Support);
         // Resting pieces settle back into pixels; what can't be held becomes rubble (slice 3, `crumble/settle.rs`).
         self.prepare_wet_settle(); // G-0045 slice 2: bodies holding room water settle with it (`floating/body_settle.rs`)
-        self.crumble.settle(
+        let settled = self.crumble.settle(
             &mut self.world,
             &self.materials,
             self.support.as_mut(),
@@ -803,9 +841,17 @@ impl Server {
             &self.tuning,
             &mut self.dirty,
         );
-        self.after_wet_settle(); // G-0045 slice 2: their rooms and water records go in the same tick
-        self.collect_particles(); // settle clashes join the flying particles now, so no pixel is between places
+        for went in &settled {
+            if self.floating.cargo_grid(went.id).is_some() {
+                self.crumble.forget_settled(went.id); // I-0161 run 2 S2: a loaded body never comes back an empty one
+            }
+        }
+        self.after_settle(&settled); // G-0045 slice 2: their rooms, water records and cargo go in the same tick
+        self.hand_back_from_gone_bodies(); // G-0045 slice 3: aboard a body that just settled → the planet, now
         clock.lap(T::Settle);
+        self.collect_particles(); // settle clashes join the flying particles now, so no pixel is between places
+        // Fix run 16 (E-0080): its own part, because finding where each clash starts was the 30 ms wet-settle tick.
+        clock.lap(T::SettleDrops);
         self.note_permanent(); // run 5b (finding 3): floating and orbiting pieces' own budget (`crumble/budget.rs`)
         self.crumble.break_off(
             &mut self.world,
@@ -875,9 +921,7 @@ impl Server {
                 &players,
                 self.tick,
                 &self.tuning.net,
-                &mut |_, _| {
-                    true // the in-process link never fills up
-                },
+                sa_net::Room::plenty(), // the in-process link never fills up
             ),
             None => Vec::new(),
         };
@@ -922,7 +966,9 @@ impl Server {
                 .filter(|&(j, _)| j != i)
                 .map(|(_, q)| q.world_box(self.crumble.places()))
                 .collect();
+            let wind = self.wind_on_player(i); // Spike 1 M4 slices 2 and 2b (`wind/players.rs`; None in calm)
             let p = &mut self.players[i];
+            p.wind = wind;
             p.pieces = pieces.clone();
             // Fix run 2 (E-0007): the simulation's fall counters round the box, so falling water never holds the
             // player up and carries them down (`water_fall.rs`). None while nothing near them is falling. Fix run 3
@@ -940,6 +986,8 @@ impl Server {
                 &water_fall::FallRule::of(&self.tuning), // fix run 3 (I-0144): the window reaches the rule's looks
             );
             let input = self.inputs.get(&p.id).copied().unwrap_or_default();
+            let stood = self.stands_in_wind(i, &input); // detector #38 (`wind/players.rs`)
+            let p = &mut self.players[i];
             let was = obstacle_of(p, self.crumble.places());
             // Spike 1 M3 (B3): aboard a ship the player walks on its own cells; on the planet, `step_with` as before
             // (`floating/aboard_tick.rs`).
@@ -952,7 +1000,9 @@ impl Server {
                 &input,
                 &self.tuning,
                 &others,
-            );
+            )
+            .note_in(&mut self.floating); // fix run 15 (E-0084): crumbs pushed out of a player aboard
+            self.wind.note_slide(p, stood);
             let now = obstacle_of(p, self.crumble.places());
             if (was.x, was.y) != (now.x, now.y) {
                 // Sand or water that was resting against THIS player may be able to move now (only round them).
@@ -1025,8 +1075,12 @@ impl Server {
                 .extend(e.removed.iter().chain(&e.poured).chain(&e.vacuumed));
             self.conservation.ledger.merge(&e.ledger.0); // what the tools made and removed (Spike 1 M0)
             self.dirty.extend(e.chunks);
-            removed.extend(e.removed);
             let who = self.players[i].id;
+            // HS-0: who dug and who placed what (`crumble/authors.rs`); nothing in the world depends on it.
+            self.crumble.note_dug(&self.world, who, &e.removed);
+            self.crumble.note_dug(&self.world, who, &e.vacuumed);
+            self.crumble.note_placed(who, &e.placed);
+            removed.extend(e.removed);
             self.dig_ship(who, ship_dig); // run 5a (E0): `floating/dig.rs`
             self.mine_ship_back(who, ship_back); // background walls (G-0039): `background/ships.rs`
         }
@@ -1053,7 +1107,7 @@ impl Server {
         // everywhere (S0): read from the one source (`gravity_here.rs`; exactly `planet_g`).
         self.tuning.sim.gravity_g = self.tuning.gravity_planet().g;
         self.sky_gravity_rows(); // Spike 1 bridge L1: and each sky row its own (`sky/gravity.rs`)
-        let zone = self.sim_zone();
+        let zone = self.sim_zone_noted(); // fix run 18: also takes in far flooding bodies (`zone.rs`)
         self.sim.set_zone(zone);
         for k in 0..steps {
             let changed = self.sim.step(
@@ -1554,7 +1608,7 @@ mod tests {
     /// A player on the bottom of a 50 px deep tank of water.
     fn swimmer(dunk_to_rearm: bool) -> Server {
         let (world, _) = pool_world(150);
-        let mut s = Server::new(world);
+        let mut s = Server::new(world).in_calm(); // or the wind carries them out of the tank between jumps
         s.handle(ClientMsg::Debug(DebugCmd::DunkToRearm(dunk_to_rearm)));
         s.add_player(0, 120.0, 178.0);
         feet_peak(&mut s, false, 60); // sink to the bottom
@@ -1734,6 +1788,9 @@ mod tests {
         // The old mining (no crumbs, part B off): this test is about the base going and the pillar breaking off;
         // with crumbs on, the mined base would stay full of crumbs where it was cut.
         s.tuning.mining.drops_crumbs = false;
+        // Plan G-0045 slice 4: digging stays the ground's here. The dig is held for 150 ticks, and since slice 4 it
+        // would go on into the pillar once it breaks off (any body can be dug); this test counts the pillar's pixels.
+        s.tuning.bodies.dig = crate::bodies_tuning::DigRule::ShipsOnly;
         // The slice 2 world: the piece stays a piece once it lands (slice 3's settling is tested in settle_tests.rs).
         slice2(&mut s);
         s.handle(ClientMsg::Input(

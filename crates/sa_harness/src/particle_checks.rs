@@ -25,13 +25,22 @@ pub(crate) fn check(c: &Check, s: &Session, mark: &Mark, since: &str) -> (bool, 
             let n = s.server_particles();
             in_range(*min, *max, n, format!("Particles {min}..{max}: {n} flying"))
         }
-        Check::ParticlesMade { min, max } => {
-            let n = p.made_total() - mark.particles.made_total();
+        Check::ParticlesMade { min, max, kind } => {
+            let (n, what) = match kind {
+                None => (p.made_total() - mark.particles.made_total(), String::new()),
+                Some(k) => {
+                    let b = k.burst();
+                    (
+                        made(&p, b) - made(&mark.particles, b),
+                        format!(" ({k:?} only)"),
+                    )
+                }
+            };
             in_range(
                 *min,
                 *max,
                 n,
-                format!("ParticlesMade {min}..{max}: {n} made {since}"),
+                format!("ParticlesMade {min}..{max}{what}: {n} made {since}"),
             )
         }
         Check::Splashed { min, max } => {
@@ -71,6 +80,16 @@ pub(crate) fn check(c: &Check, s: &Session, mark: &Mark, since: &str) -> (bool, 
                 format!("Rubble {min}..{max}: {n} settled pixels became rubble {since}"),
             )
         }
+        Check::SettledBig { min, max } => {
+            // Fix run 17: pieces of `BIG_SETTLE_PX` or more that settled (a raft, a ship turning into blocks).
+            let n = k.big_settled - mark.crumble.big_settled;
+            in_range(
+                *min,
+                *max,
+                n,
+                format!("SettledBig {min}..{max}: {n} pieces of 1,000 px or more settled {since}"),
+            )
+        }
         Check::SettleTilt { min, max } => {
             // Fold the angle to 0..45 degrees from the nearest quarter turn, like `PieceTilt`.
             let d = k.last_settle_deg.rem_euclid(90.0);
@@ -89,4 +108,29 @@ pub(crate) fn check(c: &Check, s: &Session, mark: &Mark, since: &str) -> (bool, 
 /// Is `n` within `min..=max`? With the log line.
 fn in_range<T: PartialOrd>(min: T, max: T, n: T, what: String) -> (bool, String) {
     ((min..=max).contains(&n), what)
+}
+
+/// Which particles `ParticlesMade(kind: …)` counts (I-0161 run 2 S1): the server's burst kinds by name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+pub enum MadeKind {
+    Clash,
+    Chip,
+    Splash,
+    Crumb,
+    /// Loose grains a fast body ploughed into and flung (I-0161 run 2 S1).
+    Plough,
+}
+
+impl MadeKind {
+    /// The server's burst kind.
+    fn burst(self) -> sa_server::BurstKind {
+        use sa_server::BurstKind as B;
+        match self {
+            MadeKind::Clash => B::Clash,
+            MadeKind::Chip => B::Chip,
+            MadeKind::Splash => B::Splash,
+            MadeKind::Crumb => B::Crumb,
+            MadeKind::Plough => B::Plough,
+        }
+    }
 }

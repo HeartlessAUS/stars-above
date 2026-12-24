@@ -1,0 +1,35 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. AimStart(x, y) is measured from the scenario's start corner, y DOWN. Run it:
+//   cargo run -p sa_harness -- dig-debris-body-stays-afloat            (no window, prints PASS/FAIL)
+//
+// Fix run 16 item D (issue E-0088) on a small scale. The same dig as `dig-debris-body` (float-lab: dig one block out of
+// the floating 2 x 2 planks chunk, loose piece 0); its crumbs drop round and under the chunk. Before fix run 16 a
+// crumb right under the chunk, with only water or air under that crumb, counted as "solid ground", so the chunk
+// "rested" on the sea and settled back into blocks: found when `dig-debris-body`'s fingerprint changed with the fix
+// (that script stops watching too early to see it). Now powder holds a body up only if it rests on something within
+// `floating.powder_ground_px` (32).
+// Fail-first (`floating.powder_ground_px` 0, the old rule): at the end the chunk is gone (settled), `BodyIsPiece` FAILS.
+#![enable(implicit_some)]
+(
+    title: "A floating chunk with its own dug crumbs under it stays afloat (E-0088)",
+    description: "Fix run 16: in float-lab, dig a block out of the floating planks chunk as dig-debris-body does, then wait 10 s more: the crumbs floating under it don't hold it up, so it is still a floating body and nothing is made or lost.",
+    scenario: "float-lab",
+    steps: [
+        Wait(300),                                            // the planks drop in and calm down (5 s)
+        Hold(Right), Wait(14), Release(Right),                // to the quay's edge, within reach of the chunk
+        Wait(30),
+        Check(BodyPixels(body: Piece(0), min: 256, max: 256)),
+        AimStart(68, 15),                                     // a block of the chunk, near its top
+        Hold(Dig),
+        WaitUntil(BodyDugPx(min: 64, max: 99999), 180),       // a block's worth is out (planks mine fast)
+        Release(Dig),
+        Wait(900),                                            // 15 s: the crumbs float in round it (the old rule settled it here)
+        Screenshot("the dug planks still afloat among their crumbs"),
+        Check(BodyIsPiece(body: Piece(0), piece: true)),      // still a body (the old rule: gone)
+        Check(BodySunk(body: Piece(0), sunk: false)),         // still floating
+        Check(Settled(min: 0, max: 1)),                       // float-lab's own start settles one piece; the old rule: 2
+        Check(Suspicious(max: 0)),
+        Check(MaterialTotal),
+        Check(WaterTotal),
+    ],
+)

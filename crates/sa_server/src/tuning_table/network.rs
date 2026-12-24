@@ -9,7 +9,30 @@ use sa_net::{ChunkEncoding, GuestSpawn, JoinMode};
 pub(super) fn rows() -> Vec<TuningRow> {
     let mut rows = budget();
     rows.extend(joining());
+    rows.extend(players());
     rows
+}
+
+/// HS-0: how often a guest hears where the others are (`clients/player_news.rs`).
+fn players() -> Vec<TuningRow> {
+    vec![
+        TuningRow::switch("net.all_players_every_tick", |t| &mut t.net.all_players_every_tick)
+            .label("everyone every tick (!) = bytes")
+            .help("Send each guest every player's position every tick, however far away (the old way).")
+            .risk("on = with 20 players on one planet, over 45 KB/s to each guest for positions alone"),
+        TuningRow::uint("net.players_near_most", 0, 100, |t| &mut t.net.players_near_most)
+            .label("nearest players, every tick")
+            .help("Of the players inside the near radius, this many of the nearest are sent to a guest every tick.")
+            .risk("low = people beside you move with a small delay"),
+        TuningRow::uint("net.players_crowd_every", 1, 60, |t| &mut t.net.players_crowd_every)
+            .label("rest of a crowd: tick gap")
+            .help("The rest of the players inside the near radius are sent every this many ticks (3 = 20 times a second).")
+            .risk("high = in a crowd, some people move with a delay"),
+        TuningRow::uint("net.players_far_every", 1, 60, |t| &mut t.net.players_far_every)
+            .label("far players: tick gap")
+            .help("Players outside the near radius are sent every this many ticks (15 = 4 times a second), drawn gliding.")
+            .risk("high = far people trail behind where they really are when you zoom out"),
+    ]
 }
 
 /// The byte budget and how often things are sent.
@@ -28,7 +51,7 @@ fn budget() -> Vec<TuningRow> {
             .legacy("ChunkGap"),
         TuningRow::uint("net.near_radius", 2, 64, |t| &mut t.net.near_radius)
             .label("near radius (chunks)")
-            .help("Chunks and pieces this many chunks from a player count as near: their priority grows faster.")
+            .help("Chunks, pieces and players this many chunks from a player count as near: they are sent first, or more often.")
             .legacy("NearRadius"),
         TuningRow::uint("net.pose_gap", 1, 10, |t| &mut t.net.pose_gap)
             .label("piece pose gap (!) high = jerky")

@@ -1,0 +1,26 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- cargo-weight-off      (no window, PASS/FAIL)
+//
+// Room cargo slice 2 (plan G-0056): the guard beside cargo-weighs-boat-down. With `cargo.weight` off (⚠ "a ship
+// full of sand floats like an empty one") the same 576 px of dirt in cargo-lab's holds weighs nothing: the boat
+// stays where it floated (measured -0.1 px, 65.0% under; 3.5 px and 76.1% with the weight on).
+#![enable(implicit_some)]
+(
+    title: "With cargo weight off, a boat full of dirt floats like an empty one (room cargo guard)",
+    description: "Room cargo slice 2 (plan G-0056): cargo.weight off, then 288 px of dirt crumbs into each of cargo-lab's holds: the boat doesn't move (within 1 px) and stays about 67% under; the grains are still there and nothing is made or lost.",
+    scenario: "cargo-lab",
+    steps: [
+        Debug(Set(key: "cargo.weight", value: Bool(false))),
+        Wait(600),
+        Mark("fill"),
+        Debug(Floating(FillCargo(ship: 0, room: 2, grain: DirtCrumbs, px: 288))),
+        Debug(Floating(FillCargo(ship: 0, room: 3, grain: DirtCrumbs, px: 288))),
+        Wait(600),
+        Check(BodyCargo(body: Ship, min: 576, max: 576)),
+        Check(CargoKg(body: Ship, min: 0.0, max: 0.0)),
+        Check(ShipMovedY(min: -1.0, max: 1.0)),
+        Check(Submerged(body: Ship, min_pct: 62, max_pct: 70)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

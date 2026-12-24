@@ -9,7 +9,6 @@
 //! - `main.rs` (this file): the loop: input → the session (which runs the built-in server) → camera → drawing.
 //! - `input.rs`: key bindings (they're settings, so any key can be changed).
 //! - `world_view.rs`: drawing the planet, the player and the dig/place cursor.
-//! - `lab_view.rs`: the physics lab (Tab).
 //! - `agent.rs`: agent mode (`--agent --script <name>`): a test script plays the game in its own window.
 //! - `world_saves.rs` (M6): closing the window saves the world; `run.cmd` continues it (`--new` starts fresh,
 //!   `--load <world>` picks a save); the F5 World tab and the status line.
@@ -31,7 +30,7 @@
 //! Default keys (all changeable): A/D run, Space or W jump, left mouse dig, right mouse place, Q/E pick the block,
 //! F4 free camera, mouse wheel or +/- zoom, F3 overlay, F5 debug panel, F6 support view (M4: what holds each block
 //! up), F7 look presets (visual bench), F9 report a bug, F1 scenario menu (with F3 on, number keys load your
-//! favourites and 0 opens the menu), Tab physics lab, Esc quit (the world saves first).
+//! favourites and 0 opens the menu), Esc quit (the world saves first).
 //!
 //! Dev tools: the F3 overlay's first line is the **build stamp** (`build 5014735, built 12 min ago`, I-0055), and a
 //! line at the bottom says when newer code has been committed (restart `run.cmd` to get it). Saving
@@ -49,7 +48,6 @@ mod frame_pacing_view; // fix run 4 (G-0034, E-0014): the even game clock, the f
 mod gravity_flag; // gravity everywhere S3 (G-0049): `--gravity <g>` keeps a window (Dumby's) at that gravity
 mod groundwork; // Spike 1 M0: F3 zone/picture lines, the "nothing made or lost" warning
 mod input;
-mod lab_view;
 mod look_view; // visual bench (G-0028): the Look settings, the F7 preset key, the pixel styles' turned pictures
 mod net_window;
 mod particle_view;
@@ -68,10 +66,10 @@ mod speed_log;
 mod texture_pool; // fix run 12 (E-0048/E-0055): spare textures for pictures remade often
 mod water_settings; // Spike 1 M2: the F3 water line
 mod water_view; // Spike 1 M2 run 2: surface waves drawn (crests and troughs)
+mod weather_view; // Spike 1 M4 slice 4: grass shoots in the wind, rain, wind streaks, the sky behind the world
 mod world_saves;
 mod world_view;
 
-use lab_view::LabView;
 use macroquad::miniquad::conf::Platform;
 use macroquad::prelude::*;
 use sa_client::build_info::{BuildStamp, age_text};
@@ -136,7 +134,6 @@ struct Game {
     material: usize,
     last_mouse: Option<Vec2>,
     fps_smoothed: f32,
-    lab: Option<LabView>,
     /// The F5 debug panel is open.
     debug_open: bool,
     /// Which F5 tab is showing (kept here, so the panel opens where you left it).
@@ -175,6 +172,8 @@ struct Game {
     sim_watch: sim_view::SimWatch,
     /// Fix run 10b (I-0070): an agent window keeps itself behind your windows. See agent_window.rs.
     agent_window: agent_window::AgentWindow,
+    /// Spike 1 M4 slice 4: this window's grass, rain, wind streaks and sky. See weather_view.rs.
+    weather: weather_view::WeatherView,
 }
 
 #[macroquad::main(window_conf)]
@@ -233,20 +232,9 @@ async fn main() {
         "physics terrain built in {:.0} ms",
         session.crumble_stats().physics.build_ms
     );
-    // The physics lab: opened with Tab, or straight away with `--lab N` (1-9).
-    let lab = std::env::args().position(|a| a == "--lab").map(|i| {
-        let n: usize = std::env::args()
-            .nth(i + 1)
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(1);
-        let mut l = LabView::new();
-        l.select(n.max(1) - 1);
-        l
-    });
     for w in &session.material_warnings {
         eprintln!("{w}");
     }
-    let mut bench = physbench::lab::BenchRecorder::from_args("macroquad");
     let menu = scenario_menu_view::MenuView::new(&session, &settings);
     let mut g = Game {
         settings,
@@ -261,7 +249,6 @@ async fn main() {
         material: 0,
         last_mouse: None,
         fps_smoothed: 60.0,
-        lab,
         debug_open: debug_panel::tab_from_args().is_some(), // fix run 7: `--panel <tab>` (agent shots)
         debug_tab: debug_panel::tab_from_args().unwrap_or(0),
         support_on: false,
@@ -281,6 +268,7 @@ async fn main() {
         pacing: frame_pacing_view::Pacing::default(),
         sim_watch: sim_view::SimWatch::default(),
         agent_window: agent_window::AgentWindow::default(),
+        weather: weather_view::WeatherView::default(),
     };
 
     loop {
@@ -297,16 +285,7 @@ async fn main() {
         if !g.report.typing() && !g.menu.is_open() {
             global_keys(&mut g); // typing (a report or the menu's search) mustn't load scenarios
         }
-        if let Some(l) = g.lab.as_mut() {
-            run_lab(l, &g.settings, &mut g.last_mouse, &mut g.fps_smoothed);
-            if let Some(b) = bench.as_mut()
-                && b.frame(get_frame_time() as f64, &mut l.lab)
-            {
-                break; // benchmark mode finished
-            }
-        } else {
-            play_frame(&mut g);
-        }
+        play_frame(&mut g);
         // Agent mode: take any screenshot of the frame just drawn; quit when the script is done.
         if let Some(code) = g
             .agent
@@ -326,26 +305,18 @@ async fn main() {
         g.agent_window.frame(&g.settings, agent::agent_mode());
         next_frame().await;
     }
-    // (The quit save happened in the loop above, before `break`. The only other way out of the loop is the physics
-    // benchmark finishing, and benchmark runs never save.)
+    // (The quit save happened in the loop above, before `break`, the only way out of the loop.)
     // M7: a guest says goodbye to its host; a host tells its guests "the host has left". After the save, so the
     // host's own copy is saved before its guests are told.
     g.session.leave_game();
 }
 
-/// Keys that work everywhere: F3 overlay, Tab lab, number keys (scenario or lab scene).
+/// Keys that work everywhere: F3 overlay, number keys (scenarios).
 fn global_keys(g: &mut Game) {
     if is_key_pressed(KeyCode::F3) {
         let show = !g.settings.bool("debug.show_overlay");
         let _ = g.settings.set("debug.show_overlay", Value::Bool(show));
         let _ = g.settings.save(&g.settings_path);
-    }
-    if is_key_pressed(KeyCode::Tab) {
-        g.lab = if g.lab.is_some() {
-            None
-        } else {
-            Some(LabView::new())
-        };
     }
     if g.settings.bool("debug.show_overlay") {
         let digits = [
@@ -360,16 +331,12 @@ fn global_keys(g: &mut Game) {
             KeyCode::Key9,
         ];
         if let Some(i) = digits.iter().position(|k| is_key_pressed(*k)) {
-            if let Some(l) = g.lab.as_mut() {
-                l.select(i);
-            } else {
-                // Scenario menu (G-0029): a favourite, or in "pages" mode the old page's scenario. Leaving this world
-                // saves it first, like quitting (M6).
-                scenario_menu_view::number_key(g, i + 1);
-            }
+            // Scenario menu (G-0029): a favourite, or in "pages" mode the old page's scenario. Leaving this world
+            // saves it first, like quitting (M6).
+            scenario_menu_view::number_key(g, i + 1);
         }
         // 0: opens the scenario menu (in "pages" mode: the next page of scenarios, wrapping back to the first).
-        if g.lab.is_none() && is_key_pressed(KeyCode::Key0) {
+        if is_key_pressed(KeyCode::Key0) {
             scenario_menu_view::zero_key(g);
         }
     }
@@ -627,7 +594,21 @@ fn play_frame(g: &mut Game) {
     // Visual bench (G-0028): the look (F5 → Look, F7) decides where moving things sit and how they turn.
     let screen = Screen::with_look(&g.cam, width, look_view::look_from(&g.settings));
     // Spike 1 M1 run 3 (D1): the sky above the world's top edge and the edge-of-space line, behind the world.
-    planet_view::draw_sky_above(&screen, &g.session);
+    // Spike 1 M4 slice 4: the grass, rain and sky of this moment first; the sky goes behind the world's pictures.
+    let looks = std::time::Instant::now();
+    (g.weather).follow(&screen, &mut g.session, &g.settings);
+    speed_log::note_us(speed_log::Part::WindLooksUs, looks);
+    if let Some(broken) = g.weather.broken_grass() {
+        g.report.grass_broke(g.session.tick_count(), broken); // detector #26
+    }
+    (g.report).rain_inside(g.session.tick_count(), g.weather.looks.rain_inside); // detector #37
+    if let Some(line) = g.weather.looks.log_line() {
+        g.report.note(g.session.tick_count(), line); // every 10 s of wind, so a bug report has it
+    }
+    let drawn = std::time::Instant::now();
+    planet_view::draw_sky_above(&screen, &g.session, g.weather.looks.sky);
+    g.weather.draw_sky(&screen, &g.session);
+    speed_log::note_us(speed_log::Part::WeatherDrawUs, drawn);
     planet_view::draw_edge_line(&screen, &g.session, &g.settings);
     let drawn = std::time::Instant::now();
     g.view.draw(&screen);
@@ -642,6 +623,13 @@ fn play_frame(g: &mut Game) {
     // Spike 1 bridge K7: the sky's stored chunks (platforms, wreckage), after the planet so they show from orbit.
     g.view.sky.draw(&screen);
     flight_hud::draw_path(&screen, &g.session, &g.settings);
+    // Spike 1 M4 slice 4: grass shoots, in front of the ground, behind everything that moves (they must never hide
+    // you). Not while the F6 view colours the blocks: it is for looking at those.
+    if !g.support_on {
+        let t = std::time::Instant::now();
+        g.weather.draw_grass(&screen);
+        speed_log::note_us(speed_log::Part::GrassDrawUs, t);
+    }
     // The moving things, in the order `MOVING_LAYERS` gives (fix run 4, E-0012: splash drops and waves first, so
     // pieces, ships and players cover them; `sa_client` `look/ground_first.rs`).
     for layer in MOVING_LAYERS {
@@ -652,6 +640,10 @@ fn play_frame(g: &mut Game) {
             t.elapsed().as_micros() as u64,
         );
     }
+    let t = std::time::Instant::now();
+    g.weather.draw_gloom(&screen, &g.session);
+    g.weather.draw_weather(&screen); // Spike 1 M4 slice 4: rain and wind streaks, in front of everybody
+    speed_log::note_us(speed_log::Part::WeatherDrawUs, t);
     mark(g, speed_log::Mark::LayersDrawn); // fix run 7 (E-0039)
     if g.tools.show_colliders {
         draw_colliders(&screen, &g.session);
@@ -681,6 +673,7 @@ fn play_frame(g: &mut Game) {
         look_view::f3_line(&g.settings, 0),
         g.pacing.report_line(&g.settings),
         g.session.sim_thread_line(), // G-0037: the world thread's tick times, apart from the window's frame times
+        g.weather.looks.line(),      // Spike 1 M4 slice 4: shoots, drops and streaks in view
     ];
     let agent_view = g.agent.as_ref().map(|a| a.report_view());
     (g.report).after_draw(&mut g.session, &g.settings, extra, agent_view);
@@ -707,6 +700,7 @@ fn play_frame(g: &mut Game) {
         let world = g.saves.info(&g.session, &g.settings);
         let tab = &mut g.debug_tab;
         let look_before = look_view::window_state(&g.settings);
+        let wind_looks_before = weather_view::choices(&g.settings); // Spike 1 M4 slice 4: the Wind tab's rows
         let action = debug_panel::show(
             &mut g.session,
             &mut g.tools,
@@ -717,7 +711,9 @@ fn play_frame(g: &mut Game) {
         );
         // Visual bench: the Look tab changes window settings; keep them like any other window setting (fix run 4:
         // the frame-pacing rows too).
-        if look_view::window_state(&g.settings) != look_before {
+        if look_view::window_state(&g.settings) != look_before
+            || weather_view::choices(&g.settings) != wind_looks_before
+        {
             let _ = g.settings.save(&g.settings_path);
         }
         if let Some(a) = action {
@@ -730,9 +726,15 @@ fn play_frame(g: &mut Game) {
 /// One layer of moving things (see `MOVING_LAYERS` in `sa_client` `look/ground_first.rs` for the order).
 fn draw_layer(g: &mut Game, screen: &Screen, layer: Layer) {
     match layer {
-        Layer::Particles => particle_view::draw_particles(screen, &g.session), // flying pixels (M4 slices 3–4)
-        Layer::Waves => water_view::draw_waves(screen, &g.session), // Spike 1 M2: surface waves (looks only)
+        Layer::Particles => {
+            particle_view::draw_particles(screen, &g.session); // flying pixels (M4 slices 3–4)
+            g.weather.draw_spray(screen, &g.session); // fix run 22: a wide ship's extra splash
+        }
+        Layer::Waves => water_view::draw_waves(screen, &g.session, g.weather.looks.sky), // Spike 1 M2: surface waves (looks only)
         Layer::Pieces => {
+            if g.settings.bool("look.sand_gap") {
+                world_view::draw_swept_grains(screen, &g.session); // fix run 22: no gap ahead of a ploughing hull
+            }
             // Pieces after the F6 tint: they're not in the grid, so the support colours don't belong on them.
             // Fix run 12 (E-0048/E-0055): the same pictures for less window time (both on by default).
             g.pieces.quick_pockets = g.settings.bool("graphics.quick_pockets");
@@ -749,8 +751,8 @@ fn draw_layer(g: &mut Game, screen: &Screen, layer: Layer) {
         }
         Layer::ShipParts => ship_view::draw_ships(screen, &g.session), // M5: seats and thruster flames
         Layer::Glow => flight_hud::draw_glow(screen, &g.session), // Spike 1 M1 run 3 (D4): a hot ship glows
-        Layer::Others => draw_others(screen, &g.session), // M7: everyone else, another colour, their tag
-        Layer::Player => draw_player(screen, &g.session),
+        Layer::Others => draw_others(screen, &g.session, g.settings.bool("look.swim_gap")), // M7 (+ fix run 15)
+        Layer::Player => draw_player(screen, &g.session, g.settings.bool("look.swim_gap")), // fix run 15: swim gap
     }
 }
 
@@ -965,6 +967,13 @@ fn draw_overlay(g: &mut Game, width: f64) {
     lines.push(water_settings::f3_line(&g.session)); // Spike 1 M2
     lines.extend(space_settings::f3_line(&g.session)); // Spike 1 M1 run 2: riding, the flight numbers
     lines.push(g.session.sky_f3_line()); // Spike 1 bridge run 3 (L5): the sky's numbers
+    // Spike 1 M4: the wind at you, and the weather on a line of its own (as one line it ran under the F5 panel).
+    let wind = g.session.wind_line();
+    match wind.split_once(" | ") {
+        Some((wind, weather)) => lines.extend([wind.into(), format!("Weather: {weather}")]),
+        None => lines.push(wind),
+    }
+    lines.push(g.weather.looks.line()); // slice 4: the grass, rain and streaks in this window
     // Background walls (G-0039): what is behind the cursor, the totals, and what right click does.
     let (mx, my) = mouse_position();
     let cursor = Screen::new(&g.cam, width).world_at(mx, my);
@@ -975,12 +984,13 @@ fn draw_overlay(g: &mut Game, width: f64) {
     ));
     lines.push(g.session.crumbs_f3_line()); // background walls part B: collected and dropped crumbs
     lines.extend(g.session.piece_budget_f3_line()); // M3 run 5b (finding 3): pieces and the permanent budget
+    lines.extend(g.session.authors_f3_line()); // HS-0: who made the body beside you, and who touched it
     lines.push(look_view::f3_line(s, g.pieces.turned.built_this_frame)); // visual bench (G-0028)
     lines.push(g.report.f3_line(&g.session, s)); // report key run 2: "Report: F9 · recorder 12 min, 1.4 MB · 0 …"
     lines.extend([
         data_line,
         format!(
-            "Tab: physics lab | F3: hide this | {}: support view | Esc: quit",
+            "F3: hide this | {}: support view | Esc: quit",
             input::label(s, "keys.support_view")
         ),
     ]);
@@ -1043,104 +1053,6 @@ fn sim_lines(session: &Session) -> (String, String) {
             st.moved_px, st.crumb_chunks
         ),
     )
-}
-
-/// One frame of the physics lab: input, physics, drawing, overlay.
-fn run_lab(
-    l: &mut LabView,
-    settings: &Settings,
-    last_mouse: &mut Option<Vec2>,
-    fps_smoothed: &mut f32,
-) {
-    if is_key_pressed(KeyCode::R) {
-        let i = l.lab.current;
-        l.select(i);
-    }
-    let mouse = Vec2::from(mouse_position());
-    if is_mouse_button_pressed(MouseButton::Left) {
-        let (x, y) = l.to_metres(mouse.x, mouse.y);
-        l.lab.explode(x, y, 4.0);
-    }
-    // Camera: the same shared maths as the planet view (keys, right-drag, wheel).
-    let axis = |neg: [KeyCode; 2], pos: [KeyCode; 2]| {
-        (pos.iter().any(|k| is_key_down(*k)) as i32 - neg.iter().any(|k| is_key_down(*k)) as i32)
-            as f64
-    };
-    let dx = axis([KeyCode::A, KeyCode::Left], [KeyCode::D, KeyCode::Right]);
-    let dy = axis([KeyCode::W, KeyCode::Up], [KeyCode::S, KeyCode::Down]);
-    let boost = if is_key_down(KeyCode::LeftShift) {
-        3.0
-    } else {
-        1.0
-    };
-    let step = settings.int("camera.pan_speed") as f64 * boost * get_frame_time() as f64;
-    l.cam.pan_screen(dx * step, dy * step);
-    if (is_mouse_button_down(MouseButton::Right) || is_mouse_button_down(MouseButton::Middle))
-        && let Some(before) = *last_mouse
-    {
-        let moved = mouse - before;
-        l.cam.pan_screen(-moved.x as f64, -moved.y as f64);
-    }
-    *last_mouse = Some(mouse);
-    let wheel = mouse_wheel().1;
-    let mut steps = wheel.signum() as i32 * (wheel != 0.0) as i32;
-    steps += is_key_pressed(KeyCode::Equal) as i32 - is_key_pressed(KeyCode::Minus) as i32;
-    let (sw, sh) = (screen_width(), screen_height());
-    l.cam.zoom_steps(
-        steps,
-        0,
-        Some(((mouse.x - sw / 2.0) as f64, (mouse.y - sh / 2.0) as f64)),
-    );
-
-    clear_background(Color::from_rgba(
-        SPACE_RGB[0],
-        SPACE_RGB[1],
-        SPACE_RGB[2],
-        255,
-    ));
-    l.update_and_draw(get_frame_time());
-
-    *fps_smoothed = *fps_smoothed * 0.95 + (1.0 / get_frame_time().max(1e-6)) * 0.05;
-    if settings.bool("debug.show_overlay") {
-        let names: Vec<String> = l
-            .lab
-            .scenes
-            .iter()
-            .enumerate()
-            .map(|(i, s)| format!("{} {}", i + 1, s.name))
-            .collect();
-        let lines = [
-            "PHYSICS LAB (Rapier)".to_string(),
-            format!(
-                "{:.0} fps ({:.1} ms per frame) | physics {:.2} ms per step",
-                fps_smoothed,
-                1000.0 / *fps_smoothed,
-                l.lab.physics_ms()
-            ),
-            format!(
-                "{} - {:.1} s - {} bodies, {:.0}% asleep",
-                l.lab.scene_name(),
-                l.lab.time(),
-                l.lab.body_count(),
-                l.lab.asleep_pct()
-            ),
-            l.lab.scene_about().chars().take(110).collect(),
-            format!("Scenes: {}", names[..5].join("  ")),
-            format!("        {}", names[5..].join("  ")),
-            "Left-click: explosion | R: restart | Tab: back to the planet | F3: hide | Esc: quit"
-                .to_string(),
-        ];
-        draw_rectangle(
-            10.0,
-            8.0,
-            900.0,
-            12.0 + 20.0 * lines.len() as f32,
-            Color::new(0.0, 0.0, 0.0, 0.55),
-        );
-        for (i, line) in lines.iter().enumerate() {
-            draw_text(line, 16.0, 28.0 + 20.0 * i as f32, 20.0, WHITE);
-        }
-    }
 }
 
 #[cfg(test)]

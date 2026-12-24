@@ -20,10 +20,11 @@
 //! `cargo test -p sa_save --test frozen_sections -- --ignored write_missing_section_fixtures`.
 
 use sa_save::{
-    BackChunkSave, BackgroundSection, BodySave, ChunkSave, CollectedSave, CrateSave, CrumbsSection,
-    FloatingSection, MotionSave, PieceSave, PiecesSection, PlayerSave, SaveFile, SaveInfo,
-    ShipBackSave, ShipRoomsSave, ShipSave, ShipsSection, SimSection, SkyChunkSave, SkySection,
-    WorldSection, floating_v1,
+    AuthorsSection, BackChunkSave, BackgroundSection, BodyAuthorSave, BodyCargoSave, BodySave,
+    CargoSection, ChunkSave, CollectedSave, CrateSave, CrumbsSection, FloatingSection,
+    LooseSection, MotionSave, OutTraySection, ParcelSave, PeopleSection, PieceSave, PiecesSection,
+    PlacedRun, PlayerSave, SaveFile, SaveInfo, ShipBackSave, ShipRoomsSave, ShipSave, ShipsSection,
+    SimSection, SkyChunkSave, SkySection, TouchSave, WorldSection, floating_v1,
 };
 use std::path::PathBuf;
 
@@ -43,14 +44,23 @@ const WRITTEN: [(&str, u16); 8] = [
 /// Sections written only when they hold something, after [`WRITTEN`]'s (Spike 1 bridge K3: `!sky`, only when the
 /// sky holds something; an empty sky writes exactly [`WRITTEN`]; Spike 1 M3 F2: `!floating`, only when a ship's
 /// rooms or room water hold something an older build would lose; background walls: `!background`, only when a back
-/// wall differs from the natural one; mining crumbs: `crumbs`, only when someone collected something).
-const WRITTEN_WHEN_USED: [(&str, u16); 5] = [
+/// wall differs from the natural one; mining crumbs: `crumbs`, only when someone collected something; fix run 16:
+/// `loose`, only when the scenario dropped loose pieces; room cargo: `!cargo`, only when a body holds a grain).
+const WRITTEN_WHEN_USED: [(&str, u16); 10] = [
     ("!sky", 1),
     ("!floating", 1),
     ("!background", 1),
     ("crumbs", 1),
     // Plan G-0045 slice 2: `!floating` at version 2, only when a body that isn't a ship has rooms worth saving.
     ("!floating", 2),
+    // Fix run 16 (E-0079): the scenario's loose-piece list.
+    ("loose", 1),
+    // Plan G-0056 (room cargo): the grains lying in bodies' rooms (critical).
+    ("!cargo", 1),
+    // HS-0: who made and touched the bodies, and the blocks players placed (optional).
+    ("authors", 1),
+    ("people", 1),    // HS-0: whose player number is whose (optional)
+    ("!out_tray", 1), // HS-0: pieces on their way off the planet (critical)
 ];
 
 /// Where the committed section bytes live. A critical tag's `!` is left out of the file name (`sky-v1.bin`).
@@ -78,6 +88,11 @@ fn samples() -> Vec<(&'static str, u16, Vec<u8>)> {
         ("!background", 1, enc(&background())),
         ("crumbs", 1, enc(&crumbs())),
         ("!floating", 2, enc(&floating_v2())),
+        ("loose", 1, enc(&loose())),
+        ("!cargo", 1, enc(&cargo())),
+        ("authors", 1, enc(&authors())),
+        ("people", 1, enc(&people())),
+        ("!out_tray", 1, enc(&out_tray())),
     ]
 }
 
@@ -300,6 +315,74 @@ fn crumbs() -> CrumbsSection {
     }
 }
 
+/// Fix run 16 (E-0079): the scenario's loose-piece list, in the scenario's order (not sorted).
+fn loose() -> LooseSection {
+    LooseSection {
+        pieces: vec![7, 3, 300],
+    }
+}
+
+/// HS-0: one small piece on its way out.
+fn out_tray() -> OutTraySection {
+    OutTraySection {
+        parcels: vec![ParcelSave {
+            id: 12,
+            tick: 700,
+            origin: "orbit-lab".into(),
+            size: (3, 2),
+            pixels: 4,
+            velocity: (12.5, -600.0),
+            spin: 0.25,
+            legend: vec![('a', "stone".into()), ('b', "wood+loose".into())],
+            rows: vec!["aa.".into(), ".ab".into()],
+        }],
+    }
+}
+
+/// HS-0: two people, and a number in between that someone without a key had.
+fn people() -> PeopleSection {
+    PeopleSection {
+        highest: 3,
+        known: vec![(0x0123_4567_89ab_cdef_0011_2233_4455_6677, 1), (9, 3)],
+    }
+}
+
+/// HS-0: one body made and touched, and one run of placed blocks above the ground.
+fn authors() -> AuthorsSection {
+    AuthorsSection {
+        bodies: vec![BodyAuthorSave {
+            id: 9,
+            made_by: Some(3),
+            touched: Some(TouchSave {
+                who: 1,
+                tick: 900,
+                how: 2,
+            }),
+        }],
+        placed: vec![PlacedRun {
+            by: -4,
+            bx: 1020,
+            len: 4,
+            who: 3,
+        }],
+    }
+}
+
+/// Plan G-0056 (room cargo): one body's grid, every field away from its default.
+fn cargo() -> CargoSection {
+    CargoSection {
+        bodies: vec![BodyCargoSave {
+            id: 9,
+            w: 4,
+            h: 3,
+            cells: vec![(0, 6), (0x44, 3), (4, 2), (0x42, 1)],
+            down: 3,
+            still_ticks: 12,
+            awake: true,
+        }],
+    }
+}
+
 /// What to do when a section's bytes changed (printed by the failing test).
 const HOW_TO_FIX: &str = "a save struct changed without a new section version: every save written since can't be read. \
 Undo the change, or write the section at a new version with a new struct and keep reading this one (src/format.rs \
@@ -402,6 +485,12 @@ fn the_frozen_bytes_decode_into_the_samples() {
         "{}",
         take("crumbs", 1)
     );
+    assert_eq!(
+        postcard::from_bytes::<LooseSection>(&read("loose", 1)).ok(),
+        Some(loose()),
+        "{}",
+        take("loose", 1)
+    );
 }
 
 #[test]
@@ -498,7 +587,53 @@ fn a_save_with_a_rafts_rooms_writes_floating_version_2() {
     };
     let bytes = file.to_bytes().unwrap();
     let now = sa_save::sections_in(&bytes).unwrap();
-    let frozen: Vec<(String, u16)> = (WRITTEN.iter().chain(&WRITTEN_WHEN_USED[4..]))
+    let frozen: Vec<(String, u16)> = (WRITTEN.iter().chain(&WRITTEN_WHEN_USED[4..5]))
+        .map(|&(t, v)| (t.to_string(), v))
+        .collect();
+    assert_eq!(now, frozen);
+    assert_eq!(SaveFile::from_bytes(&bytes).unwrap().0, file);
+}
+
+/// Fix run 16 (E-0079): a save holding everything optional, the scenario's loose-piece list included, has `loose`
+/// last (after `!floating` v2, the row before it in the list) and comes back exactly.
+#[test]
+fn a_save_with_a_loose_piece_list_holds_the_loose_section_last() {
+    let file = SaveFile {
+        sky: sky(),
+        floating: floating_v2(),
+        background: background(),
+        crumbs: crumbs(),
+        loose: loose(),
+        ..SaveFile::default()
+    };
+    let bytes = file.to_bytes().unwrap();
+    let now = sa_save::sections_in(&bytes).unwrap();
+    // `!floating` at version 2 here (a raft's rooms), so row 1 (`!floating` v1) isn't one of them.
+    let rows = [0, 4, 2, 3, 5].map(|i| WRITTEN_WHEN_USED[i]);
+    let frozen: Vec<(String, u16)> = (WRITTEN.iter().chain(&rows))
+        .map(|&(t, v)| (t.to_string(), v))
+        .collect();
+    assert_eq!(now, frozen);
+    assert_eq!(SaveFile::from_bytes(&bytes).unwrap().0, file);
+}
+
+/// Plan G-0056 (room cargo): a save holding everything optional, room cargo included, has `!cargo` last (after
+/// `loose`, the row before it) and comes back exactly.
+#[test]
+fn a_save_with_room_cargo_holds_the_cargo_section_last() {
+    let file = SaveFile {
+        sky: sky(),
+        floating: floating_v2(),
+        background: background(),
+        crumbs: crumbs(),
+        loose: loose(),
+        cargo: cargo(),
+        ..SaveFile::default()
+    };
+    let bytes = file.to_bytes().unwrap();
+    let now = sa_save::sections_in(&bytes).unwrap();
+    let rows = [0, 4, 2, 3, 5, 6].map(|i| WRITTEN_WHEN_USED[i]);
+    let frozen: Vec<(String, u16)> = (WRITTEN.iter().chain(&rows))
         .map(|&(t, v)| (t.to_string(), v))
         .collect();
     assert_eq!(now, frozen);

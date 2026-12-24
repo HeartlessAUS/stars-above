@@ -1,0 +1,31 @@
+// Plan G-0045 slice 3 (pass criterion 6): ride a big chunk as it breaks off and tips over a ledge. Fail-first: with
+// `--body-model today` the slab isn't a place you can be aboard, so you stand on it as an obstacle and it tips out
+// from under you (`AboardShare` 0, `BodyFeetSlip` far over 1 px/s).
+// Measured (22 Dec, by shape): the neck goes at tick 101, the slab tips to about 37 degrees, comes to rest at about
+// 27 degrees on the ramp and settles into blocks about 80 ticks after breaking off (`aboard-chunk-settles` goes on
+// from there). The ride window below (70 ticks) ends before it settles.
+#![enable(implicit_some)]
+(
+    title: "Ride a slab as it breaks off and tips over a ledge",
+    description: "Plan G-0045 slice 3: in the ledge lab you stand on a 6 x 2 block stone slab held up by one block. Dig that block: the slab breaks off with you on it and tips over onto the ramp. It isn't a ship, but it is big enough to walk aboard, so you ride it in its own frame: aboard at least 90% of the ride, your feet don't slide along it (under 1 px/s), never inside anything solid, and nothing raises a suspicious event. Fails with --body-model today (you slide off the tipping slab).",
+    scenario: "ledge-lab",
+    steps: [
+        Debug(Set(key: "mining.drops_crumbs", value: Bool(false))),  // nothing drops on the slab while digging
+        Wait(60),                                     // land on the slab
+        Check(OnGround(true)),
+        AimStart(-4, -132),                           // the neck (block -1, -17), under the slab's left end
+        Hold(Dig),
+        WaitUntil(BrokenOff(min: 1, max: 1), 240),    // the neck goes weak and the slab breaks off
+        Release(Dig),
+        Mark("ride"),
+        Wait(70),                                     // it tips over and comes to rest on the ramp
+        Screenshot("riding the slab as it comes to rest"),
+        Check(AboardShare(min_pct: 90, max_pct: 100)),
+        Check(BodyFeetSlip(max_px_s: 1.0)),
+        Check(BoardedBodies(min: 1, max: 1)),
+        Check(FlightLogged("of those, aboard a body that isn't a ship")), // bug reports see it (N-0036)
+        Check(InsideSolid(false)),
+        Check(NeverInsideSolid),
+        Check(Suspicious(max: 0)),
+    ],
+)

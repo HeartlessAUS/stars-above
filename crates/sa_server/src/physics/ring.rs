@@ -44,6 +44,10 @@
 //! next tick's top-speed clamp. Sleeping and frozen pieces are skipped. Orbit maths off (`space.orbit_maths`): no
 //! ring push, no ratio, and pieces fly exactly as in Spike 0.
 //!
+//! **The bend.** Both effects (and a push counted "scaled") change a ship's speed without anything touching it: they only
+//! bend its path round the planet, and whatever is aboard is bent along in the same way. Their sum for the tick is kept
+//! apart ([`Physics::path_bend_dv`]), so what's aboard isn't told it was pushed (`place.rs`, `Frame::felt_push`).
+//!
 //! A child of `physics.rs` (like `forces.rs`); the hooks there are a field, one call in the force pass, one before
 //! each further substep and one after the substeps.
 
@@ -78,6 +82,15 @@ struct Stepping {
     flight: Flight,
 }
 
+/// One stepped piece's changes of speed this tick that nothing touching it made (px/s, y down).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct TickDv {
+    /// Everything but contacts and gravity (`RingPass::expected`).
+    all: (f64, f64),
+    /// The ring rule's own part: how much its path round the planet was bent ("The bend" in the file header).
+    bend: (f64, f64),
+}
+
 /// What the ring pass needs during one step. Nothing is kept from one tick to the next.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct RingPass {
@@ -99,10 +112,12 @@ pub(crate) struct RingPass {
     group_drag: BTreeMap<u32, (f64, f64)>,
     /// The tick's length (s), for the expected changes below.
     tick_dt: f64,
+    /// The length (s) of the substeps being run (the whole tick, or a share of it), for the bend below.
+    pub(super) sub_dt: f64,
     /// Spike 1 M1 (C3, V-0012 #9): each stepped piece's change of speed this tick from everything that ISN'T a
     /// contact and isn't gravity (px/s, y down): the ring push, the ratio, air drag, a ship's push. The landing check
-    /// (`crumble/settle.rs`) takes it away before reading a hit, so none of these chips rock.
-    expected: BTreeMap<u32, (f64, f64)>,
+    /// (`crumble/settle.rs`) takes it away before reading a hit, so none of these chips rock. With each, the bend.
+    expected: BTreeMap<u32, TickDv>,
     /// Flight track (G-0027 A): the flight model for the next steps (None before the first `set_flight`: m1a).
     flight: Option<FlightRule>,
     /// This step's ships (and the crates in their holds) the flight model changes; every other piece is Normal.
@@ -156,6 +171,7 @@ impl RingPass {
         let pushed = self.pushes.get(&id).copied().unwrap_or((0.0, 0.0));
         let mut side_share = 1.0; // how much of a sideways push counts (R ÷ r when "scaled")
         let mut expect = (0.0, 0.0);
+        let mut bend = (0.0, 0.0);
         // m1b (hover): no ring push and no orbit maths at all for this ship, as with orbit maths off.
         let rule = self.rule.filter(|_| flight != Flight::NoWeight);
         if let Some(rule) = rule {
@@ -173,6 +189,7 @@ impl RingPass {
                     Vector::new((side / PX_PER_M) as f32, 0.0) * body.mass(),
                     false,
                 );
+                bend.0 += side * dt;
             }
             let mut push_up = ring.ring_push(h, s.l);
             let mut up = Vector::new(0.0, (push_up / PX_PER_M) as f32) * body.mass();
@@ -184,6 +201,7 @@ impl RingPass {
             body.add_force(up, false);
             s.fy = weight_y + up.y;
             expect.1 -= push_up * dt; // up is y−
+            bend.1 -= push_up * self.sub_dt; // this substep's; `refresh` adds the later ones'
         }
         if flight == Flight::NoWeight {
             // m1b: the landing check adds a tick of gravity to every piece's free fall; this one had none.
@@ -197,7 +215,7 @@ impl RingPass {
             body.add_force(force * body.mass(), false);
             expect = (expect.0 + drag.0 * dt, expect.1 + drag.1 * dt);
         }
-        self.expected.insert(id, expect);
+        self.expected.insert(id, TickDv { all: expect, bend });
         self.stepping.push(s);
     }
 
@@ -275,6 +293,9 @@ impl RingPass {
                     push.y = flight_model::apply(s.flight, -weight as f64, push.y as f64).1 as f32;
                 }
                 fy += push.y;
+                if let Some(e) = self.expected.get_mut(&s.id) {
+                    e.bend.1 -= push.y as f64 / body.mass() as f64 * PX_PER_M * self.sub_dt;
+                }
             }
             if fy.to_bits() != s.fy.to_bits() {
                 body.add_force(Vector::new(0.0, fy - s.fy), false);
@@ -307,7 +328,9 @@ impl RingPass {
                 body.set_linvel(Vector::new(vx, v.y), false);
                 // C3: the ratio's change of ground speed is expected too (not a hit).
                 let e = self.expected.entry(s.id).or_default();
-                e.0 += (vx as f64 - v.x as f64) * PX_PER_M;
+                let dv = (vx as f64 - v.x as f64) * PX_PER_M;
+                e.all.0 += dv;
+                e.bend.0 += dv;
             }
         }
     }
@@ -315,13 +338,18 @@ impl RingPass {
     /// Piece `id`'s change of speed this tick from everything but contacts and gravity (px/s, y down; see
     /// `expected`). (0, 0) for a piece that wasn't stepped (asleep, frozen) or had nothing but gravity.
     pub(crate) fn expected(&self, id: u32) -> (f64, f64) {
-        self.expected.get(&id).copied().unwrap_or((0.0, 0.0))
+        self.expected.get(&id).map_or((0.0, 0.0), |e| e.all)
+    }
+
+    /// How much of piece `id`'s change of speed this tick was only its path bending round the planet (px/s, y down).
+    fn bend(&self, id: u32) -> (f64, f64) {
+        self.expected.get(&id).map_or((0.0, 0.0), |e| e.bend)
     }
 
     /// Spike 1 M3 (C3): add `dv` (px/s, y down) to piece `id`'s expected change this tick: water's push and drag
     /// (`physics/float.rs`), so they never read as a hit. Called after the force pass's `before_step`.
     pub(crate) fn add_expected(&mut self, id: u32, dv: (f64, f64)) {
-        let e = self.expected.entry(id).or_default();
+        let e = &mut self.expected.entry(id).or_default().all;
         *e = (e.0 + dv.0, e.1 + dv.1);
     }
 
@@ -520,6 +548,13 @@ impl Physics {
     /// y down): the ring push and ratio, air drag, a ship's push. The landing check takes it away before reading a hit.
     pub fn expected_dv(&self, id: u32) -> (f64, f64) {
         self.ring.expected(id)
+    }
+
+    /// Piece `id`'s change of speed in the last step that only bent its path round the planet (px/s, y down): the ring
+    /// push, the ratio and the "scaled" part of a sideways push. Everything aboard is bent along with it, so nothing
+    /// aboard feels it. Exactly 0 with orbit maths off, and for a piece that wasn't stepped (asleep, frozen).
+    pub fn path_bend_dv(&self, id: u32) -> (f64, f64) {
+        self.ring.bend(id)
     }
 
     /// Spike 1 M1 (B3): the lost-above line's ceiling for a ridden ship: piece `id` is put back down to world height

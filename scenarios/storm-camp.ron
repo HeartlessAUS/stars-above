@@ -1,0 +1,41 @@
+// A dev scenario: how a test session starts. Edit freely; every field is optional.
+// Start it with:  run.cmd --scenario storm-camp
+//
+// STORM CAMP (Spike 1 M4 slice 2): storm-hill's grass country with things for the wind to blow about.
+//
+//                                       planks and a stone, dropping from high up as the world starts
+//      shed          wall        you              [P]  [P]   [S]   [P]
+//     +--------+      ##          o        _____________________________
+//   __|________|______##__________________|~~~~~~~ a raft ~~~~~~~~~~~~~~|____
+//                                 <-- the wind
+//
+// It is stormy from the first moment, so the planks land well to the left of where they hung. Jump in the open, then
+// behind the wall, then under the shed's roof. F5 > Wind changes the weather and how the wind moves you.
+#![enable(implicit_some)]
+(
+    title: "Storm camp (things blowing about)",
+    category: "Weather",
+    tags: ["spike-1", "M4"],
+    description: "Spike 1 M4: storm-hill's grass country with a raft on a pond and planks and stone dropping from the sky in a storm. Jump in the open, then behind the wall. F5 > Wind changes the weather, and how the wind moves you (steer, drift or force).",
+    seed: 45,
+    start_block_x: 196,
+    zoom: 2,
+    weather: storm,
+    structures: [
+        (material: "stone", x: -48, y: -2, w: 14, h: 1),     // the shed's roof
+        (material: "stone", x: -48, y: -1, w: 1, h: 10),     // its posts, down into the ground
+        (material: "stone", x: -35, y: -1, w: 1, h: 10),
+        (material: "stone", x: -11, y: -5, w: 2, h: 9),      // a wall to stand behind
+        (material: "air", x: 12, y: -40, w: 44, h: 42),      // room over the pond
+        (material: "stone", x: 12, y: 2, w: 44, h: 14),      // the pond's bed and its banks
+        (material: "air", x: 14, y: 2, w: 40, h: 1),         // (the water lies a block below the top of the banks)
+        (material: "water", x: 14, y: 3, w: 40, h: 11),
+    ],
+    pieces: [
+        (x: 34, y: 0, layout: ["RAFT"]),                     // hollow planks: rides high, drifts left
+        (material: "crate", x: 8, y: -28, w: 1, h: 1),       // planks
+        (material: "crate", x: 12, y: -36, w: 2, h: 2),
+        (material: "stone", x: 17, y: -30, w: 1, h: 1),      // stone: comes down nearly straight
+        (material: "crate", x: 4, y: -38, w: 1, h: 1),       // (none over the pond: a raft that catches on a block
+    ],                                                       // wedged at the bank counts as aground, and crumbles)
+)

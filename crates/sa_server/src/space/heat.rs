@@ -168,7 +168,9 @@ mod tests {
     /// The tiny ship (no rider, no crate) put on the reference dip, `SetOrbit(900, 2600)`, in an empty Spike 0-sized
     /// world, flown for `ticks`: every tick's (speed px/s, air density, heat).
     fn reference_dip(ticks: u32) -> Vec<(f64, f64, f64)> {
-        let mut s = Server::new(World::new_filled(WorldSize::SPIKE0, 0, Material::Air));
+        let empty = World::new_filled(WorldSize::SPIKE0, 0, Material::Air);
+        let mut s = Server::new(empty).in_calm();
+        // Measured in still air.
         // Flight track (G-0027 C): the reference dip and K (`heat_rate` 1 = 70%) were measured in Spike 1's atmosphere.
         // In today's taller one the same dip peaks at about 31% (`reentry-glow` probe): see the run report.
         s.tuning.space = s.tuning.space.with_spike1_atmosphere();

@@ -1,0 +1,51 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- cargo-ship-open-both-flies
+//
+// Idea I-0161 row 2, grains inside (Hearty, 23 Dec: "CRUMBS/SAND inside (needs room cargo G-0056, not built)"): the
+// open-both case. Scenario ship-flood-fly: the hold's roof AND floor are cut open, you walk up and pour dirt
+// (which pours as loose crumbs, about 250 px in half a second) onto the roof hole, get in and climb. Hearty's rules with room cargo
+// (plan G-0056): the crumbs fall in through the roof and lie on the hold's floor, where the stone pad closes the floor
+// hole; once the ship lifts off they fall out of the floor hole onto the pad (at least 150 px under where the ship
+// stood).
+//
+// Passes since room cargo slices 2+3 (plan G-0056, 23 Dec): the crumbs fall into the hold and lie on its floor (the
+// pad closes the floor hole: 246 px), and once the ship lifts off they fall out of the floor hole onto the pad (246
+// px there, 0 left). Before (slice 1, measured 23 Dec run 1): 194 px piled on the roof hole, 6 px on the pad.
+// The sealed and open-bottom cases need a cargo test tool (no way in for a pour): see cargo-ship-open-top-flies.
+#![enable(implicit_some)]
+(
+    title: "Crumbs poured into a ship's hold open top and bottom fall out once it lifts off (room cargo)",
+    description: "I-0161 row 2, grains, open both: dirt crumbs poured onto the hole in the tiny ship's roof fall into its hold (at most 8 px left in the hole, 200 to 300 px in the hold); once it lifts off they fall out of the hole in its floor onto the pad (at least 150 px, at most 30 left in the hold).",
+    scenario: "ship-flood-fly",
+    steps: [
+        Wait(30),
+        Debug(Floating(OpenHole(ship: 0, bx: 4, by: 0))),    // the roof over the hold
+        Debug(Floating(OpenHole(ship: 0, bx: 5, by: 0))),
+        Debug(Floating(OpenHole(ship: 0, bx: 4, by: 4))),    // the hold's floor (on the pad's stone for now)
+        Debug(Floating(OpenHole(ship: 0, bx: 5, by: 4))),
+        Hold(Right), Wait(60), Release(Right),
+        Select("dirt"), PlaceTool(Pour), Debug(PourRate(600.0)),
+        AimStart(88, -48),
+        Hold(Place), Wait(30), Release(Place),               // half a second (more pins the ship: see the header)
+        Wait(180),
+        // The roof hole and the 8 px above it (failed before room cargo slice 1).
+        Check(CountAround(what: Material("dirt"), dx: 88, dy: -40, rx: 8, ry: 8, min: 0, max: 8, from: Start)),
+        // Room cargo: measured 23 Dec (slices 2+3): all 246 px lie in the hold (the pad closes its floor hole).
+        Check(BodyCargo(body: Ship, room: 2, min: 200, max: 300)),
+        Hold(Interact), Wait(1), Release(Interact), Wait(1),
+        Check(RidingShip(true)),
+        ShipControls(Mouse), Aim(0, -300),
+        Mark("lift"),
+        Hold(Thrust), Wait(90),
+        Check(ShipMovedY(min: -9999, max: -60)),
+        Release(Thrust),
+        Wait(20),
+        // On the pad under where the hold stood (px 80..96, the rows above the floor). Measured 23 Dec (slices 2+3):
+        // 246 px there, 0 left in the hold (slice 1 alone: 6 px, the rest held in the hold).
+        Check(CountAround(what: Material("dirt"), dx: 88, dy: -8, rx: 24, ry: 8, min: 150, max: 9999, from: Start)),
+        Check(BodyCargo(body: Ship, room: 2, min: 0, max: 30)),
+        Check(WorldInBody(body: Ship, what: Material("dirt"), min: 0, max: 0)),
+        Check(MaterialTotal),
+        Screenshot("the crumbs fell out of the floor hole onto the pad"),
+    ],
+)

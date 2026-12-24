@@ -1,0 +1,33 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- debris-resting-slow-nudge-stays
+//
+// Idea I-0161 row 3c, run 2 slice S2: settled debris is only knocked loose by something FAST (`bodies.knock_speed`, 120
+// px/s). Scenario ship-ram-debris: once the small planks block has settled, the tiny ship slides up to it and bumps it at
+// 110 px/s (five short throws, because the floor stops it after 11 px): it stops there and the block stays part of the
+// ground.
+#![enable(implicit_some)]
+(
+    title: "A slow bump leaves a settled block where it is",
+    description: "I-0161 row 3c: the tiny ship bumps the settled small block at 110 px/s, under the knock speed (120): nothing is knocked loose and all 64 pixels stay put.",
+    scenario: "ship-ram-debris",
+    steps: [
+        Debug(Space(AirDrag(0.0))),
+        Wait(240),                                            // both blocks have landed (and settled)
+        Mark("settled"),
+        Debug(Space(PlaceShip(-14.0, 110.0, 0.0))),
+        Wait(30),
+        Debug(Space(PlaceShip(-14.0, 110.0, 0.0))),
+        Wait(30),
+        Debug(Space(PlaceShip(-14.0, 110.0, 0.0))),
+        Wait(30),
+        Debug(Space(PlaceShip(-14.0, 110.0, 0.0))),
+        Wait(30),
+        Debug(Space(PlaceShip(-14.0, 110.0, 0.0))),
+        Wait(30),
+        Check(BodyMovedX(body: Ship, min: 46, max: 49)),      // 48 px: it is up against the block
+        Check(KnockedLoose(min: 0, max: 0)),
+        Check(CountAround(what: Material("crate"), dx: -36, dy: -4, rx: 8, ry: 4, min: 64, max: 64, from: Start)),
+        Screenshot("up against a settled block"),
+        Check(MaterialTotal),
+    ],
+)

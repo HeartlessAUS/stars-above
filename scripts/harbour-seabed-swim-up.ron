@@ -1,0 +1,46 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Aim(x, y) is measured from the player's centre, y DOWN; AimStart(x, y) and `from: Start` from
+// the scenario's start corner (where its structures are measured from). Run it:
+//   cargo run -p sa_harness -- harbour-seabed-swim-up            (no window, prints PASS/FAIL)
+//   agent window: see scripts/README.md
+//
+// Fix run 16 item A (plan G-0055). Dumby's qwen3.8:27b night (22-23 Dec) filed five "stuck on the seabed, can't swim
+// up" reports in the harbour. Its views showed it on the sea floor (y +149..+182 below the start, about 150 px under
+// the surface), "on the ground", swimming yes. This script asks the game the plain question: stand on that seabed,
+// hold swim up (jump): do you reach the surface? It does (first run, unchanged code: PASS). What Dumby's log shows
+// instead: it held `swim up` for 30 or 60 ticks at a time (60 ticks = 119 px of the ~150 px), let go, and sank back
+// to the floor before its next action; and twice it swam up under the moored boat and met its hull (y +66).
+#![enable(implicit_some)]
+(
+    title: "Swim up off the harbour seabed",
+    description: "Fix run 16 A. Walk off the harbour boat's far end into the deep water beside it and sink to the sea floor (152 px under the start). Hold jump: you rise 2 px a tick, so one second (Dumby's hold) leaves you about 33 px short of the surface; keep holding and you reach it within 2 s and the exit jump lifts you out. Let go and you sink back to the floor.",
+    scenario: "harbour",
+    steps: [
+        Wait(30),
+        // Along the quay, over the boat's deck and off its far (left) end into the open water beside it.
+        Hold(Left),
+        Wait(240),
+        Release(Left),
+        WaitUntil(OnGround(true), 600),
+        Mark("on the seabed"),
+        // Feet 152 px below the start corner (measured; the sea's top is about 6 px below it): deep water.
+        Check(Peak(min: -160, max: -140, from: Start)),
+        Check(InsideSolid(false)),
+        Screenshot("on the seabed"),
+        Hold(Jump),
+        Wait(60),
+        // One second of swim up = 119 px (measured; 2 px a tick less the first tick's start): still under water,
+        // about 33 px short of the top. This is where each of Dumby's 60-tick holds ended.
+        Check(MovedY(min: -122, max: -110)),
+        Check(Peak(min: -40, max: -25, from: Start)),
+        // Keep holding: out of the water within 2 s more, with the exit jump (X-0017) lifting the feet ~26 px above
+        // the start corner (the same check the swim-pool scripts use, here from 150 px down).
+        WaitUntil(Peak(min: 10, max: 60, from: Start), 120),
+        Check(NeverInsideSolid),
+        Release(Jump),
+        // Let go: you sink back to the floor.
+        WaitUntil(OnGround(true), 600),
+        Check(MovedY(min: -4, max: 4)),
+        Screenshot("back on the seabed"),
+    ],
+)

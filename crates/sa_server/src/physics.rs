@@ -51,6 +51,9 @@ mod ring;
 pub use ring::{DragGroups, RingRule};
 // Spike 1 M1 run 2 (outside review PH-04): substeps only from pieces that can hit something: `physics/reach.rs`.
 mod reach;
+// I-0161 run 2 S1 finish: each group of fast pieces takes its own substeps, so far things never touch near things:
+// `physics/apart.rs`.
+mod apart;
 // fix-crate-jam: a crate in a ship's hold is carried back with its hull when Rapier's CCD holds the hull back:
 // `physics/cargo.rs`.
 mod cargo;
@@ -67,6 +70,15 @@ pub use mass::pixel_mass;
 // Spike 1 M3 (C3): buoyancy and water drag in the force pass, from the server's per-piece plans: `physics/float.rs`.
 mod float;
 pub use float::FloatPlan;
+pub(crate) use float::PointForce; // fix run 17: room water's push on a body and the ship (`floating/room_space.rs`)
+// I-0161 run 2 S1 (plan G-0058, "grains give way"): soft blocks switched off ahead of fast bodies and above every
+// awake body, and the momentum met grains cost, paid next step: `physics/plough.rs`.
+mod plough;
+pub use plough::{Debt, PloughBody, PloughRule, PloughStats, Ploughing, is_loose_grain};
+// I-0161 run 2 S2 (plan G-0058, "knock it loose"): two bodies meeting fast bounce off each other by a set share; the
+// ground never bounces, and calm bodies never do: `physics/bounce.rs`.
+mod bounce;
+pub use bounce::BounceRule;
 
 /// World pixels per metre: a block (8 px) is 0.5 m, as in the physics bench.
 pub const PX_PER_M: f64 = 16.0;
@@ -107,6 +119,16 @@ pub struct PhysicsStats {
     /// fix-crate-jam: times a crate was carried back with its ship because Rapier's continuous collision held the
     /// ship back (`physics/cargo.rs`). Counts hard landings; 0 in ordinary flight.
     pub crates_carried: u64,
+    /// I-0161 run 2 S1: the plough pass (blocks switched off ahead of fast bodies and on top of bodies, momentum paid
+    /// for met grains; `physics/plough.rs`).
+    pub plough: plough::PloughStats,
+    /// I-0161 run 2 S1 finish: groups of fast pieces that stepped on their own this tick, and the pieces in them (0 in
+    /// a tick nobody needs substeps; `physics/apart.rs`).
+    pub groups_apart: usize,
+    pub pieces_apart: usize,
+    /// I-0161 run 2 S2: pairs of pieces given the bounce because they were closing fast, added up over every substep
+    /// since the start (0 while everything is calm; `physics/bounce.rs`).
+    pub fast_pairs: u64,
 }
 
 /// The Rapier world: terrain, pieces and player boxes (see the file header).
@@ -121,6 +143,19 @@ pub struct Physics {
     sky: sky::SkyTerrain,
     /// For every pixel byte: does it count towards a solid block (rock, sand, gravel, crumbs)?
     counts: [bool; 256],
+    /// I-0161 run 2 S1: for every pixel byte, is it a LOOSE GRAIN (sand, gravel, a crumb, held generated sand)? See
+    /// `physics/plough.rs` `grain_table`. Counting pixels that aren't grains are FIRM.
+    grains: [bool; 256],
+    /// I-0161 run 2 S1: is each planet block SOFT, solid for physics only because of loose grains (its counting pixels
+    /// reach the hold line, its firm pixels alone don't)? Same index as `solid`; filled whenever a block is counted.
+    /// WHY a cache: the look-ahead asks about up to ~60 blocks per fast body per tick (`physics/plough.rs`).
+    soft: Vec<bool>,
+    /// I-0161 run 2 S1: soft blocks switched OFF for physics because a fast body is ploughing into them or they rest
+    /// on a body's top (the pin rule); wrapped block coordinates. Kept apart from `carved` (`physics/plough.rs`).
+    ploughed: BTreeSet<(i64, i64)>,
+    /// I-0161 run 2 S1: momentum each body owes for the grains it met last tick, paid at the start of the next step
+    /// (`physics/plough.rs`).
+    debts: BTreeMap<u32, plough::Debt>,
     /// The support rule's hold line: a block is solid with at least this many counting pixels.
     hold_px: u32,
     /// The chunk column Rapier's x starts at (the seam window).
@@ -152,6 +187,9 @@ pub struct Physics {
     /// Spike 1 M1 run 2 (PH-04): true = only pieces that can reach something this tick set the substep count
     /// (`physics/reach.rs`, the default); false = the fastest piece anywhere (Spike 0).
     substeps_by_reach: bool,
+    /// I-0161 run 2 S1 finish: true (the default) = each group of pieces that can touch each other gets the substeps it
+    /// needs, in a small world of its own (`physics/apart.rs`); false = one count for everything.
+    step_apart_on: bool,
     /// fix-crate-jam: true (the default) = a ship that Rapier's CCD holds back carries the crates in its hold back
     /// with it (`physics/cargo.rs`); false only in tests (the mutation check).
     carry_cargo: bool,
@@ -161,6 +199,11 @@ pub struct Physics {
     /// Spike 1 M3 (C3): this tick's buoyancy and water drag per floating piece (`physics/float.rs`); emptied by every
     /// step.
     float_plans: BTreeMap<u32, float::FloatPlan>,
+    /// I-0161 run 2 S2: how two bodies meeting fast bounce off each other (`physics/bounce.rs`; 0 = dead, as before).
+    bounce: bounce::BounceRule,
+    /// I-0161 run 2 S3: what the capped water drag took from each fast body this tick (an impulse, kg·px/s, y DOWN);
+    /// it counts towards the price of the water that body meets (`meet.rs`). Emptied when a step begins.
+    drag_taken: BTreeMap<u32, (f64, f64)>,
     pub stats: PhysicsStats,
 }
 
@@ -182,6 +225,11 @@ impl Physics {
             chunks: vec![None; n_chunks],
             sky: sky::SkyTerrain::default(),
             counts: counting_pixels(table),
+            grains: plough::grain_table(table),
+            soft: vec![false; (size.width_blocks() * size.height_blocks()) as usize],
+            ploughed: BTreeSet::new(),
+            debts: BTreeMap::new(),
+            drag_taken: BTreeMap::new(),
             hold_px,
             seam_col: 0,
             carved: BTreeSet::new(),
@@ -196,9 +244,11 @@ impl Physics {
             mass_stale: BTreeSet::new(),
             ring: ring::RingPass::default(),
             substeps_by_reach: true,
+            step_apart_on: true,
             carry_cargo: true,
             box_plans: players::BoxPlans::new(),
             float_plans: BTreeMap::new(),
+            bounce: bounce::BounceRule::default(),
             stats: PhysicsStats::default(),
         };
         p.build_terrain(world);
@@ -258,33 +308,55 @@ impl Physics {
         (by * self.size.width_blocks() + bx.rem_euclid(self.size.width_blocks())) as usize
     }
 
-    /// Count block (bx, by) of `world`: is it solid for physics? A carved block never is (see [`Physics::carve`]).
+    /// Count block (bx, by) of `world`: is it solid for physics? A carved block never is (see [`Physics::carve`]), nor
+    /// is a ploughed one (I-0161 run 2 S1, `physics/plough.rs`).
     fn count_solid(&self, world: &World, bx: i64, by: i64) -> bool {
-        if self
-            .carved
-            .contains(&(bx.rem_euclid(self.size.width_blocks()), by))
-        {
+        let key = (bx.rem_euclid(self.size.width_blocks()), by);
+        if self.carved.contains(&key) || self.ploughed.contains(&key) {
             return false;
         }
+        self.count_pixels(world, bx, by).0 >= self.hold_px
+    }
+
+    /// Block (bx, by)'s counting pixels and, of those, its FIRM ones (counting pixels that aren't loose grains;
+    /// I-0161 run 2 S1). One pass, whatever is carved or ploughed.
+    fn count_pixels(&self, world: &World, bx: i64, by: i64) -> (u32, u32) {
         let (cx, cy) = (
             bx.div_euclid(BLOCKS_PER_CHUNK).rem_euclid(self.chunks_x()),
             by.div_euclid(BLOCKS_PER_CHUNK),
         );
         let cells = world.chunk_cells(cx, cy);
         if cells.is_empty() {
-            return false;
+            return (0, 0);
         }
         let (lx, ly) = (
             (bx.rem_euclid(BLOCKS_PER_CHUNK) * BLOCK_PX) as usize,
             (by.rem_euclid(BLOCKS_PER_CHUNK) * BLOCK_PX) as usize,
         );
-        let mut n = 0u32;
+        let (mut n, mut firm) = (0u32, 0u32);
         for dy in 0..BLOCK_PX as usize {
             let row = (ly + dy) * CHUNK + lx;
-            n += cells[row..row + BLOCK_PX as usize]
-                .iter()
-                .filter(|&&c| self.counts[c as usize])
-                .count() as u32;
+            for &c in &cells[row..row + BLOCK_PX as usize] {
+                let counts = self.counts[c as usize];
+                n += counts as u32;
+                firm += (counts && !self.grains[c as usize]) as u32;
+            }
+        }
+        (n, firm)
+    }
+
+    /// Count block (bx, by) of `world` as [`Physics::count_solid`] does, and note whether it is SOFT (I-0161 run 2
+    /// S1: its counting pixels reach the hold line but its firm pixels alone don't). Sky blocks are never soft (not
+    /// cached: nothing ploughs the sky yet).
+    fn count_and_note_soft(&mut self, world: &World, bx: i64, by: i64) -> bool {
+        let (n, firm) = self.count_pixels(world, bx, by);
+        if by >= 0 && by < self.size.height_blocks() {
+            let i = self.block_index(bx, by);
+            self.soft[i] = n >= self.hold_px && firm < self.hold_px;
+        }
+        let key = (bx.rem_euclid(self.size.width_blocks()), by);
+        if self.carved.contains(&key) || self.ploughed.contains(&key) {
+            return false;
         }
         n >= self.hold_px
     }
@@ -310,7 +382,7 @@ impl Physics {
         for by in 0..self.size.height_blocks() {
             for bx in 0..self.size.width_blocks() {
                 let i = self.block_index(bx, by);
-                self.solid[i] = self.count_solid(world, bx, by);
+                self.solid[i] = self.count_and_note_soft(world, bx, by);
             }
         }
         let mut shapes: BTreeMap<(i64, i64), Voxels> = BTreeMap::new();
@@ -384,7 +456,7 @@ impl Physics {
             for ly in 0..BLOCKS_PER_CHUNK {
                 for lx in 0..BLOCKS_PER_CHUNK {
                     let (bx, by) = (cx * BLOCKS_PER_CHUNK + lx, cy * BLOCKS_PER_CHUNK + ly);
-                    let now = self.count_solid(world, bx, by);
+                    let now = self.count_and_note_soft(world, bx, by);
                     if now == self.solid_at(bx, by) {
                         continue;
                     }
@@ -629,6 +701,15 @@ impl Physics {
         })
     }
 
+    /// How far piece `id`'s centre of mass is from its picture's middle, as it lies now (px, y down): a push there never
+    /// turns it (Spike 1 M4 slice 2: the wind on ships, `wind/bodies.rs`). An offset, not a place, so it is right for a
+    /// body lying across the planet's seam too.
+    pub fn balance_offset(&self, id: u32) -> Option<(f64, f64)> {
+        let rb = self.world.bodies.get(*self.pieces.get(&id)?)?;
+        let d = rb.center_of_mass() - rb.translation();
+        Some((d.x as f64 * PX_PER_M, -(d.y as f64) * PX_PER_M))
+    }
+
     /// Where piece `id` is now, and whether Rapier has put it to sleep.
     pub fn piece_pose(&self, id: u32) -> Option<(PiecePose, bool)> {
         let rb = self.world.bodies.get(*self.pieces.get(&id)?)?;
@@ -777,13 +858,31 @@ impl Physics {
         let started = Instant::now();
         self.limit_speed(dt);
         let n = self.substeps_needed(dt, gravity_at);
-        self.world.integration_parameters.dt = (dt / n as f64) as f32;
-        let solver_steps = self.world.integration_parameters.num_solver_iterations;
-        self.ring.ahead_s = ring::look_ahead_s(dt / n as f64, solver_steps); // Spike 1 M1 (B1), physics/ring.rs
         self.ring.begin_step(dt); // Spike 1 M1 (C3): this tick's expected (non-contact) changes start from nothing
         self.ring_plan_drag(); // run 3: each ship's air drag shared with its crates (physics/ring.rs)
         self.ring_plan_flight(); // flight track (G-0027 A): ships above the edge of space, m1b/m1c (physics/ring.rs)
+        (self.stats.plough.paid, self.stats.plough.dropped) = ((0.0, 0.0), (0.0, 0.0));
+        self.drag_taken.clear(); // I-0161 run 2 S3: this tick's, added by the big world and by each group apart
+        (self.stats.groups_apart, self.stats.pieces_apart) = (0, 0);
+        if n > 1 && self.step_apart_on && self.substeps_by_reach {
+            self.step_apart(dt, gravity_at); // I-0161 run 2 S1 finish: each group its own count (physics/apart.rs)
+        } else {
+            self.run_substeps(dt, n, gravity_at);
+        }
+        self.ring_after_step(); // Spike 1 M1 (B1): ground speed × (r_before ÷ r_after)², angular momentum kept
+        self.stats.substeps = n;
+        self.stats.step_us = started.elapsed().as_micros() as u64;
+    }
+
+    /// The forces and the `n` Rapier substeps of one tick, for every piece in `self.pieces` (all of them, or one group:
+    /// `physics/apart.rs`).
+    fn run_substeps(&mut self, dt: f64, n: u32, gravity_at: &dyn Fn(f64) -> f64) {
+        self.world.integration_parameters.dt = (dt / n as f64) as f32;
+        let solver_steps = self.world.integration_parameters.num_solver_iterations;
+        self.ring.ahead_s = ring::look_ahead_s(dt / n as f64, solver_steps); // Spike 1 M1 (B1), physics/ring.rs
+        self.ring.sub_dt = dt / n as f64; // how long each ring push acts, for the bend (physics/ring.rs)
         self.apply_forces(gravity_at);
+        self.pay_debts(); // I-0161 run 2 S1: last tick's met grains, paid now (physics/plough.rs)
         self.add_player_weights(gravity_at); // Spike 1 M3 (B2): players' weight on what they stand on (players.rs)
         self.add_float_forces(gravity_at, dt); // Spike 1 M3 (C3): buoyancy and water drag (physics/float.rs)
         for k in 0..n {
@@ -792,12 +891,11 @@ impl Physics {
             }
             let hulls = self.hulls_before(); // fix-crate-jam: ships with crates, before the substep
             self.glide_boxes(k, n); // Spike 1 M3 (B1): player boxes a share of their move (physics/players.rs)
+            let bouncy = self.mark_bouncy(dt / n as f64, gravity_at); // I-0161 run 2 S2: fast pairs (physics/bounce.rs)
             self.step_world(); // Rapier's step (B2: with the player contact filter when a box needs it)
+            self.unmark_bouncy(&bouncy);
             self.carry_crates(&hulls); // fix-crate-jam: a hull CCD held back carries its crates (physics/cargo.rs)
         }
-        self.ring_after_step(); // Spike 1 M1 (B1): ground speed × (r_before ÷ r_after)², angular momentum kept
-        self.stats.substeps = n;
-        self.stats.step_us = started.elapsed().as_micros() as u64;
     }
 
     /// THE force pass (Spike 1 M0, V-0012 #2): every piece's forces for this step, in one place. Pieces a ship drove

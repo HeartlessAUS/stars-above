@@ -1,0 +1,9 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 5070138949ffcdd46b75a168a79318ab7b1ebd9671c709304fa6b1d6ff3eba4f # shrinks to hx = 236, hw = 16, hh = 8, stream = false, size = 9, speed = 150.0, angle = 0.0
+cc e5bb2cc73731c19ca0d35ec994623a52f3fe290aa2afac7381102aa0d637773a # shrinks to hx = 427, hw = 16, hh = 8, stream = false, size = 15, speed = 200.40171844026983, angle = -0.16555041897644548
+cc f60514332cd7c23b68d2f2a462e9e48fab71340dfdeafe9df1e88a9f8874bb62 # shrinks to hx = 334, hw = 60, hh = 20, stream = true, size = 18, speed = 534.7008829637007, angle = -0.17148829143633543

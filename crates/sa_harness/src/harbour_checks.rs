@@ -5,6 +5,7 @@
 //!   (`GuestFeetOnDeck`), and does it show the host aboard at all (`SeesAboard`)? The window draws a player aboard by
 //!   their feet in the ship's own frame on its own blended pose of that ship (`sa_client` `session/aboard_view.rs`),
 //!   so these checks redo exactly that sum with the guest's session and measure the gap to the hull under the feet.
+//!   Plan G-0045 slice 5: in a scenario with no ship they watch its first loose piece instead (`net-raft`'s raft).
 //! - **F4 (the soak):** how much floating work the harbour costs, gated on COUNTS that repeat exactly run to run
 //!   (`FloatingBodies`: the most bodies the floating pass looked at in one tick; `OpeningsChecked`: the room openings
 //!   flooding looked at, added up), never on microseconds. The microseconds are still printed in the check's line,
@@ -56,6 +57,9 @@ struct Sample {
     guest_rooms: Vec<Vec<u32>>,
     /// The first ship's pose (x, y, angle in radians) on the server this tick, for `ShipWrecked`'s "still".
     ship_pose: Option<(f64, f64, f64)>,
+    /// Fix run 20: this tick the game said the first ship rests on something while nothing solid was under it
+    /// (`ShipRestsOnNothing`).
+    rests_on_nothing: bool,
 }
 
 /// What the harbour checks remember from a `Mark` on: one [`Sample`] per tick since, and how many ticks in a row
@@ -71,6 +75,14 @@ pub(crate) fn mark() -> HarbourMark {
     HarbourMark::default()
 }
 
+/// The body the guest checks (`GuestFeetOnDeck`, `SeesRoomWaterWithin`) watch: the scenario's first ship, or, in a
+/// scenario with no ship at all, its first loose piece (plan G-0045 slice 5, `net-raft`: the raft is a body with rooms
+/// by shape, not a ship). WHY only when there is no ship: every older script has a ship, so it watches exactly what
+/// it did before; in a scenario without one these checks used to find nothing and fail.
+pub(crate) fn watched_body(s: &Session) -> Option<u32> {
+    (s.server_ships().first().map(|sh| sh.id)).or_else(|| s.loose_pieces().first().copied())
+}
+
 /// Every tick after a `Mark`: one sample (see [`Sample`]).
 pub(crate) fn observe(mark: &mut HarbourMark, s: &Session, guests: &Guests) {
     let me = s.me();
@@ -80,7 +92,7 @@ pub(crate) fn observe(mark: &mut HarbourMark, s: &Session, guests: &Guests) {
     } else {
         0
     };
-    let ship = s.server_ships().first().map(|sh| sh.id);
+    let ship = watched_body(s);
     let n = guests.count() as u32;
     let floating = s.floating_stats();
     mark.samples.push(Sample {
@@ -104,7 +116,32 @@ pub(crate) fn observe(mark: &mut HarbourMark, s: &Session, guests: &Guests) {
         ship_pose: ship
             .and_then(|id| s.server_pieces().get(&id))
             .map(|p| (p.pose.x, p.pose.y, p.pose.angle)),
+        rests_on_nothing: ship.is_some_and(|id| rests_on_nothing(s, id)),
     });
+}
+
+/// Fix run 20: does the game say body `id`, in water, rests on something solid (`FloatInfo::afloat` false) while
+/// nothing solid lies within [`GROUND_PX`] straight below any of its pixels: no world pixel and no other piece?
+/// Looked up in the world here, not taken from the game's own answer, so the check can catch that answer being wrong.
+/// (Cheap: the search only runs on ticks the game says "resting".)
+fn rests_on_nothing(s: &Session, id: u32) -> bool {
+    if s.float_info(id).is_none_or(|i| i.afloat) {
+        return false;
+    }
+    let pieces = s.server_pieces();
+    let Some(body) = pieces.get(&id) else {
+        return false;
+    };
+    let mine: std::collections::HashSet<(i64, i64)> = body.footprint.iter().copied().collect();
+    let others: std::collections::HashSet<(i64, i64)> = (pieces.values())
+        .filter(|p| p.id != id)
+        .flat_map(|p| p.footprint.iter().copied())
+        .collect();
+    !body.footprint.iter().any(|&(x, y)| {
+        (1..=GROUND_PX).map(|d| (x, y + d)).any(|at| {
+            !mine.contains(&at) && (others.contains(&at) || s.world.get(at.0, at.1).is_solid())
+        })
+    })
 }
 
 /// `ShipWrecked`: the first ship rests on the ground now (a hull pixel within [`GROUND_PX`] above solid world ground
@@ -331,6 +368,46 @@ pub(crate) fn check(c: &Check, s: &Session, mark: &Mark, since: &str) -> (bool, 
                 (*min..=*max).contains(&total),
                 format!(
                     "OpeningsChecked {min}..{max}: {total} openings looked at (at most {peak} in one tick) {since}"
+                ),
+            )
+        }
+        Check::ShipAfloat(want) => {
+            let id = s.server_ships().first().map(|sh| sh.id);
+            let Some(info) = id.and_then(|id| s.float_info(id)) else {
+                return (false, "ShipAfloat: the first ship isn't in water".into());
+            };
+            (
+                info.afloat == *want,
+                format!(
+                    "ShipAfloat({want}): the game says the first ship is {} ({:.1}% under)",
+                    if info.afloat {
+                        "afloat"
+                    } else {
+                        "resting on something solid"
+                    },
+                    info.submerged_pct()
+                ),
+            )
+        }
+        Check::ShipRestsOnNothing { max_ticks } => {
+            let n = samples.iter().filter(|s| s.rests_on_nothing).count();
+            let first = samples.iter().position(|s| s.rests_on_nothing);
+            (
+                !samples.is_empty() && n <= *max_ticks,
+                format!(
+                    "ShipRestsOnNothing ≤ {max_ticks} ticks: on {n} of {} ticks the game said the first ship rests on something with nothing solid under it{} {since}",
+                    samples.len(),
+                    first.map_or(String::new(), |t| format!(" (first after {t} ticks)"))
+                ),
+            )
+        }
+        Check::FloodKeptNear { min, max } => {
+            // Fix run 18 (E-0100): counted by the server since the start (`FloodStats::kept_near_ticks`).
+            let n = s.flood_stats().kept_near_ticks;
+            (
+                (*min..=*max).contains(&n),
+                format!(
+                    "FloodKeptNear {min}..{max}: on {n} ticks since the start the zone kept a far flooding body at full speed"
                 ),
             )
         }

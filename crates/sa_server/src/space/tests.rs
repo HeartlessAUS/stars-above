@@ -198,6 +198,7 @@ fn a_piece_past_the_lost_above_line_leaves_as_driftmail() {
             3900.0, 0.0, -600.0,
         ))));
         run(&mut s, PlayerInput::default(), 120);
+        s.post_mail(); // HS-0: the folder's owner writes the files, after the ticks
         (s, ship)
     };
     let files = || -> Vec<std::path::PathBuf> {

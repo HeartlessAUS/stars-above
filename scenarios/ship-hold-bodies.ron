@@ -1,0 +1,35 @@
+// A dev scenario: how a test session starts. Edit freely; every field is optional (see ship-pad.ron for the fields).
+// Start it with:  run.cmd --scenario ship-hold-bodies
+//
+// SHIP HOLD BODIES (idea I-0161 row 2, Hearty 23 Dec: "physics objects (loose bodies: a crate, a chunk/debris piece)
+// inside the ship's rooms, sealed / open top / open bottom / both, flying, tilting and accelerating"): ship-flood-fly's
+// pad and sky with the tiny ship carrying its loose crate (planks, 1 block) AND a loose stone chunk (1 block, the
+// scenario's loose piece 0) side by side on the hold's floor. Scripts cut holes with `OpenHole` and fly.
+//
+//      HHHHHHH
+//      H..H..H
+//   @  H..H..H
+//   @  HS.HCxH        C = the crate (blocks 10, -2 from the start), x = the stone chunk (blocks 11, -2)
+//   ===HHHTHHH=====   stone floor
+//
+// Scripts: hold-bodies-sealed-flies, hold-bodies-open-bottom-flies, hold-bodies-open-top-flips, hold-water-and-crate.
+#![enable(implicit_some)]
+(
+    title: "Ship hold bodies (a crate and a stone chunk in the tiny ship's hold)",
+    category: "Ships and floating",
+    tags: ["I-0161", "ships"],
+    description: "Idea I-0161 row 2: the tiny ship with its loose crate and a loose stone chunk on the hold's floor, on a flat pad under a tall clear sky. Walk right, press E and fly: in a sealed hold they should rattle about and stay inside; cut the hold's floor and they should fall out; cut its roof and turn the ship over and they should fall out of the top.",
+    seed: 1,
+    start_block_x: 512,
+    zoom: 3,
+    structures: [
+        (material: "air", x: -100, y: -120, w: 200, h: 120),  // clear the sky above the pad
+        (material: "stone", x: -100, y: 0, w: 200, h: 4),     // a flat stone floor
+    ],
+    ships: [
+        (x: 6, y: -5),                                        // the tiny ship, its crate in the hold
+    ],
+    pieces: [
+        (material: "stone", x: 11, y: -2, w: 1, h: 1),        // a stone chunk beside the crate, in the hold
+    ],
+)

@@ -9,6 +9,11 @@
     description: "M4 slices 3-4 + M6 (G-0015, G-0018): in the fall lab the player mines the neck of the left-hand slab; it falls into the water bay and splashes. The world is saved while the drops fly. Saving lands every flying particle first, each in its nearest free cell (a save holds no pixel in mid-air): no particle is left, and every material's total (world + pieces + particles) is unchanged. Play goes on until the slab has settled; then loading gives back exactly the saved moment (SameAsSaved: pixels, pieces, players, totals), with no particle flying, and from there everything settles again with nothing made or lost.",
     scenario: "fall-lab",
     steps: [
+        // Fix run 15 (E-0082): the rumble's reach as this script was measured with (48 px; the default is now 16). WHY:
+        // "drops are flying soon after the slab breaks" is timed to the dig, and a smaller rumble moves fewer
+        // crumbs round the neck, so the slab hit the water a little later (8 drops flying at that tick, not 10+).
+        // This script is about saving while drops fly, not the rumble.
+        Debug(Set(key: "crumbs.rumble_radius_px", value: Float(48.0))),
         Debug(CrumbFadeS(0.0)),         // crumbs never fade, so every pixel can be counted
         Wait(120),
         Check(PixelsTotal(material: "water", min: 1728, max: 1728)),
@@ -19,7 +24,9 @@
         Release(Dig),
         Check(BrokenOff(min: 1, max: 1)),
         Mark("falling"),
-        Wait(12),                       // it hit the water on the 7th tick: drops are flying
+        // It hit the water on the 7th tick: drops are flying. I-0161 run 2 S3: saved 3 ticks sooner (was 12), at the
+        // height of the splash (95 drops; 129 on the old rules), not as the last few land (8; 19).
+        Wait(9),
         Check(Particles(min: 10, max: 5000)),
         Save("splashing"),              // lands every drop first
         Check(Particles(min: 0, max: 0)),

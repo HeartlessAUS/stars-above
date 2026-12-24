@@ -1,0 +1,44 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- wind-jump-open      (no window, PASS/FAIL)
+//
+// Spike 1 M4 slice 2b (Hearty: "normal storm doesnt effect them"): an ordinary storm does nothing to a player, on foot
+// or in the air, whatever its gusts. (Slice 2 blew a jump 22 px along here; `wind-jump-heavy-storm` is the storm that
+// still does.) Fail-first: before slice 2b both jumps landed downwind of where they do in calm.
+#![enable(implicit_some)]
+(
+    title: "An ordinary storm leaves a jump and a walk alone",
+    description: "Spike 1 M4 slice 2b: wind-yard, storm of 160 px/s blowing left, gusts and all: a jump with no keys lands where it began; running jumps and walks cover 100 px a second both ways, as in calm.",
+    scenario: "wind-yard",
+    steps: [
+        Debug(Set(key: "weather.change_s", value: Float(0.0))),
+        Debug(Set(key: "weather.storm", value: Float(160.0))),
+        Debug(Set(key: "weather.force", value: Choice("Storm"))),
+        Hold(Left),
+        Wait(130),                                             // 200 px from the wall: in the open, at full speed
+        Mark("downwind"),
+        Wait(60),
+        Check(MovedX(min: -100.01, max: -99.99)),
+        Release(Left),
+        Wait(30),
+        Check(OnGround(true)),
+        Mark("jump"),
+        Hold(Jump),
+        Wait(12),
+        Release(Jump),
+        Wait(48),
+        Check(OnGround(true)),
+        Check(MovedX(min: 0, max: 0)),
+        Hold(Right),
+        Wait(10),
+        Mark("running jump against it"),
+        Hold(Jump),
+        Wait(12),
+        Release(Jump),
+        Wait(48),
+        Check(MovedX(min: 99.99, max: 100.01)),
+        Release(Right),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+        Check(Suspicious(max: 0)),
+    ],
+)

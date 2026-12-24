@@ -71,7 +71,7 @@ pub(super) fn rows() -> Vec<TuningRow> {
             .help("The furthest one crumb moves sideways in one shake, px (2). It only ever moves into air, a pixel at a time. 0 = no rumble."),
         TuningRow::float("crumbs.rumble_radius_px", 0.0, 128.0, |t| &mut t.crumbs.rumble_radius_px)
             .label("rumble within (px of mining)")
-            .help("How far from the mining point loose crumbs are shaken, px (48, about your mining reach). Bigger shakes more of the heaps round you, and keeps more chunks busy while you mine."),
+            .help("How far from the mining point loose crumbs are shaken, px (16: two blocks, the block you mine and the ones touching it). Bigger shakes crumbs further from where you mine (48, before fix run 15, reached 6 blocks: crumbs on the grass round you shuffled), and keeps more chunks busy while you mine."),
         TuningRow::uint("crumbs.rumble_every_ticks", 1, 60, |t| &mut t.crumbs.rumble_every_ticks)
             .label("rumble every (ticks)")
             .help("Ticks between shakes (4 = 15 a second; 60 ticks are a second). Fewer ticks = crumbs clear out faster and jiggle more."),

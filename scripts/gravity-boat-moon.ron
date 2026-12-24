@@ -16,6 +16,16 @@
 // it bobs every 1.94 s, only 1.6-1.9 × Earth's 1.1-1.2 s. Something in the pixel water (not the drag, not the waves:
 // `water.waves` Off gives the same 1.94 s) holds a Moon boat stiffer than real water would. Left for a follow-up.
 //
+// Fix run 14 (E-0076): "comes back once and stops" was Rapier's sleep speed (0.05 m/s, fixed): the Moon's bob is 2.5
+// times slower, so after one bob the boat dipped under it, fell asleep, and a sleeping boat only wakes when the
+// waterline beside it moves a whole pixel. The sleep speed now follows √g with the drag (`floating.drag_follows_gravity`):
+// it turns 3 times (`BobTurns`, fail-first: 1 turn before). The period is still short (1.88 s; turns at ticks 61, 124,
+// 174). MEASURED with Earth lifted the same way (4 px, drag on): Earth's first turn comes at tick 25, the Moon's at 61
+// (2.44 x: the law holds for the first half-bob); the later half-bobs come early (63 then 50 ticks): on the Moon the
+// waterline the boat reads beside it dips 4-8 px for single ticks (the push drops by up to a quarter), kicking the
+// rise short. With no drag Earth's bob GROWS (4 px to 43 px in 10 s) while the Moon's dies: the pixel water feeds the
+// bob a little energy each tick it lags, more when the bob is fast. Not a gravity law; left XFAIL for a follow-up.
+//
 // Before S1 `Suspicious(max: 0)` failed here too: detector #12 (water standing above the sea for 30 ticks, its
 // window tuned at 1 g) fired on the stopped-dead Moon drop (tick 59). With S1's gentler dip it stays quiet; slice S2
 // makes #12's window follow gravity.
@@ -43,6 +53,11 @@
         Debug(Floating(TestPath(Off))),                       // ...then let go
         Mark("release"),
         Wait(600),
+        // Fix run 14 (E-0076): it bobs more than once now. MEASURED: before the fix it turned round once and Rapier put
+        // it to sleep (its fixed sleep speed, tuned for Earth's quicker bobs: a sleeping boat wakes only when the
+        // waterline beside it moves a whole pixel); with the sleep speed x sqrt(g) (`floating.drag_follows_gravity`)
+        // it turns 3 times (ticks 61, 124, 174) before it settles.
+        Check(BobTurns(body: Ship, min: 3, max: 99)),
         Check(BobPeriod(body: Ship, min_s: 2.5, max_s: 4.0)), // XFAIL: see the header
         Check(WaterTotal),
         Check(MaterialTotal),

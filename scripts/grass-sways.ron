@@ -1,0 +1,28 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- grass-sways      (no window, PASS/FAIL)
+//
+// Spike 1 M4 slice 4: a storm bends the grass. The player stands in long grass; three seconds after the storm starts at
+// least 90% of the shoots in view lean 10 degrees or more with the wind (the rest stand behind the wall).
+#![enable(implicit_some)]
+(
+    title: "Grass: a storm bends it the way it blows",
+    description: "storm-hill, calm: grass stands. A storm: within 3 s at least 90% of the shoots in view lean at least 10 degrees downwind.",
+    scenario: "storm-hill",
+    steps: [
+        Debug(Set(key: "weather.change_s", value: Float(0))),    // weather changes at once
+        Wait(300),
+        Check(GrassLean(max_deg: 2, share: 97)),             // all but what the player stands in
+        Debug(Set(key: "weather.force", value: Choice("Storm"))),
+        Wait(180),
+        Check(Weather(Storm)),
+        Screenshot("storm"),
+        Check(GrassLean(min_deg: 10, share: 90)),
+        Debug(Set(key: "weather.force", value: Choice("Breezy"))),
+        Wait(300),
+        Check(GrassLean(min_deg: 2, max_deg: 40, share: 75)),   // a breeze only stirs it
+        Check(GrassResets(max: 0)),
+        Check(WorldUnchanged),                               // grass is a picture: nothing in the world knows of it
+        Check(MaterialTotal),
+        Check(Suspicious(max: 0)),
+    ],
+)

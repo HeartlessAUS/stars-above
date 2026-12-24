@@ -1,0 +1,48 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- hold-bodies-sealed-flies
+//
+// Idea I-0161 row 2, loose bodies inside (Hearty, 23 Dec: "physics objects (loose bodies: a crate, a chunk/debris
+// piece) inside the ship's rooms … they should stay inside a sealed ship, rattle with the hull … and add their
+// weight"). Scenario ship-hold-bodies: the tiny ship's loose crate (planks) and a loose stone chunk (the scenario's
+// loose piece 0), each 1 block, on the hold's floor. You get in and fly with mouse steering: 1 s up, hard turns left
+// and right under thrust, then the thruster off and the ship turned nearly upside down while it coasts.
+//
+// What today's game does with a loose body in a ship's room (measured 23 Dec, run 1): it is an ordinary Rapier body
+// that collides with the hull's pixels (the room is just empty space to it), so it stays inside through every turn
+// and tumble; it presses on the floor, so its weight reaches the ship through the contact; the stone chunk lying in
+// the hold doesn't settle into pixels (a resting body only settles onto the planet's ground). Under thrust the crate
+// stays pressed to the floor (0.3 px moved, right: thrust pushes the ship up into it); coasting upside down it slides
+// 9.1 px across the hold. The crate's safety net never fires.
+// (Not checked here: whether either counts as aboard.)
+#![enable(implicit_some)]
+(
+    title: "A crate and a stone chunk stay inside a sealed ship's hold through turns and tumbles",
+    description: "I-0161 row 2, bodies in a sealed hold: the tiny ship's crate and a loose stone chunk ride in its hold while it climbs, turns hard both ways under thrust and tumbles nearly upside down: both stay inside, the crate rattles about the hold, the chunk stays a body, the crate safety net never fires, nothing made or lost.",
+    scenario: "ship-hold-bodies",
+    steps: [
+        Wait(30),
+        Check(PieceInside(inner: Crate, outer: Ship)),
+        Check(BodyInShip(body: Piece(0), inside: true)),
+        Hold(Right), Wait(60), Release(Right),
+        Hold(Interact), Wait(1), Release(Interact), Wait(1),
+        Check(RidingShip(true)),
+        ShipControls(Mouse), Aim(0, -300),
+        Mark("lift"),
+        Hold(Thrust), Wait(60),
+        Aim(300, -60), Wait(25), Aim(-300, -60), Wait(25), Aim(300, -60), Wait(25), Aim(0, -300), Wait(25),
+        Check(ShipMovedY(min: -9999, max: -200)),             // a real climb (330 px measured)
+        Check(PieceInside(inner: Crate, outer: Ship)),
+        Check(BodyInShip(body: Piece(0), inside: true)),
+        Release(Thrust),
+        Aim(100, 300), Wait(70),                              // turned nearly upside down while it coasts
+        Check(ShipTilt(min: 90, max: 180)),
+        Check(PieceInside(inner: Crate, outer: Ship)),
+        Check(BodyInShip(body: Piece(0), inside: true)),
+        Check(BodyIsPiece(body: Piece(0), piece: true)),     // still a body: it never settled in the hold
+        Check(CrateMoved(min: 3)),                            // it rattled about the hold (9.1 px measured)
+        Check(CratesPutBack(min: 0, max: 0)),
+        Check(Pieces(min: 3, max: 3)),                        // ship, crate, chunk
+        Check(MaterialTotal),
+        Screenshot("tumbling with its cargo"),
+    ],
+)

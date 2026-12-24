@@ -96,6 +96,36 @@ pub fn settings_file() -> Option<PathBuf> {
     args.get(i + 1).map(PathBuf::from)
 }
 
+/// The key that gets this window its own player number back in a game it joined before (HS-0, `sa_net` `people.rs`):
+/// 32 letters and digits in a small file beside the settings file (`settings.person`; the second window's is
+/// `settings-guest.person`), made the first time it is needed. Delete the file to be someone new. If it can't be read
+/// or written the window plays as a stranger, and says so.
+pub fn person_key() -> sa_net::PersonKey {
+    let path = crate::agent::settings_path().with_extension("person");
+    match read_or_make_key(&path) {
+        Ok(key) => key,
+        Err(e) => {
+            eprintln!("{}: {e}; joining as a new player this time", path.display());
+            0
+        }
+    }
+}
+
+/// The key in `path`, or a new one written there. A file that holds something else is left alone (an error).
+fn read_or_make_key(path: &std::path::Path) -> Result<sa_net::PersonKey, String> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => {
+            u128::from_str_radix(text.trim(), 16).map_err(|e| format!("isn't a player key ({e})"))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let key = sa_client::session::new_person_key();
+            std::fs::write(path, format!("{key:032x}\n")).map_err(|e| e.to_string())?;
+            Ok(key)
+        }
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 /// `127.0.0.1:7777`, `127.0.0.1`, `7790` or nothing → an address, the missing parts from the settings.
 fn join_address(text: &str, address: &str, port: u16) -> Result<SocketAddr, String> {
     let (ip, port) = match text.rsplit_once(':') {
@@ -421,6 +451,11 @@ fn net_settings(ui: &mut Ui, t: &sa_server::Tuning, cmds: &mut Vec<DebugCmd>) {
     row(ui, t, "net.guest_spawn", cmds);
     row(ui, t, "net.budget_own_view", cmds);
     row(ui, t, "net.guests_can_debug", cmds);
+    // HS-0: how often a guest hears where the others are.
+    row(ui, t, "net.all_players_every_tick", cmds);
+    row(ui, t, "net.players_near_most", cmds);
+    row(ui, t, "net.players_crowd_every", cmds);
+    row(ui, t, "net.players_far_every", cmds);
 }
 
 /// A guest's "Joining… 63%" or "The host has left" (with "Esc quits"), big in the middle of the window.
@@ -451,7 +486,7 @@ pub fn draw_banner(session: &Session) {
 
 /// A guest that couldn't even start joining (a bad address, no socket): say why and stop.
 pub fn join_or_exit(scenario_dir: PathBuf, addr: SocketAddr) -> Session {
-    match Session::join_udp(scenario_dir, build_name(), addr) {
+    match Session::join_udp(scenario_dir, build_name(), person_key(), addr) {
         Ok(s) => s,
         Err(e) => {
             eprintln!("couldn't join {addr}: {e}");
@@ -463,6 +498,20 @@ pub fn join_or_exit(scenario_dir: PathBuf, addr: SocketAddr) -> Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// HS-0: the key is made once and stays; a file that isn't one is never overwritten.
+    #[test]
+    fn a_window_keeps_its_player_key() {
+        let name = format!("sa-person-test-{}.person", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        let first = read_or_make_key(&path).unwrap();
+        assert_ne!(first, 0);
+        assert_eq!(read_or_make_key(&path), Ok(first));
+        std::fs::write(&path, "my notes").unwrap();
+        assert!(read_or_make_key(&path).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "my notes");
+        std::fs::remove_file(&path).unwrap();
+    }
 
     /// Fix run 12 (E-0069): a build from an agent's worktree copy says so at the end of its title; the main
     /// checkout's title is unchanged.

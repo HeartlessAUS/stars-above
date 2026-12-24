@@ -55,7 +55,10 @@ impl Server {
     /// One ship's part of the section, or None if nothing about it needs saving.
     fn ship_rooms_to_save(&self, id: u32, rooms: &ShipRooms) -> Option<ShipRoomsSave> {
         let water = self.floating.water.get(&id);
-        if water.is_none() && self.rooms_match_picture(id, rooms) {
+        // Ship tests S4: the roll its water and cargo lie under. A body that has one is saved, or its sand would lie
+        // under the hull's own roll after a load. With the share at 0 only water has a roll, as before.
+        let roll = self.floating.room_roll(id);
+        if water.is_none() && roll.is_none() && self.rooms_match_picture(id, rooms) {
             return None;
         }
         let (w, h) = rooms.size();
@@ -67,7 +70,7 @@ impl Server {
             kinds: runs_of(&rooms.kinds()),
             rooms: runs_of(rooms.room_map()),
             water: water.counts,
-            lag_angle: water.lag_angle,
+            lag_angle: roll.unwrap_or(0.0),
             changed: water.changed,
             carry: (water.carry.iter())
                 .map(|(&(room, side), &px)| (room, side_to_save(side), px))
@@ -141,13 +144,20 @@ impl Server {
         self.floating.rooms.insert(sh.id, rooms);
         let water = ShipWater {
             counts: sh.water.clone(),
-            lag_angle: sh.lag_angle,
             changed: sh.changed,
             carry: (sh.carry.iter())
                 .map(|&(room, side, px)| ((room, side_from_save(side)), px))
                 .collect(),
+            ..ShipWater::default()
         };
-        self.floating.water.insert(sh.id, water);
+        // Ship tests S4: a dry ship gets no water record back, only the roll its sand (if any) lies under: a record
+        // would make its openings follow a roll of 0 for a moment, where the saved game followed the hull's own. WHY
+        // only with the share above 0: at 0 a load does exactly what it did before.
+        let dry = water == ShipWater::default() && self.tuning.floating.thrust_share() > 0.0;
+        self.floating.set_room_roll(sh.id, sh.lag_angle);
+        if !dry {
+            self.floating.water.insert(sh.id, water);
+        }
         self.refresh_room_mask(sh.id);
         self.room_map_changed(sh.id); // guests are told the restored room map (`room_news.rs`)
         Ok(())

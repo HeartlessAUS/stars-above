@@ -30,6 +30,26 @@ pub fn detectors(s: &Settings) -> DetectorSettings {
         float_spin_turns: s.float("dev.float_spin_turns").max(0.1), // fix run 10a (#13)
         follow_gravity: s.bool("dev.detectors_follow_gravity"), // gravity everywhere S2 (#12's window)
         float_depth_pts: s.float("dev.float_depth_pts").max(1.0), // gravity everywhere S1 (#15)
+        aboard_lift_px: s.float("dev.aboard_lift_px").max(1.0), // fix run 15 (#16)
+        water_held_rows: s.int("dev.water_held_rows").clamp(1, 22) as u32, // fix run 15 (#18)
+        aboard_box_turned: s.bool("dev.aboard_box_turned"),     // fix run 18 (#2, E-0098)
+        // Plan G-0056 (#19): seconds → ticks (60 a second).
+        cargo_stuck_ticks: (s.float("dev.cargo_stuck_s").clamp(0.5, 30.0) * 60.0).round() as u32,
+        keel_world_down: s.bool("dev.keel_world_down"), // fix run 19 (#3, E-0101/E-0102)
+        keel_real_hull: s.bool("dev.keel_real_hull"),   // fix run 22 (#3)
+        // I-0161 run 2 S1 (#21, #22)
+        grains_stop_ticks: s.int("dev.grains_stop_ticks").clamp(1, 30) as u32,
+        grains_stop_keep_pct: s.float("dev.grains_stop_keep_pct").clamp(1.0, 90.0),
+        pinned_ticks: s.int("dev.pinned_ticks").clamp(10, 600) as u32,
+        pinned_move_px: s.float("dev.pinned_move_px").max(0.1),
+        pinned_grains_px: s.int("dev.pinned_grains_px").clamp(1, 512) as u32,
+        // I-0161 run 2 S2 (#33, #34)
+        settled_stop_keep_pct: s.float("dev.settled_stop_keep_pct").clamp(1.0, 90.0),
+        rattle_ticks: s.int("dev.rattle_ticks").clamp(60, 6_000) as u32,
+        room_swings: s.int("dev.room_swings").clamp(2, 100) as u32, // ship tests S4 (#27)
+        // I-0161 run 2 S3 (#30)
+        water_bounce_ticks: s.int("dev.water_bounce_ticks").clamp(1, 30) as u32,
+        water_bounce_pct: s.float("dev.water_bounce_pct").clamp(5.0, 100.0),
     }
 }
 

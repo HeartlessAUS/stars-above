@@ -110,6 +110,11 @@ pub enum Command {
     },
     /// Driver only: close the window.
     Quit,
+    /// Stage 1b: dig the nearest boat's hull BELOW the waterline (`hull.rs` finds the spot) and hold dig there for
+    /// `ticks` (`None` = the `dev.dumby_dig_hull_ticks` setting, 70). Appended last so older lines keep their place.
+    DigHull {
+        ticks: Option<u32>,
+    },
 }
 
 impl Command {
@@ -134,6 +139,7 @@ impl Command {
             Command::View => "view",
             Command::Label { .. } => "label",
             Command::Quit => "quit",
+            Command::DigHull { .. } => "dig_hull",
         }
     }
 }
@@ -205,13 +211,15 @@ pub fn parse(line: &str, max_ticks: u32) -> Result<Command, String> {
         ("reset", []) => Ok(Command::Reset),
         ("view", []) => Ok(Command::View),
         ("quit", []) => Ok(Command::Quit),
+        ("dig_hull", []) => Ok(Command::DigHull { ticks: None }),
+        ("dig_hull", [n]) => Ok(Command::DigHull { ticks: Some(t(n)?) }),
         (v, _) if KNOWN.contains(&v) => Err(format!("{v}: wrong numbers or words ({})", usage(v))),
         (v, _) => Err(format!("unknown action '{v}'")),
     }
 }
 
 /// Every verb, for the "wrong arguments" message.
-const KNOWN: [&str; 18] = [
+const KNOWN: [&str; 19] = [
     "walk_to",
     "walk",
     "jump",
@@ -230,6 +238,7 @@ const KNOWN: [&str; 18] = [
     "view",
     "label",
     "quit",
+    "dig_hull",
 ];
 
 /// How a verb is written (shown when its arguments are wrong).
@@ -246,6 +255,7 @@ fn usage(verb: &str) -> &'static str {
         "tilt" => "tilt left|right <ticks>",
         "drop_block" => "drop_block <dx> [material]",
         "wait" => "wait <ticks>",
+        "dig_hull" => "dig_hull [ticks]",
         _ => "no arguments",
     }
 }
@@ -422,6 +432,10 @@ mod tests {
         assert_eq!(ok("reset"), Command::Reset);
         assert_eq!(ok("view"), Command::View);
         assert_eq!(ok("quit"), Command::Quit);
+        assert_eq!(ok("dig_hull"), Command::DigHull { ticks: None });
+        assert_eq!(ok("dig_hull 90"), Command::DigHull { ticks: Some(90) });
+        assert!(refused("dig_hull 0").contains("out of range"));
+        assert!(refused("dig_hull 1 2").contains("wrong numbers"));
     }
 
     #[test]

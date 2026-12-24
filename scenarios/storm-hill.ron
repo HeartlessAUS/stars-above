@@ -1,0 +1,33 @@
+// A dev scenario: how a test session starts. Edit freely; every field is optional.
+// Fields: title, description, seed, start_block_x, start_block_y (blocks from the top; leave out = on the
+// ground), zoom (0.25, 0.5, 1, 2, 3, 4, 6, 8), gravity (in g, 1.0 = Earth), structures (M3), weather (Spike 1 M4: calm,
+// breezy, windy, drizzle, storm, heavy_storm, or auto = from the seed).
+// Start it with:  run.cmd --scenario storm-hill
+//
+// STORM HILL (Spike 1 M4): gentle grass country with a wide patch of long grass, in a storm from the first moment.
+//
+//      shed (a roof on two posts)      wall        you, in the long grass
+//        +--------+                     ##             o               _______
+//   _____|________|_____________________##____________________________/
+//                                              <-- the wind
+//
+// Look for: gusts rolling over the field as pale waves; still grass behind the wall and under the roof; rain that
+// stops at the roof. F5 > Wind > Weather changes the weather: the bigger the change, the longer it takes (a storm needs
+// two minutes to calm down). Try the heavy storm and the drizzle too.
+#![enable(implicit_some)]
+(
+    title: "Storm hill (long grass in a storm)",
+    category: "Weather",
+    tags: ["spike-1", "M4"],
+    description: "Spike 1 M4: grass country in a storm: gusts roll over a wide patch of long grass; a shed and a wall to shelter by. F5 > Wind changes the weather and the grass.",
+    seed: 45,
+    start_block_x: 196,
+    zoom: 3,
+    weather: storm,
+    structures: [
+        (material: "stone", x: -48, y: -2, w: 14, h: 1),     // the shed's roof
+        (material: "stone", x: -48, y: -1, w: 1, h: 10),     // its posts, down into the ground
+        (material: "stone", x: -35, y: -1, w: 1, h: 10),
+        (material: "stone", x: -11, y: -5, w: 2, h: 9),      // a wall to stand behind
+    ],
+)

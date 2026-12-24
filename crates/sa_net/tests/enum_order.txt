@@ -277,3 +277,14 @@ PlaceTool 3 PlaceBack
 ServerMsg 22 Collected
 FloatGravityModel 0 Real
 FloatGravityModel 1 Arcade
+FloatingCmd 6 FillCargo
+CargoGrain 0 Sand
+CargoGrain 1 Gravel
+CargoGrain 2 DirtCrumbs
+CargoGrain 3 StoneCrumbs
+ServerMsg 23 RoomCargo
+DebugCmd 83 Wind
+WindCmd 0 AddSource
+WindCmd 1 ClearSources
+SpaceCmd 22 ShipAccel
+WindCmd 2 SkipChange

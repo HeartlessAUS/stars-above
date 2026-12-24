@@ -1,0 +1,30 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- wind-jump-sheltered      (no window, PASS/FAIL)
+//
+// Spike 1 M4 slice 2, a guard: close behind a tall wall there is next to no wind, so a jump there lands where it began,
+// in a heavy storm too. (Slice 2b: it was an ordinary storm, which moves nobody any more, so this proved nothing.)
+#![enable(implicit_some)]
+(
+    title: "A jump behind a wall lands where it began",
+    description: "Spike 1 M4 slice 2: wind-yard, a heavy storm of 200 px/s: standing against the wall's sheltered side, a jump lands within 1 px of where it began.",
+    scenario: "wind-yard",
+    steps: [
+        Debug(Set(key: "weather.change_s", value: Float(0.0))),
+        Debug(Set(key: "weather.heavy", value: Float(200.0))),
+        Debug(Set(key: "weather.force", value: Choice("HeavyStorm"))),
+        Hold(Right),
+        Wait(60),                                              // up against the wall
+        Release(Right),
+        Wait(30),
+        Mark("jump"),
+        Hold(Jump),
+        Wait(12),
+        Release(Jump),
+        Wait(48),
+        Check(OnGround(true)),
+        Check(MovedX(min: -1, max: 1)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+        Check(Suspicious(max: 0)),
+    ],
+)

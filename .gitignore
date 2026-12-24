@@ -9,6 +9,8 @@ Thumbs.db
 # each bug report keeps beside its issue note.
 /settings.ron
 /settings.ron.tmp
+# The keys that get you your own player number back in a friend's game (HS-0); yours alone.
+/*.person
 # Bug reports the game writes when there is no notes/ folder (report_key=on): recordings of real play stay private.
 /reports/
 # Your saved worlds (M6: written by the game when you quit; never published, never committed)

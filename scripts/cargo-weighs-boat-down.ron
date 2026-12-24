@@ -1,0 +1,37 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- cargo-weighs-boat-down      (no window, PASS/FAIL)
+// In the agent window (screenshots in target/agent/shots/cargo-weighs-boat-down/):
+//   cargo run --profile play -p mq_client -- --agent --script cargo-weighs-boat-down
+//
+// Room cargo slice 2 (plan G-0056, pass criterion 5): cargo weighs the boat down. cargo-lab's boat settles in the
+// basin (10 s); the FillCargo tool then puts 288 px of dirt crumbs in each hold (576 px = 13.5 kg, a cabin's worth,
+// split so the boat stays level), and 10 s later the boat lies lower in the water. Fail-first: before slice 2 (or
+// with `cargo.weight` off: `cargo-weight-off`) the grains weigh nothing and the boat doesn't move.
+#![enable(implicit_some)]
+(
+    title: "A boat with 576 px of dirt in its holds sits lower (room cargo weight)",
+    description: "Room cargo slice 2 (plan G-0056): cargo-lab's boat settles, then 288 px of dirt crumbs go into each hold (576 px, 13.5 kg). 10 s later the boat lies measurably lower and level; the cargo weighs what its material says; nothing made or lost.",
+    scenario: "cargo-lab",
+    steps: [
+        Wait(600),                                            // the boat drops in and settles (10 s)
+        Screenshot("the boat floating empty"),
+        Check(Submerged(body: Ship, min_pct: 62, max_pct: 70)), // measured 65.8% before the fill
+        Mark("fill"),
+        Debug(Floating(FillCargo(ship: 0, room: 2, grain: DirtCrumbs, px: 288))),
+        Debug(Floating(FillCargo(ship: 0, room: 3, grain: DirtCrumbs, px: 288))),
+        Wait(600),
+        Screenshot("the boat with dirt in its holds, lower in the water"),
+        Check(BodyCargo(body: Ship, min: 576, max: 576)),
+        Check(CargoKg(body: Ship, min: 13.0, max: 14.0)),     // 576 × 1.5 ÷ 64 = 13.5 kg
+        // Measured 23 Dec (slice 2): 3.5 px lower in the world and 76.1% under (65.8% before). 13.5 kg is 864 px of
+        // water: spread under the 136 px wide boat that is 6.4 px deeper in the water, as the plan worked out ("about
+        // 6 px"); the basin is small, so its water rises about 3 px round the boat, and the world drop is the
+        // difference. With `cargo.weight` off (cargo-weight-off): -0.1 px, 65.0%.
+        Check(ShipMovedY(min: 2.5, max: 4.5)),
+        Check(Submerged(body: Ship, min_pct: 73, max_pct: 80)),
+        Check(ShipTilt(min: -3, max: 3)),
+        Check(CargoMisplaced(max: 0)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

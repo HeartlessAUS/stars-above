@@ -56,6 +56,10 @@ pub mod support;
 mod zone_tests;
 // Spike 1 M2 (G-0023): bodies that level, and falling water that speeds up (behind the `water.model` switch).
 pub mod water;
+// Room cargo (plan G-0056, slice 1): loose grains carried inside a body's rooms, with the ground's sand rules.
+pub mod cargo;
+// Spike 1 M4 (slice 1): the wind and the weather, one formula everything asks. Nothing is pushed by it yet.
+pub mod wind;
 
 pub use mask::PixelMask;
 pub use sky::{SkySimState, sky_row_middle_y};
@@ -120,6 +124,15 @@ pub struct SimTuning {
     /// they only pack. WHY: those pixels came out of the world's own rock, and "nothing made or lost" must hold for
     /// them (Spike 0). Off: the M3 rule, any landed crumb of a fading material may fade (⚠ rubble can vanish).
     pub only_mining_crumbs_fade: bool,
+    /// Fix run 15 (E-0090; `motion/liquid.rs` `past_player`): water that a player's box stops (with `water_displace`
+    /// on, the box is solid to water) may flow THROUGH the box to the free space just past it on the same row, when
+    /// it would flow there anyway (a drop beyond, or water pressing from above). On (default): a player never holds
+    /// back water like a wall. Off: before fix run 15, water stood against a player's side, up to their head.
+    pub water_past_players: bool,
+    /// Fix run 15 (E-0087, E-0091; `motion.rs` `water_aside`): a grain falling from the air into water pushes the
+    /// water pixel aside (beside it, or diagonally below) instead of swapping it up on top of itself. On (default):
+    /// water no longer rides up a gravel or crumb pile poured into it. Off: before fix run 15 (a plain swap).
+    pub powder_moves_water_aside: bool,
 }
 
 impl Default for SimTuning {
@@ -139,6 +152,8 @@ impl Default for SimTuning {
             pack_fills_cell: false,
             crumb_fade_s: 60.0,
             only_mining_crumbs_fade: true,
+            water_past_players: true,       // fix run 15 (E-0090)
+            powder_moves_water_aside: true, // fix run 15 (E-0087, E-0091)
         }
     }
 }
@@ -204,6 +219,9 @@ pub struct SimStats {
     /// Spike 1 M3 run 5b: rows of still water skipped whole in the last step (`motion/still_rows.rs`). Exactly
     /// repeatable; says how much of the step the shortcut saved.
     pub still_rows: usize,
+    /// Fix run 15 (E-0087, E-0091): water pixels a grain falling into water pushed aside in the last step
+    /// (`sim.powder_moves_water_aside`), instead of lifting them on top of itself.
+    pub water_aside: usize,
 }
 
 /// The simulation zone for the next step (Spike 1 M0, D2; idea I-0075): chunks near ANY player step every tick;
@@ -293,6 +311,14 @@ pub struct Sim {
     /// mining crumbs are kept from fading (A-bg2: while collection is on).
     pack_after_ticks: u64,
     keep_mining_crumbs: bool,
+    /// E-0099: far chunks whose water body was due to level on the tick they stepped but couldn't, because its numbers
+    /// were stale (a chunk of it still waited for a rescan: on a far tick the whole sea moves at once, more chunks
+    /// than `water.rescans_per_tick`). The body levels on the first later tick its numbers are fresh. WHY: the old
+    /// rule ("level only when an end steps NOW") met the waiting rule on exactly the same ticks, so a moving sea far
+    /// from every player never levelled at all. Each entry is dropped when its chunk steps again (decided afresh then),
+    /// so it lives at most until the next far tick; with no zone (or near players) the set stays empty. Not saved: a
+    /// save made in between only loses that one late level.
+    level_owed: BTreeSet<usize>,
 }
 
 impl Sim {
@@ -320,6 +346,7 @@ impl Sim {
             pack_waits: BTreeMap::new(),
             pack_after_ticks: 0,
             keep_mining_crumbs: false,
+            level_owed: BTreeSet::new(),
         }
     }
 

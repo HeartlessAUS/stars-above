@@ -115,6 +115,17 @@ pub const FLOAT_DRAG: LawRow = LawRow {
     at: "floating/buoyancy.rs, floating/tuning.rs drag_factor, physics/float.rs",
 };
 
+/// Fix run 14 (E-0076): the speed under which Rapier lets a floating body fall asleep (0.05 m/s), × √g with the same
+/// switch as the water drag (`floating.drag_follows_gravity`): a bob's speeds shrink with √g, so with Earth's sleep
+/// speed the Moon's boat fell asleep after one bob and stopped.
+pub const FLOAT_SLEEP: LawRow = LawRow {
+    system: "floating bodies fall asleep (Rapier's sleep speed)",
+    at_1g: "0.05 m/s",
+    law: Law::SqrtG,
+    follows: Follows::Setting("floating.drag_follows_gravity (fix run 14; real model only)"),
+    at: "physics/float.rs (FloatPlan::sleep_scale), floating/buoyancy.rs",
+};
+
 /// Gravity everywhere S1: the room water's slosh lag, × 1/√g while `floating.slosh_follows_gravity` is on (its
 /// default): water runs across a tilting hold slower on a light planet.
 pub const SLOSH_LAG: LawRow = LawRow {
@@ -123,6 +134,16 @@ pub const SLOSH_LAG: LawRow = LawRow {
     law: Law::InvSqrtG,
     follows: Follows::Setting("floating.slosh_follows_gravity (S1)"),
     at: "floating/room_water.rs, floating/tuning.rs slosh_lag_here",
+};
+
+/// Ship tests S4: the acceleration under which a body's room water and cargo feel no push, × g: a boat bobs with a share
+/// of the planet's pull, so on a heavy planet the same bob is that much harder.
+pub const ROOM_FEEL_MIN: LawRow = LawRow {
+    system: "room water ignores small pushes (0.2 g)",
+    at_1g: "0.2 g",
+    law: Law::TimesG,
+    follows: Follows::Now,
+    at: "floating/room_down.rs, floating/tuning.rs feel_min_here",
 };
 
 /// Every system that should feel gravity, in one place (the gravity-everywhere plan's audit). The next agent adding a
@@ -232,6 +253,7 @@ pub const LAWS: &[LawRow] = &[
         at: "physics/float.rs (real model; ⚠ arcade: floating.gravity_model, × 1/planet g)",
     },
     FLOAT_DRAG,
+    FLOAT_SLEEP,
     LawRow {
         system: "flooding (Torricelli)",
         at_1g: "the live pull",
@@ -272,7 +294,60 @@ pub const LAWS: &[LawRow] = &[
         at: "crumble/",
     },
     WATER_TOWER,
+    PLOUGH_SPEED,
+    KNOCK_SPEED,
+    BOUNCE_SPEED,
+    MEET_SPEED,
+    // Spike 1 M4: the wind's numbers (`wind/laws.rs`; the last three wait for slice 3).
+    crate::wind::laws::WIND_SPEED,
+    crate::wind::laws::WIND_PUSH,
+    crate::wind::laws::WIND_WAKE,
+    crate::wind::laws::WIND_LIFT,
+    crate::wind::laws::WIND_HOP,
+    crate::wind::laws::WIND_WAVES_CALM,
+    ROOM_FEEL_MIN, // ship tests S4
 ];
+
+/// I-0161 run 2 S3 (plan G-0058): faster than this, a body pays for the water it hits by its mass and the plain water
+/// drag stops growing. × √g with the water drag's own switch: a body dropped from the same height hits √g as fast, and
+/// the drag it takes over from is × √g too, so the two always meet at the same place.
+pub const MEET_SPEED: LawRow = LawRow {
+    system: "water meet speed (floating.meet_speed 120)",
+    at_1g: "120 px/s",
+    law: Law::SqrtG,
+    follows: Follows::Setting("floating.drag_follows_gravity (I-0161 run 2 S3; real model only)"),
+    at: "meet.rs water_meet_speed_at, physics/float.rs, crumble/plough.rs",
+};
+
+/// I-0161 run 2 S1 (plan G-0058): a body must be faster than this to dent and fling loose grains (below it they are
+/// ground). × √g like the splash speed: a body dropped from the same height hits √g as fast.
+pub const PLOUGH_SPEED: LawRow = LawRow {
+    system: "plough speed (bodies.plough_speed 300)",
+    at_1g: "300 px/s",
+    law: Law::SqrtG,
+    follows: Follows::Setting("bodies.plough_follows_gravity (I-0161 run 2 S1)"),
+    at: "physics/plough.rs, crumble/plough.rs",
+};
+
+/// I-0161 run 2 S2 (plan G-0058): a body must be faster than this to knock settled debris loose. × √g: it is about a
+/// fall of one block, and a body falling a block hits √g as fast.
+pub const KNOCK_SPEED: LawRow = LawRow {
+    system: "knock speed (bodies.knock_speed 120)",
+    at_1g: "120 px/s",
+    law: Law::SqrtG,
+    follows: Follows::Setting("bodies.plough_follows_gravity (I-0161 run 2 S2)"),
+    at: "crumble/knock.rs",
+};
+
+/// I-0161 run 2 S2: two bodies must close faster than this to bounce off each other. × √g: a small drop between two
+/// resting bodies (the thing that must not rattle) ends √g as fast.
+pub const BOUNCE_SPEED: LawRow = LawRow {
+    system: "bounce speed (bodies.bounce_speed 120)",
+    at_1g: "120 px/s",
+    law: Law::SqrtG,
+    follows: Follows::Setting("bodies.plough_follows_gravity (I-0161 run 2 S2)"),
+    at: "physics/bounce.rs",
+};
 
 // ---- Gravity everywhere S2 (the water surface): the rows S2 switches on, each behind a setting (on by default).
 //      Their systems ask `scale_when(&ROW, setting)`, so the table and the code can't disagree. ----
@@ -461,6 +536,37 @@ impl Tuning {
     pub fn gravity_planet(&self) -> GravityHere {
         GravityHere::from_pull(self, self.gravity * self.planet_g)
     }
+
+    /// I-0161 run 2 S1: the plough speed on this planet (px/s): `bodies.plough_speed`, × √g with
+    /// `bodies.plough_follows_gravity` ([`PLOUGH_SPEED`]); exactly the setting at 1 g.
+    pub fn plough_speed_here(&self) -> f64 {
+        let b = &self.bodies;
+        b.plough_speed
+            * self
+                .gravity_planet()
+                .scale_when(&PLOUGH_SPEED, b.plough_follows_gravity)
+    }
+
+    /// I-0161 run 2 S2: the knock speed on this planet (px/s), as [`Tuning::plough_speed_here`] ([`KNOCK_SPEED`]).
+    pub fn knock_speed_here(&self) -> f64 {
+        let b = &self.bodies;
+        b.knock_speed
+            * self
+                .gravity_planet()
+                .scale_when(&KNOCK_SPEED, b.plough_follows_gravity)
+    }
+
+    /// I-0161 run 2 S2: the bounce rule on this planet: the share as set, from the bounce speed × √g ([`BOUNCE_SPEED`]).
+    pub fn bounce_rule(&self) -> crate::physics::BounceRule {
+        let b = &self.bodies;
+        let scale = self
+            .gravity_planet()
+            .scale_when(&BOUNCE_SPEED, b.plough_follows_gravity);
+        crate::physics::BounceRule {
+            share: b.bounce,
+            from_speed: b.bounce_speed * scale,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -552,7 +658,7 @@ mod tests {
     /// both are exactly 1.0 (Earth's fingerprints can't move). Both are in the law table.
     #[test]
     fn setting_rows_follow_their_law_only_when_on() {
-        for row in [FLOAT_DRAG, SLOSH_LAG] {
+        for row in [FLOAT_DRAG, FLOAT_SLEEP, SLOSH_LAG] {
             assert!(LAWS.contains(&row), "{} is in the table", row.system);
             assert!(matches!(row.follows, Follows::Setting(_)));
             for g in SWEEP {

@@ -1,0 +1,40 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- ram-debris-resting
+//
+// Idea I-0161 row 3c (Hearty's N-0052: "fly into … stationary … debris … debris gains momentum in same direction,
+// steals from ship depending on size"). Scenario ship-ram-debris: after 4 s the small planks block (0.7 kg) has landed
+// on the floor and settled into ground; the tiny ship (about 46 kg) is thrown right at 400 px/s skimming 6 px over the
+// floor into it (air drag off). Hearty's rule: a block that small is knocked along and the ship keeps nearly all its
+// speed.
+//
+// Before run 2's slice S2 this was an expected failure: the ship hit a 1-block bump of planks ground and stopped dead
+// (-19 px/s, then 0). Now the settled block is remembered as debris and broken loose (`crumble/knock.rs`).
+//
+// WHY the ship's speed is checked 9 ticks after the throw, not 30 as it was while this failed: later it runs into two
+// other things. It touches the floor in the same tick as the block and slides (about 4.4 px/s lost a tick), and from
+// tick 13 it pushes against YOU, standing in its way at the start point. Measured: 400 until the hit, 316 right after
+// it. The same throw to the left, with no block there, gives 330 after touching down, so the block itself takes 14 px/s
+// (4%) and the floor 70. The limit (300) is the one the failing script had.
+#![enable(implicit_some)]
+(
+    title: "A ship skimming into a small resting block knocks it along",
+    description: "I-0161 row 3c, resting debris: once the small planks block has landed and settled, the tiny ship skims into it at 400 px/s: exactly one settled piece is knocked loose, its spot is empty, and right after the hit the ship still does at least 300 px/s.",
+    scenario: "ship-ram-debris",
+    steps: [
+        Debug(Space(AirDrag(0.0))),
+        Wait(240),                                            // both blocks have landed (and settled)
+        Check(BodyIsPiece(body: Piece(0), piece: false)),     // the small one is ground now
+        Check(CountAround(what: Material("crate"), dx: -36, dy: -4, rx: 8, ry: 4, min: 64, max: 64, from: Start)),
+        Debug(Space(PlaceShip(-8.0, 400.0, 0.0))),           // skimming 6 px over the floor
+        Wait(1),
+        Mark("thrown"),
+        Wait(8),
+        Check(KnockedLoose(min: 1, max: 1)),
+        Check(BodySpeedX(body: Ship, min: 300, max: 600)),    // 312 (stopped dead before S2)
+        Screenshot("knocking a settled block along"),
+        Wait(22),
+        Check(CountAround(what: Material("crate"), dx: -36, dy: -4, rx: 8, ry: 4, min: 0, max: 16, from: Start)),  // 0 (64 before S2)
+        Check(MomentumLedger(max_err: 0.000001)),
+        Check(MaterialTotal),
+    ],
+)

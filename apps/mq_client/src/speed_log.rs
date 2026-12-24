@@ -126,13 +126,18 @@ pub enum Part {
     /// (`graphics.reuse_piece_pictures`), this frame.
     TurnedTexturesNew,
     TurnedTexturesReused,
+    /// Spike 1 M4 slice 4: µs working out grass, rain, streaks and the window's own wind (`weather_view.rs`), drawing
+    /// the grass, and drawing the rest of the weather and the sky.
+    WindLooksUs,
+    GrassDrawUs,
+    WeatherDrawUs,
 }
 
 impl Part {
     /// How many parts there are (the CSV's last columns).
-    pub const COUNT: usize = 26;
+    pub const COUNT: usize = 29;
     /// The CSV column names, in order.
-    pub const NAMES: &str = "layer_particles_us,layer_waves_us,layer_pieces_us,layer_ships_us,layer_glow_us,layer_others_us,layer_player_us,piece_textures,piece_texture_px,underlays,pockets,pockets_us,underlays_us,turned_us,turn_cpu_us,piece_texture_us,turn_stale,turn_late_frames,turn_worker_us,pockets_reused,pockets_search_us,pockets_upload_us,piece_bytes_us,piece_textures_reused,turned_textures_new,turned_textures_reused";
+    pub const NAMES: &str = "layer_particles_us,layer_waves_us,layer_pieces_us,layer_ships_us,layer_glow_us,layer_others_us,layer_player_us,piece_textures,piece_texture_px,underlays,pockets,pockets_us,underlays_us,turned_us,turn_cpu_us,piece_texture_us,turn_stale,turn_late_frames,turn_worker_us,pockets_reused,pockets_search_us,pockets_upload_us,piece_bytes_us,piece_textures_reused,turned_textures_new,turned_textures_reused,wind_looks_us,grass_draw_us,weather_draw_us";
 
     /// The part that times drawing moving layer `l`.
     pub fn of_layer(l: sa_client::look::ground_first::Layer) -> Part {
@@ -163,6 +168,11 @@ pub fn note_part(part: Part, v: u64) {
         a[part as usize] += v;
         p.set(a);
     });
+}
+
+/// Spike 1 M4 slice 4: [`note_part`] with the µs since `started`.
+pub fn note_us(part: Part, started: Instant) {
+    note_part(part, started.elapsed().as_micros() as u64);
 }
 
 /// This frame's parts, and start again from zero.
@@ -254,7 +264,10 @@ impl SpeedLog {
         r.server_us += cost.total_us as u64;
         r.water_us += cost.of(TickPart::Water) as u64;
         r.waves_us += cost.of(TickPart::Waves) as u64;
-        r.float_us += (cost.of(TickPart::FloatBefore) + cost.of(TickPart::FloatAfter)) as u64;
+        // Plan G-0045 slice 5: the room finder has its own part now; it still counts as floating work here.
+        r.float_us += (cost.of(TickPart::FloatBefore)
+            + cost.of(TickPart::FloatAfter)
+            + cost.of(TickPart::Rooms)) as u64;
     }
 
     /// Call when the frame's drawing commands are all built (before macroquad hands them to the GPU), with this

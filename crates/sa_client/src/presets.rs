@@ -230,6 +230,7 @@ mod tests {
         expected.water.splashes_follow_gravity = false;
         expected.floating.drag_follows_gravity = false;
         expected.floating.slosh_follows_gravity = false;
+        expected.bodies.plough_follows_gravity = false; // I-0161 run 2 S1: the plough speed's law
         assert_eq!(t, expected);
     }
 }

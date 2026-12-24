@@ -1,0 +1,46 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- hold-bodies-open-bottom-flies
+//
+// Idea I-0161 row 2, loose bodies inside (Hearty, 23 Dec: "… fall out of an open bottom"). Scenario ship-hold-bodies:
+// you fly the tiny ship (its crate and a stone chunk in the hold) 1 s straight up, then the hold's floor is cut open
+// under them (2 blocks, 16 px; the test tool works in the air, so the pad can't hold them in). Hearty's rule: both
+// fall out and land on the pad below.
+//
+// What happens today (measured 23 Dec, run 1): the stone chunk falls out (right). The crate falls out too, but the
+// crate safety net (`sa_server` `ship/crates.rs`) sees its middle leave the ship's rectangle and puts it back in the
+// hold, again and again: 3 times in the first half second, 14 over a longer flight.
+// XFAIL (an M3 bug): the safety net was made for crates thrown out THROUGH a solid hull by a crash; it doesn't know a
+// hold can have a hole, so a crate can never leave a holed ship. (Parked on the pad, a chunk over a floor hole rests on
+// the pad's stone through the hole and settles into pixels there, inside the ship's outline: why the hole is cut in the
+// air here.)
+#![enable(implicit_some)]
+(
+    title: "A crate and a stone chunk fall out of a ship's hold when its floor is opened in flight",
+    description: "I-0161 row 2, bodies and an open bottom: the tiny ship climbs with its crate and a stone chunk in the hold, then the hold's floor is cut open: both should fall out and land below; the crate safety net shouldn't pull the crate back. XFAIL: the safety net puts the crate back in the hold every time it falls out.",
+    scenario: "ship-hold-bodies",
+    // Fix run 17 (E-0095, `ship/crates.rs`): PASS: the crate falls out through the hole and is let go (put back 0
+    // times). `floating.crate_net_hull_only` off gives back the XFAIL (put back 3 times).
+    steps: [
+        Wait(30),
+        Hold(Right), Wait(60), Release(Right),
+        Hold(Interact), Wait(1), Release(Interact), Wait(1),
+        Check(RidingShip(true)),
+        ShipControls(Mouse), Aim(0, -300),
+        Mark("lift"),
+        Hold(Thrust), Wait(60),
+        Check(ShipMovedY(min: -9999, max: -80)),
+        Check(PieceInside(inner: Crate, outer: Ship)),
+        Check(BodyInShip(body: Piece(0), inside: true)),
+        Debug(Floating(OpenHole(ship: 0, bx: 4, by: 4))),    // the hold's floor, under the crate and the chunk
+        Debug(Floating(OpenHole(ship: 0, bx: 5, by: 4))),
+        Mark("holed"),
+        Wait(30),
+        Check(BodyInShip(body: Piece(0), inside: false)),    // the chunk fell out (right today)
+        Check(CratesPutBack(min: 0, max: 0)),                // FAILS today: the net put the crate back (3 times)
+        Check(FlightLogged("a crate fell out of its ship through an opening")), // fix run 17: let go, and said so
+        Release(Thrust),
+        Wait(180),
+        Check(MaterialTotal),
+        Screenshot("the chunk fell, the crate didn't"),
+    ],
+)

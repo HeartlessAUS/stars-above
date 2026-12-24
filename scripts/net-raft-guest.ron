@@ -1,0 +1,23 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. The GUEST half of the plan G-0045 slice 5 two-window check in the raft lab; start it a few
+// seconds after the host half (commands in net-raft-host.ron's header). Pictures: target/agent/shots/net-raft-guest/.
+// Without a window it plays alone in its own raft lab and passes. Its ticks count from when it has joined (about 20 s
+// after the host window starts), so its pictures fall about 20 s later on the host's clock than their names say.
+#![enable(implicit_some)]
+(
+    title: "Two windows in the raft lab: the guest's half (watch from the quay)",
+    description: "Plan G-0045 slice 5, guest side (--join). The guest stands on the quay and takes a picture every 5 s for 50 s while the host jumps onto the hollow raft and its left room floods: the pictures show the host standing on the guest's own drawing of the raft's deck, the water in its left room (room water news for a body that isn't a ship) and the raft listing.",
+    scenario: "raft-lab",
+    steps: [
+        Wait(300), Screenshot("guest, 05 s"),
+        Wait(300), Screenshot("guest, 10 s"),
+        Wait(300), Screenshot("guest, 15 s"),
+        Wait(300), Screenshot("guest, 20 s"),
+        Wait(300), Screenshot("guest, 25 s"),
+        Wait(300), Screenshot("guest, 30 s"),
+        Wait(300), Screenshot("guest, 35 s"),
+        Wait(300), Screenshot("guest, 40 s"),
+        Wait(300), Screenshot("guest, 45 s"),
+        Wait(300), Screenshot("guest, 50 s"),
+    ],
+)

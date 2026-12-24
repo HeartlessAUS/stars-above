@@ -135,6 +135,29 @@ fn every_floating_row_is_on_the_floating_tab() {
     }
 }
 
+/// Plan G-0045 slice 5 (the F5 rows' final pass): every "one kind of body" row (`bodies.*`) has a hand-made place on
+/// the Floating tab, in its own group ("Rafts, chunks and other bodies"), none left under "More" at the tab's bottom.
+#[test]
+fn every_bodies_row_is_in_the_floating_tabs_bodies_group() {
+    let text = include_str!("../floating_tab.rs");
+    let group = text
+        .split("fn bodies_rows(")
+        .nth(1)
+        .and_then(|rest| rest.split("\n}\n").next())
+        .expect("floating_tab.rs has a bodies_rows group");
+    let placed = keys_named_in(group);
+    for r in tuning_table::rows() {
+        if r.key.starts_with("bodies.") {
+            assert_eq!(r.tab, "Floating", "{} is on the {} tab", r.key, r.tab);
+            assert!(
+                placed.iter().any(|k| k == r.key),
+                "{} isn't in the Floating tab's bodies group",
+                r.key
+            );
+        }
+    }
+}
+
 /// M3 run 6a (F1): the tab rows fit the panel: at most three rows, and every tab's name, at the default UI font's
 /// 7 px a letter (16 px ProggyClean, see `TABS`' comment), fits its button with room to spare.
 #[test]

@@ -6,7 +6,10 @@
 //!   start (`back: true` = only those from back walls; `material` is ignored then).
 //! - `Check(CrumbsFlying(min: 1, max: 9999))`: crumbs being pulled into a player right now.
 //! - `Check(CrumbsRumbled(min: 1, max: 99999))` (I-0162): crumb moves the crumbs rumble made since the start;
-//!   `strays: true` counts mining points it was handed for players who weren't mining instead (always 0).
+//!   `strays: true` counts mining points it was handed for players who weren't mining instead (always 0);
+//!   `far: true` (fix run 15, E-0082) is the furthest px a crumb it moved was from the mining point, since the start.
+//! - `Check(CrumbsPushedAboard(min: 1, max: 99999))` (fix run 15, E-0084): crumbs a ship's motion carried into a
+//!   player aboard that were pushed out of their body since the start; `stuck: true` counts those with nowhere to go.
 //!
 //! The dropped and flying numbers are the server's (the host's session).
 
@@ -91,9 +94,19 @@ pub(crate) fn check(c: &Check, host: &Session, who: Option<&Session>) -> (bool, 
                 format!("CrumbsFlying {min}..{max}: {n} crumbs being pulled into a player"),
             )
         }
-        Check::CrumbsRumbled { min, max, strays } => {
+        Check::CrumbsRumbled {
+            min,
+            max,
+            strays,
+            far,
+        } => {
             let s = host.crumb_stats();
-            let (n, what) = if *strays {
+            let (n, what) = if *far {
+                (
+                    s.rumble_far_px,
+                    "px: the furthest a rumbled crumb was from the mining point",
+                )
+            } else if *strays {
                 (
                     s.rumble_strays,
                     "mining points of players who weren't mining",
@@ -107,6 +120,21 @@ pub(crate) fn check(c: &Check, host: &Session, who: Option<&Session>) -> (bool, 
                     "CrumbsRumbled {min}..{max}: {n} {what} since the start ({} shakes, {} px moved)",
                     s.rumble_shakes, s.rumbled_px
                 ),
+            )
+        }
+        Check::CrumbsPushedAboard { min, max, stuck } => {
+            let a = host.aboard_stats();
+            let (n, what) = if *stuck {
+                (
+                    a.crumbs_stuck,
+                    "crumbs left in a body aboard (nowhere to go)",
+                )
+            } else {
+                (a.crumbs_pushed, "crumbs pushed out of a body aboard")
+            };
+            (
+                (*min..=*max).contains(&n),
+                format!("CrumbsPushedAboard {min}..{max}: {n} {what} since the start"),
             )
         }
         _ => (false, format!("not a crumb check: {c:?}")),

@@ -13,24 +13,51 @@ when none was set; a run at a set gravity is also its own column, "bot at 0.16 g
 per decision, invalid lines (model answers that weren't a menu line),
 reports (pressed by the driver / auto by a detector / Dumby stuck), distinct groups found, groups ONLY this driver
 found, resets (scheduled / chosen). A report is credited to the driver named on its "dumby:" line (every Dumby
-report carries one).
+report carries one). Stage 1b rows: reports the driver filed, and the ones it chose but didn't file (unsupported by
+the view, a repeat, over the cap, inside the 20 s gap), actions not offered (`board` with "can board: no"), and
+each run's 5-minute smoke gate. `--date` defaults to last night (a night keeps its START date: before noon that's
+yesterday); several dates, comma-separated, join a night that an older driver split at midnight.
 """
 
 import argparse
 import datetime as dt
 import json
+import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 PROJECT = HERE.parent.parent
+sys.path.insert(0, str(HERE))
+
+import game  # noqa: E402  (stage 1b: the night's date rule)
 
 
 def load(date):
-    runs_dir = PROJECT / "target" / "dumby" / "runs" / date
-    runs = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(runs_dir.glob("*.summary.json"))]
-    clean_path = PROJECT / "target" / "dumby" / "reports" / date / "clean.json"
-    clean = json.loads(clean_path.read_text(encoding="utf-8")) if clean_path.is_file() else {"groups": []}
+    """The night's run summaries and the cleaner's groups. `date` may name several nights ("2026-12-22,2026-12-23"):
+    stage 1b, for a night from before the one-folder rule, whose runs and reports were split at midnight."""
+    runs, clean = [], {"groups": []}
+    for d in [x.strip() for x in date.split(",") if x.strip()]:
+        runs_dir = PROJECT / "target" / "dumby" / "runs" / d
+        runs += [json.loads(p.read_text(encoding="utf-8")) for p in sorted(runs_dir.glob("*.summary.json"))]
+        clean_path = PROJECT / "target" / "dumby" / "reports" / d / "clean.json"
+        if clean_path.is_file():
+            clean["groups"] += json.loads(clean_path.read_text(encoding="utf-8"))["groups"]
     return runs, clean
+
+
+def total(rs, key):
+    """A stage 1b counter added up over runs, or "-" when no run has it (a run from before stage 1b)."""
+    have = [r[key] for r in rs if key in r]
+    return sum(have) if have else "-"
+
+
+def smoke_row(rs):
+    """Stage 1b: the smoke gate's verdict for each of this driver's runs ("PASS", "ABORT: why", "-": not asked)."""
+    out = []
+    for r in rs:
+        s = r.get("smoke")
+        out.append("-" if not s else ("PASS" if s.get("passed") else "ABORT: " + s.get("why", "")))
+    return "; ".join(out) if out else "-"
 
 
 def gravity_row(rs):
@@ -78,6 +105,14 @@ def columns(runs, clean):
             "distinct places": len({(g["scenario"], g["place"]) for g in mine}),
             "groups only this one found": len(only),
             "report presses refused by the game": sum(r.get("reports_failed", 0) for r in rs),
+            # Stage 1b: what happened to the presses the driver chose but didn't file.
+            "reports filed (driver)": total(rs, "reports_pressed") if any("reports_empty" in r for r in rs) else "-",
+            "  not filed: unsupported (incl. empty)": total(rs, "reports_unsupported"),
+            "  not filed: repeat": total(rs, "reports_repeat"),
+            "  not filed: capped": total(rs, "reports_capped"),
+            "  not filed: 20 s gap": sum(r.get("reports_skipped_gap", 0) for r in rs),
+            "actions not offered (board with 'can board: no'...)": total(rs, "not_offered"),
+            "smoke gate (first 5 min)": smoke_row(rs),
             "resets (scheduled / chosen)": f"{sum(r.get('resets_scheduled', 0) for r in rs)} / "
                                            f"{sum(r.get('resets_chosen', 0) for r in rs)}",
         }
@@ -96,12 +131,15 @@ def table(cols):
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--date", default=dt.date.today().isoformat())
+    p.add_argument("--date", default=None,
+                   help="the night (its START date); several nights comma-separated; default: last night "
+                        "(today after noon)")
     args = p.parse_args(argv)
-    runs, clean = load(args.date)
-    text = f"# Dumby night {args.date}\n\n" + table(columns(runs, clean))
+    date = args.date or game.night_date(dt.datetime.now())
+    runs, clean = load(date)
+    text = f"# Dumby night {date}\n\n" + table(columns(runs, clean))
     print(text)
-    out = PROJECT / "target" / "dumby" / "reports" / args.date
+    out = PROJECT / "target" / "dumby" / "reports" / date.split(",")[0].strip()
     if out.is_dir():
         (out / "night-table.md").write_text(text, encoding="utf-8")
 

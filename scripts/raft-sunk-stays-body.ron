@@ -3,7 +3,7 @@
 // no rooms, so it holds no water (`BodyRoomWater`) and settles as dry debris (`BodyIsPiece`).
 (
     title: "Raft lab, wet bodies stay bodies: the sunk keel raft keeps its water and its piece",
-    description: "Plan G-0045 slice 2: with 'wet body settles' set to 'stay a body' (F5 Floating > More, marked ⚠: a sunk wreck keeps a piece slot for ever), the stone-keel raft (loose piece 1), holed, floods and sinks to the bottom of its pool, and stays a body there holding its room water: it never settles into blocks. Nothing made or lost.",
+    description: "Plan G-0045 slice 2: with 'wet body resting' set to 'stay a body' (F5 Floating > Rafts, chunks and other bodies, marked ⚠: a sunk wreck keeps a piece slot for ever), the stone-keel raft (loose piece 1), holed, floods and sinks to the bottom of its pool, and stays a body there holding its room water: it never settles into blocks. Nothing made or lost.",
     scenario: "raft-lab",
     steps: [
         Debug(Set(key: "bodies.wet_settle", value: Choice("StayBody"))),

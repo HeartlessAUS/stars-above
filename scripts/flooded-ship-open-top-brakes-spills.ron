@@ -1,0 +1,40 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- flooded-ship-open-top-brakes-spills
+//
+// Ship tests S4: braking hard makes a ship's water slop forward and spill out of an open top.
+// `ShipAccel` pushes the ship evenly (it turns nothing): off the pad to the right, a moment's hover, then a 3 g brake.
+#![enable(implicit_some)]
+(
+    title: "Braking hard throws a ship's water forward and out of its open top",
+    description: "Ship tests S4: the tiny ship's open-topped hold holds 330 px of water. It speeds up gently (nothing spills), then brakes at 3 g for a third of a second: the water leans forward and slops over the edge of the roof's hole.",
+    scenario: "ship-flood-fly",
+    steps: [
+        Debug(Space(AirDrag(0.0))),                           // only the pushes below act on it
+        Wait(30),
+        Debug(Floating(FillRoom(ship: 0, room: 2, px: 330))),
+        Debug(Floating(OpenHole(ship: 0, bx: 4, by: 0))),    // the roof over the hold
+        Debug(Floating(OpenHole(ship: 0, bx: 5, by: 0))),
+        Wait(30),
+        Mark("speeding up"),
+        Debug(Space(ShipAccel(0.0, -1.3, 40))), Wait(40),     // up off the pad
+        Debug(Space(ShipAccel(0.25, -1.0, 150))),             // away to the right, 560 px/s in the end
+        Wait(150),
+        Debug(Space(ShipAccel(0.0, -1.0, 30))),               // steady
+        Wait(30),
+        Check(RoomWater(room: 2, min: 330, max: 330)),
+        Check(RoomLeanPeak(min_deg: 0, max_deg: 15)),
+        Mark("braking"),
+        Debug(Space(ShipAccel(-3.0, -1.0, 20))),              // the brake
+        Wait(20),
+        Check(RoomLean(min_deg: 20, max_deg: 72)),
+        Debug(Space(ShipAccel(0.0, -1.0, 90))),               // hovering again
+        Wait(90),
+        Check(RoomWater(room: 2, min: 100, max: 300)),
+        Check(RoomWaterSpilled(min: 30, max: 230)),
+        Check(RoomLean(min_deg: 0, max_deg: 5)),              // and what is left lies flat again
+        Check(RoomSwings(max: 2)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+        Screenshot("slopped over"),
+    ],
+)

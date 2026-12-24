@@ -25,8 +25,21 @@ use sa_world::shortest_dx;
 use serde::Serialize;
 use std::collections::VecDeque;
 
+mod cargo_log; // plan G-0056 slice 1: grains falling into rooms, as events
+mod far_flooding; // fix run 18 (E-0100): far flooding bodies kept at full speed, as events
 pub mod kind_cap; // M3 run 6a (E-0025): a cap per kind of event
+mod room_down_log; // ship tests S4: the pull inside ships and spills, as events
 mod room_finder; // plan G-0045 slice 2: rooms found by shape, as events
+// I-0161 run 2 S1: ploughing episodes as events, the F3/F5 plough line, detector #21/#22 facts (`flight_log/plough.rs`).
+pub mod plough;
+// I-0161 run 2 S2: settled debris knocked loose, as events; the F3/F5 knock line; detector #33/#34 facts.
+pub mod knock;
+// HS-0: whose body broke off, as events; the F3 line; detector #40's facts.
+pub mod authors;
+// I-0161 run 2 S3: dives into water as events, the F3/F5 water line, detector #30's facts (`flight_log/water_meet.rs`).
+pub mod water_meet;
+mod wind_log; // Spike 1 M4: the wind at the player each tick, changes of weather as events
+pub use wind_log::WindRow;
 
 /// How far (px) from the player a piece is logged, and how many at most.
 const NEAR_PX: f64 = 256.0;
@@ -144,6 +157,8 @@ pub struct TickRow {
     /// Fix run 10a (E-0058): the most whole turns any floating piece has made one way lately (`FloatingStats::
     /// spin_turns`; a rocking boat ~0, a windmill past 1; 0 on a guest's window).
     pub float_spin_turns: f64,
+    /// Spike 1 M4: the wind at the player (`flight_log/wind_log.rs`).
+    pub wind: WindRow,
 }
 
 /// Run 4 (D4): one room of a ship near the player, 10× a second: its water and size (px), what came in and went out
@@ -192,6 +207,8 @@ pub struct WorldRow {
     pub rooms: Vec<RoomRow>,
     /// Gravity everywhere (S0): the gravity at the player, × Earth's (1.0 = 1 g; `sa_server` `gravity_here.rs`).
     pub g: f64,
+    /// Spike 1 M4: the weather, e.g. "calm to storm 40% (held)".
+    pub weather: String,
 }
 
 /// Something that happened, in a sentence.
@@ -208,14 +225,16 @@ struct Counters {
     on_ground: bool,
     vy: f64,
     swimming: bool,
-    ship: [u64; 4],
-    aboard: [u64; 6],
+    ship: [u64; 6], // fix run 17: + crates let go, falling columns read dry
+    aboard: [u64; 9],
     handover_jump: f64,
     crumble: [u64; 7],
     /// Fix run 2 (E-0007): falling water is touching the player (it carries them down).
     under_falling: bool,
     /// Fix run 7 (E-0033): pieces sent off as driftmail past the lost-above line, and their pixels.
     driftmail: [u64; 2],
+    /// HS-0: the disk said no to the out-tray's parcels.
+    mail_stuck: bool,
 }
 
 /// The rolling gameplay log (see the file header).
@@ -255,6 +274,24 @@ pub struct FlightLog {
     /// Plan G-0045 slice 2: the room finder's numbers last tick, so rooms found by shape, refused pockets, water taken
     /// in and wet bodies settling are events (`flight_log/room_finder.rs`).
     room_finder: sa_server::RoomFinderStats,
+    /// Fix run 18 (E-0100): far flooding bodies the zone took in last tick, and the tick that spell began
+    /// (`flight_log/far_flooding.rs`).
+    far_flooding: (u32, u64),
+    /// Plan G-0056 slice 1: room cargo's numbers last tick and the current burst of grains falling in
+    /// (`flight_log/cargo_log.rs`).
+    cargo: cargo_log::CargoWatch,
+    /// I-0161 run 2 S1: the ploughing episode being added up (`flight_log/plough.rs`).
+    plough: plough::Episode,
+    /// I-0161 run 2 S1 finish: the spell of fast pieces stepping apart being added up (same file).
+    apart: plough::StepApart,
+    /// I-0161 run 2 S2: settled debris knocked loose (`flight_log/knock.rs`).
+    knock: knock::KnockWatch,
+    /// I-0161 run 2 S3: the dive into water being added up (`flight_log/water_meet.rs`).
+    dive: water_meet::Dive,
+    /// Spike 1 M4: the weather last tick (`flight_log/wind_log.rs`).
+    wind: wind_log::WindWatch,
+    /// Ship tests S4: the pull inside ships and the current spill (`flight_log/room_down_log.rs`).
+    room_down: room_down_log::RoomDownWatch,
 }
 
 /// Background walls part B (G-0039): what the log remembers about mining crumbs between ticks: our tally last tick,
@@ -384,6 +421,13 @@ impl FlightLog {
         self.rumble_events(s, facts.tick); // I-0162: crumbs rumbling while mining
         self.sinking_events(s, facts.tick);
         self.room_finder_events(s.floating_stats().rooms, facts.tick); // plan G-0045 slice 2
+        self.far_flooding_events(s.flood_stats().kept_near, facts.tick); // fix run 18 (E-0100)
+        self.cargo_events(s, facts.tick); // plan G-0056 slice 1: grains falling into rooms
+        self.plough_events(&s.crumble_stats(), facts.tick); // I-0161 run 2 S1: a ploughing episode, once it ends
+        self.water_events(&s.crumble_stats(), facts.tick); // I-0161 run 2 S3: a dive into water, once it ends
+        self.apart_events(&s.crumble_stats(), facts.tick); // S1 finish: fast pieces with substeps of their own
+        self.knock_events(&s.crumble_stats(), facts.tick); // I-0161 run 2 S2: settled debris knocked loose
+        self.authors_events(s, facts.tick); // HS-0: whose body broke off, and who dug it free
         self.deck_water_events(row.deck_water_px, facts.tick);
         self.water_tower_events(row.water_above_sea_px, facts.tick); // fix run 9
         self.spin_events(row.float_spin_turns, facts.tick); // fix run 10a (E-0058)
@@ -391,6 +435,8 @@ impl FlightLog {
         self.float_gravity_events(s, facts.tick); // gravity everywhere S1: real ↔ arcade
         self.depth_events(facts.float_depth, facts.tick); // gravity everywhere S1 (detector #15's line)
         self.band_events(s, facts.tick, row.generation); // fix run 10c (E-0062)
+        self.wind_events(s, facts.tick, row.generation); // Spike 1 M4: changes of weather
+        self.room_down_events(&s.flood_stats(), facts.tick); // ship tests S4: the pull inside ships
         let keep = (self.settings.seconds as usize * 60).max(1);
         push_capped(&mut self.ticks, row, keep);
         if facts.tick.is_multiple_of(WORLD_EVERY) {
@@ -458,6 +504,7 @@ impl FlightLog {
     fn dig_events(&mut self, s: &Session, tick: u64) {
         let now = s.ship_dig_stats();
         let was = std::mem::replace(&mut self.ships.dug_last, now);
+        self.body_dig_events(&now, &was, tick); // plan G-0045 slice 4: digging any body
         if now.rooms_gone > was.rooms_gone {
             // Fix run 10a (E-0059): a dig left a room with no walls; it stopped being a room (no dark room drawn).
             let n = now.rooms_gone - was.rooms_gone;
@@ -487,6 +534,46 @@ impl FlightLog {
                 );
                 self.note(tick, what);
             }
+        }
+    }
+
+    /// Plan G-0045 slice 4 (dig any body): events when a dig cuts into a body that isn't a ship, when a body is dug
+    /// down to nothing, when a cut leaves a body in separate parts (it stays one body), and when dug pixels found no
+    /// free cell for their crumb. Bug reports then say what happened to the body you were digging (N-0036).
+    fn body_dig_events(
+        &mut self,
+        now: &sa_server::ShipDigStats,
+        was: &sa_server::ShipDigStats,
+        tick: u64,
+    ) {
+        if now.body_cuts > was.body_cuts && self.ships.dig_began.is_none() {
+            let id = now.last.map_or(0, |(id, _, _)| id);
+            self.note(
+                tick,
+                format!("dug into a body that isn't a ship (body {id})"),
+            );
+        }
+        if now.dug_away > was.dug_away {
+            let what = format!(
+                "a body was dug down to nothing and removed (room water: {} px poured out, {} px with nowhere to go)",
+                now.water_poured - was.water_poured,
+                now.water_no_room - was.water_no_room
+            );
+            self.note(tick, what);
+        }
+        if now.split_cuts > was.split_cuts {
+            let what = format!(
+                "a dig cut a body into separate parts (most so far: {}); it stays one body",
+                now.parts_max
+            );
+            self.note(tick, what);
+        }
+        if now.crumbs_no_room > was.crumbs_no_room {
+            let n = now.crumbs_no_room - was.crumbs_no_room;
+            self.note(
+                tick,
+                format!("{n} dug body pixel(s) found no free cell for a crumb (gone)"),
+            );
         }
     }
 
@@ -982,13 +1069,15 @@ fn push_capped<T>(ring: &mut VecDeque<T>, item: T, keep: usize) {
 
 /// The sentences for what changed between two ticks' counters.
 fn counter_changes(was: &Counters, now: &Counters) -> Vec<String> {
-    const SHIP: [&str; 4] = [
+    const SHIP: [&str; 6] = [
         "got into a ship",
         "got out of a ship",
         "E refused: no room to get out near the seat (stayed seated)", // fix run 7 (E-0030): the search is wider
         "a crate was put back in its hold",
+        "a crate fell out of its ship through an opening (let go)", // fix run 17 (E-0095)
+        "falling water beside a body read as dry (columns)", // fix run 17 (E-0097): it holds nothing up
     ];
-    const ABOARD: [&str; 6] = [
+    const ABOARD: [&str; 9] = [
         "walked aboard a ship",
         "walked off a ship",
         "had to stay aboard (no free spot)",
@@ -996,6 +1085,12 @@ fn counter_changes(was: &Counters, now: &Counters) -> Vec<String> {
         // Fix run 11 (E-0072): two of the walk-offs, when the spot in the world was blocked.
         "stepped off a ship onto the nearest free spot (its own was blocked)",
         "lost aboard: put back on the planet far from the ship (the ground pushes you out)",
+        // Plan G-0045 slice 3 (N-0036: bug reporting covers bodies that aren't ships). Of the walk-aboards: a raft or
+        // chunk; of the walk-offs: a body turned past `bodies.aboard_max_tilt_deg`; and the body you stood on settled
+        // into blocks (or went) under you, handing you back to the planet where you stood.
+        "of those, aboard a body that isn't a ship (a raft or chunk)",
+        "thrown off a tumbling body (it turned past the fall-off tilt)",
+        "the body you were aboard settled into blocks: back on the planet",
     ];
     const CRUMBLE: [&str; 7] = [
         "pushed out of a piece",
@@ -1057,6 +1152,14 @@ fn counter_changes(was: &Counters, now: &Counters) -> Vec<String> {
             now.driftmail[1].saturating_sub(was.driftmail[1])
         ));
     }
+    // HS-0: the out-tray (`space/out_tray.rs`): the disk said no, or it is well again.
+    if now.mail_stuck != was.mail_stuck {
+        out.push(if now.mail_stuck {
+            "driftmail couldn't be written: it waits in the out-tray, tried again every 10 s".into()
+        } else {
+            "the driftmail that couldn't be written has gone".into()
+        });
+    }
     out
 }
 
@@ -1068,7 +1171,14 @@ fn counters(s: &Session, row: &TickRow) -> Counters {
         on_ground: row.on_ground,
         vy: row.vy,
         swimming: row.swimming,
-        ship: [sh.boarded, sh.left, sh.exits_refused, sh.crates_put_back],
+        ship: [
+            sh.boarded,
+            sh.left,
+            sh.exits_refused,
+            sh.crates_put_back,
+            sh.crates_let_go,                       // fix run 17 (E-0095)
+            s.floating_stats().falling_dry_columns, // fix run 17 (E-0097)
+        ],
         aboard: [
             ab.boarded,
             ab.left,
@@ -1076,6 +1186,9 @@ fn counters(s: &Session, row: &TickRow) -> Counters {
             ab.through_opening,
             ab.stepped_to_free, // fix run 11 (E-0072)
             ab.lost_put_back,
+            ab.boarded_bodies, // plan G-0045 slice 3
+            ab.tipped_off,
+            ab.body_gone,
         ],
         handover_jump: ab.handover_jump_max_px,
         crumble: [
@@ -1092,6 +1205,7 @@ fn counters(s: &Session, row: &TickRow) -> Counters {
             let sp = s.space_stats();
             [sp.exported, sp.exported_px]
         },
+        mail_stuck: s.space_stats().mail_stuck,
     }
 }
 
@@ -1132,6 +1246,7 @@ fn tick_row(s: &Session, f: &TickFacts) -> TickRow {
         deck_water_px: s.floating_stats().deck_water_px, // fix run 8 (E-0041)
         water_above_sea_px: s.floating_stats().water_above_sea_px, // fix run 9
         float_spin_turns: s.floating_stats().spin_turns, // fix run 10a (E-0058)
+        wind: WindRow::of(&s.wind_seen()),               // Spike 1 M4
     }
 }
 
@@ -1187,6 +1302,7 @@ fn world_row(s: &Session, f: &TickFacts) -> WorldRow {
         tick_cost: String::new(), // filled by `observe` (the slowest tick since the last row)
         rooms,
         g: s.tuning().gravity_here(f.x, f.y).g, // gravity everywhere (S0)
+        weather: crate::session::weather_words(&s.wind_seen(), s.tuning().weather.force), // Spike 1 M4
     }
 }
 
@@ -1215,25 +1331,49 @@ fn room_rows(s: &Session, id: u32) -> Vec<RoomRow> {
 }
 
 /// The detectors' view of the tick that just ran (`detectors.rs`): our player, what their box overlaps, the
-/// running counters, and every ship within reach in its own frame. With the default `dev.deck_sink_px`.
+/// running counters, and every ship within reach in its own frame. With the default detector settings.
 pub fn facts(s: &Session) -> TickFacts {
-    facts_with(
-        s,
-        crate::detectors::DetectorSettings::default().deck_sink_px,
-    )
+    facts_for(s, &crate::detectors::DetectorSettings::default())
 }
 
-/// [`facts`] with the feet counting as inside a hull `sink_px` deep (fix run 3, I-0144: `dev.deck_sink_px`).
+/// [`facts`] with the feet counting as inside a hull `sink_px` deep (fix run 3, I-0144: `dev.deck_sink_px`), the
+/// other detector settings at their defaults.
 pub fn facts_with(s: &Session, sink_px: f64) -> TickFacts {
+    let settings = crate::detectors::DetectorSettings {
+        deck_sink_px: sink_px,
+        ..Default::default()
+    };
+    facts_for(s, &settings)
+}
+
+/// [`facts`] with the detectors' own settings: `deck_sink_px` (fix run 3) and `aboard_box_turned` (fix run 18).
+pub fn facts_for(s: &Session, settings: &crate::detectors::DetectorSettings) -> TickFacts {
+    facts_after(s, settings, None)
+}
+
+/// [`facts_for`] with the tick before it (`last`, `Detectors::last`), which says what the feet came through on the way
+/// (`ShipFacts::through_hull`, fix run 22).
+pub fn facts_after(
+    s: &Session,
+    settings: &crate::detectors::DetectorSettings,
+    last: Option<&TickFacts>,
+) -> TickFacts {
+    let sink_px = settings.deck_sink_px;
     let me = s.me();
     let width = s.world.size().width_px() as f64;
     let (x0, y0) = (me.x.floor() as i64, me.y.floor() as i64);
     let walking = me.riding.is_none();
     let (cr, sh, ab) = (s.crumble_stats(), s.ship_stats(), s.aboard_stats());
-    let depth = if walking {
-        piece_depth(s, (x0, y0), me.aboard.map(|a| a.0))
-    } else {
-        0
+    // Fix run 18 (E-0098): aboard, the box is measured where it really is, turned with the deck (see
+    // `piece_depth_aboard`); the upright box (`dev.aboard_box_turned` off) is the old measure.
+    let turned = me
+        .aboard
+        .filter(|_| settings.aboard_box_turned)
+        .and_then(|(id, u, v)| Some((s.server_pieces().get(&id)?, (u as f64, v as f64))));
+    let depth = match (walking, turned) {
+        (false, _) => 0,
+        (true, Some((ship, feet))) => piece_depth_aboard(s, ship, feet),
+        (true, None) => piece_depth(s, (x0, y0), me.aboard.map(|a| a.0)),
     };
     TickFacts {
         tick: s.tick_count(),
@@ -1271,7 +1411,8 @@ pub fn facts_with(s: &Session, sink_px: f64) -> TickFacts {
             (me.x, me.y),
             (me.on_ground, me.aboard.is_some()),
             width,
-            sink_px,
+            (sink_px, settings.keel_world_down),
+            last.map_or(&[], |l| &l.ships),
         ),
         // Run 4 (detector #10): water aboard.
         water_balance: s.water_balance(),
@@ -1281,12 +1422,41 @@ pub fn facts_with(s: &Session, sink_px: f64) -> TickFacts {
             (st.in_px, st.out_px)
         },
         place_tool_switches: s.place_tool_switches(), // fix run 10b (detector #11)
-        // Fix run 10a (detector #12): pillars and towers of water above the sea.
-        water_above_sea_px: s.floating_stats().water_above_sea_px,
+        // Fix run 10a (detector #12): pillars and towers of water above the sea. Fix run 16 (E-0089): only water
+        // STANDING on the sea, so a pour spilling off a raft's deck (drops in the air beside it) isn't a tower.
+        water_above_sea_px: s.floating_stats().water_standing_above_sea_px,
         // Fix run 10a (detector #13): a floating piece spinning like a windmill.
         float_spin_turns: s.floating_stats().spin_turns,
         // I-0162 (detector #14): mining points the rumble was handed for a player who wasn't mining.
         rumble_strays: s.crumb_stats().rumble_strays,
+        // Fix run 15 (detector #17, E-0082): how far from the mining point the rumble has moved a crumb.
+        rumble_far_px: s.crumb_stats().rumble_far_px,
+        rumble_radius_px: s.tuning().crumbs.rumble_radius_px,
+        // Fix run 15 (detector #18, E-0090): rows of water our body holds back like a wall. None under falling
+        // water: a waterfall pouring down beside you is water passing, not held back.
+        water_held_rows: if walking && s.player_view().is_none_or(|v| v.falling_water == 0) {
+            water_held_rows(s, (x0, y0))
+        } else {
+            0
+        },
+        // Plan G-0056 (detector #19): grains waiting on a room's open opening (the server's own count).
+        cargo_waiting_ticks: s.cargo_stats().waiting_ticks,
+        // Room cargo slice 4 (detector #20): cargo messages this guest ignored as broken (0 on the host).
+        guest_cargo_broken: s.guest_cargo_seen().map_or(0, |(.., broken)| broken),
+        // I-0161 run 2 S1 (detectors #21, #22): bodies ploughing, and grains on the roof of a ship under thrust.
+        plough_bodies: plough::plough_body_facts(s),
+        pinned_grains_px: plough::pinned_grains_px(s),
+        // I-0161 run 2 S3 (detectors #30, #31): bodies fast enough to pay for water, and the momentum ledger.
+        water_bodies: water_meet::water_body_facts(s),
+        ledger_err: s.crumble_stats().plough.ledger.err,
+        // Fix run 21 (detectors #24 and #25): the server's own counts.
+        cargo_lost: s.cargo_stats().released_no_room,
+        room_over_full_px: s.cargo_stats().over_full_px,
+        knock: knock::knock_facts(&s.crumble_stats()), // I-0161 run 2 S2 (detectors #33, #34)
+        authors: authors::author_facts(s),             // HS-0 (detector #40)
+        quiet_player: s.quietest_player(),             // HS-0 (detector #41)
+        // Ship tests S4 (detector #27): the server's own count.
+        room_swings: s.flood_stats().down.swings,
         // Gravity everywhere S2 (detector #12's window × 1/√g): the gravity at the player.
         gravity_g: s.tuning().gravity_here(me.x, me.y).g,
         // Gravity everywhere S1 (detector #15): a still floating body at the wrong depth for its weight.
@@ -1296,6 +1466,22 @@ pub fn facts_with(s: &Session, sink_px: f64) -> TickFacts {
                 id: d.id,
                 under_pct: d.under_pct,
                 expected_pct: d.expected_pct,
+            }
+        },
+        // Spike 1 M4 (detector #23): the weather's own wind and the most it may move in a tick. Slice 4b (#35): what it
+        // is changing between, and whether that was the seed's own doing.
+        wind: {
+            let w = s.wind_seen();
+            crate::detectors::WindFacts {
+                time: w.time,
+                base_px_s: w.weather.base_px_s,
+                most_change: w.most_change,
+                auto: s.tuning().weather.force == sa_server::wind::WeatherForce::Auto,
+                from: w.weather.from,
+                state: w.weather.state,
+                past: (w.stats.past).map(|b| (b.body, b.speed, b.wind)), // slice 2 (detector #36)
+                slid: w.stats.slid,                                      // slice 2b (detector #38)
+                raft_settled: s.floating_stats().rooms.closed_settled,   // slice 2b (detector #39)
             }
         },
     }
@@ -1330,23 +1516,116 @@ fn piece_depth(s: &Session, (x0, y0): (i64, i64), skip: Option<u32>) -> u8 {
     deepest.min(255) as u8
 }
 
+/// Fix run 15 (E-0090, detector #18): how many rows of the box at (x0, y0) have resting water right against one side
+/// and open space right against the other: water the body is holding back like a wall. Open = world air outside
+/// every floating body's bounds (WHY the bounds, not just the hull: a ship's rooms are kept dry by the hull and their
+/// own flooding rules, so a player in a hull opening with the sea outside isn't what holds the sea back). Resting =
+/// not over open space (a drop or a stream falling past isn't held). 0 in the sea (water both sides), on land (air
+/// both sides) and beside a wall or a hull.
+pub fn water_held_rows(s: &Session, (x0, y0): (i64, i64)) -> u32 {
+    let (left, right) = (x0 - 1, x0 + PLAYER_W);
+    let width = s.world.size().width_px();
+    let near: Vec<(i64, i64, i64, i64)> = (s.server_pieces().values())
+        .map(|p| p.bounds())
+        .filter(|&(bx0, by0, bx1, by1)| {
+            let near_x = (x0 - bx0).rem_euclid(width) < bx1 - bx0 + PLAYER_W + 2
+                || (bx0 - x0).rem_euclid(width) < PLAYER_W + 2;
+            near_x && by1 > y0 && by0 < y0 + PLAYER_H + 1
+        })
+        .collect();
+    let in_body = |x: i64, y: i64| {
+        (near.iter()).any(|&(bx0, by0, bx1, by1)| {
+            (x - bx0).rem_euclid(width) < bx1 - bx0 && (by0..by1).contains(&y)
+        })
+    };
+    let water =
+        |x: i64, y: i64| s.materials.kind(s.world.get_cell(x, y)) == sa_world::Behaviour::Liquid;
+    let open = |x: i64, y: i64| s.world.get_cell(x, y) == 0 && !in_body(x, y);
+    let held = |x: i64, y: i64| water(x, y) && !open(x, y + 1);
+    (y0..y0 + PLAYER_H)
+        .filter(|&y| (held(left, y) && open(right, y)) || (open(left, y) && held(right, y)))
+        .count() as u32
+}
+
 /// How many pixels in from the box's nearest edge the box pixel (dx, dy) is: 1 on the outer ring.
 fn depth_in_box(dx: i64, dy: i64) -> i64 {
     1 + dx.min(PLAYER_W - 1 - dx).min(dy).min(PLAYER_H - 1 - dy)
 }
 
+/// Fix run 18 (E-0098): [`piece_depth`] for a player aboard `ship` with their feet at `feet` (the middle of the box's
+/// bottom edge, in the ship's own frame: px from the middle of its picture). Every other piece's world pixels are
+/// turned into the ship's frame, where the box really is (the game simulates it there, and the physics box turns
+/// with the deck), and measured against it: 1 = a pixel's middle just inside the edge, 2 = more than 1 px in, …
+///
+/// WHY not the upright box [`piece_depth`] uses: on a deck tilted θ the upright box round the same middle sticks out
+/// of the real one by up to 11 × sin θ px at its corners (2.7 px at 14°). In E-0098 loose blocks resting against
+/// Hearty's side on a 14° deck read 3 px deep, so detector #2 fired, while the real box and the blocks never
+/// overlapped (the nearest block pixel's middle stayed 0.4 px outside it on every tick).
+fn piece_depth_aboard(s: &Session, ship: &sa_server::Piece, feet: (f64, f64)) -> u8 {
+    let width = s.world.size().width_px() as f64;
+    let (sin, cos) = ship.pose.angle.sin_cos();
+    let h = PLAYER_H as f64;
+    // The box's middle in the world, to skip far pieces cheaply.
+    let mid = (
+        feet.0 * cos + (feet.1 - h / 2.0) * -sin,
+        feet.0 * sin + (feet.1 - h / 2.0) * cos,
+    );
+    let mid = (ship.pose.x + mid.0, ship.pose.y + mid.1);
+    let reach = h; // further than any box pixel from its middle
+    let mut deepest = 0i64;
+    for p in s.server_pieces().values().filter(|p| p.id != ship.id) {
+        let (bx0, by0, bx1, by1) = p.bounds();
+        let gap_x =
+            short_dx(mid.0, (bx0 + bx1) as f64 / 2.0, width).abs() - (bx1 - bx0) as f64 / 2.0;
+        if gap_x > reach || by1 as f64 + reach < mid.1 || (by0 as f64) - reach > mid.1 {
+            continue;
+        }
+        for &(x, y) in &p.footprint {
+            let px = (x as f64 + 0.5, y as f64 + 0.5);
+            deepest = deepest.max(turned_box_depth(px, ship.pose, feet, width));
+        }
+    }
+    deepest.min(255) as u8
+}
+
+/// How deep (px rings, 1 = just inside the edge, 0 = outside) world point `px` lies in a player's box aboard a ship at
+/// `pose`, the box's feet at `feet` in the ship's own frame (see [`piece_depth_aboard`]); `width` = the planet's.
+fn turned_box_depth(px: (f64, f64), pose: sa_server::PieceAt, feet: (f64, f64), width: f64) -> i64 {
+    let (sin, cos) = pose.angle.sin_cos();
+    let (hw, h) = (PLAYER_W as f64 / 2.0, PLAYER_H as f64);
+    // From the ship's middle (short way round the wrap), turned into the ship's axes.
+    let dx = short_dx(pose.x, px.0, width);
+    let dy = px.1 - pose.y;
+    let (u, v) = (dx * cos + dy * sin, -dx * sin + dy * cos);
+    let d = (u - (feet.0 - hw))
+        .min(feet.0 + hw - u)
+        .min(v - (feet.1 - h))
+        .min(feet.1 - v);
+    if d > 0.0 { d.floor() as i64 + 1 } else { 0 }
+}
+
+/// `to` − `from` along a planet `width` px round, the short way (−width/2 to width/2).
+fn short_dx(from: f64, to: f64, width: f64) -> f64 {
+    let d = (to - from).rem_euclid(width);
+    if d > width / 2.0 { d - width } else { d }
+}
+
 /// Every ship within [`NEAR_PX`] of the player, with the player's feet in its own frame (see [`ShipFacts`]).
-/// `aboard`: the player is aboard a ship (their "up" is the ship's; otherwise the world's, fix run 7).
+/// `aboard`: the player is aboard a ship (their "up" is the ship's; otherwise the world's, fix run 7). `sink`: how
+/// deep the feet must be to be inside a hull (`dev.deck_sink_px`); `world_down`: `dev.keel_world_down` (fix run 19);
+/// `last`: these facts a tick ago (empty: none).
 fn ship_facts(
     s: &Session,
     (x, y): (f64, f64),
     (on_ground, aboard): (bool, bool),
     width: f64,
-    sink: f64,
+    (sink, world_down): (f64, bool),
+    last: &[ShipFacts],
 ) -> Vec<ShipFacts> {
     let feet = (x + PLAYER_W as f64 / 2.0, y + PLAYER_H as f64);
     let pieces = s.server_pieces();
-    // Plan G-0045: every walk-aboard body (slice 1: the ships), as the deck detectors (#3, #8) watch them.
+    // Plan G-0045: every walk-aboard body (the ships, and since slice 3 any big body by shape: a raft, a chunk), as
+    // the deck detectors (#3, #8) watch them.
     (s.walk_aboard_bodies().into_iter())
         .filter_map(|id| {
             let p = pieces.get(&id)?;
@@ -1375,12 +1654,35 @@ fn ship_facts(
             } else {
                 to_local(pose, (feet.0, feet.1 - sink), width)
             };
+            // Fix run 19 (E-0101/E-0102): the same for "under the feet" and for the keel (`detectors::keel_gap`): a
+            // player on the planet falls along the WORLD's down, which in the ship's frame is turned by its angle. On a
+            // ship lying on its side the ship's own down is sideways (walking off its top edge read as falling out
+            // through its keel); on an upturned one it's up (standing on the keel read as being below it).
+            let tilt = if aboard || !world_down {
+                0.0
+            } else {
+                pose.angle
+            };
+            let down = tilt.sin_cos(); // the player's down in the ship's frame: (0, 1) when upright
+            // Fix run 22: the way from last tick's feet to these, looked at pixel by pixel, `sink` px above them
+            // as `above` is. WHY the way and not only its end: at 500 px/s the feet can step right over an 8 px deck.
+            let way = last.iter().find(|o| o.id == id).map(|o| o.feet);
+            let through_hull = way.is_some_and(|(u0, v0)| {
+                let up = (above.0 - u, above.1 - v);
+                let steps = (u - u0).hypot(v - v0).ceil().max(1.0) as i64;
+                (0..=steps).any(|k| {
+                    let t = k as f64 / steps as f64;
+                    solid(u0 + (u - u0) * t + up.0, v0 + (v - v0) * t + up.1)
+                })
+            });
             Some(ShipFacts {
                 id,
                 feet: (u, v),
                 half,
                 feet_in_hull: solid(above.0, above.1),
-                on_deck: on_ground && solid(u, v + 0.5),
+                on_deck: on_ground && solid(u + 0.5 * down.0, v + 0.5 * down.1),
+                tilt,
+                through_hull,
             })
         })
         .collect()
@@ -1502,7 +1804,7 @@ mod tests {
         let was = Counters::default();
         let now = Counters {
             driftmail: [2, 340],
-            ship: [0, 0, 1, 0],
+            ship: [0, 0, 1, 0, 0, 0],
             ..Counters::default()
         };
         let said = counter_changes(&was, &now);
@@ -1570,6 +1872,38 @@ mod tests {
         assert_eq!((gs.first(), gs.last()), (Some(&1.0), Some(&0.16)), "{gs:?}");
     }
 
+    /// Fix run 22: what the feet came through, on a real hull. Ship-pad's ship: a fall from above it to under
+    /// its keel in ONE tick is through the hull, though both ends of the way are clear of it; the same drop 10 px
+    /// beside it, and a tick with no tick before it, are not.
+    #[test]
+    fn a_fall_in_one_tick_is_through_the_hull_and_one_beside_it_isnt() {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../scenarios");
+        let (mut s, _) = Session::start(dir, "ship-pad");
+        s.debug(DebugCmd::BreakOffAtLoad(false));
+        s.step(PlayerInput::default());
+        let id = s.walk_aboard_bodies()[0];
+        let p = &s.server_pieces()[&id];
+        let (pose, half) = (p.pose, (p.bitmap.w as f64 / 2.0, p.bitmap.h as f64 / 2.0));
+        let width = s.world.size().width_px() as f64;
+        // The box's corner that puts the feet at (u, v) of the ship, which stands upright on its pad.
+        let at = |u: f64, v: f64| {
+            let feet = (pose.x + u, pose.y + v);
+            (feet.0 - PLAYER_W as f64 / 2.0, feet.1 - PLAYER_H as f64)
+        };
+        let facts_at = |spot, last: &[ShipFacts]| {
+            let all = ship_facts(&s, spot, (false, false), width, (2.0, true), last);
+            all.into_iter().find(|f| f.id == id).unwrap()
+        };
+        let drop = |u: f64| {
+            let above = facts_at(at(u, -half.1 - 4.0), &[]);
+            assert!(!above.through_hull, "no tick before it");
+            facts_at(at(u, half.1 + 4.0), &[above])
+        };
+        let through = drop(0.0);
+        assert!(through.through_hull && !through.feet_in_hull, "{through:?}");
+        assert!(!drop(half.0 + 10.0).through_hull, "beside it");
+    }
+
     /// Walk to the ship pad's ship, get in, thrust: the log keeps only its seconds, names the boarding and the
     /// landing as events, sees the ship and its crate nearby, and the detectors see the ship in its own frame.
     #[test]
@@ -1612,5 +1946,73 @@ mod tests {
             "pieces near: {}",
             &text[..200.min(text.len())]
         );
+    }
+
+    /// Fix run 18 (E-0098, fail-first for the measure): a deck tilted 14° (0.25 rad, as in the report) and an 8 × 8
+    /// block lying on it right against the aboard player's side, turned with the deck. Its world pixels (the server's
+    /// rule: a pixel counts if its middle lands in the block) never reach more than 1 ring into the box as the game
+    /// has it (turned), so detector #2's `push_out_px` (2) isn't passed; the old upright box round the same middle
+    /// reads it 3 deep (the report's number), a false "inside a piece".
+    #[test]
+    fn a_block_against_you_on_a_tilted_deck_isnt_inside_your_turned_box() {
+        let angle = 0.25f64;
+        let ship = sa_server::PieceAt {
+            x: 500.0,
+            y: 300.0,
+            angle,
+        };
+        let feet = (60.0, -4.0); // the box spans u 55..65, v -26..-4 in the ship's frame
+        let width = 4096.0;
+        let (sin, cos) = angle.sin_cos();
+        let to_world =
+            |(u, v): (f64, f64)| (ship.x + u * cos - v * sin, ship.y + u * sin + v * cos);
+        // The block's middle in the ship's frame: 4 px left of the box's left edge and 16 px up the box (on top of
+        // the pile of blocks beside you, as in the report). Up there the upright box's corner sticks out of the real
+        // one most; down beside your feet it's the other way round (the turned box reaches further out).
+        let (bu, bv) = (feet.0 - 5.0 - 4.0, feet.1 - 16.0);
+        let block_world = to_world((bu, bv));
+        let footprint: Vec<(i64, i64)> = (400..600i64)
+            .flat_map(|x| (250..350i64).map(move |y| (x, y)))
+            .filter(|&(x, y)| {
+                let (dx, dy) = (
+                    x as f64 + 0.5 - block_world.0,
+                    y as f64 + 0.5 - block_world.1,
+                );
+                let (u, v) = (dx * cos + dy * sin, -dx * sin + dy * cos); // into the block (turned like the deck)
+                u.abs() < 4.0 && v.abs() < 4.0
+            })
+            .collect();
+        assert_eq!(footprint.len(), 64, "an 8 × 8 block");
+        let turned = (footprint.iter())
+            .map(|&(x, y)| turned_box_depth((x as f64 + 0.5, y as f64 + 0.5), ship, feet, width))
+            .max()
+            .unwrap();
+        // The old measure: an upright box round the same middle (`aboard.rs` `world_box_corner`).
+        let mid = to_world((feet.0, feet.1 - PLAYER_H as f64 / 2.0));
+        let (x0, y0) = (
+            (mid.0 - PLAYER_W as f64 / 2.0).floor() as i64,
+            (mid.1 - PLAYER_H as f64 / 2.0).floor() as i64,
+        );
+        let upright = (footprint.iter())
+            .filter(|&&(x, y)| {
+                (0..PLAYER_W).contains(&(x - x0)) && (0..PLAYER_H).contains(&(y - y0))
+            })
+            .map(|&(x, y)| depth_in_box(x - x0, y - y0))
+            .max()
+            .unwrap_or(0);
+        assert!(turned <= 1, "turned box: {turned} deep (touching at most)");
+        assert!(
+            upright > 2,
+            "the old upright box: {upright} deep (E-0098's 3)"
+        );
+        // And a block really 3 px inside the turned box still counts (detector #2 keeps seeing real overlaps).
+        let deep = (footprint.iter())
+            .map(|&(x, y)| {
+                let (x, y) = (x as f64 + 0.5 + 3.0 * cos, y as f64 + 0.5 + 3.0 * sin);
+                turned_box_depth((x, y), ship, feet, width)
+            })
+            .max()
+            .unwrap();
+        assert!(deep >= 3, "a block 3 px into the box: {deep} deep");
     }
 }

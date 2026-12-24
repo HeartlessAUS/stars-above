@@ -1,0 +1,24 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- wind-drops-planks      (no window, PASS/FAIL)
+//
+// Spike 1 M4 slice 2: a storm (160 px/s, 96 at the ground here) blows a falling block of planks along, and one right
+// behind a tall wall not at all. Before this slice both dropped straight down. 25 ticks is just before they land.
+#![enable(implicit_some)]
+(
+    title: "A storm carries a falling block of planks, unless a wall shelters it",
+    description: "Spike 1 M4 slice 2: wind-yard in a storm of 160 px/s blowing left: a block of planks dropped from 64 px is 12 px or more downwind as it lands; the same block one block behind a tall wall lands within 1 px. A look at the wind for each body, no more.",
+    scenario: "wind-yard",
+    steps: [
+        Debug(Set(key: "weather.change_s", value: Float(0.0))),
+        Debug(Set(key: "weather.storm", value: Float(160.0))),
+        Debug(Set(key: "weather.force", value: Choice("Storm"))),
+        Mark("up"),
+        Wait(24),
+        Check(BodyMovedX(body: Piece(0), min: -30, max: -12)),
+        Check(BodyMovedX(body: Piece(2), min: -1, max: 0)),
+        Check(WindLooks(min: 1, max: 4)),                      // three bodies and the player as they drop in
+        Check(WaterTotal),
+        Check(MaterialTotal),
+        Check(Suspicious(max: 0)),
+    ],
+)

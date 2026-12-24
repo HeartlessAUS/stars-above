@@ -1,0 +1,30 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- wind-standing      (no window, PASS/FAIL)
+//
+// Spike 1 M4 slice 2, a guard: by default the wind never moves you while you stand. Standing in a heavy storm you stay
+// put (walking is `wind-walk-heavy-storm`, slice 2b). With "wind moves players" on always (a (!) setting) you slide.
+#![enable(implicit_some)]
+(
+    title: "Standing in a heavy storm you stay put, unless you ask for it",
+    description: "Spike 1 M4 slice 2: wind-yard, 200 px/s: 5 s of standing in the open moves the player 0 px; with wind.players always, 2 s of it slides them left.",
+    scenario: "wind-yard",
+    steps: [
+        Debug(Set(key: "weather.change_s", value: Float(0.0))),
+        Debug(Set(key: "weather.heavy", value: Float(200.0))),
+        Debug(Set(key: "weather.force", value: Choice("HeavyStorm"))),
+        Hold(Left),
+        Wait(130),                                             // 200 px from the wall: in the open
+        Release(Left),
+        Wait(30),
+        Check(OnGround(true)),
+        Mark("standing"),
+        Wait(300),
+        Check(MovedX(min: 0, max: 0)),
+        Debug(Set(key: "wind.players", value: Choice("Always"))),
+        Wait(120),
+        Check(MovedX(min: -200, max: -30)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+        Check(Suspicious(max: 0)),
+    ],
+)

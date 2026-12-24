@@ -1,0 +1,94 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. `clients: 2` = this session hosts and client 1 joins it over renet's in-memory link (M7).
+// Run it:  cargo run -p sa_harness -- cargo-soak            (no window, prints PASS/FAIL)
+// In the agent window (screenshots in target/agent/shots/cargo-soak/):
+//   cargo run --profile play --target-dir target/agent -p mq_client -- --agent --script cargo-soak
+//
+// Room cargo slice 4 (plan G-0056): two and a half minutes of everything room cargo does, with two players. In the
+// cargo lab the host stands on the boat's bow deck and digs down through it into the bow hold (the crumbs fall into
+// the hold); then both pour sand over the cabin's roof hole (the host from the bow deck, the guest from the quay) and
+// the holds are loaded with 1,800 px more (the FillCargo tool, as a crane would). The boat sits lower until it sinks
+// to the basin floor with the water flooding in round the sand, is rolled over there (the sand pours out of its roof
+// hole, doorways and the dug hole), comes to rest, and then lies untouched for two minutes.
+// Gated on what repeats exactly run to run: water and every material exact on EVERY tick; no grain ever off a room
+// pixel; room water always fits its free pixels; the boat sinks; its cargo goes to sleep once it rests and STAYS
+// cheap at rest (≤ 300 grid steps in the two minutes); at most one cargo grid worked out per tick (the lab has one
+// body with rooms); the guest draws the host's grains and the room water round them at most 4 ticks late on every
+// tick, the cargo news stays ≤ 20 KB/s for the boat and the guest's link ≤ 90 KB/s. NOT gated on microseconds: the
+// PASS line's tick times and the cost A/B (scripts/README.md, room cargo slice 4) are the speed numbers.
+#![enable(implicit_some)]
+(
+    title: "Cargo soak: digging, pouring and loading a boat until it sinks and rolls over, then two minutes at rest",
+    description: "Room cargo slice 4 (plan G-0056): two players in the cargo lab for about two and a half minutes. The host digs down through the boat's bow deck into its hold; both pour sand over the cabin's roof hole and the holds are loaded until the boat sinks with water flooding in round the sand; it is rolled over on the basin floor so the sand pours out, then lies at rest for two minutes. Water and every material are exact on every tick, no grain ever lies off a room pixel, room water always fits, the cargo sleeps once the boat rests and costs little at rest, and the guest draws the host's grains and room water at most 4 ticks late within its byte budget.",
+    scenario: "cargo-lab",
+    clients: 2,
+    steps: [
+        Debug(GuestSpawn(ScenarioStart)),                     // the guest appears where the host starts: the quay
+        Join(1),
+        WaitUntilAgree(300),
+        Wait(600),                                            // the boat drops into the basin and settles (10 s)
+        Mark("soak"),                                         // the counts below are for the whole soak
+        // The host: onto the bow deck, dig straight down through it into the bow hold (its crumbs fall in).
+        Debug(Floating(PutOnDeck(ship: 0, u: -50.0))),
+        Wait(30),
+        Aim(-10, 12),                                         // the deck just left of the feet
+        Hold(Dig), Wait(90), Release(Dig),
+        Wait(60),
+        Screenshot("the host dug into the bow hold"),
+        // Both pour sand over the cabin's roof hole: the host from the bow deck, the guest from the quay.
+        Select("sand"), PlaceTool(Pour), Debug(PourRate(300.0)),
+        As(1), Select("sand"), PlaceTool(Pour), AimStart(108, -84),
+        Hold(Place),
+        As(0), Aim(44, -44), Hold(Place),
+        Wait(120),
+        As(1), Release(Place),
+        As(0), Release(Place),
+        Wait(120),
+        Screenshot("sand in the cabin and crumbs in the bow hold"),
+        As(1), Hold(Place),
+        As(0), Hold(Place),
+        Wait(120),
+        As(1), Release(Place),
+        As(0), Release(Place),
+        Wait(120),
+        // The holds take a heavy load (the FillCargo tool, as a crane would lower it in: the pour can't reach them
+        // through the deck), so the boat goes down with its sand: 2,000 px sink it on its own (cargo-sinks-boat).
+        Debug(Floating(FillCargo(ship: 0, room: 3, grain: Sand, px: 1200))),
+        Debug(Floating(FillCargo(ship: 0, room: 2, grain: Sand, px: 600))),
+        WaitUntil(ShipSunk(true), 3600),                      // the boat goes down with its sand
+        Check(ShipSunk(true)),
+        Screenshot("sunk with its sand, flooded round it"),
+        // Measured 23 Dec: its cargo fell asleep 143 ticks after the boat counted as sunk (it was still settling).
+        WaitUntil(CargoAsleep(Ship), 300),
+        Check(CargoAsleep(Ship)),
+        Check(BodyCargo(body: Ship, min: 600, max: 4000)),    // sand really went in (cabin 960 px, holds 1,344 each)
+        // The wreck rolls over on the basin floor: the sand runs out of the roof hole, the doorways and the dug hole.
+        Debug(Floating(Tip(ship: 0, deg: 150.0))),
+        Wait(600),
+        Screenshot("rolled over on the floor: the sand poured out"),
+        Check(CargoPoured(min: 1, max: 99999)),
+        WaitUntil(CargoAsleep(Ship), 1800),                   // at rest again: asleep again
+        Check(CargoAsleep(Ship)),
+        Check(CargoMisplaced(max: 0)),                        // the soak's checks, from its mark to here
+        Check(RoomWaterFits),
+        Check(CargoSteps(max: 7200, per_tick_max: 1)),        // one body with rooms: at most one grid a tick
+        Check(SeesCargo(client: 1, max_ticks: 4)),
+        Check(SeesRoomWaterPixels(client: 1, max_ticks: 4)),
+        Check(CargoNewsBytes(max: 20000)),
+        Check(BytesPerSecond(client: 1, max: 90000)),
+        Check(GuestsBehind(max_ticks: 10)),
+        // At rest for two minutes, nothing touched. Some grains lie against the wreck's openings with
+        // the world's sand packed outside them (the world "refuses" them), so every `cargo.sleep_ticks` (30) the
+        // cargo wakes to look again. Found by this soak (23 Dec): each such look kept the grid awake for a whole
+        // 30 ticks, so a resting wreck's cargo was worked out EVERY tick (3,600 steps a minute) while it read
+        // "asleep" between looks. Since slice 4 a look is one step: 1 in 30 ticks (≤ 300 here, measured 240).
+        Mark("at rest"),
+        Wait(7200),
+        Check(CargoAsleep(Ship)),
+        Check(CargoSteps(max: 300, per_tick_max: 1)),
+        Check(WaterTotal),                                    // world + particles + room water, every tick
+        Check(MaterialTotal),                                 // every material, cargo included, every tick
+        Check(CargoMisplaced(max: 0)),
+        Check(SeesCargo(client: 1, max_ticks: 4)),
+    ],
+)

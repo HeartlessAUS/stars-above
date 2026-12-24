@@ -33,6 +33,7 @@ pub mod driftmail;
 mod flight;
 pub mod flight_model; // flight track (G-0027 A): m1a / m1b / m1c for ships above the edge of space
 pub mod heat;
+mod out_tray; // HS-0: what has left the planet and isn't in a file yet
 pub mod ring;
 #[cfg(test)]
 mod ship_drag_tests;

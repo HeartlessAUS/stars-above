@@ -13,7 +13,10 @@
         Mark("collapse"),
         Wait(600),                      // the break-off and the first 10 s of falling
         Check(BrokenOff(min: 1, max: 100000)),
-        Check(TickBudget(max_ms: 16.7)),
+        Check(TickBudget(max_ms: 16.7)),    // real time: measured here, judged by `sa_harness -- --perf` (fix run 20)
+        // The same worry as a count of work, which every run judges (a collapse that suddenly costs far more):
+        Check(ChunkSteps(min: 1, max: 9000)),        // measured 4,424: about double
+        Check(SupportVisits(min: 1, max: 50000)),    // measured 24,822: about double
         Check(BytesPerSecond(client: 1, max: 95000)),
     ],
 )

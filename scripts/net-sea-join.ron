@@ -26,7 +26,11 @@
         // Re-measured in background walls part B (G-0039: `Tuning.mining`, `Tuning.crumbs` and
         // `floating.back_hole_rate` appended to the Tuning every join carries): dry beach 2,481 B, this sea join
         // 2,514 B. Same rule, dry ± 5%: 2,357..2,605 B.
-        Check(BytesTotal(client: 1, min: 2357, max: 2605)),
+        // Re-measured in fix run 17 (G-0057: six `floating.*` settings appended to the Tuning every join carries):
+        // dry beach 2,582 B, this sea join 2,607 B. Same rule, dry ± 5%: 2,453..2,711 B.
+        // Re-measured at ship tests S4's merge (settings appended since then: the wind's, I-0161 run 2 S1's and S2's, S4's
+        // three): dry beach 2,690 B, this sea join 2,713 B. Same rule, dry ± 5%: 2,556..2,824 B.
+        Check(BytesTotal(client: 1, min: 2556, max: 2824)),
         Check(WaterTotal),
         Check(ClientMatchesServer),
     ],

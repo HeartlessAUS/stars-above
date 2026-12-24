@@ -97,6 +97,8 @@ impl Pacing {
             self.report = (self.stats.summary(REPORT_SECONDS)).map(|f| f.with_refresh(refresh));
         }
         self.uneven
+            .set_steady_pct(s.float("dev.refresh_guess_steady_pct")); // fix run 15 (E-0083)
+        self.uneven
             .frame_with(self.wall_s, &self.stats, uneven_rule(s))
     }
 

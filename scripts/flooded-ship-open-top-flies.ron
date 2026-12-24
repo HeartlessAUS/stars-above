@@ -1,0 +1,73 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- flooded-ship-open-top-flies
+//
+// NOW (ship tests S4, 24 Dec): room water lies along the pull the ship feels, so a ship flying upside down UNDER THRUST
+// presses its water to the floor, and this script's last check flipped, as fix run 17's note below said it should: from
+// "at most 30 px left" to "at least 280 px kept". The rule changed, not the limit's strictness: with
+// `floating.room_water_feels_thrust` 0 it fails (169 px left, and falling). "An upside-down open top spills" under gravity is
+// `flooded-ship-open-top-tipped-spills`. WHY it is checked 100 ticks after turning over and not 140: the ship dives with
+// its thrust on, and past about 800 px/s the air holds it back harder than its thruster pushes. Then the pull really
+// points at the roof and the water runs out of it (130 px left at tick 140): right, and not what this script asks.
+//
+// Idea I-0161 row 2 (Hearty's N-0052: "fill a ship with water, test flying with it … open at the top"). As
+// flooded-ship-sealed-flies, with the hold's roof cut open (2 blocks). Hearty's rule (the idea's table): an open top
+// keeps its water while the ship climbs level, and spills it when tilted (or accelerated hard).
+//
+// What happens today (measured 23 Dec, run 1): the level climb keeps all 300 px (right); turned nearly upside down for
+// a second, the hold still holds about 250 of 300 px (wrong: the opening faces down, it should pour out within a
+// fraction of a second).
+// XFAIL (an M3 bug): room water leaves only through flooding (`floating/flooding.rs`), one pixel at a time at the
+// underwater leak speed, so even an upside-down open hold empties slowly. Not tested here (a missing rule, run 2's
+// list): room water lies along gravity and the ship's roll only, never the ship's acceleration, so a hard braking
+// can't throw water out of an open top.
+// Fix run 17 (E-0094; the main agent's decision on the proposal below): the flight now KEEPS THRUST ON while it turns
+// over, so it isn't in free fall: climbing 150 ticks, then aiming down-right with thrust on for 140 ticks, it is upside
+// down (142°) and still 93 px up when checked, and 17 px are left (`floating.pour_rate` 0: 223 left, XFAIL back). The
+// free-fall case is its own guard now: `flooded-ship-open-top-falls-keeps` (water stays in a falling ship).
+// ⚠ A PHYSICS NOTE for Hearty: real water in a ship thrusting "up" (toward its own roof, here pointing at the ground)
+// is pressed against the FLOOR, as people in a rocket are; it would only spill once the ship is held up some other
+// way (resting upside down, or slowed by air). This passes because the game's room water lies along gravity and the
+// hull's roll, never the ship's acceleration (run 2's list of missing rules). If that rule is added, this flight
+// should keep its water and this script needs re-aiming (an upside-down ship resting over a hole, as
+// `flooded-ship-open-top-tipped-spills` does).
+// Before fix run 17 (kept for the record):
+// `Release(Thrust)` the ship is in FREE FALL until it lands about 62 ticks later: the pull its water feels is about
+// 0 g, so (`floating.room_water_min_g`) the water keeps its last "down" and stays in, as water in a falling bucket
+// does: 217 px left at tilt 149°, 206 even with `room_water_min_g` 0. It empties once it lands (1 px left 60 ticks
+// later). The rule itself (an upside-down open top under gravity pours out within 1 s) PASSES in the new script
+// flooded-ship-open-top-tipped-spills (0 px left; 216 with `floating.pour_rate` 0). Proposal for Hearty: keep
+// thrust on while it is upside down (then it feels its thrust as "down") or check after landing.
+#![enable(implicit_some)]
+(
+    title: "A ship with an open-topped hold keeps its water climbing and flying upside down",
+    description: "I-0161 row 2, open top: the tiny ship's hold holds 300 px of water and its roof is cut open. Climbing straight up it keeps all of it; turned upside down with its thrust still on, the thrust presses the water to the floor and at least 280 px stay.",
+    scenario: "ship-flood-fly",
+    steps: [
+        Wait(30),
+        Debug(Floating(FillRoom(ship: 0, room: 2, px: 300))),
+        Debug(Floating(OpenHole(ship: 0, bx: 4, by: 0))),    // the roof over the hold
+        Debug(Floating(OpenHole(ship: 0, bx: 5, by: 0))),
+        Wait(30),
+        Check(Openings(min: 1, max: 9999)),
+        Check(RoomWater(room: 2, min: 300, max: 300)),
+        Hold(Right), Wait(60), Release(Right),
+        Hold(Interact), Wait(1), Release(Interact), Wait(1),
+        Check(RidingShip(true)),
+        ShipControls(Mouse), Aim(0, -300),
+        Mark("lift"),
+        Hold(Thrust), Wait(90),
+        Check(ShipMovedY(min: -9999, max: -120)),
+        Check(RoomWater(room: 2, min: 300, max: 300)),        // level climb: keeps it all
+        Wait(60),                                              // higher, so it can turn over before the ground
+        Aim(100, 300),                                         // turn over clockwise, thrust still on
+        Wait(100),
+        Check(ShipTilt(min: 110, max: 180)),
+        Check(ShipHeight(min: 20, max: 9999)),                // still in the air
+        Check(RoomWater(room: 2, min: 280, max: 300)),        // pressed to the floor (300 px measured)
+        Release(Thrust),
+        Check(RoomWaterPeak(room: 1, min: 0, max: 0)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+        Screenshot("upside down, still full"),
+    ],
+)

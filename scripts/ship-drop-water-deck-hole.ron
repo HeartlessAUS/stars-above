@@ -1,0 +1,43 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- ship-drop-water-deck-hole
+//
+// Idea I-0161 row 1b (Hearty's N-0052: "1 with an opening in deck (falls inside)"). Scenario ship-drops: a 2-block
+// hole is cut in the tiny ship's roof right over its hold (room 2), then you pour 0.5 s of water (about 250 px) into
+// it from about 175 px up. Hearty's rule: it falls inside and fills the room under the hole (the hold holds 384 px).
+//
+// XFAIL (an M3 bug, found by this run): the water does NOT fall in. Measured 23 Dec: the most water the hold ever held
+// was 6 px; 16 px stood in the hole on top of the room for 5 s and the rest ran off the roof. WHY (read from the code,
+// not changed here): a room's pixels are in the pieces' mask, so world water sees the room as solid and lands ON it;
+// only flooding (`floating/flooding.rs`) moves water in, one pixel at a time at the underwater leak speed, through
+// openings, so an open hatch fills about as fast as a pinhole under the sea. The same gap stops crumbs and sand
+// (room cargo, plan G-0056), but water already has rooms to go into: this one is M3's.
+#![enable(implicit_some)]
+(
+    title: "Water poured into a hole in a ship's roof falls into the room under it",
+    description: "I-0161 row 1b: a hole cut in the parked tiny ship's roof over its hold; half a second of water poured from about 175 px up should fall in and fill the hold (at least 150 of the ~250 px). XFAIL: the room's pixels are solid to world water, so it lands on top and only a few pixels leak in.",
+    scenario: "ship-drops",
+    // Fix run 17 (E-0093, `floating/pour.rs`): PASS: 245 px fall into the hold (peak 245), none in the cockpit.
+    // `floating.pour_rate` 0 gives back the XFAIL (6 px).
+    steps: [
+        Wait(30),
+        Check(OnGround(true)),
+        Debug(Floating(OpenHole(ship: 0, bx: 4, by: 0))),     // the roof over the hold, both of its blocks
+        Debug(Floating(OpenHole(ship: 0, bx: 5, by: 0))),
+        Wait(10),                                             // the rooms see the new openings a few ticks later
+        Check(Openings(min: 1, max: 9999)),
+        Select("water"), PlaceTool(Pour), Debug(PourRate(600.0)),
+        AimStart(56, -215),                                   // right over the hole, ~175 px above it
+        Mark("pour"),
+        Hold(Place), Wait(30), Release(Place),
+        Wait(300),
+        Check(RoomWaterPeak(room: 2, min: 150, max: 384)),    // FAILS today: 6 px
+        Check(RoomWater(room: 2, min: 150, max: 384)),
+        Check(RoomWaterPeak(room: 1, min: 0, max: 0)),        // nothing through the hull into the cockpit
+        Check(CountAround(what: Material("water"), dx: 56, dy: 12, rx: 8, ry: 12, min: 0, max: 0, from: Start)),
+        Check(PixelsTotal(material: "water", min: 200, max: 300)),
+        Check(WorldInBody(body: Ship, what: Material("water"), min: 0, max: 0)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+        Screenshot("water on the hole"),
+    ],
+)

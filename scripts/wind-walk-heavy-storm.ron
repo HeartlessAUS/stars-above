@@ -1,0 +1,51 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- wind-walk-heavy-storm      (no window, PASS/FAIL)
+//
+// Spike 1 M4 slice 2b (Hearty: "walk speed towards wind should be stronger making you walk slower, while the opposite
+// gets a very slight speed boost, more noticeable if jumping"). Walking is 100 px/s in calm. Fail-first: before, a heavy
+// storm did nothing to a walk.
+#![enable(implicit_some)]
+(
+    title: "Walking into a heavy storm is slower, with it a little faster, and jumps feel it more",
+    description: "Spike 1 M4 slice 2b: wind-yard, 200 px/s blowing left. Of 100 px in calm: a second's walk with the wind is 102 to 110 px, into it 70 to 82; a running jump in that second 115 to 140 with it, 50 to 70 into it. No detector fires.",
+    scenario: "wind-yard",
+    steps: [
+        Debug(Set(key: "weather.change_s", value: Float(0.0))),
+        Debug(Set(key: "weather.heavy", value: Float(200.0))),
+        Debug(Set(key: "weather.force", value: Choice("HeavyStorm"))),
+        Hold(Left),
+        Wait(130),                                             // 200 px from the wall: in the open, at full speed
+        Mark("with it"),
+        Wait(60),
+        Check(MovedX(min: -110, max: -102)),
+        Release(Left),
+        Wait(20),
+        Hold(Right),
+        Wait(10),
+        Mark("into it"),
+        Wait(60),
+        Check(MovedX(min: 70, max: 82)),
+        Mark("jump into it"),
+        Hold(Jump),
+        Wait(12),
+        Release(Jump),
+        Wait(48),
+        Check(OnGround(true)),
+        Check(MovedX(min: 50, max: 70)),
+        Release(Right),
+        Wait(20),
+        Hold(Left),
+        Wait(10),
+        Mark("jump with it"),
+        Hold(Jump),
+        Wait(12),
+        Release(Jump),
+        Wait(48),
+        Check(OnGround(true)),
+        Check(MovedX(min: -140, max: -115)),
+        Release(Left),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+        Check(Suspicious(max: 0)),
+    ],
+)

@@ -28,6 +28,7 @@ pub const CATEGORIES: &[&str] = &[
     "Sky and orbit",
     "Gravity",
     "World edges and stress",
+    "Weather", // Spike 1 M4
 ];
 
 /// Where a scenario with no `category:` line is listed (always last).
@@ -154,6 +155,36 @@ pub struct Scenario {
     /// older scenario's text (which a save keeps and a guest is sent) stays exactly as it was.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub pieces: Vec<LoosePiece>,
+    /// Spike 1 M4: the weather the world starts in, at once: `weather: auto` (from the seed and the clock), `calm`,
+    /// `breezy`, `windy`, `drizzle`, `storm` or `heavy_storm`; F5 → Wind changes it. **Missing = calm** (no wind at
+    /// all): most scenarios are test beds, and wind would move their results. Left out of the text when calm, so every
+    /// older scenario's text stays exactly as it was.
+    #[serde(skip_serializing_if = "Weather::is_calm")]
+    pub weather: Weather,
+}
+
+/// The weather a scenario starts in (Spike 1 M4; see [`Scenario::weather`]). Written in lower case in the file.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Weather {
+    /// From the planet's seed and the clock.
+    Auto,
+    #[default]
+    Calm,
+    Breezy,
+    Windy,
+    Storm,
+    /// Slice 4b: light rain, its wind rolled each time.
+    Drizzle,
+    /// Slice 4b: the hardest wind and a downpour. Written `heavy_storm`.
+    HeavyStorm,
+}
+
+impl Weather {
+    /// The default, which is left out of a scenario's text.
+    fn is_calm(&self) -> bool {
+        *self == Weather::Calm
+    }
 }
 
 /// A loose block made when the scenario starts (Spike 1 M3, C0): a falling piece of one material, measured like a
@@ -317,6 +348,7 @@ impl Default for Scenario {
             preset: None,
             rocks: Vec::new(),
             pieces: Vec::new(),
+            weather: Weather::Calm,
         }
     }
 }

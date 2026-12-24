@@ -13,6 +13,9 @@
     description: "Spike 1 M3 run 5a (E0): aim at the tiny ship's left wall and hold dig: one 8 x 8 block of hull (64 px) is mined out of the ship in about 1.6 s, through the ledger, the world isn't dug, and the hole is an opening into the cockpit.",
     scenario: "aboard-pad",
     steps: [
+        // Plan G-0045 slice 4: a dug hull pixel is simply gone here, as when this script was written (it checks the
+        // world behind the hull is untouched); since slice 4 it drops a crumb by default (`dig-debris-body` checks that).
+        Debug(Set(key: "bodies.dig_crumbs", value: Choice("Gone"))),
         Wait(30),
         Check(Openings(min: 0, max: 0)),                      // sealed to start with
         Check(PiecePixels(min: 1536, max: 1536)),             // the ship (23 hull blocks) and its crate (1 block)

@@ -23,8 +23,9 @@
 //! height_px`). Engine-free: it reads a [`World`], the pieces' [`PixelMask`] and (optionally) the springs and water
 //! bodies, so its tests need no server.
 
+use super::column_read::ColumnRead;
 use sa_sim::PixelMask;
-use sa_sim::water::{Bodies, LiquidLut, Springs};
+use sa_sim::water::{Bodies, Falling, LiquidLut, Springs};
 use sa_world::World;
 
 /// How far (px) past a body's side the search for a column clear of every footprint goes before giving up on that
@@ -73,6 +74,25 @@ impl Waterline {
         }
     }
 
+    /// M3 close-out (P1 speed): [`Waterline::y_at`] for many points along one body: the sides' spacing and rise are
+    /// worked out once instead of for every pixel. The same subtraction gives the same number each time, so every
+    /// answer is exactly `y_at`'s (`the_sampler_gives_y_at_exactly` checks it).
+    pub fn sampler(&self) -> LineSampler {
+        match (self.left, self.right) {
+            (Some(l), Some(r)) => {
+                let (lx, rx) = (l.x as f64 + 0.5, r.x as f64 + 0.5);
+                LineSampler::Slope {
+                    left_x: lx,
+                    span: rx - lx,
+                    left_y: l.y,
+                    rise: r.y - l.y,
+                }
+            }
+            (Some(s), None) | (None, Some(s)) => LineSampler::Flat(s.y),
+            (None, None) => LineSampler::Dry,
+        }
+    }
+
     /// The highest of the two readings (smallest y), for "has the waterline moved?" and the harness.
     pub fn top(&self) -> Option<f64> {
         [self.left, self.right]
@@ -92,6 +112,42 @@ impl Waterline {
     }
 }
 
+/// What the surface is like under a body, ready to read at many x (see [`Waterline::sampler`]).
+#[derive(Clone, Copy, Debug)]
+pub enum LineSampler {
+    /// Water on both sides: the straight line between them.
+    Slope {
+        left_x: f64,
+        span: f64,
+        left_y: f64,
+        rise: f64,
+    },
+    /// Water on one side only: that side's level.
+    Flat(f64),
+    /// No water beside the body.
+    Dry,
+}
+
+impl LineSampler {
+    /// The waterline's y at world x: exactly [`Waterline::y_at`]'s answer.
+    #[inline]
+    pub fn at(&self, x: f64) -> Option<f64> {
+        match *self {
+            LineSampler::Slope {
+                left_x,
+                span,
+                left_y,
+                rise,
+            } => {
+                let t = ((x - left_x) / span).clamp(0.0, 1.0);
+                Some(left_y + rise * t)
+            }
+            LineSampler::Flat(y) => Some(y),
+            LineSampler::Dry => None,
+        }
+    }
+}
+
 /// What the waterline reads: the world, which bytes are liquid, every piece's footprint, and (when Spike 1's water is
 /// on) the bodies of water (for roofed columns) and the server's wave springs.
 pub struct WaterView<'a> {
@@ -100,6 +156,12 @@ pub struct WaterView<'a> {
     pub mask: &'a PixelMask,
     pub bodies: Option<&'a Bodies>,
     pub springs: Option<&'a Springs>,
+    /// Fix run 17 (E-0097): the water pixels falling right now (`sa_sim::water::Falling`). Given, a column whose
+    /// lowest water pixel beside the body is FALLING reads dry: a stream or a falling column isn't a body of water
+    /// the body floats in. None: every water pixel counts, as before fix run 17.
+    pub falling: Option<&'a Falling>,
+    /// Fix run 17 (E-0097): counts the columns read dry because their water was falling (the flight log's counter).
+    pub falling_dry: Option<&'a std::cell::Cell<u64>>,
 }
 
 /// The waterline beside a body whose footprint has bounds (x0, y0, x1, y1) (ends excluded, x unwrapped; see the file
@@ -116,7 +178,13 @@ pub fn waterline_beside(view: &WaterView, bounds: (i64, i64, i64, i64)) -> Water
 /// y0..y1 (at most [`CLEAR_SEARCH_PX`] away), then the average surface of that column and the next ones outward (up
 /// to [`SURFACE_COLUMNS`], while they stay clear and wet). The side's column is the first clear one.
 fn side(view: &WaterView, x: i64, step: i64, y0: i64, y1: i64) -> Option<Side> {
-    let clear = |cx: i64| !(y0..y1).any(|y| view.mask.contains(cx, y));
+    // M3 close-out (P1 speed): each column is read through a `ColumnRead` (its chunk and mask picture found once per
+    // 64 rows) instead of `PixelMask::contains` / `World::get_cell` per pixel: the same pixels, the same answers
+    // (`the_column_reader_waterline_matches_the_pixel_read` compares it with the old version, kept below).
+    let clear = |cx: i64| {
+        let mut col = ColumnRead::new(view.world, view.mask, cx);
+        !(y0..y1).any(|y| col.at(y).1)
+    };
     let column = (0..=CLEAR_SEARCH_PX)
         .map(|k| x + k * step)
         .find(|&cx| clear(cx))?;
@@ -143,6 +211,77 @@ fn side(view: &WaterView, x: i64, step: i64, y0: i64, y1: i64) -> Option<Side> {
 /// uses the body of water's highest surface (M2's `surface_above`) when the bodies are known. A wave spring at the
 /// surface raises (crest) or lowers (trough) it by whole pixels.
 fn surface_in_column(view: &WaterView, x: i64, y0: i64, y1: i64) -> Option<f64> {
+    let mut col = ColumnRead::new(view.world, view.mask, x); // M3 close-out: `.at(y).0` is `World::get_cell(x, y)`
+    let liquid = view.liquid;
+    let mut wet = |y: i64| liquid[col.at(y).0 as usize];
+    let first = (y0..y1).rev().find(|&y| wet(y))?;
+    let width = view.world.size().width_px();
+    // Fix run 17 (E-0097): falling water (a stream, a column dropping past) isn't water to float in.
+    if view
+        .falling
+        .is_some_and(|f| f.ticks_at(x, first, width) > 0)
+    {
+        if let Some(n) = view.falling_dry {
+            n.set(n.get() + 1); // fix run 17: the flight log's "falling columns read dry" counter
+        }
+        return None;
+    }
+    let mut top = first;
+    while view.world.holds_row(top - 1) && wet(top - 1) {
+        top -= 1;
+    }
+    if col.at(top - 1).0 != 0
+        && let Some(s) = view
+            .bodies
+            .and_then(|b| b.surface_above(view.world, x, first))
+    {
+        top = s; // roofed over: the water presses up to the body of water's highest surface
+    }
+    let crest = view
+        .springs
+        .map_or(0, |s| s.height_px(x.rem_euclid(width), top));
+    Some((top - crest) as f64)
+}
+
+/// The pixel-by-pixel [`waterline_beside`] (M3 run 3 to fix run 13), kept for the test that the column-reader one
+/// gives the same answers.
+#[cfg(test)]
+fn waterline_beside_old(view: &WaterView, bounds: (i64, i64, i64, i64)) -> Waterline {
+    let (x0, y0, x1, y1) = bounds;
+    Waterline {
+        left: side_old(view, x0 - 1, -1, y0, y1),
+        right: side_old(view, x1, 1, y0, y1),
+    }
+}
+
+/// See [`waterline_beside_old`].
+#[cfg(test)]
+fn side_old(view: &WaterView, x: i64, step: i64, y0: i64, y1: i64) -> Option<Side> {
+    let clear = |cx: i64| !(y0..y1).any(|y| view.mask.contains(cx, y));
+    let column = (0..=CLEAR_SEARCH_PX)
+        .map(|k| x + k * step)
+        .find(|&cx| clear(cx))?;
+    let mut sum = surface_in_column_old(view, column, y0, y1)?;
+    let mut n = 1.0;
+    for k in 1..SURFACE_COLUMNS {
+        let cx = column + k * step;
+        let Some(y) = clear(cx)
+            .then(|| surface_in_column_old(view, cx, y0, y1))
+            .flatten()
+        else {
+            break;
+        };
+        (sum, n) = (sum + y, n + 1.0);
+    }
+    Some(Side {
+        x: column,
+        y: sum / n,
+    })
+}
+
+/// See [`waterline_beside_old`].
+#[cfg(test)]
+fn surface_in_column_old(view: &WaterView, x: i64, y0: i64, y1: i64) -> Option<f64> {
     let wet = |y: i64| view.liquid[view.world.get_cell(x, y) as usize];
     let first = (y0..y1).rev().find(|&y| wet(y))?;
     let mut top = first;
@@ -212,6 +351,8 @@ mod tests {
             mask: m,
             bodies: None,
             springs: None,
+            falling: None,
+            falling_dry: None,
         }
     }
 
@@ -315,5 +456,100 @@ mod tests {
         }
         let wl = waterline_beside(&view(&w, &lut, &m), r);
         assert_eq!(wl.right, Some(Side { x: 148, y: 60.0 }));
+    }
+
+    /// M3 close-out (P1 speed): the column-reader waterline equals the pixel-by-pixel one (kept as
+    /// `waterline_beside_old`) for bodies all over a messy tank: ragged water, other pieces' pixels beside them, rock
+    /// roofs, wave springs, across the wrap seam, partly above and wholly under the water.
+    #[test]
+    fn the_column_reader_waterline_matches_the_pixel_read() {
+        let table = MaterialTable::builtin();
+        let lut = liquid_lut(&table);
+        let mut w = tank(0, 256);
+        let mut m = PixelMask::new(w.size());
+        let mut s: u64 = 7;
+        let mut next = |n: u64| {
+            s = s
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (s >> 33) % n
+        };
+        for x in 0..256 {
+            for _ in 0..3 {
+                let y = 40 + next(60) as i64;
+                match next(4) {
+                    0 => w.set(x, y, Material::Water),
+                    1 => w.set(x, y, Material::Air),
+                    2 => w.set(x, y, Material::Stone),
+                    _ => {
+                        m.insert(x, y);
+                        true
+                    }
+                };
+            }
+        }
+        let mut springs = Springs::new();
+        let kick = Kick {
+            x: 30,
+            y: 60,
+            width: 40,
+            strength: 3 * 256,
+        };
+        springs.kick(&w, &lut, &[kick]);
+        let mut touching = 0;
+        for _ in 0..600 {
+            let (x0, y0) = (next(300) as i64 - 20, 30 + next(70) as i64);
+            let r = (x0, y0, x0 + 1 + next(40) as i64, y0 + 1 + next(30) as i64);
+            for sp in [None, Some(&springs)] {
+                let v = WaterView {
+                    springs: sp,
+                    ..view(&w, &lut, &m)
+                };
+                let new = waterline_beside(&v, r);
+                assert_eq!(new, waterline_beside_old(&v, r), "bounds {r:?}");
+                touching += new.touches_water() as u32;
+            }
+        }
+        assert!(touching > 300, "most bodies touch water ({touching})");
+    }
+
+    /// M3 close-out: the sampler answers exactly as `y_at` (bit for bit) for sloping, flat, one-sided and dry
+    /// waterlines, at points before, between and past the two sides.
+    #[test]
+    fn the_sampler_gives_y_at_exactly() {
+        let s = |x: i64, y: f64| Some(Side { x, y });
+        for wl in [
+            Waterline {
+                left: s(99, 60.0),
+                right: s(140, 60.0),
+            },
+            Waterline {
+                left: s(-21, 40.25),
+                right: s(20, 77.3),
+            },
+            Waterline {
+                left: s(5, 90.1),
+                right: s(6, 31.7),
+            },
+            Waterline {
+                left: s(99, 55.5),
+                right: None,
+            },
+            Waterline {
+                left: None,
+                right: s(140, 66.6),
+            },
+            Waterline::default(),
+        ] {
+            let line = wl.sampler();
+            for k in -300..300 {
+                let x = k as f64 * 0.37 + 0.11;
+                assert_eq!(
+                    line.at(x).map(f64::to_bits),
+                    wl.y_at(x).map(f64::to_bits),
+                    "{wl:?} at {x}"
+                );
+            }
+        }
     }
 }

@@ -28,6 +28,11 @@
 //! that floods a room nobody aimed at.
 //!
 //! `OpenHole` (the scripts' one-block tool, `floating/actions.rs`) uses the same `cut_ship_pixels`.
+//!
+//! **Plan G-0045 slice 4 (dig any body).** "Ship" here now means any body you can dig (`crumble/caps.rs`: with
+//! `bodies.dig: every body`, every body that isn't Lost, in piece-id order, the first under the aim wins). What a dug
+//! pixel becomes (a crumb, as the ground's), a body dug down to nothing and a body cut into parts are in
+//! `floating/body_dig.rs`.
 
 use crate::Server;
 use crate::edit::{aim_point, mining_cells};
@@ -48,6 +53,8 @@ pub(crate) struct ShipTarget {
     pub cells: Cells,
     /// The aim point in the ship's picture (px from its top-left corner), for "nearest the cursor first".
     pub at: (f64, f64),
+    /// Plan G-0045 slice 4: the aim point in the world (the crumbs round it rumble while you dig, as on the ground).
+    pub aim: (f64, f64),
 }
 
 /// One player's dig into a ship in progress: what they aim at, the mining budget saved up (pixels' worth at speed
@@ -68,6 +75,23 @@ pub struct ShipDigStats {
     pub cuts: u64,
     pub last: Option<(u32, i64, i64)>,
     pub rooms_gone: u64,
+    // ---- Plan G-0045 slice 4: digging any body (`floating/body_dig.rs`). Appended. ----
+    /// Pixels dug out of bodies that aren't ships (rafts, crates, chunks), and the cuts that took them (also in
+    /// `px` / `cuts`).
+    pub body_px: u64,
+    pub body_cuts: u64,
+    /// Bodies dug down to nothing (removed cleanly).
+    pub dug_away: u64,
+    /// Cuts (digs or `OpenHole`) that left a body in two or more separate parts, and the most parts one left. The body
+    /// stays one body (splitting is Spike 4's).
+    pub split_cuts: u64,
+    pub parts_max: u64,
+    /// Crumbs dug pixels dropped (`bodies.dig_crumbs`), and dug pixels with no free cell for a crumb (gone).
+    pub crumbs: u64,
+    pub crumbs_no_room: u64,
+    /// Room water of bodies dug away: pixels poured into the world, and pixels with nowhere to go (exported).
+    pub water_poured: u64,
+    pub water_no_room: u64,
 }
 
 impl Server {
@@ -81,13 +105,15 @@ impl Server {
             return None;
         }
         let width = self.world.size().width_px() as f64;
+        let who = self.players.get(i)?.id;
         let centre = self.players.get(i)?.world_centre(self.crumble.places());
         let aim = aim_point(centre, (input.aim_x, input.aim_y), width);
-        (self.diggable_bodies().iter()).find_map(|&id| self.target_on(id, aim, width))
+        (self.diggable_bodies().iter()).find_map(|&id| self.target_on(id, aim, width, who))
     }
 
-    /// The block(s) of ship `id` under world point `aim`, if the point is inside its picture and they hold hull.
-    fn target_on(&self, id: u32, aim: (f64, f64), width: f64) -> Option<ShipTarget> {
+    /// The block(s) of ship `id` under world point `aim`, if the point is inside its picture and they hold hull (or,
+    /// room cargo slice 2, a grain of cargo in a room player `who` is in).
+    fn target_on(&self, id: u32, aim: (f64, f64), width: f64, who: PlayerId) -> Option<ShipTarget> {
         let piece = self.crumble.pieces().get(&id)?;
         let b = &piece.bitmap;
         let (u, v) = to_local(piece.pose, aim, width);
@@ -96,10 +122,14 @@ impl Server {
             return None;
         }
         let cells = mining_cells(at.0, at.1, self.tuning.mining_edge_px);
-        (hull_in_cells(b, cells).next().is_some()).then_some(ShipTarget {
+        // Room cargo slice 2 (plan G-0056): aiming at a grain of cargo in your room digs the cargo (a scoop,
+        // `room_cargo/take.rs`).
+        let on_cargo = (self.cargo_under(id, aim)).is_some_and(|p| self.cargo_in_reach(who, id, p));
+        (on_cargo || hull_in_cells(b, cells).next().is_some()).then_some(ShipTarget {
             ship: id,
             cells,
             at,
+            aim,
         })
     }
 
@@ -108,8 +138,21 @@ impl Server {
     pub(crate) fn dig_ship(&mut self, who: PlayerId, target: Option<ShipTarget>) {
         let Some(target) = target else {
             self.floating.digs.remove(&who);
+            self.forget_cargo_scoop(who); // room cargo slice 2
+            self.vacuum_cargo(who); // room cargo slice 2: the Vacuum tool takes cargo grains too
             return;
         };
+        let in_reach = (self.cargo_under(target.ship, target.aim))
+            .filter(|&p| self.cargo_in_reach(who, target.ship, p));
+        if let Some(at) = in_reach {
+            // Room cargo slice 2: the aim is on a grain of cargo in a room you are in: scoop it
+            // (`room_cargo/take.rs`), not the hull. (A grain seen through a deck or a roof is out of reach: the dig
+            // goes on into the hull as before.)
+            self.floating.digs.remove(&who);
+            self.scoop_cargo(who, target.ship, at);
+            return;
+        }
+        self.forget_cargo_scoop(who);
         let every = self.tuning.floating.dig_every_ticks.max(1) as u32;
         let speed = self.dig_speed(target.cells);
         let dig = (self.floating.digs.entry(who)).or_insert(ShipDig {
@@ -124,10 +167,16 @@ impl Server {
         dig.target = target;
         dig.budget += speed * crate::TICK_DT;
         dig.ticks += 1;
-        if !dig.ticks.is_multiple_of(every) {
+        let ticks = dig.ticks;
+        let crumbs = self.dig_crumbs_on();
+        if crumbs {
+            // Slice 4: the crumbs round the aim rumble while you dig a body, as they do while you dig the ground.
+            self.note_mining_spot(who, Some(target.aim));
+        }
+        if !ticks.is_multiple_of(every) {
             return;
         }
-        let budget = dig.budget;
+        let budget = self.floating.digs.get(&who).map_or(0.0, |d| d.budget);
         let (cut, left) = self.pick_ship_pixels(target, budget);
         if let Some(d) = self.floating.digs.get_mut(&who) {
             d.budget = left;
@@ -136,14 +185,19 @@ impl Server {
             return;
         }
         let (bx, by) = target.cells.0;
+        let not_a_ship = !self.ships.made_as_ship(target.ship);
         let st = &mut self.floating.dig_stats;
         (st.px, st.cuts, st.last) = (
             st.px + cut.len() as u64,
             st.cuts + 1,
             Some((target.ship, bx, by)),
         );
+        if not_a_ship {
+            (st.body_px, st.body_cuts) = (st.body_px + cut.len() as u64, st.body_cuts + 1);
+        }
         self.wake_round_cut(target.ship, &cut);
-        self.cut_ship_pixels(target.ship, &cut);
+        self.cut_body(target.ship, &cut, crumbs);
+        self.crumble.touch_body(target.ship, who, crate::How::Dug); // HS-0 (`crumble/authors.rs`)
     }
 
     /// Block mining's pixels a second for these cells (split over them by default, as `edit.rs` does).
@@ -211,29 +265,62 @@ impl Server {
 
     /// Cut the pixels `cut` (of ship `id`'s picture) out of its hull: they leave through the ledger like dug pixels
     /// (a tool), the body is reshaped, the rooms adopt the holes (so each is an opening wherever it reaches the
-    /// outside), the room mask is renewed and guests are told the new room map. Used by digging and by `OpenHole`.
+    /// outside), the room mask is renewed and guests are told the new room map. Used by `OpenHole` (no crumbs: a test
+    /// tool); a player's dig goes through [`Server::cut_body`] with crumbs.
     pub(crate) fn cut_ship_pixels(&mut self, id: u32, cut: &[(i64, i64)]) {
+        self.cut_body(id, cut, false);
+    }
+
+    /// The cut itself (see [`Server::cut_ship_pixels`]). Plan G-0045 slice 4 (`floating/body_dig.rs`): with `crumbs`
+    /// each dug pixel drops a crumb where it was cut; a body cut down to nothing is removed cleanly (its room water
+    /// poured out, riders handed back); a cut that leaves it in separate parts is counted.
+    pub(crate) fn cut_body(&mut self, id: u32, cut: &[(i64, i64)], crumbs: bool) {
         let Some(piece) = self.crumble.pieces().get(&id) else {
             return;
         };
+        let at = super::body_dig::Placement::of(piece.pose, &piece.bitmap);
         let mut bitmap = piece.bitmap.clone();
         let mut ledger = [0i64; MATERIAL_IDS];
+        let mut dug = Vec::with_capacity(cut.len());
         for &(x, y) in cut {
             let cell = bitmap.get(x, y);
             if cell != 0 {
                 ledger[(cell & ID_MASK) as usize] -= 1;
                 bitmap.set(x, y, 0);
+                dug.push((x, y, cell));
             }
         }
         self.note_ledger(&ledger);
+        let gone = bitmap.count() == 0;
+        // Slice 4: a body dug to nothing pours out its room water where it lay: read it now, before its rooms go.
+        let clean = gone && self.clean_dig_away();
+        let wet = clean.then(|| self.floating.room_water_cells(id)).flatten();
+        let parts = super::body_dig::bitmap_parts(&bitmap);
         let hold = self.tuning.support.hold_px;
         self.crumble.cut_piece(id, bitmap, &self.materials, hold);
+        if clean {
+            self.body_dug_away(id, at, wet);
+        } else {
+            self.rooms_take_cut(id, cut);
+            self.note_body_parts(parts);
+        }
+        if crumbs {
+            // Plan G-0056: a pixel dug from inside a room drops its crumb into the room's cargo (`room_cargo.rs`).
+            let rest = self.cargo_take_dug(id, &dug);
+            self.drop_dig_crumbs(at, &rest);
+        }
+    }
+
+    /// The rooms of body `id` take a cut: a dug pixel beside a room joins it, dry wall-less rooms go, the room mask is
+    /// renewed and guests get the new room map (as before slice 4).
+    fn rooms_take_cut(&mut self, id: u32, cut: &[(i64, i64)]) {
         if let Some(rooms) = self.floating.rooms.get_mut(&id) {
             // Fix run 9 (E-0029/E-0056): a hole dug in from outside joins no room (`ShipRooms::dig_keeping_outside`).
             rooms.dig_keeping_outside(cut, self.tuning.floating.dug_holes_stay_outside);
         }
         self.dissolve_wall_less_rooms(id); // fix run 10a (E-0059)
         self.refresh_room_mask(id);
+        self.release_misplaced_cargo(id); // plan G-0056 slice 3: a dissolved room's grains go into the world
         self.room_map_changed(id); // D6: guests get the new room map (`room_news.rs`)
     }
 
@@ -248,11 +335,19 @@ impl Server {
             return;
         }
         let water = self.room_water(id);
+        // Plan G-0056: a room holding grains stays too (slice 1); from slice 3 its grains can go back into the world
+        // (`release_misplaced_cargo`, after the room mask is renewed), so with `cargo.pours_out` on it may go.
+        let cargo = if self.tuning.cargo.moves_through_openings() {
+            Vec::new()
+        } else {
+            self.floating.cargo_per_room(id)
+        };
         let Some(rooms) = self.floating.rooms.get_mut(&id) else {
             return;
         };
         for room in rooms.wall_less() {
-            if water.get(room as usize - 1).copied().unwrap_or(0) == 0 {
+            let i = room as usize - 1;
+            if water.get(i).copied().unwrap_or(0) == 0 && cargo.get(i).copied().unwrap_or(0) == 0 {
                 rooms.dissolve(room);
                 self.floating.dig_stats.rooms_gone += 1;
             }
@@ -330,6 +425,9 @@ mod tests {
     #[test]
     fn digging_at_a_hull_block_mines_it_out_of_the_ship() {
         let (mut s, id) = ship_on_a_floor();
+        // WHY "gone": this test is about the cut and its ledger as before slice 4 (a tool took the pixels); slice 4's
+        // crumbs (each dug pixel put back into the world as a crumb) have their own test below.
+        s.tuning.bodies.dig_crumbs = crate::bodies_tuning::DigCrumbs::Gone;
         s.tick();
         let before = s.crumble.pieces()[&id].bitmap.count();
         let open = |s: &Server| s.ship_rooms(id).unwrap().breached(1);

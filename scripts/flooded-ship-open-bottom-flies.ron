@@ -1,0 +1,44 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- flooded-ship-open-bottom-flies
+//
+// Idea I-0161 row 2 (Hearty's N-0052: "fill a ship with water, test flying with it … open at the bottom"). As
+// flooded-ship-sealed-flies, with the hold's floor cut open (2 blocks, 16 px). Hearty's rule (the idea's table): an open
+// bottom drains. Parked on the stone pad the hole is closed by the pad, so it keeps its water until it lifts off.
+//
+// What happens today (measured 23 Dec, run 1): on the pad it keeps 300 px (right); in the air it drains, but slowly:
+// about 157 px are still in the hold 1.5 s after lift-off (water falls 16 px in a quarter of a second; a 16 px hole
+// would empty this hold in well under a second).
+// XFAIL (an M3 bug, the cause shared with flooded-ship-open-top-flies): room water leaves only at flooding's underwater
+// leak speed (`floating.leak_speed`), however the hole faces and whether air or water is outside it.
+#![enable(implicit_some)]
+(
+    title: "A ship with an open-bottomed hold drains its water once it lifts off",
+    description: "I-0161 row 2, open bottom: the tiny ship's hold holds 300 px of water and its floor is cut open. On the pad it keeps it (the pad closes the hole); 1.5 s into the climb it should have drained (at most 30 px left), onto the ground below; nothing made or lost. XFAIL: it drains at the underwater leak speed (about 157 px left).",
+    scenario: "ship-flood-fly",
+    // Fix run 17 (E-0094, `floating/pour.rs`): PASS: 0 px left 1.5 s after lift-off (the floor hole faces down with
+    // air under it: it pours). `floating.pour_rate` 0 gives back the XFAIL (157 px).
+    steps: [
+        Wait(30),
+        Debug(Floating(FillRoom(ship: 0, room: 2, px: 300))),
+        Debug(Floating(OpenHole(ship: 0, bx: 4, by: 4))),    // the hold's floor (the thruster is block 3: kept)
+        Debug(Floating(OpenHole(ship: 0, bx: 5, by: 4))),
+        Wait(30),
+        Check(Openings(min: 1, max: 9999)),
+        Check(RoomWater(room: 2, min: 300, max: 300)),        // the pad closes the hole (right today)
+        Hold(Right), Wait(60), Release(Right),
+        Hold(Interact), Wait(1), Release(Interact), Wait(1),
+        Check(RidingShip(true)),
+        Check(RoomWater(room: 2, min: 300, max: 300)),
+        ShipControls(Mouse), Aim(0, -300),
+        Mark("lift"),
+        Hold(Thrust), Wait(90),
+        Check(ShipMovedY(min: -9999, max: -120)),
+        Check(RoomWater(room: 2, min: 0, max: 30)),           // FAILS today: about 157 px left
+        Release(Thrust),
+        Wait(120),
+        Check(RoomWaterPeak(room: 1, min: 0, max: 0)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+        Screenshot("draining slowly"),
+    ],
+)

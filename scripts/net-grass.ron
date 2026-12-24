@@ -1,0 +1,32 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- net-grass      (no window, PASS/FAIL)
+//
+// Spike 1 M4 slice 4: a guest sees the same wind. The guest's window works the wind out for itself, shelter included, and
+// gets the server's numbers bit for bit; its grass leans and its gusts blow the same way; and none of it is sent.
+// 60 ticks = 1 second. `clients: 2` = this session hosts and client 1 joins it over renet's in-memory link (M7).
+#![enable(implicit_some)]
+(
+    title: "Grass: a guest's window has the server's wind",
+    description: "Host and guest on storm-hill in a storm: the guest's own wind equals the server's at six places, sheltered ones included, also after the host has dug; at least 80% of the shoots in the guest's view lean downwind.",
+    scenario: "storm-hill",
+    clients: 2,
+    steps: [
+        WaitUntilAgree(1800),
+        Debug(Set(key: "weather.change_s", value: Float(0))),    // weather changes at once
+        Debug(Set(key: "weather.force", value: Choice("Storm"))),
+        Wait(300),
+        Check(WindAgrees(client: 1)),
+        Check(GrassLean(client: 1, min_deg: 10, share: 80)),
+        Check(GrassLean(client: 0, min_deg: 10, share: 80)),
+        Aim(4, 16),
+        Hold(Dig),
+        Wait(180),
+        Release(Dig),
+        Wait(60),
+        WaitUntilAgree(600),
+        Wait(5),
+        Check(WindAgrees(client: 1)),
+        Check(GrassResets(client: 1, max: 0)),
+        Check(Suspicious(max: 0)),
+    ],
+)

@@ -14,6 +14,7 @@
 //! WHY "above the waterline": water lying on a sloped bow under the sea's surface is just the sea; water above the
 //! surface can only be standing on the ship. A sinking ship's deck goes under, and then its water counts as sea.
 
+use super::column_read::{CellCursor, MaskCursor};
 use crate::Server;
 use sa_sim::PixelMask;
 use sa_world::{Behaviour, MaterialTable, World};
@@ -51,6 +52,37 @@ impl Server {
 /// The water pixels standing above `footprint`'s top surface (pixels with nothing of `mask` above them) and higher
 /// than `waterline` (px, y down) less [`WATERLINE_MARGIN_PX`].
 pub(crate) fn standing_water(
+    world: &World,
+    table: &MaterialTable,
+    mask: &PixelMask,
+    footprint: &[(i64, i64)],
+    waterline: f64,
+) -> u64 {
+    // M3 close-out (P1 speed): the world and the mask are read through cursors that remember the last chunk (the
+    // same bytes and bits as `World::get_cell` / `PixelMask::contains`); a count doesn't depend on the order.
+    // `standing_water_old` (kept for the test) is the pixel-by-pixel version.
+    let width = world.size().width_px();
+    let (mut cells, mut bits) = (CellCursor::new(world), MaskCursor::new(mask, width));
+    let mut n = 0;
+    for &(x, y) in footprint {
+        if bits.contains(x, y - 1) {
+            continue; // not on the top surface
+        }
+        let mut above = y - 1;
+        while y - above <= DECK_SCAN_PX
+            && (above + 1) as f64 <= waterline - WATERLINE_MARGIN_PX
+            && table.kind(cells.get(x, above)) == Behaviour::Liquid
+        {
+            n += 1;
+            above -= 1;
+        }
+    }
+    n
+}
+
+/// The pixel-by-pixel [`standing_water`] (fix run 8), kept for the test that the cursor version agrees.
+#[cfg(test)]
+fn standing_water_old(
     world: &World,
     table: &MaterialTable,
     mask: &PixelMask,
@@ -110,5 +142,48 @@ mod tests {
             0,
             "a deck under the sea's surface: its water is the sea"
         );
+    }
+
+    /// M3 close-out (P1 speed): the cursor version counts what the pixel-by-pixel one counts for ragged decks and
+    /// puddles all over a world, at several waterlines, across the wrap seam too.
+    #[test]
+    fn the_cursor_count_matches_the_pixel_read() {
+        let mut w = flat_world();
+        let table = MaterialTable::builtin();
+        let width = w.size().width_px();
+        let mut mask = PixelMask::new(w.size());
+        let mut s: u64 = 11;
+        let mut next = |n: u64| {
+            s = s
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (s >> 33) % n
+        };
+        for x in 0..width {
+            for _ in 0..4 {
+                w.set(x, 60 + next(120) as i64, Material::Water);
+            }
+        }
+        let mut counted = 0;
+        for _ in 0..200 {
+            let (x0, y0) = (next(width as u64 + 60) as i64 - 30, 80 + next(100) as i64);
+            let (bw, bh) = (1 + next(60) as i64, 1 + next(20) as i64);
+            let footprint: Vec<(i64, i64)> = (0..bh)
+                .flat_map(|dy| (0..bw).map(move |dx| (x0 + dx, y0 + dy)))
+                .filter(|&(x, y)| (x + 2 * y) % 7 != 0)
+                .collect();
+            for &(x, y) in &footprint {
+                mask.insert(x, y);
+            }
+            for waterline in [0.0, 120.5, 175.0, 400.0] {
+                let new = standing_water(&w, &table, &mask, &footprint, waterline);
+                assert_eq!(
+                    new,
+                    standing_water_old(&w, &table, &mask, &footprint, waterline)
+                );
+                counted += new;
+            }
+        }
+        assert!(counted > 100, "puddles were counted ({counted})");
     }
 }

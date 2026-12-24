@@ -1,0 +1,27 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- room-water-brim-full-stays
+//
+// Ship tests S4 (guard, the plan check's "spill" row): a level hold filled to the brim under an open hatch moves no
+// pixel. Water stands right at the opening, and the opening takes water in as soon as it is dry, so a spill rule without
+// its dead band (a whole pixel of water over the edge) would swap the same pixels out and in on every tick for ever.
+#![enable(implicit_some)]
+(
+    title: "An open hold, level and full to the brim, keeps every pixel still",
+    description: "Ship tests S4 guard: the tiny ship stands level on its pad with 384 px of water in its open-topped hold (every free pixel). In 10 s not one pixel goes in or out.",
+    scenario: "ship-flood-fly",
+    steps: [
+        Wait(30),
+        Debug(Floating(OpenHole(ship: 0, bx: 4, by: 0))),    // the roof over the hold
+        Debug(Floating(OpenHole(ship: 0, bx: 5, by: 0))),
+        Debug(Floating(FillRoom(ship: 0, room: 2, px: 384))),
+        Wait(30),
+        Check(RoomWater(room: 2, min: 384, max: 384)),
+        Mark("full"),
+        Wait(600),
+        Check(RoomWater(room: 2, min: 384, max: 384)),
+        Check(RoomWaterMoved(max: 0)),
+        Check(RoomSwings(max: 0)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

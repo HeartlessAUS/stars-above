@@ -25,21 +25,50 @@ jump [ticks]                     hold jump (longer = higher)
 dig_at <dx> <dy> [ticks]         dig at dx,dy px from your middle (dy + = below you)
 place_at <dx> <dy> [material]    place a block there (dirt, stone, sand, gravel, water)
 mine_back_at <dx> <dy> [ticks]   mine the back wall there
-swim up|down <ticks>             in water: hold jump to swim up, or let go to sink
-board                            press E next to a ship's seat (get in)
-leave                            press E while riding (get out)
+swim up|down <ticks>             in water: hold jump to swim up (2 px a tick: 150 px deep needs ~80 ticks in ONE
+                                 hold), or let go to sink; any other action lets go, and you sink ~3 px a tick
+dig_hull [ticks]                 dig the nearest boat's hull BELOW the waterline (the way to sink a boat); stand
+                                 on the boat or the quay next to it; holds dig 70 ticks unless you give a number
+board                            take a ship's SEAT to fly it: only when the view says "can board: ship N".
+                                 You do NOT need board to get onto a boat: walking onto its deck already puts you
+                                 aboard (the view says "aboard: ship N"). "can board: no" = there is no seat to take
+leave                            get out of the seat while riding (the view says "riding: ship N")
 thrust <ticks>                   riding: hold the thruster
 tilt left|right <ticks>          riding: tilt the ship
 drop_block <dx> [material]       put a block 40 px above you in the air: it falls
 wait <ticks>                     do nothing
 reset                            load the test area again, fresh (if stuck or lost)
-report <a few words>             the big red button: something looks wrong"""
+report <a few words>             the big red button: something looks wrong. Quote what you SAW in the view (a number,
+                                 an event from "last events", a state that changed) or it is not filed"""
 
 MODEL_VERBS = (
     "walk_to", "walk", "jump", "dig_at", "place_at", "mine_back_at", "swim", "board", "leave", "thrust",
-    "tilt", "drop_block", "wait", "reset", "report",
+    "tilt", "drop_block", "wait", "reset", "report", "dig_hull",
 )
 DRIVER_VERBS = ("view", "label", "quit")
+# Stage 1b: verbs that only work while riding a ship's seat (the view's "riding: ship N").
+RIDING_VERBS = ("leave", "thrust", "tilt")
+
+
+def not_offered(line, view):
+    """Stage 1b: why `line` isn't offered in the state `view` (a parsed view), or None when it is. WHY: the first
+    model night pressed `board` 67 times while every view said "can board: no" (qwen3:8b: 1,208 times), then reported
+    "can't board". A verb the view says can't work is left out of the menu, and the line is answered with this
+    reason instead of a key press. A view without the "you:" line (an older window) offers everything."""
+    verb = verb_of(line)
+    if "can_board" not in view:
+        return None
+    if verb == "board" and not view["can_board"]:
+        return ("not offered: can board: no (walking onto a deck already puts you aboard; board only takes a seat "
+                "when the view says 'can board: ship N')")
+    if verb in RIDING_VERBS and not view.get("riding"):
+        return f"not offered: riding: no ({verb} only works in a ship's seat)"
+    return None
+
+
+def offered_verbs(view):
+    """The menu verbs offered in the state `view` (see `not_offered`), in menu order."""
+    return [v for v in MODEL_VERBS if not_offered(v, view) is None]
 
 
 def _int(word, low, high, what="number"):
@@ -95,6 +124,7 @@ def check(line, max_ticks=DEFAULT_MAX_TICKS, allow_driver=False):
             "walk_to": (1, 1), "walk": (2, 2), "jump": (0, 1), "dig_at": (2, 3), "place_at": (2, 3),
             "mine_back_at": (2, 3), "swim": (2, 2), "board": (0, 0), "leave": (0, 0), "thrust": (1, 1),
             "tilt": (2, 2), "drop_block": (1, 2), "wait": (1, 1), "reset": (0, 0), "view": (0, 0), "quit": (0, 0),
+            "dig_hull": (0, 1),
         }
         if verb not in shapes:
             return f"unknown action '{verb}'"
@@ -123,6 +153,8 @@ def check(line, max_ticks=DEFAULT_MAX_TICKS, allow_driver=False):
                 return f"swim goes 'up' or 'down', not '{args[0]}'"
             _ticks(args[1], max_ticks)
         elif verb in ("thrust", "wait"):
+            _ticks(args[0], max_ticks)
+        elif verb == "dig_hull" and args:
             _ticks(args[0], max_ticks)
         elif verb == "drop_block":
             _offset(args[0])

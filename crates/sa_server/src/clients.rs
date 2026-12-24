@@ -29,8 +29,8 @@
 //!   stays under budget + one message ([`sa_net::budget::TokenBucket`]).
 //! - The XOR base is the exact copy the client has: updated every time a chunk goes. A chunk whose pixels changed
 //!   and changed back before it went isn't sent at all.
-//! - Nothing here knows a socket. `room(channel, bytes)` asks whoever delivers (renet's `can_send_message`); an item
-//!   it refuses keeps waiting.
+//! - Nothing here knows a socket, or calls anyone who does: whoever delivers says once a tick how many bytes each lane
+//!   can still take ([`Room`], HS-0). An item that doesn't fit keeps waiting.
 //!
 //! **Proof:** the outbox exactness proptest at the bottom (random edits, pieces, budgets and gaps on a small
 //! wrapping world; the client copy built only from its messages must equal the server), mutation-checked: three
@@ -39,10 +39,13 @@
 use crate::tuning::NetTuning;
 use sa_net::budget::{Accumulator, ByteMeter, TokenBucket};
 use sa_net::{
-    Channel, ChunkEncoding, ParticleDot, PiecePose, PlayerId, PlayerState, ServerMsg, codec, rle,
+    Channel, ChunkEncoding, ParticleDot, PiecePose, PlayerId, PlayerState, Room, ServerMsg, codec,
+    rle,
 };
 use sa_world::{CHUNK_PX, World, WorldSize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+mod player_news; // HS-0: whose position goes to whom, and how often
 
 /// How fast each kind of waiting item gains priority (G-0017).
 const WEIGHT_NEW_PIECE: f64 = 8.0;
@@ -320,6 +323,8 @@ pub struct ClientView {
     /// Background walls (G-0039): each chunk's back-wall counter as this client last got it (`ServerMsg::ChunkBack`).
     /// A chunk missing here and stored on the server is sent once when its chunk is next handled.
     back_had: HashMap<(i64, i64), u32>,
+    /// HS-0: when each player's position last went to this client (`clients/player_news.rs`).
+    player_news: player_news::PlayerNews,
     #[cfg(test)]
     pub(crate) breaks: Break,
 }
@@ -357,6 +362,7 @@ impl ClientView {
             boost: BTreeMap::new(),
             wave_news: Vec::new(),
             back_had: HashMap::new(),
+            player_news: Default::default(),
             #[cfg(test)]
             breaks: Break::None,
         }
@@ -543,16 +549,17 @@ impl ClientView {
         }
     }
 
-    /// This tick's messages for this player (see the file header for the order). `room(channel, bytes)` says
-    /// whether the link can take a message now; whatever it refuses keeps waiting.
+    /// This tick's messages for this player (see the file header for the order). `room` = the bytes the link can still
+    /// take on each lane (HS-0); whatever doesn't fit keeps waiting.
     pub fn build(
         &mut self,
         world: &World,
         players: &[PlayerState],
         tick: u64,
         t: &NetTuning,
-        room: &mut dyn FnMut(Channel, usize) -> bool,
+        mut room: Room,
     ) -> Vec<ServerMsg> {
+        let room = &mut room;
         let budgeted = self.budgeted(t);
         let mut out = Outgoing::default();
         self.send_must(&mut out, budgeted, room);
@@ -575,7 +582,15 @@ impl ClientView {
             }
         }
         self.send_gone(&mut out, budgeted, room);
-        self.send_fast(players, poses, tick, budgeted, room, &mut out);
+        // HS-0: a guest hears about people far away less often (`clients/player_news.rs`).
+        let due = if budgeted {
+            (self.player_news).due(self.player, players, tick, t, world.size())
+        } else {
+            players.to_vec()
+        };
+        if self.send_fast(due.clone(), poses, tick, budgeted, room, &mut out) {
+            self.player_news.went(&due, players, tick);
+        }
         self.send_particles(
             players,
             world.size().width_px(),
@@ -593,13 +608,7 @@ impl ClientView {
     /// The local player gets every tick's, every tick, so its springs match the server's exactly. A guest gets them
     /// while its main and burst-share tokens have room; any older than [`WAVE_MAX_AGE_TICKS`] are dropped (that
     /// guest's ripples then differ a little until they calm: looks only).
-    fn send_waves(
-        &mut self,
-        tick: u64,
-        budgeted: bool,
-        room: &mut dyn FnMut(Channel, usize) -> bool,
-        out: &mut Outgoing,
-    ) {
+    fn send_waves(&mut self, tick: u64, budgeted: bool, room: &mut Room, out: &mut Outgoing) {
         let waiting = std::mem::take(&mut self.wave_news);
         for (i, w) in waiting.iter().enumerate() {
             if budgeted && tick.saturating_sub(w.tick) > WAVE_MAX_AGE_TICKS {
@@ -612,7 +621,7 @@ impl ClientView {
             };
             let len = codec::encoded_len(&msg);
             let tokens = !budgeted || (self.tokens.has_room() && self.burst_tokens.has_room());
-            if !tokens || !room(Channel::Fast, len) {
+            if !tokens || !room.take(Channel::Fast, len) {
                 self.wave_news = waiting[i..].to_vec(); // these wait for next tick
                 return;
             }
@@ -639,7 +648,7 @@ impl ClientView {
         width: i64,
         tick: u64,
         budgeted: bool,
-        room: &mut dyn FnMut(Channel, usize) -> bool,
+        room: &mut Room,
         out: &mut Outgoing,
     ) {
         let Some((made, dots)) = self.particle_frame.take() else {
@@ -649,7 +658,7 @@ impl ClientView {
             if self.shows_particles || !budgeted {
                 let msg = ServerMsg::ParticleFrame { tick: made, dots };
                 let len = codec::encoded_len(&msg);
-                if room(Channel::Fast, len) {
+                if room.take(Channel::Fast, len) {
                     self.push_particles(msg, len, budgeted, out);
                 } else {
                     self.particle_frame = Some((made, Vec::new())); // try again next tick
@@ -679,7 +688,7 @@ impl ClientView {
         };
         let msg = ServerMsg::ParticleFrame { tick: made, dots };
         let len = codec::encoded_len(&msg);
-        if !room(Channel::Fast, len) {
+        if !room.take(Channel::Fast, len) {
             self.stats.particle_frames_dropped += 1; // the link is full: the next frame replaces it anyway
             return;
         }
@@ -700,17 +709,12 @@ impl ClientView {
     }
 
     /// Must-send world messages first; any the link can't take now wait for the next tick, in order.
-    fn send_must(
-        &mut self,
-        out: &mut Outgoing,
-        budgeted: bool,
-        room: &mut dyn FnMut(Channel, usize) -> bool,
-    ) {
+    fn send_must(&mut self, out: &mut Outgoing, budgeted: bool, room: &mut Room) {
         let must = std::mem::take(&mut self.must);
         let mut rest = must.into_iter();
         for m in rest.by_ref() {
             let len = codec::encoded_len(&m);
-            if !room(Channel::World, len) {
+            if !room.take(Channel::World, len) {
                 self.must.push(m);
                 break;
             }
@@ -729,7 +733,7 @@ impl ClientView {
         tick: u64,
         t: &NetTuning,
         budgeted: bool,
-        room: &mut dyn FnMut(Channel, usize) -> bool,
+        room: &mut Room,
         out: &mut Outgoing,
     ) {
         // Unbudgeted (the local player): no gap at all, so it gets every change at once, even a second time in the
@@ -759,7 +763,7 @@ impl ClientView {
         if self.copies.get(&c).is_some_and(|old| old[..] == *cells) {
             if let Some((msg, version)) = back {
                 let len = codec::encoded_len(&msg);
-                if !room(Channel::World, len) {
+                if !room.take(Channel::World, len) {
                     return; // keeps waiting
                 }
                 self.back_had.insert(c, version);
@@ -771,7 +775,7 @@ impl ClientView {
         }
         let msg = self.chunk_message(c, cells, t.chunk_encoding);
         let len = codec::encoded_len(&msg);
-        if !room(Channel::World, len) {
+        if !room.take(Channel::World, len) {
             return;
         }
         let delta = matches!(msg, ServerMsg::ChunkDelta { .. });
@@ -797,7 +801,7 @@ impl ClientView {
         // link just leaves it for the chunk's next news: `back_had` still says the client lacks it).
         if let Some((msg, version)) = back {
             let len = codec::encoded_len(&msg);
-            if room(Channel::World, len) {
+            if room.take(Channel::World, len) {
                 self.back_had.insert(c, version);
                 self.spend(budgeted, len);
                 out.push(msg, len);
@@ -858,7 +862,7 @@ impl ClientView {
         id: u32,
         tick: u64,
         budgeted: bool,
-        room: &mut dyn FnMut(Channel, usize) -> bool,
+        room: &mut Room,
         out: &mut Outgoing,
     ) {
         let Some(p) = self.new_pieces.get(&id) else {
@@ -867,7 +871,7 @@ impl ClientView {
         };
         let msg = p.to_msg();
         let len = codec::encoded_len(&msg);
-        if !room(Channel::World, len) {
+        if !room.take(Channel::World, len) {
             return;
         }
         self.client_pose.insert(id, (p.pose, p.reach()));
@@ -911,12 +915,7 @@ impl ClientView {
     }
 
     /// `PieceRemoved` for every gone piece whose settled chunks have all gone to the client.
-    fn send_gone(
-        &mut self,
-        out: &mut Outgoing,
-        budgeted: bool,
-        room: &mut dyn FnMut(Channel, usize) -> bool,
-    ) {
+    fn send_gone(&mut self, out: &mut Outgoing, budgeted: bool, room: &mut Room) {
         let gone = std::mem::take(&mut self.gone);
         for g in gone {
             let chunks_sent = g
@@ -925,7 +924,7 @@ impl ClientView {
                 .all(|&(cx, cy)| !self.waiting.contains(&Item::Chunk(cx, cy)));
             let msg = ServerMsg::PieceRemoved { id: g.id };
             let len = codec::encoded_len(&msg);
-            if chunks_sent && room(Channel::World, len) {
+            if chunks_sent && room.take(Channel::World, len) {
                 self.known.remove(&g.id);
                 self.spend(budgeted, len);
                 out.push(msg, len);
@@ -939,21 +938,20 @@ impl ClientView {
     /// once-only extras (M7 step C: the host's `Stats`). The particle frame comes after all of these
     /// ([`ClientView::send_particles`]): cosmetic, so last. WHY this order (merge of M7 C–D with slices 3–4): what a
     /// guest needs to play (where everyone and everything is) before numbers for its F3, before decoration.
+    /// Returns whether the positions went (HS-0): if not, the same players are due again.
     fn send_fast(
         &mut self,
-        players: &[PlayerState],
+        players: Vec<PlayerState>,
         poses: Vec<PiecePose>,
         tick: u64,
         budgeted: bool,
-        room: &mut dyn FnMut(Channel, usize) -> bool,
+        room: &mut Room,
         out: &mut Outgoing,
-    ) {
-        let msg = ServerMsg::Players {
-            tick,
-            players: players.to_vec(),
-        };
+    ) -> bool {
+        let msg = ServerMsg::Players { tick, players };
         let len = codec::encoded_len(&msg);
-        if room(Channel::Fast, len) {
+        let players_went = room.take(Channel::Fast, len);
+        if players_went {
             self.spend(budgeted, len);
             self.stats.players_bytes += len as u64;
             out.push(msg, len);
@@ -966,7 +964,7 @@ impl ClientView {
                 poses: batch.clone(),
             };
             let len = codec::encoded_len(&msg);
-            if room(Channel::Fast, len) {
+            if room.take(Channel::Fast, len) {
                 self.spend(budgeted, len - pose_part); // the poses themselves were spent when chosen
                 self.stats.poses_sent += n;
                 self.stats.pose_bytes += len as u64;
@@ -986,11 +984,12 @@ impl ClientView {
         }
         for msg in std::mem::take(&mut self.fast_once) {
             let len = codec::encoded_len(&msg);
-            if room(Channel::Fast, len) {
+            if room.take(Channel::Fast, len) {
                 self.spend(budgeted, len);
                 out.push(msg, len);
             }
         }
+        players_went
     }
 
     fn spend(&mut self, budgeted: bool, bytes: usize) {
@@ -1342,12 +1341,12 @@ mod tests {
                 clients
                     .get_mut(0)
                     .unwrap()
-                    .build(&world, &players, tick, &t, &mut |_, _| true);
+                    .build(&world, &players, tick, &t, Room::plenty());
             let msgs1 =
                 clients
                     .get_mut(1)
                     .unwrap()
-                    .build(&world, &players, tick, &t, &mut |_, _| true);
+                    .build(&world, &players, tick, &t, Room::plenty());
             for m in &msgs0 {
                 local.apply(m);
             }
@@ -1538,7 +1537,7 @@ mod tests {
         };
         v.note(&news, 1, SIZE);
         v.grow(Some((0, 0)), &t, SIZE);
-        let msgs = v.build(&world, &[PlayerState::default()], 1, &t, &mut |_, _| true);
+        let msgs = v.build(&world, &[PlayerState::default()], 1, &t, Room::plenty());
         for m in &msgs {
             apply_chunk(&mut copy, m);
         }
@@ -1579,7 +1578,7 @@ mod tests {
             id: 1,
             ..PlayerState::default()
         }];
-        let first = v.build(&world, &me, 1, &t, &mut |_, _| true);
+        let first = v.build(&world, &me, 1, &t, Room::plenty());
         assert!(
             matches!(first[0], ServerMsg::ChunkRle { cx: 1, .. }),
             "the near chunk first: {:?}",
@@ -1595,7 +1594,7 @@ mod tests {
             waited += 1;
             v.note(&News::default(), 1 + waited, size);
             v.grow(Some((0, 0)), &t, size);
-            v.build(&world, &me, 1 + waited, &t, &mut |_, _| true);
+            v.build(&world, &me, 1 + waited, &t, Room::plenty());
         }
         assert!(
             (2..=8).contains(&waited),
@@ -1621,7 +1620,7 @@ mod tests {
                 SIZE,
             );
             v.grow(Some((0, 0)), &t, SIZE);
-            let msgs = v.build(&world, &me, tick, &t, &mut |_, _| true);
+            let msgs = v.build(&world, &me, tick, &t, Room::plenty());
             chunk_msgs += msgs
                 .iter()
                 .filter(|m| matches!(m, ServerMsg::ChunkRle { .. } | ServerMsg::ChunkDelta { .. }))
@@ -1645,9 +1644,46 @@ mod tests {
             SIZE,
         );
         v.grow(None, &t, SIZE);
-        let msgs = v.build(&world, &[], 1, &t, &mut |ch, _| ch == Channel::Fast);
+        let full = Room {
+            world: 0,
+            ..Room::plenty()
+        };
+        let msgs = v.build(&world, &[], 1, &t, full);
         assert!(msgs.iter().all(|m| sa_net::channel_of(m) == Channel::Fast));
         assert_eq!(v.stats(1).waiting_chunks, 1);
+    }
+
+    /// HS-0: a tick's messages TOGETHER stay inside the room that was left when it began (each used to be asked about by
+    /// itself, before any of them had reached the link), and whatever didn't fit goes later.
+    #[test]
+    fn one_ticks_messages_together_never_go_over_the_room_left() {
+        let mut world = World::new_filled(SIZE, 0, Material::Air);
+        for cx in 0..4 {
+            world.set(cx * CHUNK_PX + 1, 1, Material::Stone);
+        }
+        let mut v = ClientView::new(1, false);
+        let t = NetTuning::default();
+        let news = News {
+            chunks: (0..4).map(|cx| (cx, 0)).collect(),
+            ..News::default()
+        };
+        v.note(&news, 1, SIZE);
+        v.grow(None, &t, SIZE);
+        let one = codec::encoded_len(&ServerMsg::ChunkRle {
+            cx: 0,
+            cy: 0,
+            data: rle::encode(world.chunk_cells(0, 0)),
+        });
+        let two = Room {
+            world: 2 * one + 1,
+            ..Room::plenty()
+        };
+        v.build(&world, &[], 1, &t, two);
+        assert_eq!(v.stats(1).waiting_chunks, 2, "two of the four went");
+        v.note(&News::default(), 2, SIZE);
+        v.grow(None, &t, SIZE);
+        v.build(&world, &[], 2, &t, Room::plenty());
+        assert_eq!(v.stats(2).waiting_chunks, 0);
     }
 
     #[test]
@@ -1734,13 +1770,13 @@ mod tests {
                 v.note(&news, tick, size);
                 v.grow(None, &t, size);
             }
-            for m in local.build(&world, &me, tick, &t, &mut |_, _| true) {
+            for m in local.build(&world, &me, tick, &t, Room::plenty()) {
                 if let ServerMsg::ParticleFrame { dots, .. } = m {
                     assert_eq!(dots.len(), 600, "the local player: every particle");
                     local_frames += 1;
                 }
             }
-            for m in guest.build(&world, &me, tick, &t, &mut |_, _| true) {
+            for m in guest.build(&world, &me, tick, &t, Room::plenty()) {
                 if let ServerMsg::ParticleFrame { ref dots, .. } = m {
                     let len = codec::encoded_len(&m);
                     assert!(len <= PARTICLE_MSG_BYTES, "{len} B");
@@ -1787,7 +1823,7 @@ mod tests {
             };
             v.note(&news, tick, SIZE);
             v.grow(None, &t, SIZE);
-            (v.build(&world, &me, tick, &t, &mut |_, _| true).into_iter())
+            (v.build(&world, &me, tick, &t, Room::plenty()).into_iter())
                 .filter_map(|m| match m {
                     ServerMsg::ParticleFrame { tick, dots } => Some((tick, dots.len())),
                     _ => None,
@@ -1835,7 +1871,7 @@ mod tests {
         };
         v.note(&news, 1, SIZE);
         v.grow(Some((0, 0)), &t, SIZE);
-        v.build(&world, &me, 1, &t, &mut |_, _| true);
+        v.build(&world, &me, 1, &t, Room::plenty());
         assert!(v.known.contains(&1) && v.known.contains(&2), "both told");
         // Piece 1 creeps (0.2 px across and a turn that moves its rim 0.2 px: 0.4 px); piece 2 falls 3 px.
         let news = News {
@@ -1869,7 +1905,7 @@ mod tests {
             "added up to a pixel: {gained}"
         );
         // Everything goes (the link has room): the client now has piece 1 exactly where it is.
-        v.build(&world, &me, 8, &t, &mut |_, _| true);
+        v.build(&world, &me, 8, &t, Room::plenty());
         assert_eq!(v.client_pose[&1].0, last);
         assert!(!v.waiting.contains(&Item::Pose(1)));
     }

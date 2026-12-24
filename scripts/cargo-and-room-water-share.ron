@@ -1,0 +1,29 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- cargo-and-room-water-share      (no window, PASS/FAIL)
+//
+// Room cargo slice 1 (plan G-0056): grains and room water share a room. The tiny ship stands on dry stone; the
+// FillRoom tool puts 300 water pixels into its hold (room 2, 384 px), then the FillCargo tool puts 200 sand grains in
+// the hold's deepest free pixels. 300 + 200 > 384, so the 116 water pixels that no longer fit are taken out through
+// the ledger (counted), and the water lies only on the free pixels, on top of the sand. Fail-first: with
+// `--cargo-model today` FillCargo is refused (no cargo at all).
+#![enable(implicit_some)]
+(
+    title: "Sand and water share a ship's hold (room cargo)",
+    description: "Room cargo slice 1 (plan G-0056): 300 px of water then 200 px of sand into the parked tiny ship's 384 px hold. The sand lies in the hold; 184 px of water stay, laid only on free pixels (none on a grain), the 116 that no longer fit are taken out through the ledger; nothing made or lost on any tick.",
+    scenario: "ship-drops",
+    steps: [
+        Wait(30),
+        Mark("fill"),
+        Debug(Floating(FillRoom(ship: 0, room: 2, px: 300))),
+        Wait(10),
+        Debug(Floating(FillCargo(ship: 0, room: 2, grain: Sand, px: 200))),
+        Wait(300),
+        Screenshot("sand on the hold's floor, water above it"),
+        Check(BodyCargo(body: Ship, room: 2, min: 200, max: 200)),
+        Check(RoomWater(room: 2, min: 184, max: 184)),
+        Check(RoomWaterFits),
+        Check(CargoMisplaced(max: 0)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

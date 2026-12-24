@@ -1,0 +1,24 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. The GUEST half of room cargo slice 4's two-window check (commands in net-cargo-host's header):
+// start it a few seconds after the host window, with --join and --settings target/agent/settings-guest.ron.
+// Without a window (cargo run -p sa_harness -- net-cargo-guest) it just plays the cargo lab alone and passes.
+#![enable(implicit_some)]
+(
+    title: "Two windows in the cargo lab: the guest's half (watch from the quay)",
+    description: "Room cargo slice 4 (plan G-0056), guest side (--join). The guest stands on the quay and takes a picture every 5 s for 60 s while the host puts 400 px of sand into the boat's cabin and then tips the boat over: the pictures show the guest's own drawing of the sand lying in the cabin (room cargo news), then pouring out, with the room water laid round it.",
+    scenario: "cargo-lab",
+    steps: [
+        Wait(300), Screenshot("guest, 05 s"),
+        Wait(300), Screenshot("guest, 10 s"),
+        Wait(300), Screenshot("guest, 15 s"),
+        Wait(300), Screenshot("guest, 20 s"),
+        Wait(300), Screenshot("guest, 25 s"),
+        Wait(300), Screenshot("guest, 30 s"),
+        Wait(300), Screenshot("guest, 35 s"),
+        Wait(300), Screenshot("guest, 40 s"),
+        Wait(300), Screenshot("guest, 45 s"),
+        Wait(300), Screenshot("guest, 50 s"),
+        Wait(300), Screenshot("guest, 55 s"),
+        Wait(300), Screenshot("guest, 60 s"),
+    ],
+)

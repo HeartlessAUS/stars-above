@@ -1,0 +1,22 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- raft-ashore-old-way      (no window, PASS/FAIL)
+//
+// Spike 1 M4 slice 2b, a guard: with "a raft ashore stays a raft" off, bodies with rooms settle as they did before, and
+// detector #39 (a raft with a room turned into blocks) knows that was asked for.
+#![enable(implicit_some)]
+(
+    title: "Switched off, a raft ashore turns into blocks",
+    description: "Spike 1 M4 slice 2b: raft-ashore in calm with bodies.rooms_stay_body off: the cabin raft aground and the half boat on the beach have turned into blocks within 10 s; the raft afloat hasn't. Nothing made or lost, no detector fires.",
+    scenario: "raft-ashore",
+    steps: [
+        Debug(Set(key: "bodies.rooms_stay_body", value: Bool(false))),
+        Wait(600),
+        Check(BodyIsPiece(body: Piece(0), piece: false)),
+        Check(BodyIsPiece(body: Piece(1), piece: false)),
+        Check(BodyIsPiece(body: Piece(2), piece: false)),
+        Check(BodyIsPiece(body: Piece(3), piece: true)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+        Check(Suspicious(max: 0)),
+    ],
+)

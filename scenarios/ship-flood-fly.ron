@@ -1,0 +1,34 @@
+// A dev scenario: how a test session starts. Edit freely; every field is optional (see ship-pad.ron for the fields).
+// Start it with:  run.cmd --scenario ship-flood-fly
+//
+// SHIP FLOOD FLY (idea I-0161 row 2, Hearty's N-0052: "fill a ship with water, test flying with it closed off, open
+// at the top, open at the bottom, both"): ship-pad's floor and sky (cleared 120 blocks up) with the tiny ship 6 blocks
+// to your right, its hold EMPTY (no crate), so a script can fill the hold with `FillRoom(ship: 0, room: 2, px: …)`
+// (the hold is room 2, the cockpit room 1), cut holes with `OpenHole(ship: 0, bx: 4..5, by: 0)` (roof over the hold)
+// or `by: 4` (the hold's floor), walk over, get in and fly.
+//
+//      HHHHHHH
+//      H..H..H        the hold: blocks 4..5 of the ship, 3 rows (384 px of room)
+//   @  H..H..H
+//   @  HS.HC.H        S = the seat (you), C = empty
+//   ===HHHTHHH=====   stone floor
+//
+// Scripts: flooded-ship-sealed-flies, flooded-ship-open-top-flies, flooded-ship-open-bottom-flies,
+// flooded-ship-open-both-flies, and the room-cargo cases (sand in the hold) cargo-ship-*-flies.
+#![enable(implicit_some)]
+(
+    title: "Ship flood fly (fill the tiny ship's hold and fly it)",
+    category: "Ships and floating",
+    tags: ["I-0161", "ships"],
+    description: "Idea I-0161 row 2: the tiny ship with an empty hold on a flat pad under a tall clear sky. Fill the hold with water (F5 test tools), cut a hole in its roof or floor, then walk right, press E and fly: a sealed hold should keep its water, an open floor should drain it, an open roof should spill it when you tilt hard.",
+    seed: 1,
+    start_block_x: 512,
+    zoom: 3,
+    structures: [
+        (material: "air", x: -100, y: -120, w: 200, h: 120),  // clear the sky above the pad
+        (material: "stone", x: -100, y: 0, w: 200, h: 4),     // a flat stone floor
+    ],
+    ships: [
+        (x: 6, y: -5, with_crate: false),                     // the tiny ship, empty hold
+    ],
+)

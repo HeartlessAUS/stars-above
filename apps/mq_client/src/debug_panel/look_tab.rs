@@ -33,6 +33,12 @@ pub(crate) fn section(ui: &mut Ui, settings: &mut Settings) {
     steps_row(ui, settings);
     choice_row(ui, settings, "look.ship_gaps"); // fix run 4 (E-0011)
     int_row(ui, settings, "look.air_pocket_px"); // M3 run 6a (E-0021)
+    if let Some(d) = def(settings, "look.swim_gap").cloned() {
+        bool_row(ui, settings, &d); // fix run 15 (E-0085/E-0086)
+    }
+    if let Some(d) = def(settings, "look.sand_gap").cloned() {
+        bool_row(ui, settings, &d); // fix run 22
+    }
     ui.separator();
     presets_row(ui, settings);
     ui.separator();
@@ -66,7 +72,7 @@ fn background_rows(ui: &mut Ui, settings: &mut Settings) {
 /// auto-report (Developer), with the short label each shows here (the settings file's labels are longer than the
 /// panel's 33 letters). WHY here: they are this window's settings like the frame pacing above, and before this they
 /// could only be changed in settings.ron.
-const PERFORMANCE_ROWS: [(&str, &str); 9] = [
+const PERFORMANCE_ROWS: [(&str, &str); 10] = [
     ("sim.own_thread", "World on its own thread"),
     ("sim.max_queued_ticks", "Most ticks waiting to draw"),
     ("dev.uneven_frames_report_s", "Report stutter after (s)"),
@@ -81,6 +87,7 @@ const PERFORMANCE_ROWS: [(&str, &str); 9] = [
     // Fix run 12 (E-0048/E-0055): the same pictures, less window time.
     ("graphics.quick_pockets", "Quick air pockets"),
     ("graphics.reuse_piece_pictures", "Reuse piece pictures"),
+    ("dev.refresh_guess_steady_pct", "Stutter: steady second (%)"), // fix run 15 (E-0083)
 ];
 
 /// The "Performance" rows: a tick box for the on/off setting, a drop-down for a choice, sliders for the numbers,
@@ -102,7 +109,7 @@ fn performance_rows(ui: &mut Ui, settings: &mut Settings) {
 }
 
 /// An on/off setting as a tick box with `d`'s label, then its help.
-fn bool_row(ui: &mut Ui, settings: &mut Settings, d: &SettingDef) {
+pub(super) fn bool_row(ui: &mut Ui, settings: &mut Settings, d: &SettingDef) {
     let mut on = settings.bool(d.key);
     super::tick_box::tick_box(ui, hash!(d.key), &label_of(d), &mut on);
     if on != settings.bool(d.key) {
@@ -112,7 +119,7 @@ fn bool_row(ui: &mut Ui, settings: &mut Settings, d: &SettingDef) {
 }
 
 /// A whole-number setting as a slider over its range with `d`'s label (which may be a short one), then its help.
-fn int_row_as(ui: &mut Ui, settings: &mut Settings, d: &SettingDef) {
+pub(super) fn int_row_as(ui: &mut Ui, settings: &mut Settings, d: &SettingDef) {
     let (lo, hi) = d.range.unwrap_or((0.0, 100.0));
     let now = settings.int(d.key);
     let mut v = now as f32;
@@ -165,13 +172,13 @@ fn int_row(ui: &mut Ui, settings: &mut Settings, key: &'static str) {
 }
 
 /// The definition of `key` (one of ours, so it exists; the windowless test checks).
-fn def<'a>(settings: &'a Settings, key: &str) -> Option<&'a SettingDef> {
+pub(super) fn def<'a>(settings: &'a Settings, key: &str) -> Option<&'a SettingDef> {
     settings.defs().iter().find(|d| d.key == key)
 }
 
 /// The label beside a widget, with "(!)" when the setting has a warning (macroquad's font has no ⚠). Uses the
 /// tab's short label (`SHORT_LABELS`) when the settings file's label is too long for the panel.
-fn label_of(d: &SettingDef) -> String {
+pub(super) fn label_of(d: &SettingDef) -> String {
     let label = SHORT_LABELS
         .iter()
         .find(|(key, _)| *key == d.key)
@@ -192,7 +199,7 @@ const SHORT_LABELS: [(&str, &str); 4] = [
 ];
 
 /// The help (and warning) under a row, wrapped to the panel's width.
-fn help_lines(ui: &mut Ui, d: &SettingDef) {
+pub(super) fn help_lines(ui: &mut Ui, d: &SettingDef) {
     let mut text = d.help.to_string();
     if let Some(risk) = d.risk {
         text.push_str(&format!(" (!) {risk}"));
@@ -315,7 +322,8 @@ mod tests {
                 "graphics.turn_threads",
                 "graphics.turn_async",
                 "graphics.quick_pockets",
-                "graphics.reuse_piece_pictures"
+                "graphics.reuse_piece_pictures",
+                "dev.refresh_guess_steady_pct"
             ]
         );
         for (key, short) in PERFORMANCE_ROWS {
@@ -349,6 +357,8 @@ mod tests {
             "look.rotation_steps",
             "look.ship_gaps",
             "look.air_pocket_px",
+            "look.swim_gap", // fix run 15
+            "look.sand_gap", // fix run 22
             "display.max_fps",
             "display.smooth_frames",
             "display.spread_pictures",

@@ -207,7 +207,7 @@ mod tests {
                 catch_up_pieces: 2,
             })),
             ServerMsg::PlayerJoined { id: 1 },
-            ServerMsg::PlayerLeft { id: 1 },
+            ServerMsg::PlayerLeft { id: 1, tick: 900 },
             ServerMsg::Bye("the host has left".into()),
             ServerMsg::ParticleFrame {
                 tick: 99,
@@ -250,6 +250,7 @@ mod tests {
                     ship: 7,
                     down: (-88, 240),
                     counts: vec![0, 1344, 37],
+                    covered: vec![(4100, 16), (4236, 16)], // fix run 17: a crate's rows in the hold
                 }],
             },
             // Background walls (G-0039): a chunk's back wall.
@@ -281,6 +282,24 @@ mod tests {
                 }],
                 g: crate::wave_g_to_wire(0.16),
             },
+            // Room cargo slice 4 (plan G-0056): one body's grains as runs, and a body emptied of them.
+            ServerMsg::RoomCargo {
+                tick: 400,
+                bodies: vec![
+                    crate::RoomCargoNews {
+                        body: 7,
+                        w: 136,
+                        h: 72,
+                        runs: vec![(0, 6000), (0x83, 24), (0, 3768)],
+                    },
+                    crate::RoomCargoNews {
+                        body: 9,
+                        w: 40,
+                        h: 24,
+                        runs: Vec::new(),
+                    },
+                ],
+            },
         ]
     }
 
@@ -298,13 +317,34 @@ mod tests {
         }
         assert_eq!(
             (PROTOCOL_VERSION, h),
-            (25, WIRE_HASH_25),
+            // 42 (I-0161 run 2 S1, after M4 slice 1's 41): only `Tuning` grew, which the sample carries as opaque bytes.
+            // 45 (I-0161 run 2 S2): the same.
+            // 46 (ship tests S4): the same, and a client message.
+            // 47 (I-0161 run 2 S3): only `Tuning` grew.
+            // 48 (Spike 1 M4 slice 4b): the same.
+            // 49 (Spike 1 M4 slice 2): the same.
+            // 50 (Spike 1 M4 slice 4c): the same, and a client message.
+            // 51 (Spike 1 M4 slice 2b): only `Tuning` grew.
+            // 52 (HS-0): `PlayerLeft` gained `tick`; `Tuning` and a client message too.
+            (52, WIRE_HASH_52),
             "the wire changed: move PROTOCOL_VERSION and re-measure (new hash {h:#018x})"
         );
     }
 
-    /// The wire hash for protocol version 25 (gravity everywhere S1: only `Tuning.floating` grew, which this sample
-    /// carries as opaque bytes, so it's 22's number). 24 (bodies slice 1) and 23 (crumbs rumble, I-0162: only
+    /// The wire hash for protocol version 52 (HS-0: `ServerMsg::PlayerLeft` gained `tick`). Measured by this test.
+    ///
+    /// Older numbers (kept as history; each later one that only grew `Tuning` reused the one before): 39 to 50 were
+    /// 0x72c5_e737_8b2f_c446 (room cargo slice 4, plan G-0056: `ServerMsg::RoomCargo` appended, with the sample
+    /// above). 37 (room cargo
+    /// slices 2 and 3: only `Tuning.cargo` grew), 35 (room cargo slice 1: `Tuning.cargo` and a client message), 34 (fix
+    /// run 18: only `Tuning.zone` grew) and 31 (fix run 15 after fix run 17: only `Tuning.floating` and `Tuning.sim`
+    /// grew; 29, built beside 30, was 28's number) were all 30's number, 0xe8ae_3986_dce5_56b2. 30 (fix run 17:
+    /// `RoomWaterNews` gained `covered`, the room pixels loose bodies
+    /// cover, and the `RoomWater` sample above carries two runs; `Tuning.floating` grew too; 29 is fix run 15's, built
+    /// beside it). 28 (fix run 16: only `Tuning.floating` grew, which this sample carries as
+    /// opaque bytes, so it's 22's number). 27 (plan G-0045 slice 4: only `Tuning.bodies` grew) was 22's number. 26 (bodies slice 3: only `Tuning.bodies` grew), 25 (gravity
+    /// everywhere S1: only `Tuning.floating` grew), 24
+    /// (bodies slice 1) and 23 (crumbs rumble, I-0162: only
     /// `Tuning.crumbs` grew) were 22's number too. 22 measured 0xd2f4_f64a_3d44_e741 (gravity everywhere S2:
     /// `ServerMsg::Waves` gained `g`, and a `Waves` sample is appended above; before S2 the sample had none). 21
     /// measured 0x3aa6_4469_d9ff_2ba5 (fix runs 10a and 10c: only `Tuning` grew, which this sample carries as opaque
@@ -312,7 +352,7 @@ mod tests {
     /// `ServerMsg::Collected` appended to the sample above). 19 measured 0xb9c5_fc2d_8c8b_f984 (background walls:
     /// `ChunkBack` and `ShipBack` appended); 18 measured 0x82d4_6c84_36bd_16ba (run 5b: the same as 16's; 18 moved for
     /// the `Tuning` bytes, which this sample carries as opaque bytes).
-    const WIRE_HASH_25: u64 = 0xd2f4_f64a_3d44_e741;
+    const WIRE_HASH_52: u64 = 0x4001_0df7_85f1_6645;
 
     #[test]
     fn every_server_message_round_trips_and_encoded_len_is_exact() {
@@ -354,6 +394,7 @@ mod tests {
             ClientMsg::Hello {
                 build: "abc123".into(),
                 protocol: PROTOCOL_VERSION,
+                person: 0x0123_4567_89ab_cdef_0011_2233_4455_6677,
             },
             ClientMsg::ResyncAll,
             ClientMsg::Bye,

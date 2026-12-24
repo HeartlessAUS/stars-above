@@ -1,0 +1,73 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- weather-changes      (no window, PASS/FAIL)
+//
+// Spike 1 M4 slice 4b: "swapping between them time should take into account what they were before, so storm to calm
+// takes a long time, and storm to drizzle is quicker". `weather.change_s` 0 is only used to get to a weather at once;
+// each change that is looked at uses the default 45.
+//
+//   windy ─45 s─► storm ─45 s─► heavy storm ─150 s─► calm          storm ─under 115 s─► drizzle
+//                   └────────────120 s──────────────►┘              (its wind is a new roll each time)
+#![enable(implicit_some)]
+(
+    title: "Weather: a change takes as long as it is big",
+    description: "Spike 1 M4 slice 4b: windy to storm 45 s, storm to heavy storm 45 s, storm to calm 120 s, heavy storm to calm 150 s, storm to drizzle quicker than to calm; and called off half-way it takes only the way back.",
+    scenario: "arena",
+    steps: [
+        Debug(Set(key: "weather.change_s", value: Float(0.0))),
+        Debug(Set(key: "weather.force", value: Choice("Windy"))),
+        Debug(Set(key: "weather.change_s", value: Float(45.0))),
+        Wait(60),
+        Mark("still"),
+        // One step up, and another.
+        Debug(Set(key: "weather.force", value: Choice("Storm"))),
+        Wait(2),
+        Check(WeatherTakes(min: 45, max: 45)),
+        Wait(2700),
+        Check(Weather(Storm)),
+        Check(RainFalls(min: 1, max: 1)),
+        Debug(Set(key: "weather.force", value: Choice("HeavyStorm"))),
+        Wait(2),
+        Check(WeatherTakes(min: 45, max: 45)),
+        Wait(2700),
+        Check(Weather(HeavyStorm)),
+        Check(RainFalls(min: 3, max: 3)),
+        Check(WindAt(min: 110, max: 290, dy: -500)),           // 200 px/s x gusts of ± 45%
+        // All the way down: the longest there is.
+        Debug(Set(key: "weather.force", value: Choice("Calm"))),
+        Wait(2),
+        Check(WeatherTakes(min: 149.9, max: 150)),
+        Wait(4498),                                            // half-way, called off: only the way back up
+        Check(RainFalls(min: 1.4, max: 1.6)),
+        Debug(Set(key: "weather.force", value: Choice("HeavyStorm"))),
+        Wait(2),
+        Check(WeatherTakes(min: 74, max: 76)),
+        Wait(4560),
+        Check(Weather(HeavyStorm)),
+        // From a storm: to calm two minutes, to a drizzle less.
+        Debug(Set(key: "weather.change_s", value: Float(0.0))),
+        Debug(Set(key: "weather.force", value: Choice("Storm"))),
+        Wait(2),                                               // (a jump that was asked for: the detector looks away)
+        Debug(Set(key: "weather.change_s", value: Float(45.0))),
+        Debug(Set(key: "weather.force", value: Choice("Drizzle"))),
+        Wait(2),
+        Check(WeatherTakes(min: 20, max: 115)),
+        Wait(6900),
+        Check(Weather(Drizzle)),
+        Check(RainFalls(min: 0.33, max: 0.33)),
+        Check(WindAt(min: 4, max: 180, dy: -500)),             // 10 to 150 px/s x gusts of ± 20%, whatever it rolled
+        Debug(Set(key: "weather.change_s", value: Float(0.0))),
+        Debug(Set(key: "weather.force", value: Choice("Storm"))),
+        Wait(2),
+        Debug(Set(key: "weather.change_s", value: Float(45.0))),
+        Debug(Set(key: "weather.force", value: Choice("Calm"))),
+        Wait(2),
+        Check(WeatherTakes(min: 119.9, max: 120)),
+        Wait(7200),
+        Check(Weather(Calm)),
+        Check(RainFalls(min: 0, max: 0)),
+        Check(WindAt(min: 0, max: 0, dy: -500)),
+        Check(MaterialTotal),
+        Check(WaterTotal),
+        Check(Suspicious(max: 0)),                             // detector #23: the wind never jumped
+    ],
+)

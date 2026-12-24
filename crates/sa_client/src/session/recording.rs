@@ -215,6 +215,18 @@ impl Session {
         Ok((s, warnings))
     }
 
+    /// Plan G-0045 slice 3: apply a developer command to a replay's built-in server at once. WHY not [`Session::debug`]:
+    /// a replay's ticks ([`Session::replay_tick`]) hand the server only the recorded messages, so a queued command
+    /// never arrives. The harness uses this to keep `--body-model today` for report replays. Returns false (nothing
+    /// done) without a built-in server here (a guest, or the simulation thread holding it).
+    pub fn replay_debug_now(&mut self, cmd: sa_net::DebugCmd) -> bool {
+        let Some(server) = self.server.as_mut() else {
+            return false;
+        };
+        server.handle(ClientMsg::Debug(cmd));
+        true
+    }
+
     /// Replay one recorded tick: its messages go straight to the server (in the recorded order) and the server ticks,
     /// as in `run_tick`; then our copy takes in the news, as in [`Session::step`].
     pub fn replay_tick(&mut self, msgs: Vec<ClientMsg>) {
@@ -238,6 +250,7 @@ impl Session {
         for m in server.tick() {
             self.link.send_to_client(m);
         }
+        server.post_mail(); // HS-0: into the replay's own folder
         self.drain_messages();
         self.prev = self.now;
     }

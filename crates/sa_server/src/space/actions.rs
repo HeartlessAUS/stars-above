@@ -5,7 +5,8 @@
 //! - `SetOrbit(low, high)`: on the orbit whose lowest point is `low` px above the average ground and highest `high`,
 //!   at its lowest point now, moving right (`Ring::orbit_through` gives the speed), upright;
 //! - `PlaceShip(height, vx, vy)`: at that height, moving at (vx, vy) px/s (y down +), upright;
-//! - `OrbitWreck(low, high)` (Spike 1 bridge L3): like `SetOrbit`, but for the newest loose rock (`sky/wreck.rs`).
+//! - `OrbitWreck(low, high)` (Spike 1 bridge L3): like `SetOrbit`, but for the newest loose rock (`sky/wreck.rs`);
+//! - `ShipAccel(gx, gy, ticks)` (ship tests S4): a steady push on the ship for that long, for scripts.
 //!
 //! The ship keeps its x. Its loose crate keeps its place in the hold and moves with it at the same speed (the rider
 //! sits in the seat anyway: `ship.rs` puts them there every tick). The lap count starts again (`flight.rs`).
@@ -34,6 +35,13 @@ impl Server {
             },
             SpaceCmd::PlaceShip(h, vx, vy) => (h, (vx, vy)),
             SpaceCmd::OrbitWreck(low, high) => return self.orbit_newest_rock(low, high), // bridge L3 (`sky/wreck.rs`)
+            SpaceCmd::ShipAccel(gx, gy, ticks) => {
+                // Ship tests S4: a steady push, carried out before physics (`floating/room_down.rs` `add_test_push`).
+                if let Some(ship) = self.flown_ship() {
+                    self.floating.push_ship(ship, (gx, gy), ticks);
+                }
+                return;
+            }
             _ => return,
         };
         if let Some(id) = self.flown_ship() {

@@ -33,6 +33,7 @@
 
 use sa_net::{ClientMsg, PlayerId, PlayerState, ServerMsg};
 use sa_server::space::{DriftmailOut, Lap, SpaceStats};
+use sa_server::wind::WindSeen; // Spike 1 M4
 use sa_server::{
     AboardStats, ClientNetStats, ConservationReport, CrumbleStats, FloatInfo, FloatingStats,
     FloodStats, ParticleStats, Piece, PlayerView, RoomFlow, Server, Ship, ShipDigStats, ShipStats,
@@ -64,6 +65,8 @@ pub(crate) trait ServerRead {
     fn particle_count(&self) -> usize;
     fn pieces(&self) -> &BTreeMap<u32, Piece>;
     fn permanent_pieces(&self) -> usize;
+    /// HS-0: how many blocks of the ground players placed (F3).
+    fn placed_blocks(&self) -> usize;
     fn ships(&self) -> Vec<Ship>;
     fn crates(&self) -> Vec<u32>;
     fn loose_pieces(&self) -> &[u32];
@@ -72,6 +75,8 @@ pub(crate) trait ServerRead {
     fn room_water(&self, id: u32) -> Vec<u32>;
     fn room_water_down(&self, id: u32) -> Option<(f64, (i32, i32))>;
     fn room_water_picture(&self, id: u32) -> Option<(i64, i64, Vec<bool>)>;
+    /// Fix run 17: the room pixels loose bodies cover in ship `id` (picture-index runs; empty: none).
+    fn room_covered_runs(&self, id: u32) -> Vec<(u32, u16)>;
     /// Which pixels of ship `id`'s picture are in a room: (w, h, in a room per pixel). None: not a ship.
     fn ship_room_mask(&self, id: u32) -> Option<(i64, i64, Vec<bool>)>;
     /// Background walls (G-0039): how many of ship `id`'s back-wall pixels are mined (redraws its picture).
@@ -114,8 +119,18 @@ pub(crate) trait ServerRead {
     fn check_hash(&self) -> u32;
     /// Plan G-0045: every body with rooms, in id order (`crumble/caps.rs` decides; slice 1: the ships).
     fn bodies_with_rooms(&self) -> Vec<u32>;
-    /// Plan G-0045: every body walked aboard in its own frame, in id order (slice 1: the ships).
+    /// Plan G-0045: every body walked aboard in its own frame, in id order (the ships; slice 3: any big body).
     fn walk_aboard_bodies(&self) -> Vec<u32>;
+    /// Room cargo (plan G-0056): its numbers, body `id`'s cargo (None: none), and grains off room pixels now.
+    fn cargo_stats(&self) -> sa_server::CargoStats;
+    fn body_cargo(&self, id: u32) -> Option<sa_server::BodyCargo>;
+    fn cargo_misplaced(&self) -> u32;
+    /// Room cargo: a number that changes whenever body `id`'s grains move (0: no cargo; the picture's redraw key).
+    fn cargo_version(&self, id: u32) -> u64;
+    /// Spike 1 M4: the wind at player `id` (their seat, if riding) and the weather (None: no such player).
+    fn wind_of_player(&self, id: PlayerId) -> Option<WindSeen>;
+    /// Spike 1 M4: the world's own clock, which wind and weather go by.
+    fn world_time(&self) -> u64;
 }
 
 /// Plain mode: read the server itself. Each method just calls `Server`'s own method of the same name.
@@ -159,6 +174,9 @@ impl ServerRead for Server {
     fn permanent_pieces(&self) -> usize {
         Server::permanent_pieces(self)
     }
+    fn placed_blocks(&self) -> usize {
+        Server::placed_blocks(self)
+    }
     fn ships(&self) -> Vec<Ship> {
         Server::ships(self)
     }
@@ -182,6 +200,9 @@ impl ServerRead for Server {
     }
     fn room_water_picture(&self, id: u32) -> Option<(i64, i64, Vec<bool>)> {
         Server::room_water_picture(self, id)
+    }
+    fn room_covered_runs(&self, id: u32) -> Vec<(u32, u16)> {
+        Server::room_covered_runs(self, id)
     }
     fn ship_room_mask(&self, id: u32) -> Option<(i64, i64, Vec<bool>)> {
         let rooms = self.ship_rooms(id)?;
@@ -301,6 +322,24 @@ impl ServerRead for Server {
     fn walk_aboard_bodies(&self) -> Vec<u32> {
         Server::walk_aboard_bodies(self)
     }
+    fn cargo_stats(&self) -> sa_server::CargoStats {
+        Server::cargo_stats(self)
+    }
+    fn body_cargo(&self, id: u32) -> Option<sa_server::BodyCargo> {
+        Server::body_cargo(self, id)
+    }
+    fn cargo_misplaced(&self) -> u32 {
+        Server::cargo_misplaced(self)
+    }
+    fn cargo_version(&self, id: u32) -> u64 {
+        Server::cargo_version(self, id)
+    }
+    fn wind_of_player(&self, id: PlayerId) -> Option<WindSeen> {
+        Server::wind_of_player(self, id)
+    }
+    fn world_time(&self) -> u64 {
+        Server::world_time(self)
+    }
 }
 
 /// A ship's numbers that are read by ship id (see [`ServerView`]).
@@ -309,12 +348,16 @@ pub(crate) struct ShipView {
     room_water: Vec<u32>,
     room_water_down: Option<(f64, (i32, i32))>,
     room_water_picture: Option<(i64, i64, Vec<bool>)>,
+    /// Fix run 17: the room pixels loose bodies cover (picture-index runs), for the room water's redraw key.
+    room_covered: Vec<(u32, u16)>,
     room_mask: Option<(i64, i64, Vec<bool>)>,
     room_flows: Vec<RoomFlow>,
     sunk: Option<bool>,
     heat: f64,
     /// Background walls (G-0039): mined back-wall pixels.
     back_holes: usize,
+    /// Room cargo (plan G-0056): the body's cargo (None: none).
+    cargo: Option<sa_server::BodyCargo>,
 }
 
 /// A player's numbers that are read by player id (see [`ServerView`]).
@@ -322,6 +365,8 @@ pub(crate) struct ShipView {
 pub(crate) struct PlayerExtra {
     riding: Option<u32>,
     view: Option<PlayerView>,
+    /// Spike 1 M4: the wind there.
+    wind: Option<WindSeen>,
 }
 
 /// A copy of everything [`ServerRead`] answers, made on the simulation thread right after a tick (thread mode). The
@@ -330,6 +375,7 @@ pub(crate) struct PlayerExtra {
 #[derive(Clone, Debug)]
 pub(crate) struct ServerView {
     tick_count: u64,
+    world_time: u64, // Spike 1 M4
     tuning: Tuning,
     sim_stats: SimStats,
     support_stats: SupportStats,
@@ -342,6 +388,7 @@ pub(crate) struct ServerView {
     particle_count: usize,
     pieces: BTreeMap<u32, Piece>,
     permanent_pieces: usize,
+    placed_blocks: usize,
     ships: Vec<Ship>,
     crates: Vec<u32>,
     loose_pieces: Vec<u32>,
@@ -380,6 +427,9 @@ pub(crate) struct ServerView {
     /// Plan G-0045: see `ServerRead::bodies_with_rooms` and `walk_aboard_bodies`.
     bodies_with_rooms: Vec<u32>,
     walk_aboard_bodies: Vec<u32>,
+    /// Room cargo (plan G-0056): see `ServerRead::cargo_stats` and `cargo_misplaced` (each body's in `by_ship`).
+    cargo_stats: sa_server::CargoStats,
+    cargo_misplaced: u32,
 }
 
 impl ServerView {
@@ -405,6 +455,7 @@ impl ServerView {
                 let extra = PlayerExtra {
                     riding: Server::riding(s, p.id),
                     view: Server::player_view(s, p.id),
+                    wind: Server::wind_of_player(s, p.id),
                 };
                 (p.id, extra)
             })
@@ -415,6 +466,7 @@ impl ServerView {
             .collect();
         ServerView {
             tick_count: Server::tick_count(s),
+            world_time: Server::world_time(s),
             tuning: s.tuning,
             sim_stats: Server::sim_stats(s),
             support_stats: Server::support_stats(s),
@@ -427,6 +479,7 @@ impl ServerView {
             particle_count: s.particles().len(),
             pieces,
             permanent_pieces: Server::permanent_pieces(s),
+            placed_blocks: Server::placed_blocks(s),
             ships,
             crates: Server::crates(s),
             loose_pieces: Server::loose_pieces(s).to_vec(),
@@ -462,6 +515,8 @@ impl ServerView {
             collected: Server::collected_tallies(s),
             bodies_with_rooms,
             walk_aboard_bodies: Server::walk_aboard_bodies(s),
+            cargo_stats: Server::cargo_stats(s),
+            cargo_misplaced: Server::cargo_misplaced(s),
         }
     }
 }
@@ -472,11 +527,13 @@ fn ship_view(s: &Server, id: u32) -> ShipView {
         room_water: Server::room_water(s, id),
         room_water_down: Server::room_water_down(s, id),
         room_water_picture: Server::room_water_picture(s, id),
+        room_covered: Server::room_covered_runs(s, id),
         room_mask: <Server as ServerRead>::ship_room_mask(s, id),
         room_flows: Server::room_flows(s, id),
         sunk: Server::ship_sunk(s, id),
         heat: Server::ship_heat(s, id),
         back_holes: Server::ship_back_holes(s, id).len(),
+        cargo: Server::body_cargo(s, id),
     }
 }
 
@@ -521,6 +578,9 @@ impl ServerRead for ServerView {
     fn permanent_pieces(&self) -> usize {
         self.permanent_pieces
     }
+    fn placed_blocks(&self) -> usize {
+        self.placed_blocks
+    }
     fn ships(&self) -> Vec<Ship> {
         self.ships.clone()
     }
@@ -544,6 +604,9 @@ impl ServerRead for ServerView {
     }
     fn room_water_picture(&self, id: u32) -> Option<(i64, i64, Vec<bool>)> {
         self.ship(id)?.room_water_picture.clone()
+    }
+    fn room_covered_runs(&self, id: u32) -> Vec<(u32, u16)> {
+        self.ship(id).map_or(Vec::new(), |v| v.room_covered.clone())
     }
     fn ship_room_mask(&self, id: u32) -> Option<(i64, i64, Vec<bool>)> {
         self.ship(id)?.room_mask.clone()
@@ -614,6 +677,12 @@ impl ServerRead for ServerView {
     fn player_view(&self, id: PlayerId) -> Option<PlayerView> {
         self.by_player.get(&id)?.view
     }
+    fn wind_of_player(&self, id: PlayerId) -> Option<WindSeen> {
+        self.by_player.get(&id)?.wind
+    }
+    fn world_time(&self) -> u64 {
+        self.world_time
+    }
     fn players(&self) -> Vec<PlayerState> {
         self.players.clone()
     }
@@ -649,6 +718,20 @@ impl ServerRead for ServerView {
     }
     fn walk_aboard_bodies(&self) -> Vec<u32> {
         self.walk_aboard_bodies.clone()
+    }
+    fn cargo_stats(&self) -> sa_server::CargoStats {
+        self.cargo_stats
+    }
+    fn body_cargo(&self, id: u32) -> Option<sa_server::BodyCargo> {
+        self.ship(id)?.cargo.clone()
+    }
+    fn cargo_misplaced(&self) -> u32 {
+        self.cargo_misplaced
+    }
+    fn cargo_version(&self, id: u32) -> u64 {
+        (self.ship(id))
+            .and_then(|s| s.cargo.as_ref())
+            .map_or(0, |c| c.version)
     }
 }
 
@@ -826,6 +909,7 @@ fn run(mut server: Box<Server>, jobs: Receiver<Job>, done: Sender<TickDone>) {
                     server.handle(m);
                 }
                 let out = server.tick();
+                server.post_mail(); // HS-0: what left the planet goes into the outbox folder, after the tick
                 let tick_us = started.elapsed().as_micros() as u64;
                 let viewed = Instant::now();
                 let view = Box::new(ServerView::of(&server));

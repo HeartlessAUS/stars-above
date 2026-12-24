@@ -18,7 +18,8 @@
 //!
 //! **Script format** (RON, like the scenarios): see `scripts/README.md` and the example scripts.
 //!
-//! **Cost gates** (V-0007): timings in µs change from PC to PC, so a script can't fail on them. `ChunkSteps` counts
+//! **Cost gates** (V-0007): timings in µs change from PC to PC, so a script can't fail on them (`TickBudget`, the one
+//! check in ms, is judged only by `sa_harness -- --perf`: [`TIMING_CHECKS`]). `ChunkSteps` counts
 //! the simulation's work instead (chunks simulated, added up over the ticks), which is exactly repeatable. The support
 //! check (M4) has two more: `SupportVisits` (blocks its searches looked at) and `FullSweeps`.
 //!
@@ -35,6 +36,7 @@ pub mod net;
 mod saves;
 
 use net::{NetBytes, agree_text, bytes_text, net_bytes};
+use preset_start::break_off_at_load_of;
 use sa_client::session::Session;
 use sa_client::support_view::SupportView;
 use sa_net::{DebugCmd, PlaceTool, PlayerInput, PlayerState, RemoveTool};
@@ -80,6 +82,28 @@ pub mod tick_costs;
 mod harbour_checks;
 // Plan G-0045 slice 2 (one kind of body): rooms by shape for any body (`body_checks.rs`).
 mod body_checks;
+// Plan G-0045 slice 3: walking aboard any big body: the body under the feet (`aboard_checks.rs`).
+mod aboard_checks;
+mod preset_start; // fix run 14 (E-0077): a preset before the first tick keeps "break off at load" off
+// Plan G-0045 slice 4: digging any body: pixels, dug away, parts, crumbs (`dig_checks.rs`).
+mod dig_checks;
+// Idea I-0161 run 1: ship test scenarios: bodies' sideways speed and momentum, world under a hull, bodies in a ship.
+mod ship_test_checks;
+// Room cargo (plan G-0056 slice 1): grains in bodies' rooms, misplaced grains, steps, water fitting (`cargo_checks.rs`).
+mod cargo_checks;
+// Ship tests S4: which way is down inside a ship, spills, swings (`room_down_checks.rs`).
+mod room_down_checks;
+// Room cargo slice 4 (plan G-0056): guests see the grains and the water round them; cargo news bytes.
+mod net_cargo_checks;
+// Spike 1 M4: every script starts calm (`calm_start.rs`); how hard the wind blows somewhere (`wind_checks.rs`).
+mod calm_start;
+mod wind_checks;
+// I-0161 run 2 S1: grains give way: the momentum ledger, ploughed blocks, grains met (`plough_checks.rs`).
+mod plough_checks;
+// Spike 1 M4 slice 4: each window's grass: its lean, gusts rolling through it, its cost; a guest's own wind.
+mod grass_checks;
+// I-0161 run 2 S3: water slows a fast body by the mass it meets: speeds, water met, which way splashes fly.
+mod meet_checks;
 
 // ------------------------------------------------------------------------------------------------------------
 // The script file
@@ -128,6 +152,11 @@ pub struct ExpectFail {
 
 /// Scripts run one client unless they say otherwise.
 fn one_client() -> u32 {
+    1
+}
+
+/// Fix run 14: `WaterAboveSeaPeakAtLeast`'s default window (one tick: the instant reading, as before).
+fn one_tick() -> u32 {
     1
 }
 
@@ -461,8 +490,14 @@ pub enum Check {
     // ---- Settling and pixel particles (M4 slices 3–4) ----
     /// How many pixel particles are flying right now. `Particles(min: 0, max: 0)` = every one has landed.
     Particles { min: usize, max: usize },
-    /// Particles made since the last `Mark`, of every kind (settle clashes, chips, splashes, flying crumbs).
-    ParticlesMade { min: u64, max: u64 },
+    /// Particles made since the last `Mark`, of every kind (settle clashes, chips, splashes, flying crumbs), or (I-0161
+    /// run 2 S1) of one `kind` only: `ParticlesMade(kind: Plough, min: 20, max: 99999)`.
+    ParticlesMade {
+        min: u64,
+        max: u64,
+        #[serde(default)]
+        kind: Option<particle_checks::MadeKind>,
+    },
     /// Splash particles (water thrown by pieces and players) made since the last `Mark`.
     Splashed { min: u64, max: u64 },
     /// Pixels knocked off pieces by hard landings since the last `Mark`.
@@ -471,6 +506,10 @@ pub enum Check {
     Settled { min: u64, max: u64 },
     /// Settled pixels that became rubble (their block couldn't be held) since the last `Mark`.
     Rubble { min: u64, max: u64 },
+    /// Fix run 17: pieces of 1,000 px or more (`sa_server::BIG_SETTLE_PX`: a raft, a ship) that settled back into
+    /// the world since the last `Mark`. Small chunks, chips and crumbs never count, so a change in how many small
+    /// pieces settle doesn't move it.
+    SettledBig { min: u64, max: u64 },
     /// The angle the LAST piece settled at, in degrees off level (0..45; like `PieceTilt`).
     SettleTilt { min: f64, max: f64 },
     /// The most flying particles client n drew at once since the last `Mark` (from the particle frames its outbox
@@ -482,7 +521,8 @@ pub enum Check {
     /// The host's every tick since the last `Mark` took at most `max_ms` milliseconds (its server and outboxes; a
     /// guest's own work, such as building the planet when it joins, happens in its own window; `collapse-budget`).
     /// 16.7 ms is one tick at 60 a second. Unlike `ChunkSteps` this is a time, so it depends on the PC: keep the
-    /// bound for "inside the budget", not for small differences.
+    /// bound for "inside the budget", not for small differences. Fix run 20: an ordinary run only measures it;
+    /// `sa_harness -- --perf` passes or fails it ([`TIMING_CHECKS`]).
     TickBudget { max_ms: f64 },
     // ---- Ships (M5; `ship_checks.rs`). They look at the scenario's first ship and first crate. ----
     /// The player is (true) or isn't (false) riding a ship.
@@ -718,8 +758,15 @@ pub enum Check {
     /// Fix run 9 (E-0047/E-0051/E-0057/E-0058): the tallest water standing above the sea right beside any floating
     /// body (px; `floating/beside_ceiling.rs`) NOW: `WaterAboveSea(max: 8)` = no tower or plateau.
     WaterAboveSea { max: u64 },
-    /// Fix run 9: the same, the most on any tick since the last `Mark`.
-    WaterAboveSeaPeak { max: u64 },
+    /// Fix run 9: the same, the most on any tick since the last `Mark`. Fix run 14: counts only water HELD there
+    /// `held_ticks` ticks in a row (default 30: detector #12's window at 1 g, `dev.water_tower_ticks`), so a splash
+    /// passing through for a tick or two isn't read as a tower; `held_ticks: 1` is the instant reading (before fix
+    /// run 14). Example: `WaterAboveSeaPeak(max: 23)` = no water stood 24 px above the sea for 30 ticks.
+    WaterAboveSeaPeak {
+        max: u64,
+        #[serde(default = "floating_checks::default_held_ticks")]
+        held_ticks: u32,
+    },
     // ---- Background walls (G-0039; `back_checks.rs`) ----
     /// Back-wall pixels in a rectangle `x, y` (top-left) `w × h`, in pixels from the scenario's start corner (y
     /// down): at least `min`, at most `max`. `built: true` counts only BUILT back walls (the ones that hold up the
@@ -760,8 +807,14 @@ pub enum Check {
     CrumbsFlying { min: u32, max: u32 },
     // ---- Fix run 10a (E-0051/E-0065; `floating_checks.rs`) ----
     /// The most water stood above the sea round a floating body or a player on any tick since the last `Mark` was at
-    /// least `min` px: a guard script's proof that a switched-off bound lets pillars grow again.
-    WaterAboveSeaPeakAtLeast { min: u64 },
+    /// least `min` px: a guard script's proof that a switched-off bound lets pillars grow again. Fix run 14: with
+    /// `held_ticks: 30` only water held that many ticks in a row counts (as `WaterAboveSeaPeak`); left out it is 1, the
+    /// instant reading (a guard asks "did it get that high at all", so its old meaning stays the default).
+    WaterAboveSeaPeakAtLeast {
+        min: u64,
+        #[serde(default = "one_tick")]
+        held_ticks: u32,
+    },
     // ---- Spike 1 M3 run 6b: a guest watching the harbour boat, and the soak's counts (`harbour_checks.rs`) ----
     /// Guest `client`'s window draws player 0 (standing aboard the first ship for 10+ ticks, on the server) with their
     /// feet at most `max_px` from the deck of ITS OWN drawn copy of that ship, on every such tick since the last
@@ -801,6 +854,17 @@ pub enum Check {
         max: u64,
         #[serde(default)]
         strays: bool,
+        /// Fix run 15 (E-0082): the furthest px a crumb it moved was from the mining point instead.
+        #[serde(default)]
+        far: bool,
+    },
+    /// Fix run 15 (E-0084; `crumb_checks.rs`): crumbs a ship's motion carried into a player aboard that were pushed
+    /// out of their body since the start (the server's count), or with `stuck: true` the ones that had nowhere to go.
+    CrumbsPushedAboard {
+        min: u64,
+        max: u64,
+        #[serde(default)]
+        stuck: bool,
     },
     /// Fix run 11 (G, Hearty's call 22 Dec: "a is fine"): the scenario's first ship hangs AWASH now: at least
     /// `min_under_pct` of it under water (its own floating reading), its rooms at least `min_flooded_pct` full (all
@@ -836,6 +900,14 @@ pub enum Check {
         body: floating_checks::FloatBody,
         min_s: f64,
         max_s: f64,
+    },
+    /// Fix run 14 (E-0076): how many times `body` turned round (the bottom of a dip, the top of a rise; each counted
+    /// once it has come back 0.25 px, as `BobPeriod` counts them) since the last `Mark`, `min..=max`. A boat that bobs
+    /// once and stops turns once; `BobTurns(body: Ship, min: 3, max: 99)` = it bobbed at least one whole bob more.
+    BobTurns {
+        body: floating_checks::FloatBody,
+        min: usize,
+        max: usize,
     },
     // ---- Plan G-0045 slice 2 (one kind of body): rooms by shape for ANY body (`body_checks.rs`). `body` = `Ship` or
     //      `Piece(n)` (the scenario's loose piece n); the `Peak` ones sample Piece(0..3) every tick. ----
@@ -896,6 +968,348 @@ pub enum Check {
     /// World water pixels that became room water when the room finder found a room round them, since the start
     /// (the matter-inside rule: a flooded chunk that breaks off keeps its water).
     RoomWaterIn { min: u64, max: u64 },
+    // ---- Plan G-0045 slice 3: walking aboard any big body (`aboard_checks.rs`). "The body under the feet" = the one
+    // player 0 is aboard, or (on the planet) the piece their feet stand on.
+    /// The worst slip (px/s) of player 0's feet along the body under them, over any whole still second since the last
+    /// `Mark` on one body (no move key): `BodyFeetSlip(max_px_s: 1.0)` = a raft or a sliding chunk carries you. Fails if
+    /// they never stood still on a body.
+    BodyFeetSlip { max_px_s: f64 },
+    /// Times since the last `Mark` a player aboard a body was handed back to the planet because that body settled into
+    /// blocks (or went), and the biggest jump (px, since the start) in their spot at one: `BodyHandBack(min: 1, max: 1,
+    /// max_jump_px: 0.5)`.
+    BodyHandBack {
+        min: u64,
+        max: u64,
+        max_jump_px: f64,
+    },
+    /// Times since the last `Mark` a player walked aboard a body that isn't a ship (a raft, a chunk).
+    BoardedBodies { min: u64, max: u64 },
+    // ---- Plan G-0045 slice 4: digging any body (`dig_checks.rs`). Counts are since the start. ----
+    /// Pixels in `body`'s picture now (0: gone, dug away or settled). One block dug out of 2 × 2 planks: 192..192.
+    BodyPixels {
+        body: floating_checks::FloatBody,
+        min: usize,
+        max: usize,
+    },
+    /// Pixels dug out of bodies that aren't ships (rafts, crates, chunks).
+    BodyDugPx { min: u64, max: u64 },
+    /// Bodies dug down to nothing (removed cleanly).
+    BodiesDugAway { min: u64, max: u64 },
+    /// Separate parts `body`'s picture is in now (pixels touching at an edge or corner; it stays one body).
+    BodyParts {
+        body: floating_checks::FloatBody,
+        min: usize,
+        max: usize,
+    },
+    /// Cuts that left a body in two or more separate parts.
+    DigSplits { min: u64, max: u64 },
+    /// Crumbs dropped by digging bodies (`bodies.dig_crumbs`).
+    BodyDigCrumbs { min: u64, max: u64 },
+    // ---- Plan G-0045 slice 5: saves for any body (`saves.rs`). ----
+    /// After a `Load`: every body with rooms (a ship, a raft, a chunk) holds exactly the water it held at the matching
+    /// `Save`, room by room. Fails if no room held water at the save (nothing proved).
+    RoomWaterAsSaved,
+    // ---- Idea I-0161 run 1: ship test scenarios (`ship_test_checks.rs`). `body` = `Ship` or `Piece(n)`. Mass = the
+    //      body's pixel densities added up (64 px at density 1 = 1 kg). ----
+    /// `body`'s sideways speed now, px/s (right +): a ship's speed before and after it meets water or sand.
+    BodySpeedX {
+        body: floating_checks::FloatBody,
+        min: f64,
+        max: f64,
+    },
+    /// How far `body` moved sideways since the last `Mark`, px (right +, the short way round the planet).
+    BodyMovedX {
+        body: floating_checks::FloatBody,
+        min: f64,
+        max: f64,
+    },
+    /// Every piece's sideways momentum added up now, as a percent of the same at the last `Mark` (a ship hitting a
+    /// crate in mid-air: about 100 = nothing lost but air drag).
+    MomentumKeptX { min_pct: f64, max_pct: f64 },
+    /// `body`'s sideways momentum now as a percent of every piece's at the last `Mark`: what a moving ship handed to a
+    /// piece it hit (a big enough piece takes most of it and stops the ship).
+    MomentumShareX {
+        body: floating_checks::FloatBody,
+        min_pct: f64,
+        max_pct: f64,
+    },
+    /// World pixels matching `what` that lie under `body`'s hull pixels NOW (sand or water inside the hull):
+    /// `WorldInBody(body: Ship, what: Material("sand"), min: 0, max: 0)`.
+    WorldInBody {
+        body: floating_checks::FloatBody,
+        what: Pixels,
+        min: usize,
+        max: usize,
+    },
+    /// `body`'s middle is (true) or isn't (false) inside the first ship, in a hollow of its picture (a loose crate or
+    /// chunk in its hold), now.
+    BodyInShip {
+        body: floating_checks::FloatBody,
+        inside: bool,
+    },
+    /// Fix run 18 (E-0100): ticks since the start on which the simulation zone kept a flooding body that lies outside
+    /// every player's zone at full speed (`zone.flooding_near_ticks`; `harbour_checks.rs`). `FloodKeptNear(min: 1,
+    /// max: 99999)` = it happened; `max: 0` = it never did.
+    FloodKeptNear { min: u64, max: u64 },
+    // ---- Room cargo (plan G-0056 slice 1; `cargo_checks.rs`). ----
+    /// Grains lying in `body`'s rooms now (`room`: one room id, or every room when left out):
+    /// `BodyCargo(body: Ship, room: 1, min: 40, max: 600)`.
+    BodyCargo {
+        body: floating_checks::FloatBody,
+        #[serde(default)]
+        room: Option<u16>,
+        min: u32,
+        max: u32,
+    },
+    /// Grains in every body's rooms now, added up.
+    CargoTotal { min: u64, max: u64 },
+    /// The most grains lying on a pixel that isn't a room pixel on any tick since the last `Mark` (should be 0).
+    CargoMisplaced { max: u32 },
+    /// Cargo grid steps since the last `Mark` (a step = one awake body's cargo worked out once), and the most in one
+    /// tick: `CargoSteps(max: 0, per_tick_max: 0)` with no cargo anywhere.
+    CargoSteps { max: u64, per_tick_max: u32 },
+    /// The most opening pixels room cargo's entry read in one tick since the last `Mark` (the cost of the entry pass
+    /// when no grain is near: one world read per opening pixel to the outside): `CargoEntryReads(max: 200)`.
+    CargoEntryReads { max: u32 },
+    /// On every tick since the last `Mark`, every body's room water fitted its free pixels (room pixels less cargo and
+    /// bodies): all of it laid out, none on a grain.
+    RoomWaterFits,
+    /// The longest any loose grain waited straight above a room's opening with the pixel inside free, on any tick since
+    /// the last `Mark` (ticks; 120 = 2 s): `CargoWaiting(max_ticks: 120)`.
+    CargoWaiting { max_ticks: u32 },
+    /// Dug body pixels (since the start) whose crumb found no free cell and was gone: `DigCrumbsLost(max: 0)`. Room
+    /// cargo: a pixel dug from inside a room drops its crumb into the room instead.
+    DigCrumbsLost { max: u64 },
+    // ---- Room cargo slices 2 and 3 (plan G-0056; `cargo_checks.rs`). Appended. ----
+    /// `body`'s cargo weight now (kg; 0 with `cargo.weight` off): `CargoKg(body: Ship, min: 13, max: 14)`.
+    CargoKg {
+        body: floating_checks::FloatBody,
+        min: f64,
+        max: f64,
+    },
+    /// Grains that poured out of rooms through openings since the last `Mark` (into air, or swapping with water).
+    CargoPoured { min: u64, max: u64 },
+    /// Grains a body that went (dug away, settled) or a dissolved room put back into the world since the last
+    /// `Mark`, and at most `max_lost` exported because no cell near was free.
+    CargoReleased { min: u64, max: u64, max_lost: u64 },
+    /// Grains players took out of rooms since the last `Mark`: collected, dug (scooped) and vacuumed together.
+    CargoTaken { min: u64, max: u64 },
+    /// The most player 0 rose in ONE tick while aboard (px, in the body's own frame), since the last `Mark`, on
+    /// ticks when no jump was held: `LiftPeak(max_px: 3.0)` = never lifted out of a pile faster than the gentle
+    /// unstick (`floating.aboard.unstick_px`).
+    LiftPeak { max_px: f64 },
+    /// Player 0 stands aboard on room cargo now (true: a grain of the ship's cargo lies in the pixel row just under
+    /// their feet), or not (false): `OnCargo(true)` = standing on a pile, not sunk through it to the floor.
+    OnCargo(bool),
+    // ---- Room cargo slice 4 (plan G-0056; `net_cargo_checks.rs`). Appended. ----
+    /// On every tick since the last `Mark`, guest `client` drew the watched body's grains (the first ship's, or the
+    /// first loose piece's in a scenario with no ship) exactly as the host had them on that tick or one of the
+    /// `max_ticks` before: `SeesCargo(client: 1, max_ticks: 4)`. Fails if the host never had any.
+    SeesCargo { client: u32, max_ticks: usize },
+    /// The same for the watched body's room water PICTURE (every wet pixel, laid round the grains): the guest's
+    /// fill is the host's, pixel for pixel, at most `max_ticks` late: `SeesRoomWaterPixels(client: 1, max_ticks: 4)`.
+    SeesRoomWaterPixels { client: u32, max_ticks: usize },
+    /// The most room cargo news bytes ONE body cost one guest in any 60 ticks in a row since the last `Mark`:
+    /// `CargoNewsBytes(max: 20000)` (the plan's ≤ 20 KB/s a body while it pours).
+    CargoNewsBytes { max: u64 },
+    /// `body`'s cargo is asleep now (not being worked out), or it holds none: `WaitUntil(CargoAsleep(Ship), 60)`.
+    CargoAsleep(floating_checks::FloatBody),
+    // ---- Fix run 20: does the game know when a holed ship is still afloat? (`harbour_checks.rs`). Appended. ----
+    /// The game's own word for the scenario's first ship now: afloat (true: in water with nothing solid under it) or
+    /// resting on something (false): `ShipAfloat(true)`. Fails if the ship isn't in water.
+    ShipAfloat(bool),
+    /// Since the last `Mark`, on at most `max_ticks` ticks did the game say the first ship rests on something while
+    /// nothing solid (ground or another piece) lay within 2 px under its hull: `ShipRestsOnNothing(max_ticks: 0)`.
+    /// A ship whose own holed rooms count as ground fails this in open water.
+    ShipRestsOnNothing { max_ticks: usize },
+    // ---- Spike 1 M4: wind and weather (`wind_checks.rs`). Appended. ----
+    /// How fast the air moves now (px/s, whichever way), (dx, dy) px from the middle of the player:
+    /// `WindAt(min: 50, max: 290)`, `WindAt(min: 0, max: 0, dy: 40)` (under your feet).
+    WindAt {
+        min: f64,
+        max: f64,
+        #[serde(default)]
+        dx: f64,
+        #[serde(default)]
+        dy: f64,
+    },
+    /// This weather has fully blown in (it isn't still changing): `Weather(Storm)`.
+    Weather(sa_server::wind::WeatherState),
+    /// Slice 2, what pushing costs: the most looks at the wind in any one tick since the start: `WindLooks(max: 0)` in
+    /// calm.
+    WindLooks {
+        #[serde(default)]
+        min: u32,
+        max: u32,
+    },
+    /// Sleeping bodies the wind woke since the start: `WindWoke(min: 1, max: 5)`.
+    WindWoke {
+        #[serde(default)]
+        min: u64,
+        max: u64,
+    },
+    /// The average sideways speed of the pixels flying now (px/s, right +): `FlyingSpeedX(min: 20, max: 300)`. Fails
+    /// with none flying.
+    FlyingSpeedX { min: f64, max: f64 },
+    /// Slice 4b: how hard it rains now (a storm = 1; it eases with the weather): `RainFalls(min: 2.9, max: 3.0)`.
+    RainFalls { min: f64, max: f64 },
+    /// Slice 4b: how long (s) the change of weather going on now takes, from its start to its end; 0 = none is going
+    /// on: `WeatherTakes(min: 119, max: 121)`.
+    WeatherTakes { min: f64, max: f64 },
+    // ---- I-0161 run 2 slice S1: grains give way (`plough_checks.rs`). "Since the last `Mark`". ----
+    /// On EVERY tick since the mark the momentum ledger balanced to within `max_err` kg·px/s: what met grains took
+    /// from bodies = what the flung grains got + what the world got, and last tick's debt was paid (or dropped for a
+    /// body that had gone). `MomentumLedger(max_err: 1e-6)`.
+    MomentumLedger { max_err: f64 },
+    /// Soft blocks switched off for physics (ploughed by fast bodies or freed by the pin rule) since the mark: at most
+    /// `max` in all and `per_tick_max` in any one tick (a cost gate on counts).
+    PloughBlocks { max: u64, per_tick_max: usize },
+    /// Fix run 22: at most `max` px of air drawn between the first ship, ploughing sideways, and the grains its hull
+    /// touches, on any tick since the mark, in at least `min_rows` rows: `PloughGap(max: 2, min_rows: 20)`.
+    PloughGap { max: i64, min_rows: u64 },
+    /// Loose grains met (paid for) by fast bodies since the mark.
+    GrainsMet { min: u64, max: u64 },
+    /// I-0161 run 2 S2: settled pieces knocked loose by fast bodies since the mark: `KnockedLoose(min: 1, max: 1)`.
+    KnockedLoose { min: u64, max: u64 },
+    /// I-0161 run 2 S2: how often two bodies met fast enough to bounce off each other since the mark (counted every
+    /// physics substep): `FastMeetings(max: 0)` = nothing here rattles.
+    FastMeetings { max: u64 },
+    /// `body`'s lowest pixel row now, as px below the start corner (as `from: Start`; down +), the bottom edge of its
+    /// footprint: how deep a block dropped onto sand sits (`block-drop-dents-sand`, `block-rests-on-sand`).
+    BodyBottomY {
+        body: floating_checks::FloatBody,
+        min: i64,
+        max: i64,
+    },
+    // ---- Spike 1 M4 slice 4: the grass in each client's window (`grass_checks.rs`). Appended. ----
+    /// At least `share`% of the grass shoots in client `client`'s view lean `min_deg` to `max_deg` degrees from how they
+    /// rest: with the wind while one blows, whichever way in calm. `near_px`: only shoots whose foot is that close to
+    /// the player's middle (whichever way too). `GrassLean(min_deg: 10, share: 90)`, `GrassLean(max_deg: 2)`.
+    GrassLean {
+        #[serde(default)]
+        client: u32,
+        #[serde(default)]
+        min_deg: f64,
+        #[serde(default = "grass_checks::any_lean")]
+        max_deg: f64,
+        #[serde(default = "grass_checks::all_of_them")]
+        share: f64,
+        #[serde(default)]
+        near_px: f64,
+    },
+    /// Since the last `Mark`, the pattern of which grass leans most slid along with the wind: gusts roll over the field,
+    /// it doesn't all sway at once. Needs 5 looks (72 ticks): `GrassRolls()`.
+    GrassRolls {
+        #[serde(default)]
+        client: u32,
+    },
+    /// Grass points moved on the last tick: `GrassSteps(max: 0)` = every shoot is at rest and costs nothing.
+    GrassSteps {
+        #[serde(default)]
+        client: u32,
+        #[serde(default)]
+        min: usize,
+        max: usize,
+    },
+    /// Shoots that broke (sums gone wrong) and were stood up again, so far: `GrassResets(max: 0)`. Fails without grass.
+    GrassResets {
+        #[serde(default)]
+        client: u32,
+        max: u64,
+    },
+    /// Client `client`'s own wind (what its grass and rain use) is the server's for the same tick, bit for bit, shelter
+    /// included, at six places round player 0: `WindAgrees(client: 1)`.
+    WindAgrees { client: u32 },
+    /// Slice 4c: raindrops drawn in or under a ship or loose piece so far, in client `client`'s view (detector #37 fires
+    /// too): `RainInside(max: 0)`.
+    RainInside {
+        #[serde(default)]
+        client: u32,
+        max: u64,
+    },
+    /// Slice 4c: raindrops that landed on ships and loose pieces in view since the last `Mark`: `RainOnBodies(min: 50)`.
+    RainOnBodies {
+        #[serde(default)]
+        client: u32,
+        min: u64,
+        #[serde(default = "grass_checks::any_number")]
+        max: u64,
+    },
+    /// Slice 4c: raindrops in view, on average over the ticks since the last `Mark`: `RainDrops(min: 1, max: 20)`.
+    RainDrops {
+        #[serde(default)]
+        client: u32,
+        min: f64,
+        max: f64,
+    },
+    /// Fix run 22: the most drops of water in the air at once in client `client`'s window on any tick since the last
+    /// `Mark` (the server's, and the window's own extra splash of a wide ship), and how far apart they were from side to
+    /// side then (px, the outermost tenth on either side left out): `SplashPeak(min: 250, min_wide: 80)`. `max_extra`:
+    /// at most this many of the window's own: `SplashPeak(min: 5, max_extra: 0)` for a single block.
+    SplashPeak {
+        #[serde(default)]
+        client: u32,
+        min: u64,
+        #[serde(default)]
+        min_wide: f64,
+        #[serde(default = "grass_checks::any_number")]
+        max_extra: u64,
+    },
+    // ---- Ship tests S4: which way is down inside a ship (`room_down_checks.rs`). Appended. ----
+    /// How far the first ship's room water and cargo lie from flat on its own floor now, degrees (0 = on the floor, 180 =
+    /// on the roof; whichever way): `RoomLean(min_deg: 0, max_deg: 20)`. Fails while it holds none.
+    RoomLean { min_deg: f64, max_deg: f64 },
+    /// The furthest that lean got on any tick since the last `Mark`: `RoomLeanPeak(min_deg: 30, max_deg: 80)`.
+    RoomLeanPeak { min_deg: f64, max_deg: f64 },
+    /// The most times any body's pull swung to and fro (30° or more) within 5 s, since the last `Mark` (detector #27's
+    /// number): `RoomSwings(max: 2)`.
+    RoomSwings { max: u32 },
+    /// Room water that went over the edge of an opening not facing down since the last `Mark`, px, over every ship:
+    /// `RoomWaterSpilled(min: 20, max: 200)`.
+    RoomWaterSpilled { min: u64, max: u64 },
+    /// Every pixel of room water that went in or out of any ship since the last `Mark` (both ways added up, so water
+    /// swapped out and in again shows): `RoomWaterMoved(max: 0)`.
+    RoomWaterMoved { max: u64 },
+    /// `RoomWaterNews` messages sent to guests since the last `Mark`: `RoomWaterNewsSent(max: 300)`.
+    RoomWaterNewsSent { max: u64 },
+    /// Bodies whose room water and cargo (almost) nothing pulls on now, so they float: falling freely, or in orbit (fix
+    /// run 22): `RoomsWeightless(min: 1, max: 1)`.
+    RoomsWeightless { min: u32, max: u32 },
+    // ---- I-0161 run 2 slice S3: water slows a fast body by the mass it meets (`meet_checks.rs`). ----
+    /// Water pixels bodies faster than the meet speed paid for since the mark (0 = the new rule never acted).
+    WaterMet { min: u64, max: u64 },
+    /// `body`'s up-down speed now, px/s (down +): how fast it still sinks.
+    BodySpeedY {
+        body: floating_checks::FloatBody,
+        min: f64,
+        max: f64,
+    },
+    /// `body`'s speed now as a multiple of `than`'s (a stone block against a planks block in a pool).
+    FasterThan {
+        body: floating_checks::FloatBody,
+        than: floating_checks::FloatBody,
+        min: f64,
+        max: f64,
+    },
+    /// The average sideways speed (px/s, right +) of the water fast bodies threw since the mark, for water hit in the
+    /// `Air` or in a `Pool`: `SplashMeanX(from: Air, min: 1, max: 480)`. Fails if none was thrown.
+    SplashMeanX {
+        from: meet_checks::HitWater,
+        min: f64,
+        max: f64,
+    },
+    /// The same, up-down (down +): a crown is negative.
+    SplashMeanY {
+        from: meet_checks::HitWater,
+        min: f64,
+        max: f64,
+    },
+    /// Of the water drops flying now, the share (%) behind `body`'s middle, seen the way it is going. Fails if none fly.
+    SprayBehind {
+        body: floating_checks::FloatBody,
+        min_pct: f64,
+        max_pct: f64,
+    },
 }
 
 /// Which pixels a count looks for.
@@ -993,6 +1407,7 @@ pub fn start_session(script: &Script, scenario_dir: &Path) -> Result<Session, St
         replay_steps::load_start_save(&mut session, path)?;
     }
     session.debug(DebugCmd::BreakOffAtLoad(false));
+    calm_start::start_calm(&mut session); // Spike 1 M4: no wind unless the script asks for it
     Ok(session)
 }
 
@@ -1070,6 +1485,19 @@ struct Mark {
     harbour: harbour_checks::HarbourMark,
     /// Plan G-0045 slice 2: every tick's room water and depth of the first four loose pieces (`body_checks.rs`).
     bodies: body_checks::BodyMark,
+    /// Plan G-0045 slice 3: the body under player 0's feet every tick, and the hand-back counters (`aboard_checks.rs`).
+    aboard: aboard_checks::AboardMark,
+    /// Idea I-0161 run 1: every piece's x and sideways momentum at the mark (`ship_test_checks.rs`).
+    ship_tests: ship_test_checks::ShipTestMark,
+    /// Room cargo (plan G-0056): the cargo steps at the mark and every tick's peaks since (`cargo_checks.rs`).
+    cargo: cargo_checks::CargoMark,
+    /// Room cargo slice 4: each tick's host and guest pictures of the watched body's grains and room water, and the
+    /// cargo news bytes (`net_cargo_checks.rs`).
+    net_cargo: net_cargo_checks::NetCargoMark,
+    /// I-0161 run 2 S1: the worst momentum-ledger tick and the most blocks ploughed in a tick since (`plough_checks.rs`).
+    plough: plough_checks::PloughMark,
+    /// Ship tests S4: spills so far at the mark, the lean's and the swings' peaks since (`room_down_checks.rs`).
+    room_down: room_down_checks::RoomDownMark,
 }
 
 /// A labelled snapshot for the report.
@@ -1136,6 +1564,24 @@ pub struct Runner {
     /// The sand simulation's time per tick (µs) and the most chunks it had awake.
     sim_times: Vec<u64>,
     max_active_chunks: usize,
+    /// Plan G-0045 slice 3: the latest `bodies.model` the script set (the harness's `--body-model` flag sets it as the
+    /// first step). A `Replay`/`ReplayInputs` swaps in the recording's own session and settings, so `start_replay`
+    /// sets it again there. WHY: without that, `--body-model today` never reached a report replay (they all ran by
+    /// shape), so slice 3's walking aboard showed up in replays even under "today".
+    body_model: Option<DebugCmd>,
+    /// Fix run 17: every other `Debug(Set(..))` the script made before a `Replay`/`ReplayInputs` step, in order. Like
+    /// `body_model`, `start_replay` applies them to the replay's own server, so a guard script can replay a report
+    /// with a fix switched off (and `--first` setting sweeps reach replays too). No gate script set one before a
+    /// replay when this was added, so no fingerprint moved.
+    replay_sets: Vec<DebugCmd>,
+    /// Fix run 14 (E-0077): the "break off at load" value this script has asked for so far: `false` from
+    /// [`start_session`], or what a later `Debug(BreakOffAtLoad(..))` / `Set("break_off_at_load")` step set. A preset is
+    /// a whole tuning (its `break_off_at_load` is the game's default, on), so a preset loaded BEFORE the first tick
+    /// would otherwise switch it back on just as the world takes its first look, and blocks the scenario left
+    /// unsupported break off (13 slabs in fall-lab). See [`Runner::preset_keeps_break_off_at_load`].
+    break_off_at_load: bool,
+    /// Spike 1 M4: the weather the script picked last (None: never, so calm; `calm_start.rs`).
+    weather: Option<sa_net::TuneValue>,
     /// Chunk steps (chunks simulated, added up over the ticks): in the whole run, and since the latest `Mark`.
     chunk_steps: u64,
     chunk_steps_since_mark: u64,
@@ -1207,12 +1653,19 @@ pub struct Runner {
     last_report: Option<PathBuf>,
     /// Spike 1 M3 run 5b: every tick's split by part (`tick_costs.rs`; `--replay` and `--cost` print it).
     costs: tick_costs::CostLog,
+    /// Fix run 20: what the real-time checks ([`TIMING_CHECKS`]) measured, and whether they pass and fail like any
+    /// other check (`sa_harness -- --perf`) or are only measured (everywhere else).
+    timing: Vec<TimingResult>,
+    judge_timing: bool,
+    /// Spike 1 M4 slice 4: every window's grass, in a script that asks about it (`grass_checks.rs`).
+    grass: grass_checks::GrassWatch,
 }
 
 impl Runner {
     pub fn new(script: Script) -> Runner {
         let clients = script.clients.clamp(1, net::MOST_CLIENTS) as usize;
         Runner {
+            grass: grass_checks::GrassWatch::new(&script),
             script,
             next: 0,
             ticks_left: 0,
@@ -1233,6 +1686,10 @@ impl Runner {
             host_tick_times: Vec::new(),
             sim_times: Vec::new(),
             max_active_chunks: 0,
+            body_model: None,
+            replay_sets: Vec::new(),  // fix run 17
+            break_off_at_load: false, // fix run 14: `start_session` switched it off
+            weather: None,            // Spike 1 M4: `start_session` made it calm
             chunk_steps: 0,
             chunk_steps_since_mark: 0,
             support_times: Vec::new(),
@@ -1274,6 +1731,8 @@ impl Runner {
             recorder_settings: Default::default(),
             last_report: None,
             costs: Default::default(),
+            timing: Vec::new(),
+            judge_timing: false,
         }
     }
 
@@ -1391,6 +1850,42 @@ impl Runner {
                 self.watch = conservation_checks::Watch::default(); // a new session: its own ledger from here
                 self.watch.window_mode = window_mode;
                 self.detectors.forget(); // a new session: the tick before the replay isn't its tick before
+                if let Some(cmd) = self.body_model.clone() {
+                    // Straight to the replay's server: its ticks only take the recorded messages.
+                    let kept = s.replay_debug_now(cmd.clone());
+                    self.log.push(format!(
+                        "the replay keeps the script's body model ({}): {cmd:?}",
+                        if kept {
+                            "applied"
+                        } else {
+                            "no built-in server: not applied"
+                        }
+                    ));
+                }
+                // Spike 1 M4 slice 2: a report from before the wind pushed anything replays without the push. The
+                // script's own settings come after it, so they win.
+                let old = calm_start::as_before_the_push(run.replay.recording());
+                if !old.is_empty() {
+                    self.log.push(
+                        "recorded before the wind pushed anything: it pushes nothing here either"
+                            .into(),
+                    );
+                }
+                for cmd in old {
+                    s.replay_debug_now(cmd);
+                }
+                // Fix run 17: the script's other settings, made before the replay, reach its server too.
+                for cmd in self.replay_sets.clone() {
+                    let kept = s.replay_debug_now(cmd.clone());
+                    self.log.push(format!(
+                        "the replay keeps the script's setting ({}): {cmd:?}",
+                        if kept {
+                            "applied"
+                        } else {
+                            "no built-in server: not applied"
+                        }
+                    ));
+                }
                 self.replaying = Some(run);
             }
             Err(e) => self.fail(format!("{step}('{what}'): {e}")),
@@ -1415,6 +1910,9 @@ impl Runner {
                     // replayed ticks too, so a report's script can check them.
                     floating_checks::observe(&mut mark.floating, s, false);
                     body_checks::observe(&mut mark.bodies, s); // plan G-0045 slice 2
+                    aboard_checks::observe(&mut mark.aboard, s, false); // slice 3
+                    cargo_checks::observe(&mut mark.cargo, s); // plan G-0056: room cargo
+                    room_down_checks::observe(&mut mark.room_down, s); // ship tests S4
                 }
                 Some(Advance::Ticked)
             }
@@ -1497,7 +1995,18 @@ impl Runner {
             },
             Step::PlaceTool(tool) => self.ctl[c].place_tool = tool,
             Step::RemoveTool(tool) => self.ctl[c].remove_tool = tool,
-            Step::Debug(cmd) => s.debug(cmd), // applies on the next tick, like the F5 panel
+            Step::Debug(cmd) => {
+                if matches!(&cmd, DebugCmd::Set { key, .. } if key == "bodies.model") {
+                    self.body_model = Some(cmd.clone()); // kept for a replay's new session (slice 3)
+                } else if matches!(&cmd, DebugCmd::Set { .. }) && self.replaying.is_none() {
+                    self.replay_sets.push(cmd.clone()); // fix run 17: kept for a replay's new session too
+                }
+                if let Some(on) = break_off_at_load_of(&cmd) {
+                    self.break_off_at_load = on; // fix run 14 (E-0077): a preset at tick 0 keeps it
+                }
+                self.weather = calm_start::weather_of(&cmd).or(self.weather.take()); // Spike 1 M4
+                s.debug(cmd) // applies on the next tick, like the F5 panel
+            }
             Step::Mark(name) => {
                 self.mark = Some(mark_now(s, &name));
                 self.chunk_steps_since_mark = 0;
@@ -1512,6 +2021,7 @@ impl Runner {
                 self.suspicious_at_mark = self.detectors.events.len(); // report key (step 3)
                 self.inside_solid_since_mark = 0;
                 self.piece_depth_since_mark = 0;
+                self.grass.mark(); // Spike 1 M4 slice 4
             }
             Step::Check(c) => self.check(&c, s),
             Step::WatchStill { ticks, tolerance } => {
@@ -1541,17 +2051,29 @@ impl Runner {
                 Err(e) => self.fail(format!("Save('{name}'): {e}")),
             },
             Step::Load(name) => match self.saves.load(s, &name) {
-                Ok(line) => self.log.push(line),
+                Ok(line) => {
+                    self.log.push(line);
+                    self.calm_after_load(s); // Spike 1 M4 slice 2
+                }
                 Err(e) => self.fail(format!("Load('{name}'): {e}")),
             },
             // Spike 1 M1 run 2 (C9): use an F5 preset from `presets/` (read only; scripts never write presets).
-            Step::Preset(name) => match s.load_preset(&name) {
-                Ok(warnings) => {
-                    self.log.push(format!("preset '{name}' loaded"));
-                    self.log.extend(warnings); // Spike 1 bridge (T3): numbers reset or held, if any
+            // Fix run 14 (E-0077): a preset loaded before the first tick keeps the harness's "break off at load" choice
+            // (see `preset_keeps_break_off_at_load`).
+            Step::Preset(name) => {
+                let keep = self.preset_keeps_break_off_at_load(s);
+                match s.load_preset(&name) {
+                    Ok(warnings) => {
+                        self.log.push(format!("preset '{name}' loaded"));
+                        self.log.extend(warnings); // Spike 1 bridge (T3): numbers reset or held, if any
+                        if let Some(on) = keep {
+                            s.debug(DebugCmd::BreakOffAtLoad(on)); // queued after the preset: it wins
+                        }
+                        self.keep_weather(s); // Spike 1 M4: the script's weather, not the preset's
+                    }
+                    Err(e) => self.fail(format!("Preset('{name}'): {e}")),
                 }
-                Err(e) => self.fail(format!("Preset('{name}'): {e}")),
-            },
+            }
             Step::As(n) => match (n as usize) < self.ctl.len() {
                 true => self.driving = n as usize,
                 false => self.fail(format!(
@@ -1673,6 +2195,16 @@ impl Runner {
         self.watch.observe(s, self.ticks + 1); // Spike 1 M0: nothing made or lost, every tick
         let tick_us = self.tick_times.last().map(|d| d.as_micros() as u64);
         self.watch_player(s, tick_us); // report key: the detectors and the gameplay log, every tick
+        let (broken, wet) = self.grass.observe(s, &mut self.guests); // Spike 1 M4 slice 4: only if the script asks
+        let tick = s.tick_count();
+        let looks = [
+            self.detectors.grass(tick, broken),
+            self.detectors.rain_inside(tick, wet), // slice 4c
+        ];
+        for e in looks.into_iter().flatten() {
+            self.log
+                .push(format!("tick {}: SUSPICIOUS {}", e.tick, e.text));
+        }
         self.water.observe(s); // Spike 1 M2: the water checks' numbers
         self.water_run.observe(s);
         let waves = self.guests.wave_views(s); // run 2: every window's waves
@@ -1705,6 +2237,11 @@ impl Runner {
             floating_checks::observe(&mut mark.floating, s, moving); // Spike 1 M3: the feet on the deck this tick
             harbour_checks::observe(&mut mark.harbour, s, &self.guests); // run 6b: guests' view, floating counts
             body_checks::observe(&mut mark.bodies, s); // plan G-0045 slice 2: loose bodies' room water and depth
+            aboard_checks::observe(&mut mark.aboard, s, moving); // slice 3: the body under the feet
+            cargo_checks::observe(&mut mark.cargo, s); // plan G-0056: room cargo's peaks
+            room_down_checks::observe(&mut mark.room_down, s); // ship tests S4: the lean and swings
+            net_cargo_checks::observe(&mut mark.net_cargo, s, &self.guests); // slice 4: guests' grains and water
+            plough_checks::observe(&mut mark.plough, s); // I-0161 run 2 S1: the ledger and ploughed blocks, every tick
         }
         // Spike 1 M1 run 2: driftmail goes into this script's own outbox (cheap: set only when it changes).
         let outbox = self.saves.outbox();
@@ -1743,7 +2280,9 @@ impl Runner {
     /// player 0. A suspicious event goes into the script's log (and the PASS line's end); it fails a script only
     /// through the `Suspicious` and `NeverInsideSolid` checks.
     fn watch_player(&mut self, s: &mut Session, tick_us: Option<u64>) {
-        let facts = sa_client::flight_log::facts(s);
+        // Its settings (fix run 18), and the tick before (fix run 22: what the feet came through).
+        let facts =
+            sa_client::flight_log::facts_after(s, &self.detectors.settings, self.detectors.last());
         if facts.inside_solid && facts.riding.is_none() && facts.aboard.is_none() {
             self.inside_solid_since_mark += 1;
         }
@@ -1854,10 +2393,28 @@ impl Runner {
         }
     }
 
-    /// Evaluate a check and record pass or fail.
+    /// Evaluate a check and record pass or fail. Fix run 20: a check that reads the PC's clock ([`TIMING_CHECKS`]) is
+    /// written down as a measurement, and passes or fails only in a run that judges it ([`Runner::judge_timing`]).
     fn check(&mut self, c: &Check, s: &Session) {
         let (ok, what) = self.evaluate(c, s);
+        if is_timing_check(c) {
+            self.timing.push(TimingResult {
+                ok,
+                what: what.clone(),
+            });
+            if !self.judge_timing {
+                self.log
+                    .push(format!("time  {what} (measured, not judged)"));
+                return;
+            }
+        }
         self.check_result(ok, what);
+    }
+
+    /// Fix run 20: make this run's real-time checks ([`TIMING_CHECKS`]) pass or fail like any other check
+    /// (`sa_harness -- --perf`). Call it before the first step.
+    pub fn judge_timing(&mut self) {
+        self.judge_timing = true;
     }
 
     /// Is check `c` true now, and the sentence saying what was found (for `Check` and `WaitUntil`).
@@ -2167,6 +2724,7 @@ impl Runner {
                 )
             }
             Check::SameAsSaved => self.saves.same_as_saved(s),
+            Check::RoomWaterAsSaved => self.saves.room_water_as_saved(s), // G-0045 slice 5
             Check::SaveChunks { min, max, near } => self.save_chunks(s, (*min, *max), *near),
             Check::SaveBytes { min, max } => match &self.saves.last {
                 Some(r) => (
@@ -2341,6 +2899,7 @@ impl Runner {
             | Check::Chipped { .. }
             | Check::Settled { .. }
             | Check::Rubble { .. }
+            | Check::SettledBig { .. }
             | Check::SettleTilt { .. }) => particle_checks::check(c, s, &mark, &since),
             // Spike 1 M2: water (`water_checks.rs`).
             Check::SurfaceDiff {
@@ -2447,7 +3006,8 @@ impl Runner {
             | Check::WaterAboveSea { .. }
             | Check::WaterAboveSeaPeak { .. }
             | Check::WaterAboveSeaPeakAtLeast { .. }
-            | Check::BobPeriod { .. }) => floating_checks::check(c, s, &mark, &since),
+            | Check::BobPeriod { .. }
+            | Check::BobTurns { .. }) => floating_checks::check(c, s, &mark, &since),
             // Plan G-0045 slice 2: rooms by shape for any body (`body_checks.rs`).
             c @ (Check::BodyRooms { .. }
             | Check::BodyRoomWater { .. }
@@ -2462,6 +3022,85 @@ impl Runner {
             | Check::BodyIsPiece { .. }
             | Check::WetSettled { .. }
             | Check::RoomWaterIn { .. }) => body_checks::check(c, s, &mark, &since),
+            // Plan G-0045 slice 3: walking aboard any big body (`aboard_checks.rs`).
+            c @ (Check::BodyFeetSlip { .. }
+            | Check::BodyHandBack { .. }
+            | Check::BoardedBodies { .. }) => aboard_checks::check(c, s, &mark, &since),
+            // Plan G-0045 slice 4: digging any body (`dig_checks.rs`).
+            c @ (Check::BodyPixels { .. }
+            | Check::BodyDugPx { .. }
+            | Check::BodiesDugAway { .. }
+            | Check::BodyParts { .. }
+            | Check::DigSplits { .. }
+            | Check::BodyDigCrumbs { .. }) => dig_checks::check(c, s),
+            // Idea I-0161 run 1: ship test scenarios (`ship_test_checks.rs`).
+            c @ (Check::BodySpeedX { .. }
+            | Check::BodyMovedX { .. }
+            | Check::MomentumKeptX { .. }
+            | Check::MomentumShareX { .. }
+            | Check::WorldInBody { .. }
+            | Check::BodyInShip { .. }) => ship_test_checks::check(c, s, &mark, &since),
+            // Room cargo (plan G-0056 slice 1; `cargo_checks.rs`).
+            c @ (Check::BodyCargo { .. }
+            | Check::CargoTotal { .. }
+            | Check::CargoMisplaced { .. }
+            | Check::CargoSteps { .. }
+            | Check::CargoEntryReads { .. }
+            | Check::RoomWaterFits
+            | Check::CargoWaiting { .. }
+            | Check::DigCrumbsLost { .. }
+            | Check::CargoKg { .. }
+            | Check::CargoPoured { .. }
+            | Check::CargoReleased { .. }
+            | Check::CargoTaken { .. }
+            | Check::LiftPeak { .. }
+            | Check::OnCargo(_)) => cargo_checks::check(c, s, &mark, &since),
+            // Room cargo slice 4 (plan G-0056; `net_cargo_checks.rs`): guests' grains, water round them, news bytes.
+            c @ (Check::SeesCargo { .. }
+            | Check::SeesRoomWaterPixels { .. }
+            | Check::CargoNewsBytes { .. }
+            | Check::CargoAsleep(_)) => net_cargo_checks::check(c, s, &mark, &since),
+            // Spike 1 M4: wind and weather (`wind_checks.rs`).
+            c @ (Check::WindAt { .. }
+            | Check::Weather(_)
+            | Check::WindLooks { .. }
+            | Check::WindWoke { .. }
+            | Check::FlyingSpeedX { .. }
+            | Check::RainFalls { .. }
+            | Check::WeatherTakes { .. }) => wind_checks::check(c, s),
+            // I-0161 run 2 S1: grains give way (`plough_checks.rs`).
+            c @ (Check::MomentumLedger { .. }
+            | Check::PloughBlocks { .. }
+            | Check::PloughGap { .. }
+            | Check::GrainsMet { .. }
+            | Check::KnockedLoose { .. }
+            | Check::FastMeetings { .. }
+            | Check::BodyBottomY { .. }) => plough_checks::check(c, s, &mark, &since, self.origin),
+            // Slice 4: the grass in each window (`grass_checks.rs`).
+            c @ (Check::GrassLean { .. }
+            | Check::GrassRolls { .. }
+            | Check::GrassSteps { .. }
+            | Check::GrassResets { .. }
+            | Check::WindAgrees { .. }
+            | Check::RainInside { .. }
+            | Check::RainOnBodies { .. }
+            | Check::SplashPeak { .. }
+            | Check::RainDrops { .. }) => self.grass.check(c, s, &self.guests),
+            // Ship tests S4: which way is down inside a ship (`room_down_checks.rs`).
+            c @ (Check::RoomLean { .. }
+            | Check::RoomLeanPeak { .. }
+            | Check::RoomSwings { .. }
+            | Check::RoomWaterSpilled { .. }
+            | Check::RoomWaterMoved { .. }
+            | Check::RoomWaterNewsSent { .. }
+            | Check::RoomsWeightless { .. }) => room_down_checks::check(c, s, &mark, &since),
+            // I-0161 run 2 S3: water by the mass met (`meet_checks.rs`).
+            c @ (Check::WaterMet { .. }
+            | Check::BodySpeedY { .. }
+            | Check::FasterThan { .. }
+            | Check::SplashMeanX { .. }
+            | Check::SplashMeanY { .. }
+            | Check::SprayBehind { .. }) => meet_checks::check(c, s, &mark, &since),
             // Spike 1 M3 run 6b: a guest watching the harbour boat; the soak's counts (`harbour_checks.rs`).
             c @ (Check::GuestFeetOnDeck { .. }
             | Check::SeesAboard { .. }
@@ -2470,14 +3109,18 @@ impl Runner {
             | Check::OpeningsChecked { .. }
             | Check::ShipRoomWaterPeak { .. }
             | Check::ShipWrecked { .. }
-            | Check::ShipAwash { .. }) => harbour_checks::check(c, s, &mark, &since),
+            | Check::ShipAwash { .. }
+            | Check::ShipAfloat(_)
+            | Check::ShipRestsOnNothing { .. }
+            | Check::FloodKeptNear { .. }) => harbour_checks::check(c, s, &mark, &since),
             // Background walls (G-0039): back-wall pixels in a rectangle (`back_checks.rs`).
             c @ Check::Background { .. } => back_checks::check(c, s, self.origin),
             // Background walls part B: mining crumbs dropped, flying in and collected (`crumb_checks.rs`).
             c @ (Check::Collected { .. }
             | Check::CrumbsDropped { .. }
             | Check::CrumbsFlying { .. }
-            | Check::CrumbsRumbled { .. }) => {
+            | Check::CrumbsRumbled { .. }
+            | Check::CrumbsPushedAboard { .. }) => {
                 let who = match c {
                     Check::Collected { client, .. } if *client > 0 => self.guests.get(*client),
                     _ => Some(s),
@@ -2707,6 +3350,7 @@ impl Runner {
                 .map(|e| format!("tick {}: {}", e.tick, e.text))
                 .collect(), // report key (step 3)
             cost: self.costs.text(),                      // run 5b
+            timing: self.timing.clone(),                  // fix run 20
         }
     }
 }
@@ -2729,6 +3373,12 @@ fn mark_now(s: &Session, name: &str) -> Mark {
         floating: floating_checks::mark(s),
         harbour: harbour_checks::mark(),
         bodies: body_checks::mark(),
+        aboard: aboard_checks::mark(s),
+        ship_tests: ship_test_checks::mark(s),
+        cargo: cargo_checks::mark(s),
+        net_cargo: net_cargo_checks::mark(),
+        plough: plough_checks::mark(),
+        room_down: room_down_checks::mark(s),
     }
 }
 
@@ -2966,6 +3616,18 @@ pub struct Report {
     /// Spike 1 M3 run 5b: where the server's ticks spent their time, part by part (`tick_costs.rs`): a small table,
     /// not on the PASS line (timings vary run to run). `--replay` and `--cost` print it.
     pub cost: String,
+    /// Fix run 20: every real-time check ([`TIMING_CHECKS`]) in the run, with what it measured. Only a `--perf` run
+    /// also counts them as passed or failed checks.
+    pub timing: Vec<TimingResult>,
+}
+
+/// Fix run 20: one real-time check's result (see [`TIMING_CHECKS`]).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct TimingResult {
+    /// Was it inside its budget?
+    pub ok: bool,
+    /// What it measured, as its check's sentence ("TickBudget ≤ 8 ms: slowest tick 3.10 ms, …").
+    pub what: String,
 }
 
 impl Report {
@@ -2979,22 +3641,6 @@ impl Report {
     /// not `passed` (which stays the plain truth: every check passed).
     pub fn ok(&self) -> bool {
         matches!(self.verdict(), "PASS" | "XFAIL")
-    }
-
-    /// Fix run 13 (C): [`Report::ok`], or ok once the timing checks' failures ([`TIMING_CHECKS`]) are left out.
-    /// `--all` still counts [`Report::ok`] (a script that is really too slow fails the gate), but when this is true
-    /// for a failed script it adds a `TIMING only` line under it: the failure may be the PC's fault, so rerun the
-    /// script alone before believing it.
-    pub fn ok_apart_from_timing(&self) -> bool {
-        self.ok() || ok_apart_from_timing_of(&self.failures, self.expect_fail.as_ref())
-    }
-
-    /// Fix run 13 (C): this run's failures from timing checks ([`TIMING_CHECKS`]), as the report holds them.
-    pub fn timing_failures(&self) -> Vec<&str> {
-        (self.failures.iter())
-            .filter(|f| is_timing_failure(f))
-            .map(String::as_str)
-            .collect()
     }
 
     /// The end of the summary line for a fail-first script: why it may fail, or why its pass is a problem.
@@ -3018,36 +3664,21 @@ impl Report {
 /// the PC is: `net-orbit`'s `TickBudget(max_ms: 8)` saw a 349 ms tick while two other builds compiled, then passed
 /// twice alone with the same fingerprint. Today that is only `TickBudget` (`collapse-budget`, `net-orbit`). Every
 /// other check counts things that repeat exactly on any PC (`ChunkSteps`, `FloatingBodies`, bytes, ticks, game-time
-/// speeds and lap times), and `Suspicious` counts detector events, none of which reads the clock. `sa_harness --all`
-/// (the gates' harness step) still gates timing checks, but runs every script holding one ALONE, before the
-/// side-by-side part ([`is_timing_check`]), and marks a failure that is only these checks `TIMING only`.
-/// **A new check that reads the clock goes here** (this list is the one place: both of those read it).
+/// speeds and lap times), and `Suspicious` counts detector events, none of which reads the clock.
+///
+/// Fix run 20: so they no longer pass or fail in an ordinary run (`sa_harness --all`, the gates' harness step, or one
+/// script by name): it prints what they measured as a `TIMING` line. `sa_harness -- --perf` is the run that judges
+/// them: only the scripts holding one, one at a time, a broken budget is a FAIL (`perf.rs`).
+/// **A new check that reads the clock goes here** (this list is the one place).
 pub const TIMING_CHECKS: &[&str] = &["TickBudget"];
 
-/// Fix run 13 (C): is this failure line (as [`Report::failures`] holds it: it starts with its check's name) from a
-/// timing check ([`TIMING_CHECKS`])?
-pub fn is_timing_failure(failure: &str) -> bool {
-    TIMING_CHECKS.iter().any(|c| failure.starts_with(c))
-}
-
-/// Is this check one of [`TIMING_CHECKS`] (it reads the PC's clock)? `sa_harness --all` runs a script holding one
-/// alone, so scripts running beside it can't slow its ticks and fail it for no reason. Matched by the
-/// check's name as the script writes it (`TickBudget(max_ms: 8)` → `TickBudget`), the same name its failure line
-/// starts with, so one list serves both.
+/// Is this check one of [`TIMING_CHECKS`] (it reads the PC's clock)? `sa_harness --all` still runs a script holding
+/// one alone, so the numbers it prints aren't its neighbours' doing. Matched by the check's name as the script writes
+/// it (`TickBudget(max_ms: 8)` → `TickBudget`).
 pub fn is_timing_check(check: &Check) -> bool {
     let text = format!("{check:?}");
     let name = text.split(|c: char| !c.is_alphanumeric()).next();
     name.is_some_and(|n| TIMING_CHECKS.contains(&n))
-}
-
-/// Fix run 13 (C): would the run be ok (PASS, or XFAIL as its `expect_fail` allows) without its timing checks'
-/// failures? The rule behind [`Report::ok_apart_from_timing`], on its own so it can be tested without a whole run.
-fn ok_apart_from_timing_of(failures: &[String], expect: Option<&ExpectFail>) -> bool {
-    let rest: Vec<String> = (failures.iter())
-        .filter(|f| !is_timing_failure(f))
-        .cloned()
-        .collect();
-    matches!(verdict_of(rest.is_empty(), &rest, expect), "PASS" | "XFAIL")
 }
 
 /// [`Report::verdict`]'s rule on its own (so it can be tested without a whole report): PASS / FAIL as before for an
@@ -3152,10 +3783,35 @@ pub fn run_headless_with(
     name: &str,
     first: &[Step],
 ) -> Result<(Report, Session), String> {
+    run_script(scripts, scenarios, name, first, false)
+}
+
+/// Fix run 20: [`run_headless_with`], but the script's real-time checks ([`TIMING_CHECKS`]) pass or fail like any
+/// other check: what `sa_harness -- --perf` runs. Run nothing else beside it, or the numbers are the PC's, not ours.
+pub fn run_judging_timing(
+    scripts: &Path,
+    scenarios: &Path,
+    name: &str,
+    first: &[Step],
+) -> Result<(Report, Session), String> {
+    run_script(scripts, scenarios, name, first, true)
+}
+
+/// The run behind [`run_headless_with`] and [`run_judging_timing`].
+fn run_script(
+    scripts: &Path,
+    scenarios: &Path,
+    name: &str,
+    first: &[Step],
+    judge_timing: bool,
+) -> Result<(Report, Session), String> {
     let mut script = load(scripts, name)?;
     script.steps.splice(0..0, first.iter().cloned());
     let mut session = start_session(&script, scenarios)?;
     let mut runner = Runner::new(script);
+    if judge_timing {
+        runner.judge_timing();
+    }
     runner.run_to_end(&mut session);
     Ok((runner.report(&session), session))
 }
@@ -3215,41 +3871,11 @@ mod tests {
         );
     }
 
-    /// Fix run 13 (C): only timing checks' failures make a failed run "timing only" (the `TIMING only` note
-    /// `--all` prints under it); any other failure, a fail-first script failing on another check, or one that would
-    /// pass, is a plain failure.
+    /// Fix run 20: a budget that can't be met (0 ms) is only measured in an ordinary run (the script passes, the
+    /// number is kept) and FAILS in a run that judges it. A counted check failing beside it fails both. Also: the
+    /// `TickBudget` step is a timing check and other checks aren't.
     #[test]
-    fn only_timing_failures_count_as_timing_only() {
-        let f = |lines: &[&str]| lines.iter().map(|l| l.to_string()).collect::<Vec<_>>();
-        let slow = "TickBudget ≤ 8 ms: slowest tick 349.00 ms, average 2.10 ms over 600 ticks";
-        assert!(is_timing_failure(slow));
-        assert!(!is_timing_failure(
-            "Suspicious max 0: 1 suspicious events since the start"
-        ));
-        assert!(ok_apart_from_timing_of(&f(&[slow]), None));
-        assert!(!ok_apart_from_timing_of(
-            &f(&[slow, "Conservation: water 1536 → 1535"]),
-            None
-        ));
-        let x = ExpectFail {
-            until: "a later slice".into(),
-            checks: vec!["ShipSunk".into()],
-        };
-        assert!(
-            ok_apart_from_timing_of(&f(&["ShipSunk: not sunk", slow]), Some(&x)),
-            "a fail-first script failing as it says, plus a slow tick"
-        );
-        assert!(
-            !ok_apart_from_timing_of(&f(&[slow]), Some(&x)),
-            "a fail-first script whose named check now passes: the marker must still go"
-        );
-    }
-
-    /// Fix run 13 (C): end to end, a real run's `TickBudget` failure line is recognised as timing (0 ms can never be
-    /// met), and a counted check failing beside it makes it a plain failure. Also: the script's `TickBudget` step is
-    /// a timing check (so `--all` runs it alone) and another check isn't.
-    #[test]
-    fn a_real_tick_budget_failure_is_timing_only() {
+    fn a_broken_tick_budget_fails_only_where_timing_is_judged() {
         assert!(is_timing_check(&Check::TickBudget { max_ms: 8.0 }));
         assert!(!is_timing_check(&Check::PlayerBoxes { min: 1, max: 1 }));
         assert!(!is_timing_check(&Check::NeverInsideSolid));
@@ -3258,21 +3884,28 @@ mod tests {
         script
             .steps
             .push(Step::Check(Check::TickBudget { max_ms: 0.0 }));
-        let run = |script: Script| {
-            let mut s = start_session(&script, &scenarios).unwrap();
-            let mut r = Runner::new(script);
+        let run = |script: &Script, judge: bool| {
+            let mut s = start_session(script, &scenarios).unwrap();
+            let mut r = Runner::new(script.clone());
+            if judge {
+                r.judge_timing();
+            }
             r.run_to_end(&mut s);
             r.report(&s)
         };
-        let report = run(script.clone());
-        assert!(!report.ok(), "{:?}", report.failures);
-        assert!(report.ok_apart_from_timing(), "{:?}", report.failures);
-        assert_eq!(report.timing_failures().len(), 1);
+        let measured = run(&script, false);
+        assert!(measured.ok(), "{:?}", measured.failures);
+        assert_eq!(measured.timing.len(), 1);
+        assert!(!measured.timing[0].ok, "{:?}", measured.timing);
+        assert!(measured.timing[0].what.contains("slowest tick"));
+        let judged = run(&script, true);
+        assert!(!judged.ok());
+        assert_eq!(judged.failures, [judged.timing[0].what.clone()]);
+        assert_eq!(judged.fingerprint, measured.fingerprint, "the same game");
         script
             .steps
             .push(Step::Check(Check::PlayerBoxes { min: 99, max: 99 }));
-        let report = run(script);
-        assert!(!report.ok_apart_from_timing(), "{:?}", report.failures);
+        assert!(!run(&script, false).ok(), "a counted check still fails");
     }
 
     /// Every script in `scripts/` can be read, and the scenario it starts in exists. Milliseconds, so a typo in a
@@ -3376,6 +4009,16 @@ mod tests {
             Step::Debug(DebugCmd::Set {
                 key: "mining.drops_crumbs".into(),
                 value: sa_net::TuneValue::Bool(false),
+            }),
+        );
+        // Plan G-0045 slice 3: by shape the player now rides the tipping shelf aboard it (it is a big body), so the
+        // server never has to push them out of it. This test is about counting events, so it keeps today's model,
+        // where that known moment still happens.
+        script.steps.insert(
+            0,
+            Step::Debug(DebugCmd::Set {
+                key: "bodies.model".into(),
+                value: sa_net::TuneValue::Choice("Today".into()),
             }),
         );
         script.steps.push(Step::Check(Check::Suspicious { max: 0 }));
@@ -3716,5 +4359,94 @@ mod tests {
             .expect("the report saves");
         assert_eq!(saved, dir.join("e0073-probe.ron.window.ron"));
         assert!(saved.is_file());
+    }
+
+    /// Fix run 18 (E-0098): the off-switch. From the report's end save (aboard a ship tilted ~14°, small loose blocks
+    /// resting against the player's side), standing 300 ticks: with `dev.aboard_box_turned` on (the default) detector
+    /// #2 measures the box turned with the deck and stays quiet; off, the old upright box reads the pile 3 px deep and
+    /// fires twice (measured), exactly the false report Hearty got.
+    #[test]
+    fn the_old_upright_box_reads_a_pile_on_a_tilted_deck_as_inside_you() {
+        let (scripts, scenarios) = dirs();
+        let fixture = scripts.join("fixtures/aboard-tilted-deck-loose-pieces/tilted-deck.sav");
+        let name = "aboard-tilted-deck-loose-pieces";
+        // WHY the early return: the save and its script are private (publish.json `exclude`), so the public copy
+        // has neither; there this test has nothing to run on.
+        if !fixture.is_file() || !scripts.join(format!("{name}.ron")).is_file() {
+            return;
+        }
+        for (turned, depth) in [(true, 1), (false, 3)] {
+            let mut script = load(&scripts, name).unwrap();
+            script.start_save = Some(fixture.to_string_lossy().into_owned());
+            script.steps.truncate(1); // the first 300 ticks, standing still
+            script.steps.push(Step::Check(Check::PieceDepthPeak {
+                min: depth,
+                max: depth,
+            }));
+            script.steps.push(Step::Check(Check::Suspicious { max: 0 }));
+            let mut s = start_session(&script, &scenarios).unwrap();
+            let mut r = Runner::new(script);
+            let settings = sa_client::detectors::DetectorSettings {
+                aboard_box_turned: turned,
+                ..Default::default()
+            };
+            r.set_watch_settings(settings, Default::default());
+            r.run_to_end(&mut s);
+            let failures = r.report(&s).failures;
+            if turned {
+                assert!(failures.is_empty(), "turned: {failures:?}");
+            } else {
+                assert_eq!(failures.len(), 1, "upright: {failures:?}");
+                assert!(
+                    failures[0].starts_with("Suspicious max 0: 2 suspicious"),
+                    "upright: {failures:?}"
+                );
+            }
+        }
+    }
+
+    /// Fix run 19 (E-0101/E-0102): the off-switch. From each report's end save (the tiny ship lying on its side, or
+    /// upside down, Hearty standing on it), the walk script steps back and walks across the ship's keel line again:
+    /// with `dev.keel_world_down` on (the default) detector #3 stays quiet; off, it measures "below the keel" along the
+    /// ship's own down and fires once, exactly the false report Hearty got (measured).
+    #[test]
+    fn the_old_keel_test_reads_walking_on_a_tipped_ship_as_falling_through_it() {
+        let (scripts, scenarios) = dirs();
+        let walks = [
+            ("tipped-ship-keel-walk", "tipped-ship-keel-replay"),
+            ("upturned-ship-keel-walk", "upturned-ship-keel-replay"),
+        ];
+        for (name, folder) in walks {
+            let fixture = scripts.join(format!("fixtures/{folder}/end.sav"));
+            // WHY the early return: the saves and their scripts are private (publish.json `exclude`), so the public
+            // copy has neither; there this test has nothing to run on.
+            if !fixture.is_file() || !scripts.join(format!("{name}.ron")).is_file() {
+                return;
+            }
+            for world_down in [true, false] {
+                let mut script = load(&scripts, name).unwrap();
+                script.start_save = Some(fixture.to_string_lossy().into_owned());
+                let mut s = start_session(&script, &scenarios).unwrap();
+                let mut r = Runner::new(script);
+                let settings = sa_client::detectors::DetectorSettings {
+                    keel_world_down: world_down,
+                    keel_real_hull: false, // fix run 22's rule off: this is about the world's down alone
+                    ..Default::default()
+                };
+                r.set_watch_settings(settings, Default::default());
+                r.run_to_end(&mut s);
+                let failures = r.report(&s).failures;
+                if world_down {
+                    assert!(failures.is_empty(), "{name}, world's down: {failures:?}");
+                } else {
+                    assert_eq!(failures.len(), 1, "{name}, ship's down: {failures:?}");
+                    assert!(
+                        failures[0].starts_with("Suspicious max 0: 1 suspicious")
+                            && failures[0].contains("below its keel"),
+                        "{name}, ship's down: {failures:?}"
+                    );
+                }
+            }
+        }
     }
 }

@@ -1,0 +1,47 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- hold-water-and-bodies
+//
+// Idea I-0161 row 2 (Hearty, 23 Dec: "water and bodies together in one room too"). Scenario ship-hold-bodies: the
+// tiny ship's hold (384 px of room) already holds its crate (planks, 64 px, density 0.7) and a stone chunk (64 px).
+// The F5 test tool is asked to put 340 px of water in, then you fly. Hearty's rules, applied to one room: the bodies
+// take up room, so at most 384 - 128 = 256 px of water fit; the planks crate floats on the water (rises off the floor);
+// the stone chunk stays on the bottom; and a sealed hold keeps it all in flight.
+//
+// What happens today (measured 23 Dec, run 1): all 340 px go in (room water is a count laid out over the room's
+// pixels, `floating/room_water.rs`, which doesn't know the bodies are there), the crate doesn't move at all (0.0 px:
+// room water pushes nothing inside the room), and the water is kept exactly in flight (right).
+// XFAIL (an M3 bug, room water ignores bodies in its room: it overlaps them and never floats them; the floating half is
+// also a missing rule for run 2's list). Plan G-0056 (room cargo) shares the "what else is in the room" question.
+#![enable(implicit_some)]
+(
+    title: "Water and loose bodies share a ship's hold: the water fits round them, the crate floats",
+    description: "I-0161 row 2, water and bodies in one room: the tiny ship's hold holds its crate and a stone chunk; asked for 340 px of water, it should take at most the 256 px that fit round them, and the planks crate should float up off the floor. Then a sealed flight keeps every pixel. XFAIL: the room takes all 340 px (overlapping the bodies) and the crate doesn't move.",
+    scenario: "ship-hold-bodies",
+    // Fix run 17 (E-0096, `floating/room_space.rs`): PASS: 256 px go in (the room's free pixels round the crate and
+    // the chunk) and the planks crate floats up 16.5 px. `floating.room_water_fits_bodies` off gives back the XFAIL
+    // (340 px, 0.0 px moved).
+    steps: [
+        Wait(30),
+        Mark("fill"),
+        Debug(Floating(FillRoom(ship: 0, room: 2, px: 340))),
+        Wait(60),
+        Check(RoomWater(room: 2, min: 0, max: 256)),          // FAILS today: 340
+        Check(CrateMoved(min: 4)),                            // FAILS today: 0.0 px (it should float up)
+        Check(BodyInShip(body: Piece(0), inside: true)),
+        Check(PieceInside(inner: Crate, outer: Ship)),
+        Hold(Right), Wait(60), Release(Right),
+        Hold(Interact), Wait(1), Release(Interact), Wait(1),
+        Check(RidingShip(true)),
+        ShipControls(Mouse), Aim(0, -300),
+        Mark("lift"),
+        Hold(Thrust), Wait(90),
+        Check(ShipMovedY(min: -9999, max: -40)),
+        Check(RoomWaterPeak(room: 1, min: 0, max: 0)),
+        Check(PieceInside(inner: Crate, outer: Ship)),
+        Check(BodyInShip(body: Piece(0), inside: true)),
+        Check(CratesPutBack(min: 0, max: 0)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+        Screenshot("water over the crate"),
+    ],
+)

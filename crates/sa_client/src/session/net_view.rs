@@ -289,10 +289,14 @@ impl Session {
                 }
             }
             ServerMsg::RoomWater { tick, ships } => {
-                let pieces: std::collections::BTreeSet<u32> = self.pieces.keys().copied().collect();
+                // Room cargo slice 4: no longer forgets ships whose pieces it hasn't heard of here. WHY: a guest
+                // joining a running game is sent every ship's rooms and water at once, BEFORE their pieces (those
+                // come through the budgeted outbox), so the old "forget ships without a piece" dropped every room
+                // map at once and the guest drew no rooms, water or cargo until a map changed (the cargo lab's
+                // late-join check, `net-cargo-late-join`). Ships whose pieces go are forgotten on `PieceRemoved`
+                // (`session.rs`), and everything on a new `Welcome`.
                 if let Some(g) = self.guest.as_mut() {
                     g.rooms.on_room_water(tick, ships);
-                    g.rooms.retain(|id| pieces.contains(&id));
                 }
             }
             // Background walls (G-0039): a ship's mined back wall (`room_view.rs` draws its rooms without it).
@@ -305,6 +309,13 @@ impl Session {
             ServerMsg::Collected(tally) => {
                 if let Some(g) = self.guest.as_mut() {
                     g.collected = tally;
+                }
+            }
+            // Room cargo slice 4 (plan G-0056): the grains in bodies' rooms (`room_view.rs`). A message that didn't
+            // add up is logged once per new broken count (the flight log's event, `cargo_log.rs`).
+            ServerMsg::RoomCargo { tick, bodies } => {
+                if let Some(g) = self.guest.as_mut() {
+                    g.rooms.on_room_cargo(tick, bodies);
                 }
             }
             _ => {}
@@ -373,6 +384,8 @@ impl Session {
         self.generation += 1; // front ends start their pictures and camera over
         if let Some(g) = self.guest.as_mut() {
             g.welcomed = true;
+            // Room cargo slice 4: a new world's ships (piece ids start again) send their rooms after this message.
+            g.rooms = super::room_view::GuestRooms::default();
             g.catch_up = (w.catch_up_chunks, w.catch_up_pieces);
             g.chunks_since_welcome = 0;
             g.caught_up = w.catch_up_chunks == 0;
@@ -486,6 +499,129 @@ mod tests {
             "the guest's own position is the server's"
         );
         assert!(host.me().x == host_view[0].x, "the host stood still");
+    }
+
+    /// HS-0 row 6 over a real link: the guest hears of the host's player only every 15 ticks, sees them all the time
+    /// and never far from where they are, and stops seeing someone only when the server says they left.
+    #[test]
+    fn a_guest_who_hears_of_others_now_and_then_never_loses_them() {
+        let (mut host, mut guest) = host_and_guest();
+        let still = PlayerInput::default();
+        let walk = PlayerInput { move_x: 1, ..still };
+        let net = &mut host.server.as_mut().unwrap().tuning.net;
+        (net.players_near_most, net.players_crowd_every) = (0, 15);
+        (0..30).for_each(|_| tick(&mut host, &mut guest, still, still));
+        let sent = |h: &Session| h.server.as_ref().unwrap().client_stats(1).unwrap();
+        let before = sent(&host).players_bytes;
+        let width = host.world.size().width_px() as f64;
+        let mut heard = 0;
+        for t in 0..120 {
+            let was = guest.players[&0];
+            tick(&mut host, &mut guest, walk, still);
+            heard += (guest.players[&0] != was) as u32;
+            let drawn = guest.others_draw();
+            assert_eq!(drawn.len(), 1, "tick {t}: the host's player is there");
+            let off = sa_world::shortest_dx(drawn[0].1, host.me().x, width).abs();
+            assert!(off < 120.0, "tick {t}: drawn {off} px away");
+        }
+        assert!(
+            (7..=9).contains(&heard),
+            "heard of {heard} times in 120 ticks"
+        );
+        let few = sent(&host).players_bytes - before;
+        host.server
+            .as_mut()
+            .unwrap()
+            .tuning
+            .net
+            .all_players_every_tick = true;
+        (0..120).for_each(|_| tick(&mut host, &mut guest, walk, still));
+        let all = sent(&host).players_bytes - before - few;
+        assert!(few * 3 < all * 2, "{few} B against {all} B every tick");
+        // Another guest comes and goes: there, then gone, because the server said so.
+        let link = host.net_host_mut().unwrap().add_memory_guest("test");
+        let mut other = Session::guest(host.scenario_dir.clone(), link);
+        for _ in 0..30 {
+            other.step(still);
+            sa_link::exchange(host.net_host_mut().unwrap(), other.net_join_mut().unwrap());
+            tick(&mut host, &mut guest, still, still);
+        }
+        assert_eq!(guest.others_draw().len(), 2);
+        sa_link::leave(host.net_host_mut().unwrap(), other.net_join_mut().unwrap());
+        (0..30).for_each(|_| tick(&mut host, &mut guest, still, still));
+        assert_eq!(guest.others_draw().len(), 1);
+        assert_eq!(guest.players.len(), 2);
+    }
+
+    /// HS-0 row 3's "done when": one person leaves, a stranger joins, the first comes back. Each has their own number and
+    /// finds their own things (what they collected, the blocks they placed), and so it is after a save and a load, where
+    /// a third person still gets a number nobody ever had.
+    #[test]
+    fn leave_let_a_stranger_join_and_come_back_to_your_own_things() {
+        let (mut host, _) = host_and_guest();
+        let dir = host.scenario_dir.clone();
+        let still = PlayerInput::default();
+        // A window of the person with this key, joined and playing.
+        let join = |host: &mut Session, key: u128| {
+            let link = host.net_host_mut().unwrap();
+            let mut guest =
+                Session::guest(dir.clone(), link.add_memory_guest("test").as_person(key));
+            (0..20).for_each(|_| tick(host, &mut guest, still, still));
+            guest
+        };
+        let leave = |host: &mut Session, mut guest: Session| {
+            sa_link::leave(host.net_host_mut().unwrap(), guest.net_join_mut().unwrap());
+            host.step(still);
+        };
+        // Digging the ground they stand on for a second: the crumbs they pick up are theirs, their tally.
+        let collect = |host: &mut Session, guest: &mut Session| {
+            let me = guest.me();
+            let dig = PlayerInput {
+                dig: true,
+                aim_x: me.x + 4.0,
+                aim_y: me.y + 28.0,
+                ..still
+            };
+            (0..60).for_each(|_| tick(host, guest, still, dig));
+            (0..240).for_each(|_| tick(host, guest, still, still));
+            host.server.as_ref().unwrap().collected_of(guest.me_id())
+        };
+        let (anna, ben) = (0xa11a, 0xbe4);
+        let mut guest = join(&mut host, anna);
+        assert_eq!(guest.me_id(), 1);
+        let annas = collect(&mut host, &mut guest);
+        assert!(!annas.is_empty(), "she collected something");
+        leave(&mut host, guest);
+
+        let guest = join(&mut host, ben);
+        assert_eq!(guest.me_id(), 2, "a stranger never gets her number");
+        let server = |host: &Session| host.server.as_ref().unwrap().collected_of(2);
+        assert!(server(&host).is_empty(), "nor her things");
+        let again = join(&mut host, anna);
+        assert_eq!(again.me_id(), 1, "and she has it back, with Ben still here");
+        leave(&mut host, guest);
+        leave(&mut host, again);
+
+        // The same after a save and a load, both gone in between.
+        let file = host.server.as_mut().unwrap().snapshot(false);
+        let bytes = file.to_bytes().unwrap();
+        let (file, _) = sa_save::SaveFile::from_bytes(&bytes).unwrap();
+        let scenario = sa_scenarios::load(&dir, "default").unwrap();
+        host.load("default".into(), scenario); // a new world: nobody's numbers
+        assert!(host.server.as_ref().unwrap().people.is_empty());
+        let base = host.server.as_ref().unwrap().world().clone();
+        let (server, _) = sa_server::Server::restore(base, host.materials.clone(), &file).unwrap();
+        host.world = server.world().clone();
+        host.install_server(server);
+        let ben_again = join(&mut host, ben);
+        assert_eq!(ben_again.me_id(), 2);
+        leave(&mut host, ben_again);
+        let stranger = join(&mut host, 0x5742);
+        assert_eq!(stranger.me_id(), 3);
+        leave(&mut host, stranger);
+        let anna_again = join(&mut host, anna);
+        assert_eq!(anna_again.me_id(), 1);
+        assert_eq!(host.server.as_ref().unwrap().collected_of(1), annas);
     }
 
     /// The host loads another scenario (number keys): every guest gets a fresh Welcome and rebuilds (G-0017).

@@ -1,0 +1,35 @@
+// A dev scenario: how a test session starts. Edit freely; every field is optional (see ship-pad.ron for the fields).
+// Start it with:  run.cmd --scenario ship-ram-grains
+//
+// SHIP RAM GRAINS (idea I-0161 row 3b, Hearty's N-0052: "fly into … crumbs … crumbs and sand indent like character
+// and debris, fling like an impact"): ship-pad's stone floor, the tiny ship (no crate) parked at the left, and a short
+// stone tower you start on. From its top you reach the floor left of the tower: the scripts pour a heap of sand (or
+// dirt, which pours as loose crumbs) there, let it settle, then throw the ship right into it with the F5 Space tab's
+// `PlaceShip(height, vx, vy)` (it keeps its x), skimming just over the floor.
+//
+//    ship ->                        @  <- you on the tower (px 0..16, 48 px up)
+//   HHHHHHH                        ||
+//   H..H..H                        ||
+//   HS.H..H            ..::::..    ||    <- the heap the script pours, about px -60..-10
+//   HHHTHHH          .::::::::::.  ||
+//   ===============================================  stone floor
+//   ship: blocks -18..-11 (px -144..-88)
+// Scripts: ram-sand-heap, ram-loose-crumbs, ram-packed-crumbs-heap, ram-sand-flying-through-holes (row 4).
+#![enable(implicit_some)]
+(
+    title: "Ship ram grains (throw the tiny ship into a heap of sand or crumbs)",
+    category: "Ships and floating",
+    tags: ["I-0161", "ships"],
+    description: "Idea I-0161 row 3b: the tiny ship parked on a flat stone floor, and a short tower you start on. Pour a heap of sand (or dirt, which pours as crumbs) on the floor left of the tower, then throw the ship into it (F5 Space: 'place ship' with a sideways speed). The heap should be dented and flung like an impact, and nothing should end up inside the hull.",
+    seed: 1,
+    start_block_x: 512,
+    zoom: 3,
+    structures: [
+        (material: "air", x: -60, y: -60, w: 100, h: 60),    // clear the sky
+        (material: "stone", x: -60, y: 0, w: 100, h: 4),     // a flat stone floor
+        (material: "stone", x: 0, y: -6, w: 2, h: 6),        // the tower you start on (px 0..16, 48 px up)
+    ],
+    ships: [
+        (x: -18, y: -5, with_crate: false),                   // the tiny ship, parked left of where the heap goes
+    ],
+)

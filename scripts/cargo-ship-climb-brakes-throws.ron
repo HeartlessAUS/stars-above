@@ -1,0 +1,31 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- cargo-ship-climb-brakes-throws
+//
+// Ship tests S4: braking a climb hard pulls everything inside a ship toward its roof: with the roof cut open, sand flies
+// out in bulk (a level brake only slides it over the edge a grain at a time: `cargo-ship-open-top-brakes-throws`).
+#![enable(implicit_some)]
+(
+    title: "Braking a climb hard throws a ship's sand out of its open top",
+    description: "Ship tests S4: the tiny ship's open-topped hold holds 300 grains of sand. It climbs straight up, then brakes the climb at 3 g for half a second: the sand lifts off the floor and flies out of the top.",
+    scenario: "ship-flood-fly",
+    steps: [
+        Debug(Space(AirDrag(0.0))),                           // only the pushes below act on it
+        Wait(30),
+        Debug(Floating(FillCargo(ship: 0, room: 2, grain: Sand, px: 300))),
+        Debug(Floating(OpenHole(ship: 0, bx: 4, by: 0))),    // the roof over the hold
+        Debug(Floating(OpenHole(ship: 0, bx: 5, by: 0))),
+        Wait(30),
+        Debug(Space(ShipAccel(0.0, -1.5, 100))),              // a climb, 750 px/s in the end
+        Wait(100),
+        Check(BodyCargo(body: Ship, room: 2, min: 300, max: 300)),
+        Mark("braking"),
+        Debug(Space(ShipAccel(0.0, 2.0, 32))),                // 2 g down, and the planet's 1 g
+        Wait(32),
+        Check(ShipTilt(min: -5, max: 5)),
+        Check(BodyCargo(body: Ship, room: 2, min: 0, max: 200)),
+        Check(CargoMisplaced(max: 0)),
+        Check(RoomSwings(max: 2)),
+        Check(MaterialTotal),
+        Screenshot("sand flying out"),
+    ],
+)

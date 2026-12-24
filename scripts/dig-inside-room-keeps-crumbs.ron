@@ -1,0 +1,35 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- dig-inside-room-keeps-crumbs      (no window, PASS/FAIL)
+//
+// Room cargo slice 1 (plan G-0056): digging a cabin's floor from inside keeps the crumbs in the boat. Walk into the
+// harbour boat's cabin and dig its floor (the deck between the cabin and the hold below) for half a second. The hole
+// joins no room (`floating.dug_holes_stay_outside`), so the crumbs land in the hole, and from there fall through the
+// hole into the hold below as cargo (measured 23 Dec: 31 px in room 3). Before room cargo they lay in the hole for
+// ever. Fail-first: with `--cargo-model today` the boat holds no cargo. (The other path, a dug pixel that JOINS a room
+// dropping its crumb straight into the grid, is the server test `a_pixel_dug_inside_a_room_becomes_cargo`: with
+// dug holes staying outside it doesn't happen in play.)
+#![enable(implicit_some)]
+(
+    title: "Dig a cabin's floor from inside: the crumbs stay in the room (room cargo)",
+    description: "Room cargo slice 1 (plan G-0056): walk into the harbour boat's cabin and dig its floor for 0.5 s: the crumbs fall through the hole into the hold below as cargo (none lost for want of a free cell); no grain on a hull pixel; nothing made or lost.",
+    scenario: "harbour",
+    steps: [
+        Wait(120),
+        Hold(Left),
+        WaitUntil(MovedX(min: -9999, max: -200), 400),        // in the cabin (as harbour-try-it)
+        Release(Left),
+        Wait(30),
+        Mark("dig"),
+        Aim(0, 15),                                           // the cabin floor under your feet
+        Hold(Dig), Wait(30), Release(Dig),
+        Check(ShipDug(min: 8, max: 128)),
+        Wait(120),
+        Check(DigCrumbsLost(max: 0)),
+        Check(BodyCargo(body: Ship, min: 8, max: 128)),
+        Check(CargoMisplaced(max: 0)),
+        Check(RoomWaterFits),
+        Check(Suspicious(max: 0)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

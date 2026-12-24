@@ -1,0 +1,41 @@
+// A dev scenario: how a test session starts. Edit freely; every field is optional (see ship-pad.ron for the fields).
+// Start it with:  run.cmd --scenario ship-drops
+//
+// SHIP DROPS (idea I-0161 rows 1 and 4, Hearty's N-0052: "water falling onto a ship from distance"): ship-pad's floor
+// with the tiny ship (no crate) parked over a trench, and a stone tower beside it that you start on, 224 px up. From
+// the top you can reach over the ship's hold: the scripts pour water, sand or dirt (dirt pours as loose crumbs) from
+// about 175 px above the roof, onto
+//   - the flat roof (row 1a: it should run off the sides),
+//   - a hole cut in the roof over the hold (`OpenHole(ship: 0, bx: 4..5, by: 0)`; row 1b: it should fall inside),
+//   - holes in the roof AND the hold's floor (`bx: 4..5, by: 4`; row 1c: it should fall straight through into the
+//     trench under the ship).
+//
+//    @  <- you, on the tower (px -16..8, top 224 px up)      pour point ~(56, -215): over the hold
+//   |||
+//   |||   HHHHHHH        ship: px 16..72 across, its top 40 px up (blocks 2..8); hold = blocks 6..7 (px 48..64)
+//   |||   H..H..H
+//   |||   H..H..H
+//   |||   HS.HC.H        (C is empty: no crate)
+//   =====HHHTHHH=====   stone floor; under the hold's floor a trench 2 blocks wide and 3 deep (px 48..64, 24 px)
+//              ^^ trench
+// Scripts: ship-drop-water-flat-deck, ship-drop-water-deck-hole, ship-drop-water-through, ship-drop-sand-deck-hole,
+// ship-drop-crumbs-deck-hole, ship-drop-sand-through.
+#![enable(implicit_some)]
+(
+    title: "Ship drops (water, sand and crumbs falling onto a parked ship)",
+    category: "Ships and floating",
+    tags: ["I-0161", "ships"],
+    description: "Idea I-0161 rows 1 and 4: you stand on a tall stone tower beside the tiny ship, parked over a trench. Select water (or sand, or dirt), set the place tool to Pour and aim just over the ship's right half: the stream falls about 175 px onto its roof. On a flat roof it should run off; through a hole in the roof (dig one) it should fill the hold; through holes top and bottom it should fall into the trench.",
+    seed: 1,
+    start_block_x: 512,
+    zoom: 2,
+    structures: [
+        (material: "air", x: -20, y: -60, w: 80, h: 60),     // clear the sky
+        (material: "stone", x: -20, y: 0, w: 80, h: 4),      // a flat stone floor
+        (material: "stone", x: -2, y: -28, w: 3, h: 28),     // the tower you start on (px -16..8)
+        (material: "air", x: 6, y: 0, w: 2, h: 3),           // the trench under the hold's floor (px 48..64)
+    ],
+    ships: [
+        (x: 2, y: -5, with_crate: false),                     // the tiny ship, empty hold, over the trench
+    ],
+)

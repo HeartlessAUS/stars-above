@@ -524,7 +524,9 @@ fn hash(t: &Tuning) -> u64 {
     // a tuple the same). The golden was written before any of them existed: hash every byte before them, exactly as
     // the golden did, and insist the new tail is their defaults (no legacy command may touch them).
     let f = &t.floating;
-    let all = sa_net::codec::to_bytes(t);
+    // Fix run 18 (E-0100) appended `flooding_near_ticks` at the end of `zone`, in the middle: cut it out first (`zone`
+    // comes before `water`, `space` and the tail, so the cuts below are unchanged).
+    let all = without_flooding_near_field(t, &sa_net::codec::to_bytes(t));
     let mut tail = sa_net::codec::to_bytes(&(
         f.aboard,
         f.density_model,
@@ -562,6 +564,20 @@ fn hash(t: &Tuning) -> u64 {
             f.drag_follows_gravity,
             f.slosh_follows_gravity,
             f.depth_watch_still_s,
+            f.powder_ground_px, // fix run 16 (E-0088), after S1's (same bytes as flat)
+            // Fix run 17 (G-0057), after fix run 16's (same bytes as flat).
+            f.pour_rate,
+            f.pour_max_angle_deg,
+            f.room_water_fits_bodies,
+            f.room_water_floats_bodies,
+            f.crate_net_hull_only,
+            f.falling_water_lifts,
+            // Ship tests S4, after fix run 17's (same bytes as flat).
+            f.room_water_feels_thrust,
+            f.room_water_feel_min_g,
+            f.spill_covered,
+            f.water_meet, // I-0161 run 2 S3, after fix run 17's
+            f.meet_speed,
         ),
     ));
     let floating_tail = tail.len();
@@ -573,8 +589,22 @@ fn hash(t: &Tuning) -> u64 {
     // Background walls part B appended `mining` and `crumbs` after it: part of the tail too.
     tail.extend(sa_net::codec::to_bytes(&t.mining));
     tail.extend(sa_net::codec::to_bytes(&t.crumbs));
-    // Plan G-0045 slice 1 appended `bodies` after `crumbs`: part of the tail too.
-    tail.extend(sa_net::codec::to_bytes(&t.bodies));
+    // Plan G-0045 slice 1 appended `bodies` after `crumbs`: part of the tail too (I-0161 run 2 S2: in its short form).
+    #[derive(serde::Serialize)]
+    struct Bodies(
+        #[serde(with = "sa_server::bodies_tuning::on_the_wire")]
+        sa_server::bodies_tuning::BodiesTuning,
+    );
+    tail.extend(sa_net::codec::to_bytes(&Bodies(t.bodies)));
+    // Plan G-0056 (room cargo) slice 1 appended `cargo` after `bodies`: part of the tail too.
+    tail.extend(sa_net::codec::to_bytes(&t.cargo));
+    // Spike 1 M4 slice 1 appended `wind` and `weather` after `cargo`: part of the tail too, in their short wire form.
+    #[derive(serde::Serialize)]
+    struct Wind(
+        #[serde(with = "sa_server::wind::on_the_wire")] sa_server::wind::WindTuning,
+        #[serde(with = "sa_server::wind::on_the_wire")] sa_server::wind::WeatherTuning,
+    );
+    tail.extend(sa_net::codec::to_bytes(&Wind(t.wind, t.weather)));
     assert!(
         all.ends_with(&tail),
         "M3's floating settings, the sky and the permanent piece budget are the last fields"
@@ -586,6 +616,10 @@ fn hash(t: &Tuning) -> u64 {
     let head = without_player_water_fields(t, &head, floating_tail);
     // Fix run 9 (E-0050) appended `lone_drip_speed` at the end of `particles`, in the middle: cut it out too.
     let head = without_lone_drip_field(t, &head);
+    // Fix run 15 appended `water_past_players` and `powder_moves_water_aside` at the end of `sim`: cut them out too.
+    let head = without_past_players_field(t, &head);
+    // HS-0 appended four fields at the end of `net`, in the middle: cut them out too.
+    let head = without_player_news_fields(t, &head);
     let d = Tuning::default().floating;
     assert_eq!(
         (
@@ -650,6 +684,47 @@ fn hash(t: &Tuning) -> u64 {
         "a legacy command changed fix run 8's setting"
     );
     assert_eq!(
+        f.powder_ground_px, d.powder_ground_px,
+        "a legacy command changed fix run 16's setting"
+    );
+    assert_eq!(
+        (
+            f.pour_rate,
+            f.pour_max_angle_deg,
+            f.room_water_fits_bodies,
+            f.room_water_floats_bodies,
+            f.crate_net_hull_only,
+            f.falling_water_lifts
+        ),
+        (
+            d.pour_rate,
+            d.pour_max_angle_deg,
+            d.room_water_fits_bodies,
+            d.room_water_floats_bodies,
+            d.crate_net_hull_only,
+            d.falling_water_lifts
+        ),
+        "a legacy command changed fix run 17's settings"
+    );
+    assert_eq!(
+        (
+            f.room_water_feels_thrust,
+            f.room_water_feel_min_g,
+            f.spill_covered
+        ),
+        (
+            d.room_water_feels_thrust,
+            d.room_water_feel_min_g,
+            d.spill_covered
+        ),
+        "a legacy command changed ship tests S4's settings"
+    );
+    assert_eq!(
+        (f.water_meet, f.meet_speed),
+        (d.water_meet, d.meet_speed),
+        "a legacy command changed I-0161 run 2 S3's water settings"
+    );
+    assert_eq!(
         t.sky,
         Tuning::default().sky,
         "a legacy command changed a sky setting"
@@ -678,6 +753,11 @@ fn hash(t: &Tuning) -> u64 {
         t.bodies,
         Tuning::default().bodies,
         "a legacy command changed a bodies setting (plan G-0045)"
+    );
+    assert_eq!(
+        t.cargo,
+        Tuning::default().cargo,
+        "a legacy command changed a room cargo setting (plan G-0056)"
     );
     fnv64(&head)
 }
@@ -718,9 +798,82 @@ fn without_flight_fields(t: &Tuning, head: &[u8], floating_tail: usize) -> Vec<u
     out
 }
 
+/// Fix run 18 (E-0100): a tuning's bytes `all` without `zone.flooding_near_ticks`, appended at the end of `zone` in
+/// the middle of the bytes, checked to be its default (no legacy command may touch it). Found as the one byte that
+/// changes when that field alone is set to another one-byte value (postcard writes a u32 under 128 as one byte).
+fn without_flooding_near_field(t: &Tuning, all: &[u8]) -> Vec<u8> {
+    let d = Tuning::default().zone.flooding_near_ticks;
+    assert_eq!(
+        t.zone.flooding_near_ticks, d,
+        "a legacy command changed fix run 18's zone setting"
+    );
+    assert!(d < 127, "one byte in postcard");
+    let mut other = *t;
+    other.zone.flooding_near_ticks = d + 1;
+    let moved = sa_net::codec::to_bytes(&other);
+    assert_eq!(moved.len(), all.len(), "the same length");
+    let at: Vec<usize> = (0..all.len()).filter(|&i| all[i] != moved[i]).collect();
+    assert_eq!(at.len(), 1, "the field is one byte");
+    let mut out = all[..at[0]].to_vec();
+    out.extend_from_slice(&all[at[0] + 1..]);
+    out
+}
+
+/// `head` without HS-0's four `net` fields (positions by interest), appended at the end of `net` (a bool and three
+/// small numbers: one byte each in postcard), in the middle of the bytes: cut out the same way as fix run 15's, checked
+/// to be their defaults (no legacy command may touch them).
+fn without_player_news_fields(t: &Tuning, head: &[u8]) -> Vec<u8> {
+    let n = sa_net::codec::to_bytes(&t.net);
+    let at: Vec<usize> = (0..=head.len().saturating_sub(n.len()))
+        .filter(|&i| head[i..i + n.len()] == n[..])
+        .collect();
+    assert_eq!(at.len(), 1, "`net`'s bytes appear once");
+    let ours = |t: &Tuning| {
+        let n = t.net;
+        (
+            n.all_players_every_tick,
+            n.players_near_most,
+            n.players_crowd_every,
+            n.players_far_every,
+        )
+    };
+    assert_eq!(
+        ours(t),
+        ours(&Tuning::default()),
+        "a legacy command changed an HS-0 setting"
+    );
+    let end = at[0] + n.len();
+    let mut out = head[..end - 4].to_vec();
+    out.extend_from_slice(&head[end..]);
+    out
+}
+
+/// `head` without fix run 15's two `sim` fields, `water_past_players` (E-0090) and `powder_moves_water_aside`
+/// (E-0087, E-0091), appended at the end of `sim` (bools: one byte each in postcard), in the middle of the bytes: cut
+/// out the same way as the lone drip speed, checked to be their defaults (no legacy command may touch them).
+fn without_past_players_field(t: &Tuning, head: &[u8]) -> Vec<u8> {
+    let s = sa_net::codec::to_bytes(&t.sim);
+    let at: Vec<usize> = (0..=head.len().saturating_sub(s.len()))
+        .filter(|&i| head[i..i + s.len()] == s[..])
+        .collect();
+    assert_eq!(at.len(), 1, "`sim`'s bytes appear once");
+    let d = Tuning::default().sim;
+    assert_eq!(
+        (t.sim.water_past_players, t.sim.powder_moves_water_aside),
+        (d.water_past_players, d.powder_moves_water_aside),
+        "a legacy command changed fix run 15's water settings"
+    );
+    let end = at[0] + s.len();
+    let mut out = head[..end - 2].to_vec();
+    out.extend_from_slice(&head[end..]);
+    out
+}
+
 /// Fix run 9 (E-0050): `head` without `particles.lone_drip_speed`, the last field of `particles` (8 bytes, an f64),
 /// checked to be its default: no legacy command may touch it. `particles` sits in the middle of `Tuning`, so it is
 /// found by its own bytes (they appear exactly once).
+/// I-0161 run 2 S1 appended `particles.heavy_sink_in_water` (1 byte, a bool) after it, and S3 `particles.splash_way`
+/// (1 byte, a choice) and `particles.spray_air_drag` (8 bytes): cut out the same way.
 fn without_lone_drip_field(t: &Tuning, head: &[u8]) -> Vec<u8> {
     let p = sa_net::codec::to_bytes(&t.particles);
     let at: Vec<usize> = (0..=head.len().saturating_sub(p.len()))
@@ -732,8 +885,19 @@ fn without_lone_drip_field(t: &Tuning, head: &[u8]) -> Vec<u8> {
         Tuning::default().particles.lone_drip_speed,
         "a legacy command changed fix run 9's particle setting"
     );
+    assert_eq!(
+        t.particles.heavy_sink_in_water,
+        Tuning::default().particles.heavy_sink_in_water,
+        "a legacy command changed I-0161 run 2 S1's particle setting"
+    );
+    let d = Tuning::default().particles;
+    assert_eq!(
+        (t.particles.splash_way, t.particles.spray_air_drag),
+        (d.splash_way, d.spray_air_drag),
+        "a legacy command changed I-0161 run 2 S3's splash settings"
+    );
     let end = at[0] + p.len();
-    let mut out = head[..end - 8].to_vec();
+    let mut out = head[..end - 8 - 1 - 1 - 8].to_vec();
     out.extend_from_slice(&head[end..]);
     out
 }

@@ -1,0 +1,30 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- cargo-sinks-boat      (no window, PASS/FAIL)
+// In the agent window (screenshots in target/agent/shots/cargo-sinks-boat/):
+//   cargo run --profile play -p mq_client -- --agent --script cargo-sinks-boat
+//
+// Room cargo slice 2 (plan G-0056, pass criterion 5): enough cargo sinks the boat. cargo-lab's boat (65.2 kg against
+// 105 kg of full displacement: a 39.8 kg reserve) settles; the FillCargo tool puts 1,000 px of sand in each hold
+// (2,000 px = 50 kg, more than the reserve), and the boat goes down within 60 s. Fail-first: before slice 2 the sand
+// weighs nothing and the boat floats on.
+#![enable(implicit_some)]
+(
+    title: "2,000 px of sand in a boat's holds sinks it (room cargo weight)",
+    description: "Room cargo slice 2 (plan G-0056): cargo-lab's boat settles, then 1,000 px of sand go into each hold (50 kg, past its 39.8 kg reserve). It sinks within 60 s; the sand stays in the sealed holds; nothing made or lost.",
+    scenario: "cargo-lab",
+    steps: [
+        Wait(600),
+        Mark("fill"),
+        Debug(Floating(FillCargo(ship: 0, room: 2, grain: Sand, px: 1000))),
+        Debug(Floating(FillCargo(ship: 0, room: 3, grain: Sand, px: 1000))),
+        WaitUntil(ShipSunk(true), 3600),                      // sunk within 60 s
+        Wait(120),
+        Screenshot("sunk with its holds full of sand"),
+        Check(ShipSunk(true)),
+        Check(CargoKg(body: Ship, min: 49.0, max: 51.0)),     // 2,000 × 1.6 ÷ 64 = 50 kg
+        Check(CargoMisplaced(max: 0)),
+        Check(RoomWaterFits),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

@@ -247,6 +247,16 @@ impl Pass<'_> {
         if waiting {
             self.sim.wake_around(x, y);
         }
+        // Fix run 15 (E-0090): stopped by a player's box? It may flow through it (`past_player`).
+        if self.t.water_displace
+            && self.t.water_past_players
+            && let Some((tx, ty)) = self.past_player(x, y, first, pressure)
+        {
+            self.swap(x, y, tx, ty);
+            self.wake_along_row(x, y);
+            self.sim.wake_around(tx, ty);
+            return;
+        }
         // Resting against a player: remember the chunk for that player, so it wakes when they move and the water
         // flows into the space they left.
         if self.t.water_displace {
@@ -394,6 +404,37 @@ impl Pass<'_> {
             && -(self.sim.currents.at(x, y).vy as i64) >= r.surge_units.max(1)
             && self.free_for_liquid(x, y - 1)
             && self.table.kind(self.world.get_cell(x, y + 1)) == Behaviour::Liquid
+    }
+
+    /// Fix run 15 (E-0090, Hearty: "player can hold back water if on ship"): with "push water" on, a player's box is
+    /// solid to water, so a player standing beside water held it back like a wall (a column up to their head on a
+    /// raft, air on their other side). In 2D water can't flow round a body, so it flows THROUGH it: the water pixel
+    /// at (x, y), right against a box on side `dx`, moves to the first pixel past the box on the same row when
+    ///
+    /// ```text
+    ///   that pixel is free (air, not another box, not a piece), and the water would flow there anyway:
+    ///     free space under it (a drop: the water falls on down the far side), or
+    ///     water pressing on this pixel from above (`pressure`: a pool levelling out across the box)
+    /// ```
+    /// The box itself stays dry (it's one swap, from one side to the other: nothing made or lost). A box with water
+    /// on both sides, or a wall past it, changes nothing: a swimmer in the sea is untouched. `first` = the side to
+    /// try first (the same coin toss as the rest of the flow). Changes nothing; None = it stays.
+    fn past_player(&self, x: i64, y: i64, first: i64, pressure: bool) -> Option<(i64, i64)> {
+        for dx in [first, -first] {
+            if !self.is_air(x + dx, y) || !self.player_at(x + dx, y) {
+                continue; // not a player's box beside it on this side
+            }
+            // Across the box (or boxes side by side): at most two bodies' width, so a crowd isn't a long tunnel.
+            let widest = self.obstacles.iter().map(|o| o.w).max().unwrap_or(0);
+            let across = (1..=2 * widest + 1).find(|&s| !self.player_at(x + dx * s, y))?;
+            let tx = x + dx * across;
+            let flows = self.free_for_liquid(tx, y + 1) || pressure;
+            let clear = (1..across).all(|s| self.is_air(x + dx * s, y)); // a dry box: only air inside it
+            if self.free_for_liquid(tx, y) && flows && clear {
+                return Some((tx, y));
+            }
+        }
+        None
     }
 
     /// A surface water pixel at (x, y) looking along the row BELOW it (y + 1), through liquid, in direction `dx`:

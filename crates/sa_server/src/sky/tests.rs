@@ -130,7 +130,7 @@ fn a_damaged_sky_chunk_is_refused() {
 /// The chunk messages guest `id` gets this tick, as (cx, cy) (the link always has room).
 fn chunks_sent(s: &mut Server, id: sa_net::PlayerId) -> Vec<(i64, i64)> {
     s.tick();
-    (s.messages_for(id, &mut |_, _| true).iter())
+    (s.messages_for(id, sa_net::Room::plenty()).iter())
         .filter_map(|m| match m {
             ServerMsg::Chunk { cx, cy, .. }
             | ServerMsg::ChunkRle { cx, cy, .. }

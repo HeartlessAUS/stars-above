@@ -93,6 +93,22 @@ impl Server {
     pub fn loose_pieces(&self) -> &[u32] {
         &self.floating.loose
     }
+
+    /// Fix run 16 (E-0079): the scenario's loose-piece list for a save (section `loose`; empty, and so not written,
+    /// when the scenario dropped none). WHY save it: before this, a loaded world had no list, so the flight log called
+    /// a raft "debris" and the test bench's `ship: 100+` tools found nothing (only the harness put it back, through a
+    /// `set_loose_pieces` that this section replaced).
+    pub(crate) fn loose_to_save(&self) -> sa_save::LooseSection {
+        sa_save::LooseSection {
+            pieces: self.floating.loose.clone(),
+        }
+    }
+
+    /// Fix run 16 (E-0079): put back the scenario's loose-piece list from a save. A save from before the `loose`
+    /// section has none (an empty list, as every load gave before).
+    pub(crate) fn loose_from_save(&mut self, save: &sa_save::LooseSection) {
+        self.floating.loose = save.pieces.clone();
+    }
 }
 
 #[cfg(test)]
@@ -127,5 +143,34 @@ mod tests {
             s.conservation().mismatches.is_empty(),
             "counted from the start"
         );
+    }
+
+    /// Fix run 16 (E-0079): a save keeps the scenario's loose-piece list, in its order, and a load puts it back
+    /// (before, a loaded server had an empty list and only the test harness handed it back). A save from before the
+    /// `loose` section (its list emptied here) loads with an empty list, as before.
+    #[test]
+    fn a_save_keeps_the_scenarios_loose_piece_list() {
+        let base = crate::tests::flat_world();
+        let mut s = Server::new(base.clone());
+        let a = s
+            .add_loose_piece(Material::Crate, (40, 20), 16, 16)
+            .unwrap();
+        let b = s.add_loose_piece(Material::Stone, (200, 20), 8, 8).unwrap();
+        s.tick();
+        let file = s.snapshot(false);
+        let bytes = file.to_bytes().unwrap();
+        let (read, warnings) = sa_save::SaveFile::from_bytes(&bytes).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let mats = sa_world::MaterialTable::builtin();
+        let (loaded, _) = Server::restore(base.clone(), mats.clone(), &read).unwrap();
+        assert_eq!(
+            loaded.loose_pieces(),
+            &[a, b],
+            "the list came back, in order"
+        );
+        let mut old = read;
+        old.loose = Default::default(); // a save written before the section
+        let (loaded, _) = Server::restore(base, mats, &old).unwrap();
+        assert!(loaded.loose_pieces().is_empty());
     }
 }

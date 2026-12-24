@@ -13,7 +13,7 @@
 //!  you: x -120 y -8 | on the ground | swimming: no | riding: no | aboard: ship 1 | can board: no
 //!  speed: vx 0 vy 0 px/s | inside rock: no | inside a piece: no
 //!  water within 64 px: 1234 px; its top from y -10 to y -6 (spread 4 px)
-//!  near: ship 1 dx -210 dy +8 tilt 2° | piece 7 dx +40 dy +60 tilt 12°
+//!  near: ship 1 dx -210 dy +8 tilt 2° (45% under, rooms' water 0 px) | piece 7 dx +40 dy +60 tilt 12° (60% under)
 //!  last events: tick 5300: landed at 52 px/s / …
 //!  last suspicious: none
 //! ```
@@ -129,7 +129,7 @@ fn water_line(s: &Session, centre: (f64, f64), start_y: f64) -> String {
         tops.extend(top);
     }
     let (Some(lo), Some(hi)) = (tops.iter().min(), tops.iter().max()) else {
-        return format!("water within {WATER_RX} px: none");
+        return no_top_words(count * 4);
     };
     let y = |v: i64| v as f64 - start_y;
     format!(
@@ -139,6 +139,23 @@ fn water_line(s: &Session, centre: (f64, f64), start_y: f64) -> String {
         y(*hi),
         hi - lo
     )
+}
+
+/// The water line when no open water top is in reach: "none" only when there's no water at all.
+///
+/// WHY (fix run 16, item A): on the harbour's sea floor, 150 px under the surface, the old line said "water within
+/// 64 px: none" (the scan found water all round but no TOP within 96 px), while the line above said "swimming: yes".
+/// Dumby's model read that as "stuck on a dry seabed" and filed five reports. The game was fine (script
+/// `harbour-seabed-swim-up`): it only had to hold `swim up` long enough. Now the line says how much water there is
+/// and that its top is out of reach above.
+fn no_top_words(water_px: u32) -> String {
+    if water_px == 0 {
+        format!("water within {WATER_RX} px: none")
+    } else {
+        format!(
+            "water within {WATER_RX} px: about {water_px} px; its top is more than {WATER_RY} px away (deep water)"
+        )
+    }
 }
 
 /// Is (x, y) the open top of a body of water: air above it and at least [`BODY_PX`] px of water under it? WHY: a
@@ -172,7 +189,11 @@ fn near_line(
                 let tilt = p.pose.angle.to_degrees();
                 (
                     d,
-                    format!("{kind} {} dx {dx:+.0} dy {dy:+.0} tilt {tilt:.0}°", p.id),
+                    format!(
+                        "{kind} {} dx {dx:+.0} dy {dy:+.0} tilt {tilt:.0}°{}",
+                        p.id,
+                        wet_words(s, p.id)
+                    ),
                 )
             })
         })
@@ -187,4 +208,41 @@ fn near_line(
         list.push(format!("{more} more"));
     }
     format!("near: {}", list.join(" | "))
+}
+
+/// Stage 1b: for a body in the water, how much of it is under water, and for a body with rooms (a boat) the water
+/// in its rooms: " (45% under, rooms' water 0 px)". WHY: the first model night reported "boat not flooding" with no
+/// way to see the boat's water; now a report can quote the number (and the evidence rule can check it). Empty for a
+/// body out of the water.
+fn wet_words(s: &Session, id: u32) -> String {
+    let Some(info) = s.float_info(id) else {
+        return String::new();
+    };
+    let under = info.submerged_pct();
+    if s.bodies_with_rooms().contains(&id) {
+        let water: u64 = s.room_water(id).iter().map(|&c| c as u64).sum();
+        format!(" ({under:.0}% under, rooms' water {water} px)")
+    } else {
+        format!(" ({under:.0}% under)")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Fix run 16 A: deep under water (no top in reach) the line still says there IS water, and its top is far up;
+    /// "none" is kept for no water at all. The old line said "none" in both cases, and Dumby's model believed it.
+    #[test]
+    fn deep_water_with_no_top_in_reach_is_not_called_none() {
+        let deep = no_top_words(9000);
+        assert!(!deep.contains("none"), "{deep}");
+        assert!(
+            deep.contains("about 9000 px") && deep.contains("deep water"),
+            "{deep}"
+        );
+        assert_eq!(no_top_words(0), "water within 64 px: none");
+        // The bot's uneven-water rule reads "(spread N px)": this line must not look like a spread.
+        assert!(!deep.contains("spread"));
+    }
 }

@@ -1,0 +1,32 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- room-water-bob-unchanged
+//
+// Ship tests S4 (guard): on the moored, bobbing harbour boat nothing is new. Its bobbing is a small push (under
+// `floating.room_water_feel_min_g`, 0.2 g), so its water lies exactly where it did before the ship's own push counted,
+// and a guest is told no more often. Everything this script measures must be the same with
+// `floating.room_water_feels_thrust` 0 (run it with --first 'Debug(Set(key: "floating.room_water_feels_thrust",
+// value: Float(0.0)))'): the same fingerprint.
+#![enable(implicit_some)]
+(
+    title: "Water in a moored, bobbing boat lies as it did before",
+    description: "Ship tests S4 guard: a guest watches the harbour boat bob for 20 s with 400 px of water in its bow hold: the water stays flat, the pull inside never counts as pushed, and the guest gets no more news of it than before.",
+    scenario: "harbour",
+    clients: 2,
+    steps: [
+        Debug(GuestSpawn(ScenarioStart)),
+        Join(1),
+        Wait(600),                                            // the boats settle (10 s)
+        Debug(Floating(FillRoom(ship: 0, room: 2, px: 400))),
+        Mark("bobbing"),
+        Wait(1200),
+        Check(RoomWaterPeak(room: 0, min: 400, max: 400)),    // some of it runs through the bulkhead's doorway
+        Check(RoomLeanPeak(min_deg: 0, max_deg: 15)),
+        Check(RoomSwings(max: 0)),
+        Check(RoomWaterNewsSent(max: 145)),
+        Check(RoomWaterSpilled(min: 0, max: 0)),
+        Check(SeesRoomWaterWithin(client: 1, max_ticks: 4)),
+        Check(Suspicious(max: 0)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

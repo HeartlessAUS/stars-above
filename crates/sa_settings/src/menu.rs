@@ -105,9 +105,7 @@ mod tests {
 
     /// The keys the window reads directly, not through a setting (`apps/mq_client/src/main.rs`): they can never be
     /// changed, so no key setting may default to one of them.
-    const FIXED_KEYS: &[&str] = &[
-        "F3", "Tab", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9",
-    ];
+    const FIXED_KEYS: &[&str] = &["F3", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
 
     /// Plan G-0029: the menu key is F1, and F1 isn't any other key setting's default nor a fixed key, so it can't
     /// clash. (Ships share E, W, A and D with walking on purpose; this checks only the menu key.)

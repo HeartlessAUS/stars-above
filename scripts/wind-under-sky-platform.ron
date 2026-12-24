@@ -1,0 +1,29 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- wind-under-sky-platform      (no window, PASS/FAIL)
+//
+// Spike 1 M4 slice 1, a guard: the sky is real world, so a roof only counts within `wind.roof_reach` (256 px) above
+// you. sky-lab's stone platform hangs about 1,800 px above the ground: right under it there is no wind, further down
+// there is, and the ground below stays windy. Raising the reach to 1,024 px shelters further down, so it is the
+// setting that decides.
+#![enable(implicit_some)]
+(
+    title: "A platform high in the sky doesn't becalm what is far below it (roof reach guard)",
+    description: "Spike 1 M4 slice 1: sky-lab in a storm. Standing on the platform: wind. 100 px below it: none. 400 px below it, and at 1,500 px (above the ground): wind. With wind.roof_reach 1,024: none at 400 px either.",
+    scenario: "sky-lab",
+    steps: [
+        Debug(Set(key: "weather.change_s", value: Float(0.0))),
+        Debug(Set(key: "weather.force", value: Choice("Storm"))),
+        Wait(60),
+        Check(OnGround(true)),
+        Check(Weather(Storm)),
+        Check(WindAt(min: 100, max: 295)),                     // on top of the platform
+        Check(WindAt(min: 0, max: 0, dy: 100)),                // under it
+        Check(WindAt(min: 100, max: 295, dy: 400)),            // too far under it to be sheltered
+        Check(WindAt(min: 60, max: 295, dy: 1500)),            // the air over the ground
+        Debug(Set(key: "wind.roof_reach", value: Float(1024.0))),
+        Wait(2),
+        Check(WindAt(min: 0, max: 0, dy: 400)),
+        Check(WindAt(min: 60, max: 295, dy: 1500)),
+        Check(MaterialTotal),
+    ],
+)

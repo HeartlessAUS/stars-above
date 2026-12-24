@@ -11,6 +11,7 @@
 //!   water_in_px went up   ──► "room finder: 256 water px inside became room water"
 //!   wet_settled went up   ──► "a body settled with its room water: 1001 water px written into the world"
 //!   cut_px went up        ──► "chips/crushing took 6 px off a body with rooms (its rooms follow)"
+//!   kept changed          ──► "2 bodies stay bodies: a closed room inside" (Spike 1 M4 slice 2b: rafts ashore)
 //!   the queue ≥ 8         ──► "room finder queue: 9 bodies waiting" (detector-ish: a collapse that outruns it)
 //! ```
 
@@ -61,9 +62,16 @@ impl FlightLog {
                 format!("chips/crushing took {n} px off a body with rooms (its rooms follow)");
             self.note(tick, what);
         }
+        if now.kept != was.kept {
+            let what = format!(
+                "{} body(ies) stay bodies when they lie still: a closed room inside",
+                now.kept
+            );
+            self.note(tick, what);
+        }
         if now.queued >= LONG_QUEUE && was.queued < LONG_QUEUE {
             let what = format!(
-                "room finder queue: {} bodies waiting ({} a tick; F5 Floating > More)",
+                "room finder queue: {} bodies waiting ({} a tick; F5 Floating > Rafts, chunks and other bodies)",
                 now.queued,
                 now.max_tick_builds.max(1)
             );

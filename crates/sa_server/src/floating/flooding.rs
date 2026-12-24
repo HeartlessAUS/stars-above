@@ -29,7 +29,6 @@
 //!
 //! Spike 0 (`floating.model`), or `floating.leak_speed` 0: nothing flows, exactly as before run 4.
 
-use super::room_water::ShipWater;
 use super::waterline::{Side as WaterSide, WaterView, Waterline, waterline_beside};
 use crate::Server;
 use crate::piece::Pose;
@@ -46,11 +45,12 @@ pub const ONE_G_PX: f64 = 900.0;
 /// How close (px of head) the two sides of an opening may be and still not flow. WHY not a setting: a room's
 /// surface moves a whole pixel row at a time (its count is whole pixels), so without this a room at the outside
 /// level would trade a fraction of a pixel in and out every tick for ever. It's the grain of the pixels, not feel.
-const DEAD_BAND_PX: f64 = 1.0;
+pub(crate) const DEAD_BAND_PX: f64 = 1.0;
 
 /// How far (px) outward from an opening a draining pixel may be put. WHY 12: past a hull's wall (8 px) and a
-/// doorway's depth, close enough that the water visibly comes out of the hole.
-const OUT_REACH_PX: i64 = 12;
+/// doorway's depth, close enough that the water visibly comes out of the hole. (Fix run 17: pouring looks for its
+/// spot as far.)
+pub(crate) const OUT_REACH_PX: i64 = 12;
 
 /// How many columns outward from the waterline's own column an incoming pixel is looked for, and how far below the
 /// waterline. WHY: the column next to the hull may have been emptied this tick; the same water a little further out
@@ -76,7 +76,7 @@ pub(crate) struct FloodInput<'a> {
     pub rooms: &'a ShipRooms,
     /// Each room's water (index = room id − 1).
     pub counts: &'a [u32],
-    /// The whole-number "down" the room water lies along (`ShipWater::down`).
+    /// The whole-number "down" the room water lies along (`room_down.rs`).
     pub down: (i32, i32),
     pub pose: Pose,
     pub waterline: &'a Waterline,
@@ -89,6 +89,20 @@ pub(crate) struct FloodInput<'a> {
     /// a deck sits under the sea's level whenever the deck dips a pixel below it, yet no water is on the deck to come
     /// in. (Tests that don't care pass `&|_, _, _| true`.)
     pub wet_outside: &'a dyn Fn(i64, i64, (i64, i64)) -> bool,
+    /// Fix run 17 (E-0096): each room's water surface (index = room id − 1) worked out in its FREE pixels, round any
+    /// bodies in it (`room_space.rs`). None: from the whole room (tests that have no bodies).
+    pub surfaces: Option<&'a [Option<i64>]>,
+}
+
+/// Room `r`'s water surface for [`opening_flows`] (see [`FloodInput::surfaces`]).
+fn surface_for(inp: &FloodInput, r: u16) -> Option<i64> {
+    match inp.surfaces {
+        Some(s) => s.get(r as usize - 1).copied().flatten(),
+        None => {
+            let n = inp.counts.get(r as usize - 1).copied().unwrap_or(0);
+            inp.rooms.surface(r, n, inp.down)
+        }
+    }
 }
 
 /// How far (px) the middle of picture pixel (x, y) lies under the surface of water whose shallowest pixel has depth
@@ -131,8 +145,8 @@ pub(crate) fn leak_rate(outside: f64, inside: f64, k: f64, g: f64) -> f64 {
 }
 
 /// The way out of room `room` at its opening pixel (x, y): the first neighbour that isn't hull and isn't the room
-/// (the outside, a doorway or another room), as a unit step in the picture.
-fn way_out(rooms: &ShipRooms, room: u16, x: i64, y: i64) -> (i64, i64) {
+/// (the outside, a doorway or another room), as a unit step in the picture. (Fix run 17: pouring reads it too.)
+pub(crate) fn way_out(rooms: &ShipRooms, room: u16, x: i64, y: i64) -> (i64, i64) {
     [(-1, 0), (1, 0), (0, -1), (0, 1)]
         .into_iter()
         .find(|&(dx, dy)| {
@@ -146,12 +160,7 @@ fn way_out(rooms: &ShipRooms, room: u16, x: i64, y: i64) -> (i64, i64) {
 pub(crate) fn opening_flows(inp: &FloodInput) -> Vec<OpeningFlow> {
     let rooms = inp.rooms;
     let (w, h) = rooms.size();
-    let surfaces: Vec<Option<i64>> = (1..=rooms.count())
-        .map(|r| {
-            let n = inp.counts.get(r as usize - 1).copied().unwrap_or(0);
-            rooms.surface(r, n, inp.down)
-        })
-        .collect();
+    let surfaces: Vec<Option<i64>> = (1..=rooms.count()).map(|r| surface_for(inp, r)).collect();
     let surface = |r: u16| surfaces.get(r as usize - 1).copied().flatten();
     let mut out = Vec::new();
     for o in rooms.openings() {
@@ -211,8 +220,7 @@ pub(crate) fn back_hole_flows(
         if room == 0 {
             continue; // not a room pixel any more (can't happen: rooms only grow); nothing to open
         }
-        let n = inp.counts.get(room as usize - 1).copied().unwrap_or(0);
-        let inside = head_inside(rooms.surface(room, n, inp.down), x, y, inp.down);
+        let inside = head_inside(surface_for(inp, room), x, y, inp.down);
         let mid = (
             x as f64 + 0.5 - w as f64 / 2.0,
             y as f64 + 0.5 - h as f64 / 2.0,
@@ -251,6 +259,25 @@ pub struct FloodStats {
     pub no_spot: u64,
     /// Since the start: room water that left the world with its ship (run 4, finding 5; exported in the ledger).
     pub left_with_ship: u64,
+    /// Fix run 17 (`floating/pour.rs`): water pixels that POURED this tick (into rooms through openings facing up,
+    /// out through openings facing down into air), and since the start. They are also in `in_px`/`out_px` and the
+    /// totals above (pouring is flooding through an open hole).
+    pub pour_in_px: u32,
+    pub pour_out_px: u32,
+    pub pour_in_total: u64,
+    pub pour_out_total: u64,
+    /// Fix run 18 (E-0100): bodies flooding outside every player's zone that the simulation zone took in this tick
+    /// (`zone.flooding_near_ticks`), and the ticks since the start when there was at least one.
+    pub kept_near: u32,
+    pub kept_near_ticks: u64,
+    /// Ship tests S4: of `pour_out_px` and its total, the pixels that went over the lip of an opening that doesn't face
+    /// down (`floating.spill_covered`).
+    pub spill_px: u32,
+    pub spill_total: u64,
+    /// Ship tests S4: which way is down inside the ships (`room_down.rs`): the pull their water and sand feel.
+    pub down: super::room_down::RoomDownStats,
+    /// Ship tests S4: `RoomWaterNews` messages sent to guests since the start (`room_news.rs`).
+    pub news_sent: u64,
 }
 
 /// One room's flooding this tick (the flight log and F3): water now, pixels in and out (world and other rooms), and
@@ -271,6 +298,10 @@ pub struct RoomFlow {
 pub(crate) struct FloodState {
     pub(crate) stats: FloodStats,
     pub(crate) last: BTreeMap<u32, Vec<RoomFlow>>,
+    /// Fix run 18 (E-0100): each ship's last tick with water moving between it and the world (`zone.rs` reads it).
+    /// WHY not saved: it only says which chunks step every tick for the next `zone.flooding_near_ticks`, and a
+    /// flooding ship flows again on the first tick after a load (flooding runs before the simulation).
+    pub(crate) flowed_at: BTreeMap<u32, u64>,
 }
 
 /// One (room, side) pair's flow for the tick: the summed rate, and the opening that flows the most (where a
@@ -288,6 +319,7 @@ impl Server {
         let st = &mut self.floating.flood.stats;
         (st.openings_checked, st.openings_flowing) = (0, 0);
         (st.in_px, st.out_px, st.between_px) = (0, 0, 0);
+        (st.pour_in_px, st.pour_out_px, st.spill_px) = (0, 0, 0); // fix run 17 (`floating/pour.rs`)
         self.floating.flood.last.clear();
         let f = self.tuning.floating;
         if !f.rooms_on() {
@@ -302,6 +334,16 @@ impl Server {
 
     /// Ship `id`'s flooding this tick.
     fn flood_ship(&mut self, id: u32, k: f64, cap: u32) {
+        if !self.crumble.pieces().contains_key(&id) || !self.floating.rooms.contains_key(&id) {
+            return;
+        }
+        // Fix run 17 (E-0096): a room's space is its pixels no loose body covers (`room_space.rs`).
+        let sizes = self.room_sizes(id);
+        let mut report = self.room_report(id, &sizes);
+        // Fix run 17 (E-0093, E-0094): water free to fall through an opening pours first (`pour.rs`); the openings
+        // that poured are left out of the leak below.
+        let poured = self.pour_ship(id, &sizes, cap);
+        self.note_poured(&poured, &mut report);
         let Some(piece) = self.crumble.pieces().get(&id) else {
             return;
         };
@@ -311,7 +353,8 @@ impl Server {
         };
         let water = self.floating.water.get(&id);
         let counts: Vec<u32> = water.map_or(Vec::new(), |w| w.counts.clone());
-        let down = water.map_or((0, 256), ShipWater::down);
+        let down = self.openings_down(id);
+        let surfaces = self.room_surfaces(id, &counts, down);
         let waterline = self.waterline_of(bounds);
         let has_water = counts.iter().any(|&c| c > 0);
         let back_holes = self.ship_back_holes(id); // background walls (G-0039): mined back-wall pixels
@@ -343,9 +386,14 @@ impl Server {
                 g: self.tuning.gravity_px_at(pose.y),
                 k,
                 wet_outside: &wet_outside,
+                surfaces: Some(&surfaces),
             };
             opening_flows(&input)
                 .into_iter()
+                // Fix run 17: an opening that poured this tick doesn't leak too.
+                .filter(|fl| {
+                    fl.to != Side::Outside || !poured.openings.contains(&(fl.room, fl.x, fl.y))
+                })
                 // Background walls (G-0039): holes in the ship's back wall are openings to the sea behind it.
                 .chain(back_hole_flows(
                     &input,
@@ -356,11 +404,7 @@ impl Server {
         } else {
             Vec::new()
         };
-        let sizes: Vec<u32> = (1..=rooms.count())
-            .map(|r| rooms.cells(r).len() as u32)
-            .collect();
         let openings = rooms.openings().len() as u32;
-        let report = self.room_report(id, &sizes);
         self.floating.flood.stats.openings_checked += openings;
         self.floating.flood.stats.openings_flowing += flows.len() as u32;
         let mut pairs: BTreeMap<(u16, Side), PairFlow> = BTreeMap::new();
@@ -374,21 +418,32 @@ impl Server {
                 e.lead = fl;
             }
         }
+        // Fix run 18 (E-0100): remember the last tick water moved between this ship and the world, so the simulation
+        // zone keeps the sea round it at full speed while it floods (`zone.rs`, `zone.flooding_near_ticks`). Here for
+        // water that poured; the leaks below say so once they have moved a pixel.
+        if poured.in_px.iter().chain(&poured.out_px).any(|&n| n > 0) {
+            self.floating.flood.flowed_at.insert(id, self.tick);
+        }
         if pairs.is_empty() {
             if let Some(w) = self.floating.water.get_mut(&id) {
                 w.carry.clear();
             }
+            let now = self.room_water(id);
+            for r in report.iter_mut() {
+                r.count = now.get(r.room as usize - 1).copied().unwrap_or(r.count); // after any pour
+            }
             self.floating.flood.last.insert(id, report);
             return;
         }
-        let w = self.floating.water.entry(id).or_insert_with(|| ShipWater {
-            lag_angle: pose.angle,
-            ..ShipWater::default()
-        });
+        if !self.floating.water.contains_key(&id) {
+            self.floating.first_water_roll(id, pose.angle);
+        }
+        let w = self.floating.water.entry(id).or_default();
         w.counts.resize(sizes.len().max(w.counts.len()), 0);
         w.carry.retain(|key, _| pairs.contains_key(key));
-        let mut report = report;
         let mut used = vec![0u32; sizes.len()];
+        let crossed_hull = |st: &FloodStats| st.in_total + st.out_total;
+        let before = crossed_hull(&self.floating.flood.stats);
         for (key, pair) in pairs {
             self.move_pair(
                 id,
@@ -402,6 +457,12 @@ impl Server {
                 &mut report,
             );
         }
+        // Fix run 21: "still flooding" means a pixel really crossed the hull. WHY not "an opening has a flow rate": the
+        // sea presses on a sunk wreck's hole for ever, though its full rooms take nothing in, so by the rate every
+        // wreck kept the sea round it at full speed for ever.
+        if crossed_hull(&self.floating.flood.stats) > before {
+            self.floating.flood.flowed_at.insert(id, self.tick);
+        }
         let now = self.room_water(id);
         for r in report.iter_mut() {
             r.count = now.get(r.room as usize - 1).copied().unwrap_or(0); // after this tick's flow
@@ -410,7 +471,7 @@ impl Server {
     }
 
     /// The waterline beside a body with these bounds (C2), as the floating step reads it.
-    fn waterline_of(&self, bounds: (i64, i64, i64, i64)) -> Waterline {
+    pub(super) fn waterline_of(&self, bounds: (i64, i64, i64, i64)) -> Waterline {
         let lut = liquid_lut(&self.materials);
         let mask = self.crumble.mask();
         let view = WaterView {
@@ -419,8 +480,26 @@ impl Server {
             mask: &mask,
             bodies: self.water.bodies.as_ref(),
             springs: Some(&self.water.waves.springs),
+            // Fix run 17 (E-0097): flooding still counts falling water beside a hull (a pour onto a doorway).
+            falling: None,
+            falling_dry: None,
         };
         waterline_beside(&view, bounds)
+    }
+
+    /// Fix run 17: what pouring moved this tick, added to the rooms' report and to flooding's in/out numbers
+    /// (pouring is flooding through an open hole; `pour.rs` also keeps its own totals).
+    fn note_poured(&mut self, poured: &super::pour::Poured, report: &mut [RoomFlow]) {
+        let st = &mut self.floating.flood.stats;
+        for (i, r) in report.iter_mut().enumerate() {
+            let (i_px, o_px) = (
+                poured.in_px.get(i).copied().unwrap_or(0),
+                poured.out_px.get(i).copied().unwrap_or(0),
+            );
+            (r.in_px, r.out_px) = (r.in_px + i_px, r.out_px + o_px);
+            (st.in_px, st.out_px) = (st.in_px + i_px, st.out_px + o_px);
+            (st.in_total, st.out_total) = (st.in_total + i_px as u64, st.out_total + o_px as u64);
+        }
     }
 
     /// Ship `id`'s rooms as the flight log reports them, before this tick's flow (counts, sizes, openings, breached).
@@ -626,8 +705,7 @@ impl Server {
         for (side, step) in sides_nearest_first(wl, near) {
             for k in 0..SOURCE_COLUMNS {
                 let x = side.x + k * step;
-                let y0 = side.y.floor() as i64 - 4;
-                let Some(mut y) = (y0..y0 + SOURCE_DEPTH_PX)
+                let Some(mut y) = surface_rows(&side)
                     .find(|&y| lut[self.world.get_cell(x, y) as usize] && !mask.contains(x, y))
                 else {
                     continue;
@@ -661,9 +739,7 @@ impl Server {
         let at = self.opening_world(id, pose, o);
         let lut = liquid_lut(&self.materials);
         for (side, _) in sides_nearest_first(wl, at.0) {
-            let y0 = side.y.floor() as i64 - 4;
-            let top =
-                (y0..y0 + SOURCE_DEPTH_PX).find(|&y| lut[self.world.get_cell(side.x, y) as usize]);
+            let top = surface_rows(&side).find(|&y| lut[self.world.get_cell(side.x, y) as usize]);
             if let Some(y) = top
                 && self.free_for_water(side.x, y - 1)
             {
@@ -675,7 +751,7 @@ impl Server {
     }
 
     /// Is world pixel (x, y) free for a water pixel: air, no piece or ship room there, no player's box?
-    fn free_for_water(&self, x: i64, y: i64) -> bool {
+    pub(super) fn free_for_water(&self, x: i64, y: i64) -> bool {
         if self.world.get_cell(x, y) != 0 || self.crumble.mask().contains(x, y) {
             return false;
         }
@@ -700,7 +776,27 @@ impl Server {
 
     /// Flooding's work numbers (F3, the flight log, the harness).
     pub fn flood_stats(&self) -> FloodStats {
-        self.floating.flood.stats
+        FloodStats {
+            down: self.floating.down_stats,
+            news_sent: self.floating.news.water_sent_count,
+            ..self.floating.flood.stats
+        }
+    }
+
+    /// Fix run 18 (E-0100): each ship's last tick with water moving between it and the world (`zone.rs`).
+    pub(crate) fn flooding_flowed_at(&self) -> &BTreeMap<u32, u64> {
+        &self.floating.flood.flowed_at
+    }
+
+    /// Fix run 18 (E-0100): the zone took in `kept` far flooding bodies this tick (`FloodStats::kept_near`); and forget
+    /// ships that last flowed more than `forget_after` ticks ago or have gone.
+    pub(crate) fn note_flooding_kept_near(&mut self, kept: u32, forget_after: u64) {
+        let st = &mut self.floating.flood.stats;
+        st.kept_near = kept;
+        st.kept_near_ticks += u64::from(kept > 0);
+        let (tick, pieces) = (self.tick, self.crumble.pieces());
+        (self.floating.flood.flowed_at)
+            .retain(|id, t| pieces.contains_key(id) && tick.saturating_sub(*t) <= forget_after);
     }
 
     /// Ship `id`'s rooms this tick: water, pixels in and out, openings (the flight log; empty: not a ship with
@@ -713,6 +809,18 @@ impl Server {
             .cloned()
             .unwrap_or_default()
     }
+}
+
+/// The world rows to look for the water's surface in beside the ship: from 4 px above the side's reading, at most
+/// [`SOURCE_DEPTH_PX`]. WHY saturating: a side can read `i64::MAX` (`Bodies::surface_above`: a body of water that is all
+/// roofed over has no highest surface). A plain `+` panicked there; now the rows are empty: no water found.
+fn surface_rows(side: &WaterSide) -> std::ops::Range<i64> {
+    let y0 = side.y.floor() as i64;
+    if y0 == i64::MAX {
+        return 0..0;
+    }
+    let y0 = y0.saturating_sub(4);
+    y0..y0.saturating_add(SOURCE_DEPTH_PX)
 }
 
 /// The waterline's sides with water, the one nearer world x `near` first, each with its outward step (−1 left, +1
@@ -732,3 +840,5 @@ fn sides_nearest_first(wl: &Waterline, near: f64) -> Vec<(WaterSide, i64)> {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod wreck_cost; // fix run 21: what a sunken wreck costs (a measurement, run by hand)

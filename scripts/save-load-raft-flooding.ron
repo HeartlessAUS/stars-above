@@ -1,0 +1,47 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- save-load-raft-flooding
+//
+// Plan G-0045 slice 5 (pass criterion 10): the raft that isn't a ship, mid-flood, with you standing on it, saved and
+// loaded. Its rooms come from its SHAPE (not from a ship layout), so this proves that a save puts back what the shape
+// alone can't say: the room water, the hole, and you aboard it in its own frame (`!floating` v2 and the aboard
+// section). Save, play on 5 s (the raft floods further, rocks, you stay aboard), load: everything is exactly as saved
+// (`SameAsSaved` compares the players exactly, so your (u, v) on the raft's deck is equal, not just within 0.01 px),
+// every room's water is exactly as saved (`RoomWaterAsSaved`), you are still aboard a second later and the raft carries
+// on flooding.
+// Fail-first: with `--body-model today` the raft has no rooms and nobody walks aboard it (`BoardedBodies`,
+// `BodyRoomWater`, `RoomWaterAsSaved`, `AboardShare` fail).
+// Measured 23 Dec (by shape): see the ranges' comments.
+#![enable(implicit_some)]
+(
+    title: "The holed raft with you on its deck comes back exactly from a save",
+    description: "Plan G-0045 slice 5: in the raft lab you jump from the quay onto the hollow raft (it isn't a ship) and a hole is cut in its left side below the water. Two seconds into the flood the game is saved, played on 5 s and loaded: the same pixels, pieces, players (you aboard the raft at the same spot on its deck), material totals and tick, and every room's water exactly as saved. A second after the load you are still aboard and the raft carries on flooding. Nothing made or lost. Fails with --body-model today (the raft has no rooms and you're never aboard).",
+    scenario: "raft-lab",
+    steps: [
+        Wait(300),                                            // the rafts drop in and settle (5 s)
+        Hold(Left), Wait(100),                                // along the quay to the raft's side (walk-raft-in-waves)
+        Hold(Jump), Wait(10), Release(Jump),                  // up onto its deck
+        Wait(30), Release(Left),
+        Wait(60),                                             // stand still on it
+        Check(BoardedBodies(min: 1, max: 1)),                 // aboard the raft in its own frame
+        Debug(Floating(OpenHole(ship: 100, bx: 0, by: 2))),   // loose piece 0's left side, lower block row (raft-floods)
+        Wait(120),                                            // 2 s of flooding
+        Check(BodyRoomWater(body: Piece(0), min: 1, max: 511)), // the left room is filling, not full (512 px)
+        Save("raft-flooding"),
+        Wait(300),
+        Load("raft-flooding"),
+        Check(SameAsSaved),                                   // pixels, pieces, players aboard, totals, tick
+        Check(RoomWaterAsSaved),                              // every room's water exactly as saved
+        Check(BodyRoomWater(body: Piece(0), min: 1, max: 511)),
+        Mark("loaded"),
+        Screenshot("loaded: you aboard the raft, its left room flooding"),
+        Wait(60),
+        Check(AboardShare(min_pct: 100, max_pct: 100)),       // you came back aboard, in the raft's own frame
+        Wait(240),
+        Check(BodyRoomWaterPeak(body: Piece(0), min: 100, max: 1024)), // it carried on flooding (measured 209; 43 at the load)
+        Check(BodySunk(body: Piece(0), sunk: false)),         // the dry room keeps it up (raft-floods)
+        Check(InsideSolid(false)),
+        Check(Suspicious(max: 0)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

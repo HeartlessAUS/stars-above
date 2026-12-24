@@ -1,0 +1,26 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- block-rests-on-sand
+//
+// I-0161 run 2 slice S1 (plan G-0058 pass criterion 3, "sand still holds slow things"): a GUARD (it passes before and
+// after S1). Scenario ship-ram-sand-bed: a 2 x 2 stone block set one block (8 px) over a 24 px bed of loose sand lands
+// on it at about 120 px/s, slower than the plough speed (300 px/s), so the sand is ground to it: it sinks 0 px (lowest
+// row -25: the sand's top row is -24) and nothing is ploughed or flung. Guards against a plough speed set too low, or a
+// rule that lets every body sink into every beach.
+// Measured 23 Dec: -25 with S1 and with `--loose-rules today`; it settles into blocks about 40 ticks in.
+#![enable(implicit_some)]
+(
+    title: "A stone block set gently on sand rests on top of it",
+    description: "I-0161 run 2 S1 guard: a 2 x 2 stone block landing on a bed of sand at about 120 px/s (slower than the plough speed) rests on the sand: it sinks 0 px and nothing is ploughed for it; nothing made or lost.",
+    scenario: "ship-ram-sand-bed",
+    steps: [
+        Wait(20),                                             // landed (about tick 8), not yet settled into blocks
+        Check(BodyIsPiece(body: Piece(1), piece: true)),
+        Check(BodyBottomY(body: Piece(1), min: -25, max: -25)),  // on top of the sand: sank 0 px
+        Check(MomentumLedger(max_err: 1e-6)),
+        Wait(10),
+        Check(BodyBottomY(body: Piece(1), min: -25, max: -25)),
+        Check(CountAround(what: Material("sand"), dx: 200, dy: -12, rx: 8, ry: 12, min: 408, max: 408, from: Start)),  // the bed under it untouched: 17 columns × 24 rows
+        Check(MaterialTotal),
+        Screenshot("resting on the sand"),
+    ],
+)

@@ -23,6 +23,7 @@ use crate::world_view::Screen;
 use macroquad::prelude::*;
 use sa_client::orbit_view::{SkyRamp, planet_disc};
 use sa_client::session::Session;
+use sa_client::weather_looks::SkyTint;
 use sa_settings::Settings;
 
 /// The sky band is drawn in strips about this many screen pixels tall (thin enough that no step shows).
@@ -35,8 +36,8 @@ const MARK_RGB: [u8; 3] = [42, 62, 44];
 const MARKS: i64 = 24;
 
 /// D1: the sky between the world's top edge (y = 0) and the edge of space, in thin strips of colour (see the file
-/// header). Nothing to draw when neither is on screen.
-pub fn draw_sky_above(screen: &Screen, session: &Session) {
+/// header). Nothing to draw when neither is on screen. `tint`: how dark a storm has the sky (Spike 1 M4).
+pub fn draw_sky_above(screen: &Screen, session: &Session, tint: SkyTint) {
     let ramp = SkyRamp::for_height(session.world.size().height_px());
     let (sw, sh) = (screen_width(), screen_height());
     let (_, top) = screen.world_at(0.0, 0.0);
@@ -49,7 +50,7 @@ pub fn draw_sky_above(screen: &Screen, session: &Session) {
     let mut y = from;
     while y < to {
         let next = (y + step).min(to);
-        let [r, g, b] = ramp.rgb((y + next) / 2.0);
+        let [r, g, b] = tint.of(ramp.rgb((y + next) / 2.0));
         let (_, sy0) = screen.at(0.0, y);
         let (_, sy1) = screen.at(0.0, next);
         // +1 px overlap so rounding never leaves a hairline gap between strips.

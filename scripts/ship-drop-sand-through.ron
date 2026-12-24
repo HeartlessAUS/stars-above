@@ -1,0 +1,36 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- ship-drop-sand-through
+//
+// Idea I-0161 row 4 (Hearty's N-0052: "crumbs and sand through holes"): ship-drop-water-through with SAND: holes in
+// the parked tiny ship's roof over its hold and in the hold's floor, over the trench; 1 s of sand (about 500 px) poured
+// from about 175 px up. Hearty's rule (room cargo, plan G-0056): grains fall in through the roof and out through the
+// floor, so most of it ends in the trench (384 px of room) and little is left on the roof.
+//
+// Passes since room cargo slices 2+3 (plan G-0056, 23 Dec): the sand falls in through the roof hole and straight out
+// through the floor hole: 384 px in the trench (it fills it), none left in the hull. Before: 0 px in the trench; the
+// sand piled on the roof hole (the room's pixels were solid to world sand).
+#![enable(implicit_some)]
+(
+    title: "Sand poured through holes in a ship's roof and floor falls through (room cargo)",
+    description: "I-0161 row 4: holes in the parked tiny ship's roof and in its hold's floor, over a trench; a second of sand poured from about 175 px up falls through into the trench (at least 150 px).",
+    scenario: "ship-drops",
+    steps: [
+        Wait(30),
+        Check(OnGround(true)),
+        Debug(Floating(OpenHole(ship: 0, bx: 4, by: 0))),
+        Debug(Floating(OpenHole(ship: 0, bx: 5, by: 0))),
+        Debug(Floating(OpenHole(ship: 0, bx: 4, by: 4))),
+        Debug(Floating(OpenHole(ship: 0, bx: 5, by: 4))),
+        Select("sand"), PlaceTool(Pour), Debug(PourRate(600.0)),
+        AimStart(56, -215),
+        Mark("pour"),
+        Hold(Place), Wait(60), Release(Place),
+        Wait(300),
+        Check(ActiveChunks(min: 0, max: 0)),
+        // The trench under the hold: FAILS today (0 px).
+        Check(CountAround(what: Material("sand"), dx: 56, dy: 12, rx: 8, ry: 12, min: 150, max: 384, from: Start)),
+        Check(WorldInBody(body: Ship, what: Material("sand"), min: 0, max: 0)),
+        Check(MaterialTotal),
+        Screenshot("sand held over the hole"),
+    ],
+)

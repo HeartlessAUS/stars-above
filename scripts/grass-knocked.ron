@@ -1,0 +1,28 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- grass-knocked      (no window, PASS/FAIL)
+//
+// Spike 1 M4 slice 4: grass is knocked by whoever passes, by how fast they go. In calm air the player runs through long
+// grass: what they pass is bent, what they haven't reached stands, and it stands up again behind them.
+#![enable(implicit_some)]
+(
+    title: "Grass: running through it knocks it over",
+    description: "storm-hill, calm: running right through long grass bends most shoots near the player at least 20 degrees; 5 s later they all stand again.",
+    scenario: "storm-hill",
+    steps: [
+        Debug(Set(key: "weather.change_s", value: Float(0))),    // weather changes at once
+        Wait(300),
+        Check(GrassLean(max_deg: 2, share: 97)),             // all but what the player stands in
+        Hold(Right),
+        Wait(45),
+        Screenshot("running"),
+        Check(GrassLean(min_deg: 20, share: 50, near_px: 14)),
+        Check(GrassLean(max_deg: 2, share: 60)),             // the field further off never noticed
+        Release(Right),
+        Wait(300),
+        Check(GrassLean(max_deg: 2, share: 90)),             // all but what the player stands in
+        Check(GrassResets(max: 0)),
+        Check(WorldUnchanged),
+        Check(MaterialTotal),
+        Check(Suspicious(max: 0)),
+    ],
+)

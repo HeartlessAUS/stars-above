@@ -1,0 +1,30 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- holed-boat-afloat-until-seabed   (no window)
+//
+// Fix run 20: does the game know a holed boat is still AFLOAT? The harbour boat gets a hole right through its keel
+// under the bow hold (the OpenHole tool, a script's stand-in for digging the floor out from inside). The hole's
+// pixels join the hold, so in those columns the lowest HULL pixel is the deck, high above, with a pixel of the boat's
+// own hold right under it. A raft used to take that for ground and "rest" in open water (fixed for rafts then); this
+// asks the same of a ship, on every tick of its way down.
+#![enable(implicit_some)]
+(
+    title: "A boat with a hole in its floor is afloat until it reaches the seabed",
+    description: "Fix run 20: cut a block out of the harbour boat's keel under the bow hold, so the hole joins the hold. The boat floods and goes down. On every tick until it touches the bottom the game must say it is afloat (never resting on its own rooms), and on the seabed it must say it rests.",
+    scenario: "harbour",
+    steps: [
+        Wait(600),                                            // the boats settle (10 s)
+        Check(ShipAfloat(true)),                              // whole: afloat
+        Mark("hole"),
+        Debug(Floating(OpenHole(ship: 0, bx: 3, by: 8))),     // a keel block under the bow hold
+        Debug(Floating(OpenHole(ship: 0, bx: 13, by: 8))),    // and one under the stern hold
+        Wait(60),
+        Check(RoomWater(room: 2, min: 1, max: 9999)),         // the sea comes in through the floor
+        Check(ShipAfloat(true)),                              // holed, and still nothing solid under it
+        WaitUntil(ShipWrecked(min_flooded_pct: 50, still_ticks: 120), 3600),  // on the seabed, still
+        Check(ShipAfloat(false)),                             // now it does rest on something
+        Check(ShipRestsOnNothing(max_ticks: 0)),              // and it never said so before it did
+        Check(Suspicious(max: 0)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

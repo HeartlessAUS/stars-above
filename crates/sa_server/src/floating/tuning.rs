@@ -136,7 +136,8 @@ pub struct FloatingTuning {
     pub gravity_model: FloatGravityModel,
     /// Gravity everywhere S1: water drag on floating bodies × √g (on, default), so a boat's bob dies away in the same
     /// number of bobs on every planet. Off = before S1: the drag tuned at 1 g everywhere, which on the Moon is so
-    /// strong that a dropped boat sinks in and stops dead with no bob (measured, plan G-0049's audit).
+    /// strong that a dropped boat sinks in and stops dead with no bob (measured, plan G-0049's audit). Fix run 14
+    /// (E-0076): the same switch scales the speed under which a floating body may fall asleep (`FloatPlan::sleep_scale`).
     pub drag_follows_gravity: bool,
     /// Gravity everywhere S1: the room water's slosh lag (`slosh_lag_s`) × 1/√g (on, default): water in a hold runs
     /// across slower on light planets and faster on heavy ones. Off = before S1: 0.3 s everywhere.
@@ -145,6 +146,55 @@ pub struct FloatingTuning {
     /// before the "floats at the wrong depth" watch compares its depth with its weight (`floating/depth_watch.rs`).
     /// Watching only: nothing moves differently.
     pub depth_watch_still_s: f64,
+    /// Fix run 16 (E-0088): loose powder (sand, crumbs) right under a floating body holds it up (so it may settle
+    /// into blocks) only if the powder rests on rock, the ground or another piece within this many px (0–256; default
+    /// 32; a heap deeper than this counts as ground). ⚠ 0 = any powder holds it up, as before fix run 16: then a crumb
+    /// floating on the water under a dug raft makes the raft "rest", and it settles in deep water and falls apart
+    /// into rubble (Hearty's "exploded into stable sand").
+    pub powder_ground_px: i64,
+    /// Fix run 17 (E-0093, E-0094; `floating/pour.rs`): how fast water FALLS through a ship's opening, px a tick per
+    /// opening pixel (0–1; default 1: as fast as the water reaches it): into a room through an opening facing up
+    /// (water poured on a hatch), and out of one facing down with air outside (an open floor in flight, an
+    /// upside-down open hold). ⚠ 0 = it only leaks at `leak_speed`, as before fix run 17.
+    pub pour_rate: f64,
+    /// Fix run 17: how far (degrees, 0–90; default 60) from straight down (or straight up) an opening may face along
+    /// the room water's down and still pour. Beyond it (a level ship's side doorway) flooding's leak levels it.
+    pub pour_max_angle_deg: f64,
+    /// Fix run 17 (E-0096; `floating/room_space.rs`): room water fills only the room pixels no loose body covers (on,
+    /// default), so a hold with a crate in it holds less and the water rises round the crate. ⚠ Off = before fix run
+    /// 17: the water is laid out over the whole room, overlapping the bodies.
+    pub room_water_fits_bodies: bool,
+    /// Fix run 17 (E-0096): a loose body in a ship's room water is held up by it like sea water (a crate floats, stone
+    /// sinks), and the ship carries the same push (on, default). Off = before fix run 17: bodies feel no room water.
+    pub room_water_floats_bodies: bool,
+    /// Fix run 17 (E-0095; `ship/crates.rs`): the crate safety net puts a crate back in its hold only when it left
+    /// through the HULL (thrown through a wall); a crate falling out through an opening is let go (on, default).
+    /// ⚠ Off = before fix run 17: any crate whose middle leaves the ship is put back, so none can fall out of a hole.
+    pub crate_net_hull_only: bool,
+    /// Fix run 17 (E-0097; `floating/waterline.rs`): does FALLING water beside a body (a stream, a column it flies
+    /// through) hold it up and drag it like a body of water? Off (default): a body only floats in water that isn't
+    /// falling, so a ship crossing a falling column keeps its speed. ⚠ On = before fix run 17: a thin falling column
+    /// read as deep water beside the ship and took over half its speed.
+    pub falling_water_lifts: bool,
+    /// Ship tests S4 (`floating/room_down.rs`): the share (0–1; default 1) of a body's own acceleration that the water
+    /// and the grains in its rooms feel: under thrust they are pressed to the floor whichever way up the ship is, and
+    /// a hard stop throws them forward. ⚠ 0 = before S4: they lie along the planet's pull and the hull's roll only.
+    pub room_water_feels_thrust: f64,
+    /// Ship tests S4: accelerations under this (g, 0–2; default 0.2, × the gravity there) don't move room water, so
+    /// a bobbing boat's water lies as before; they count in full from twice this. ⚠ 0 = every bob reshapes it.
+    pub room_water_feel_min_g: f64,
+    /// Ship tests S4 (`floating/pour.rs`): room water standing a pixel or more over an opening goes out through it
+    /// whichever way it faces, if there's air outside: water over the lip (on, default). ⚠ Off = before S4: only an
+    /// opening facing down pours, the others leak slowly.
+    pub spill_covered: bool,
+    /// I-0161 run 2 S3 (`crate::meet`): how water slows a body faster than `meet_speed`. Mass met (default): the plain
+    /// drag stops growing there and the body pays for every water pixel it hits by its mass, so a stone block ploughs
+    /// on through water that stops a planks block. ⚠ Today: by the share of it under water only, as before S3.
+    pub water_meet: crate::meet::WaterMeet,
+    /// I-0161 run 2 S3: the speed (px/s; 0 to 2,000, default 120) from which a body pays for the water it meets; up to
+    /// it, floating, bobbing and drifting are exactly as before. × √g with `drag_follows_gravity`. ⚠ Under 60 the bob
+    /// of a floating boat reaches it.
+    pub meet_speed: f64,
 }
 
 impl Default for FloatingTuning {
@@ -180,6 +230,18 @@ impl Default for FloatingTuning {
             drag_follows_gravity: true,
             slosh_follows_gravity: true,
             depth_watch_still_s: 2.0,
+            powder_ground_px: 32,
+            pour_rate: 1.0,
+            pour_max_angle_deg: 60.0,
+            room_water_fits_bodies: true,
+            room_water_floats_bodies: true,
+            crate_net_hull_only: true,
+            falling_water_lifts: false,
+            room_water_feels_thrust: 1.0,
+            room_water_feel_min_g: 0.2,
+            spill_covered: true,
+            water_meet: crate::meet::WaterMeet::MassMet, // I-0161 run 2 S3
+            meet_speed: 120.0,
         }
     }
 }
@@ -246,6 +308,20 @@ impl FloatingTuning {
     pub fn slosh_lag_here(&self, here: &crate::gravity_here::GravityHere) -> f64 {
         self.slosh_lag_s
             * here.scale_when(&crate::gravity_here::SLOSH_LAG, self.slosh_follows_gravity)
+    }
+
+    /// Ship tests S4: the share (0–1) of a body's acceleration its room water and cargo feel; 0 with Spike 0's floating.
+    pub fn thrust_share(&self) -> f64 {
+        match self.spike1() && self.room_water_feels_thrust > 0.0 {
+            true => self.room_water_feels_thrust.min(1.0),
+            false => 0.0,
+        }
+    }
+
+    /// Ship tests S4: the acceleration (g) under which room water and cargo feel no push here: × gravity, as a boat bobs
+    /// as many times harder.
+    pub fn feel_min_here(&self, here: &crate::gravity_here::GravityHere) -> f64 {
+        self.room_water_feel_min_g.max(0.0) * here.scale(&crate::gravity_here::ROOM_FEEL_MIN)
     }
 }
 
@@ -316,6 +392,34 @@ pub struct AboardTuning {
     /// Fix run 11 (F): the test bench's `PutOnDeck` puts the player on whichever side of the ship faces up in the
     /// world (on, default: the keel of a capsized boat); off, always on the ship's own roof (under a capsized hull).
     pub deck_world_up: bool,
+    /// Fix run 15 (E-0084): crumbs a bobbing ship carries into a player aboard, above their feet (on their head,
+    /// against their body), are pushed out of the box, up their column or beside it (on, default:
+    /// `floating/aboard_crumbs.rs`). Off = before fix run 15: the unstick lifted you up through them, a whole body
+    /// height, to stand on top of the crumbs that had rested on your head.
+    pub push_crumbs: bool,
+    /// Fix run 15 (E-0084): crumbs at most this far (px) above the feet stay where they are and lift you (you stand on
+    /// them, a 1-2 px layer as on the ground); higher ones are pushed out. 22 (the body's height) = all lift you.
+    pub crumbs_lift_px: i64,
+    /// Fix run 15 (E-0084): how far (px) a crumb may be pushed out of a player's box, up its column or sideways.
+    /// Nowhere that close: it stays and lifts you, as before.
+    pub crumb_push_px: i64,
+    /// Fix run 15 (E-0084): the lift out of the world's ground (crumbs, sand) stops short of the ship's own hull, so
+    /// it never pushes your head into a cabin roof (on, default). Off = before fix run 15: lifted 3 px into the roof,
+    /// the next tick's lift out of the hull threw you up through it at once (29 px in Hearty's recording).
+    pub unstick_not_into_hull: bool,
+    /// Fix run 15 (E-0087/E-0091 follow-up, the crumbs-under-water replay): the crumb push also moves the world's
+    /// sand and gravel (on, default): a ship carrying you sideways into a sand heap pushes the heap's grains out of
+    /// your body instead of the unstick lifting you up through it, 3 px a tick. Off = crumbs only.
+    pub push_sand: bool,
+    /// Fix run 15 (pillar-over-sunk-ship, E-0065's inputs): under water there's no air to push crumbs into, so a
+    /// heap on a swimmer's head stayed put when they came aboard a sunk ship and the unstick lifted them up through it
+    /// (9.5 px, detector #16). On (default): a pushed crumb may swap with a water pixel (the water lands in the box,
+    /// which the player's water push empties; nothing made or lost). Off: crumbs go only into air.
+    pub push_crumbs_into_water: bool,
+    /// I-0161 run 2 S1 finish (the crumbs-under-water replay): when grains landing under your feet lift you, the same
+    /// height is cleared over your head first (on, default), so you rise by the grains' height. Off: a heap resting on
+    /// your head stopped the lift's first pixel, so it went on to `unstick_px` (3) every time, up into the heap.
+    pub lift_headroom: bool,
 }
 
 impl Default for AboardTuning {
@@ -340,6 +444,13 @@ impl Default for AboardTuning {
             lost_px: 32,
             push_world_box: true,
             deck_world_up: true,
+            push_crumbs: true,            // fix run 15 (E-0084)
+            crumbs_lift_px: 4, // fix run 15: a crumb layer you stand on, as on the ground
+            crumb_push_px: 32, // fix run 15: a small heap on your head is lifted with it
+            unstick_not_into_hull: true, // fix run 15 (E-0084)
+            push_sand: true,   // fix run 15 (crumbs-under-water, sand as well as crumbs)
+            push_crumbs_into_water: true, // fix run 15 (pillar-over-sunk-ship: under water)
+            lift_headroom: true, // I-0161 run 2 S1 finish (crumbs-under-water)
         }
     }
 }
@@ -380,13 +491,16 @@ mod tests {
         let part = ",floating:(model:Spike0,aboard:(frame:Ship,feel:100.0,feel_smoothing_s:0.25,\
                     jump_off:Keep,player_weight:1.0,air_reach_px:48,leave_margin_px:4,player_weight_space:0.05,exit_mode:Auto,\
                     push_water:true,snap_to_deck:true,enter_reach_px:2,unstick_px:3,exit_search_px:32,\
-                    unstick_world_up:true,leave_search_px:16,lost_px:32,push_world_box:true,deck_world_up:true),\
+                    unstick_world_up:true,leave_search_px:16,lost_px:32,push_world_box:true,deck_world_up:true,push_crumbs:true,crumbs_lift_px:4,crumb_push_px:32,unstick_not_into_hull:true,push_sand:true,push_crumbs_into_water:true,lift_headroom:true),\
                     density_model:PerMaterial,buoyancy:true,water_drag:1.0,settle_afloat:false,\
                     room_water_weight:true,slosh_lag_s:0.3,leak_speed:1.0,leak_k:0.03,leak_cap:32,settle_on_ships:false,\
                     ships_diggable:true,dig_every_ticks:6,ships_can_sink:true,unsinkable_max_pct:90.0,room_water_min_g:0.1,\
                     own_splash_px:0,own_splash_speed:30.0,water_out_beside:true,back_hole_rate:0.125,beside_max_rise_px:3,dug_holes_stay_outside:true,\
                     slope_buoyancy_px:48,wall_less_rooms_go:true,spin_watch_hands_off_s:2.0,\
-                    gravity_model:Real,drag_follows_gravity:true,slosh_follows_gravity:true,depth_watch_still_s:2.0)";
+                    gravity_model:Real,drag_follows_gravity:true,slosh_follows_gravity:true,depth_watch_still_s:2.0,\
+                    powder_ground_px:32,pour_rate:1.0,pour_max_angle_deg:60.0,room_water_fits_bodies:true,\
+                    room_water_floats_bodies:true,crate_net_hull_only:true,falling_water_lifts:false,\
+                    room_water_feels_thrust:1.0,room_water_feel_min_g:0.2,spill_covered:true,water_meet:MassMet,meet_speed:120.0)";
         assert!(text.contains(part), "{text}");
         let back: Tuning = ron::from_str(&text).unwrap();
         assert_eq!(back.floating, t.floating);
@@ -397,7 +511,10 @@ mod tests {
              ships_diggable:true,dig_every_ticks:6,ships_can_sink:true,unsinkable_max_pct:90.0,room_water_min_g:0.1,\
              own_splash_px:0,own_splash_speed:30.0,water_out_beside:true,back_hole_rate:0.125,beside_max_rise_px:3,dug_holes_stay_outside:true,\
              slope_buoyancy_px:48,wall_less_rooms_go:true,spin_watch_hands_off_s:2.0,\
-             gravity_model:Real,drag_follows_gravity:true,slosh_follows_gravity:true,depth_watch_still_s:2.0",
+             gravity_model:Real,drag_follows_gravity:true,slosh_follows_gravity:true,depth_watch_still_s:2.0,\
+             powder_ground_px:32,pour_rate:1.0,pour_max_angle_deg:60.0,room_water_fits_bodies:true,\
+             room_water_floats_bodies:true,crate_net_hull_only:true,falling_water_lifts:false,\
+             room_water_feels_thrust:1.0,room_water_feel_min_g:0.2,spill_covered:true,water_meet:MassMet,meet_speed:120.0",
             "",
         );
         let back: Tuning = ron::from_str(&slice_b).unwrap();

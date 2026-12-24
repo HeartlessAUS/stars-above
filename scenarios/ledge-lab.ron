@@ -1,0 +1,61 @@
+// Plan G-0045 slice 3 ("one kind of body": walk aboard any big body). A dev scenario: how a test session starts.
+// Fields as in collapse-lab.ron (x, y, w, h in blocks of 8 px from the start block, y = 0 the ground's top, negative =
+// up; px: true = pixels). Start it with:  run.cmd --scenario ledge-lab
+//
+//   left: a plateau 16 blocks high, its right edge at the start column; right of it a gentle ramp (about 27 degrees:
+//   8 px across for 4 px down) to the floor. On the plateau's edge lies a 6 x 2 block stone slab, held up by ONE block
+//   (the neck, under its left end) with a block-high gap under the rest; its middle is past the plateau's edge. You
+//   start standing on it. Dig the neck: the slab breaks off as one body with you on it, tips over onto the ramp and
+//   comes to rest there; half a second later it settles back into blocks and hands you back to the ground.
+// WHY so gentle a ramp: you can stand on a deck tilted this far (on a 45-degree slab you slide off its low end, as you
+// would on a rock), and the slab doesn't tumble.
+#![enable(implicit_some)]
+(
+    title: "Ledge lab: ride a slab as it tips off a ledge",
+    category: "Breaking and pieces",
+    tags: ["G-0045", "bodies"],
+    description: "Plan G-0045 slice 3: you stand on a stone slab (6 x 2 blocks) lying on the edge of a high plateau, held up by one block under its left end. Dig that block (just left of your feet, two blocks down: block -1, -17): the slab breaks off with you on it and tips over onto the ramp. It isn't a ship, but it is at least 2 x 2 blocks, so you ride it in its own frame without slipping; when it comes to rest and settles back into blocks you're handed back to the ground where you stand. F5 Floating > Rafts, chunks and other bodies > 'bodies you walk aboard' = ships only shows the old game: the slab tips out from under you.",
+    seed: 1,
+    start_block_x: 600,
+    zoom: 2,
+    structures: [
+        (material: "air", x: -32, y: -24, w: 64, h: 24),     // clear the room
+        (material: "stone", x: -32, y: 0, w: 64, h: 6),      // the floor, 6 blocks thick
+        (material: "stone", x: -16, y: -16, w: 16, h: 16),   // the plateau: px -128..0, top at px -128
+        (material: "stone", x: -1, y: -17, w: 1, h: 1),      // the neck: px -8..0, the only thing holding the slab
+        (material: "stone", x: -1, y: -19, w: 6, h: 2),      // the slab: px -8..40 (middle 8 px past the edge)
+        // The ramp: from the plateau's edge (its first step is level with the top) down to the floor at px 256.
+        (material: "stone", x: 0, y: -128, w: 8, h: 128, px: true),
+        (material: "stone", x: 8, y: -124, w: 8, h: 124, px: true),
+        (material: "stone", x: 16, y: -120, w: 8, h: 120, px: true),
+        (material: "stone", x: 24, y: -116, w: 8, h: 116, px: true),
+        (material: "stone", x: 32, y: -112, w: 8, h: 112, px: true),
+        (material: "stone", x: 40, y: -108, w: 8, h: 108, px: true),
+        (material: "stone", x: 48, y: -104, w: 8, h: 104, px: true),
+        (material: "stone", x: 56, y: -100, w: 8, h: 100, px: true),
+        (material: "stone", x: 64, y: -96, w: 8, h: 96, px: true),
+        (material: "stone", x: 72, y: -92, w: 8, h: 92, px: true),
+        (material: "stone", x: 80, y: -88, w: 8, h: 88, px: true),
+        (material: "stone", x: 88, y: -84, w: 8, h: 84, px: true),
+        (material: "stone", x: 96, y: -80, w: 8, h: 80, px: true),
+        (material: "stone", x: 104, y: -76, w: 8, h: 76, px: true),
+        (material: "stone", x: 112, y: -72, w: 8, h: 72, px: true),
+        (material: "stone", x: 120, y: -68, w: 8, h: 68, px: true),
+        (material: "stone", x: 128, y: -64, w: 8, h: 64, px: true),
+        (material: "stone", x: 136, y: -60, w: 8, h: 60, px: true),
+        (material: "stone", x: 144, y: -56, w: 8, h: 56, px: true),
+        (material: "stone", x: 152, y: -52, w: 8, h: 52, px: true),
+        (material: "stone", x: 160, y: -48, w: 8, h: 48, px: true),
+        (material: "stone", x: 168, y: -44, w: 8, h: 44, px: true),
+        (material: "stone", x: 176, y: -40, w: 8, h: 40, px: true),
+        (material: "stone", x: 184, y: -36, w: 8, h: 36, px: true),
+        (material: "stone", x: 192, y: -32, w: 8, h: 32, px: true),
+        (material: "stone", x: 200, y: -28, w: 8, h: 28, px: true),
+        (material: "stone", x: 208, y: -24, w: 8, h: 24, px: true),
+        (material: "stone", x: 216, y: -20, w: 8, h: 20, px: true),
+        (material: "stone", x: 224, y: -16, w: 8, h: 16, px: true),
+        (material: "stone", x: 232, y: -12, w: 8, h: 12, px: true),
+        (material: "stone", x: 240, y: -8, w: 8, h: 8, px: true),
+        (material: "stone", x: 248, y: -4, w: 8, h: 4, px: true),
+    ],
+)

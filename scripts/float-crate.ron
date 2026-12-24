@@ -16,6 +16,7 @@
         Check(Settled(min: 0, max: 0)),                       // C4: a floating piece doesn't settle
         Check(Pieces(min: 1, max: 1)),                        // the planks are still a piece
         Check(Submerged(body: Piece(0), min_pct: 60, max_pct: 80)),
+        Check(MomentumLedger(max_err: 1e-6)),                 // I-0161 run 2 S3: the drop into the pool is paid for exactly
         Check(WaterTotal),
         Check(MaterialTotal),
     ],

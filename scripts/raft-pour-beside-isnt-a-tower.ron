@@ -1,0 +1,42 @@
+// Fix run 15 (for fix run 16's E-0089 proof): water falling beside a raft is not a tower, built on purpose.
+//
+// Why this script exists: `raft-deck-water-isnt-a-tower` replays Hearty's E-0089 recording, where water poured round
+// the player on the raft's deck stood up against their body and spilled off the deck's edge 29 px over the sea.
+// Fix run 15's E-0090 fix (`sim.water_past_players`) lets water flow past a player, so in that replay the spill now
+// reaches only 12 px and no longer shows the case detector #12 had to learn to ignore. This script makes the case
+// directly, with no player in the way: in raft-lab, walk to the quay's end and pour water just past the near raft's
+// right edge, 50-60 px above the sea. The stream falls through the air in the columns detector #12's read looks at
+// (1-8 px beside a floating body), so:
+//   - the REACH read (how high water reaches beside the body; the harness's `WaterAboveSea…` checks, and what
+//     detector #12 read before fix run 16) sees 57 px for 30+ ticks: `WaterAboveSeaPeakAtLeast(min: 24, held: 30)`;
+//   - the STANDING read (wet all the way down to the sea; what detector #12 reads since fix run 16) doesn't, so
+//     detector #12 stays quiet: `Suspicious(max: 0)`.
+//
+// Fail-first (fix run 15): with the flight log handing detector #12 the reach read again
+// (`flight_log.rs`: `water_above_sea_px: s.floating_stats().water_above_sea_px`, a temporary edit), both Suspicious
+// checks FAIL: "1 suspicious events since mark 'pour' (first at tick 410: water standing 59 px above the sea (a pillar
+// or a tower) for 30 ticks)". With the standing read (as built) they pass.
+#![enable(implicit_some)]
+(
+    title: "A pour falling beside a raft isn't a tower (detector #12, E-0089, built)",
+    description: "Raft lab: from the quay's end, pour water just past the near raft's right edge for 2 s. The stream falls through the air beside the raft, reaching about 57 px above the sea for 30+ ticks, and detector #12 (water standing above the sea) stays quiet because the water doesn't stand on the sea.",
+    scenario: "raft-lab",
+    steps: [
+        Wait(300),                                            // the rafts drop in and settle (5 s)
+        Hold(Left), Wait(80), Release(Left),                  // to the quay's end, beside the near raft
+        Mark("pour"),
+        Select("water"),
+        PlaceTool(Pour),
+        AimWorld(4699, 512),                                  // 3 px past the raft's right edge, ~60 px above the sea
+        Hold(Place),
+        Wait(120),                                            // 2 s of pouring
+        Screenshot("a pour falling beside the raft"),
+        Check(WaterAboveSeaPeakAtLeast(min: 24, held_ticks: 30)), // the reach read sees it: 24+ px for 30 ticks
+        Check(Suspicious(max: 0)),                            // ...and detector #12 (the standing read) doesn't
+        Release(Place),
+        Wait(300),
+        Check(Suspicious(max: 0)),
+        Check(NeverInsideSolid),
+        Check(WaterTotal),
+    ],
+)

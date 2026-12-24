@@ -134,11 +134,12 @@ impl Server {
         Some((id, pose))
     }
 
-    /// Put player 0 on the roof of ship number `ship` (0 = the scenario's first), `u` px along the deck from its
+    /// Put player 0 on the roof of ship number `ship` (0 = the scenario's first; plan G-0045 slice 3: 100 on = the
+    /// scenario's loose pieces, as `OpenHole` counts them), `u` px along the deck from its
     /// middle, standing still: feet a hair above the roof's top in the ship's own frame. `placed` is where this
     /// tick's path put a ship (its piece's own pose only catches up after the physics step).
     pub(super) fn put_on_deck(&mut self, ship: u32, u: f64, placed: Option<(u32, Pose)>) {
-        let Some(id) = self.ships().get(ship as usize).map(|s| s.id) else {
+        let Some(id) = self.nth_ship(ship) else {
             return;
         };
         let Some(piece) = self.crumble.pieces().get(&id) else {

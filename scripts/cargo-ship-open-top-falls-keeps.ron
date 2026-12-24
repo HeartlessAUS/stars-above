@@ -1,0 +1,35 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- cargo-ship-open-top-falls-keeps
+//
+// Ship tests S4 (the plan check's guard): the sand twin of `flooded-ship-open-top-falls-keeps`. Sand weighs its ship
+// down, so a loaded ship falls faster than the planet pulls; without the correction for that (`own_share` in
+// `room_down.rs`) the sand would feel pulled UP and pour out of the roof of a falling ship.
+#![enable(implicit_some)]
+(
+    title: "Sand stays in an open-topped ship's hold while the ship falls freely, even upside down",
+    description: "Ship tests S4 guard: the tiny ship's open-topped hold holds 380 grains of sand; let go of the thrust while turning over, it tumbles upside down in free fall (no air) and keeps every grain.",
+    scenario: "ship-flood-fly",
+    steps: [
+        Debug(Space(AirDrag(0.0))),
+        Wait(30),
+        Debug(Floating(FillCargo(ship: 0, room: 2, grain: Sand, px: 380))),
+        Debug(Floating(OpenHole(ship: 0, bx: 4, by: 0))),    // the roof over the hold
+        Debug(Floating(OpenHole(ship: 0, bx: 5, by: 0))),
+        Wait(30),
+        Hold(Right), Wait(60), Release(Right),
+        Hold(Interact), Wait(1), Release(Interact), Wait(1),
+        Check(RidingShip(true)),
+        ShipControls(Mouse), Aim(0, -300),
+        Hold(Thrust), Wait(210),
+        Aim(100, 300), Wait(20),                              // starting to turn over
+        Release(Thrust),                                       // free fall from here
+        Mark("falling"),
+        Wait(46),
+        Check(ShipTilt(min: 110, max: 180)),
+        Check(ShipHeight(min: 100, max: 9999)),
+        Check(BodyCargo(body: Ship, room: 2, min: 376, max: 380)),
+        Check(CargoMisplaced(max: 0)),
+        Check(MaterialTotal),
+        Screenshot("upside down, falling, still loaded"),
+    ],
+)

@@ -7,7 +7,7 @@
     title: "Raft lab (rafts get rooms by their shape)",
     category: "Ships and floating",
     tags: ["G-0045", "bodies"],
-    description: "Plan G-0045 slice 2: the harbour's quay with two rafts that are NOT ships. The near one is hollow planks with two rooms; the far one has a stone keel. Neither was made as a ship, yet both keep the sea out because they are closed. Stand at the quay's end, aim at the near raft's side below the water and dig: that room floods and the raft lists toward the hole. Dig into the keel raft (or set F5 Floating > More > 'Rooms for' to 'ships only' to see the old game) and it floods and sinks.",
+    description: "Plan G-0045 slice 2: the harbour's quay with two rafts that are NOT ships. The near one is hollow planks with two rooms; the far one has a stone keel. Neither was made as a ship, yet both keep the sea out because they are closed. Stand at the quay's end, aim at the near raft's side below the water and dig: that room floods and the raft lists toward the hole. Dig into the keel raft and it floods and sinks. To see the old game, set F5 Floating > Rafts, chunks and other bodies > 'rules: by shape or today' to today and restart (F1): the rafts get no rooms.",
     seed: 1,
     start_block_x: 606,
     zoom: 2,

@@ -79,5 +79,18 @@ pub(crate) fn dumby_defs() -> Vec<SettingDef> {
             choices: &[],
             risk: None,
         },
+        // Stage 1b (appended last): how long `dig_hull` digs.
+        SettingDef {
+            key: "dev.dumby_dig_hull_ticks",
+            category: "Developer",
+            label: "Dumby: dig_hull hold (ticks)",
+            help: "How long Dumby's dig_hull action holds dig on the nearest boat hull below the waterline, in ticks (60 = one second), when the line names no count. A ship block takes about a second to dig through; the first model night's 30-tick digs never opened one.",
+            default: Value::Int(70),
+            range: Some((10.0, 600.0)),
+            choices: &[],
+            risk: Some(
+                "Low values often leave the hull whole, so the boat never floods (a false 'boat won't sink').",
+            ),
+        },
     ]
 }

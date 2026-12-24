@@ -73,7 +73,8 @@ fn pieces() -> Vec<TuningRow> {
         TuningRow::uint("max_permanent_pieces", 0, 2000, |t| &mut t.max_permanent_pieces)
             .label("floating+orbiting budget (!)")
             .help(
-                "Pieces afloat on water or in orbit never settle, so they would sit in the piece limit for ever. Up \
+                "Pieces afloat on water or in orbit, and rafts ashore with a closed room, never settle, so they would sit \
+                 in the piece limit for ever. Up \
                  to this many of them don't count toward 'max pieces', so collapses elsewhere still happen. 0 = they \
                  all count (the old way).",
             )

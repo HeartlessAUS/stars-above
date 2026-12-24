@@ -1,0 +1,29 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- hold-bodies-open-top-brakes-throws
+//
+// Ship tests S4 (measured, as the plan asks): a loose body already has its own inertia in the physics engine, so braking
+// a climb hard should leave the ship's crate flying on, out of the open top. It guards that neither the crate safety
+// net nor the hull carries it back. (With a stone chunk beside it, scenario ship-hold-bodies, the two jam against each
+// other in the hold, 16 px wide: they rise 6 px and stick. That is the two bodies, not the ship.)
+#![enable(implicit_some)]
+(
+    title: "Braking a climb hard throws a ship's crate out of its open top",
+    description: "Ship tests S4: the tiny ship with its crate in an open-topped hold climbs, then brakes the climb at 3 g: the crate flies on out of the top and the safety net leaves it alone.",
+    scenario: "ship-pad",
+    steps: [
+        Wait(30),
+        Debug(Floating(OpenHole(ship: 0, bx: 4, by: 0))),    // the roof over the hold
+        Debug(Floating(OpenHole(ship: 0, bx: 5, by: 0))),
+        Mark("start"),
+        Debug(Space(ShipAccel(0.0, -1.5, 100))),              // a climb, 750 px/s in the end
+        Wait(100),
+        Check(PieceInside(inner: Crate, outer: Ship)),
+        Mark("braking"),
+        Debug(Space(ShipAccel(0.0, 2.0, 20))),                // 2 g down, and the planet's 1 g
+        Wait(40),
+        WaitUntil(FlightLogged("a crate fell out of its ship through an opening"), 60),
+        Check(CratesPutBack(min: 0, max: 0)),
+        Check(MaterialTotal),
+        Screenshot("thrown out"),
+    ],
+)

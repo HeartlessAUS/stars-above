@@ -6,6 +6,10 @@
     description: "Gravity everywhere S2 (G-0049): `splash` at 4 g (as `gravity-splash-moon`). The slab hits twice as fast and falls 13+ px a tick, so much of the water it newly covers is already deeper than the 6 px splash window: before S2 it threw only 192 drops (Earth's `splash`: 350). With `water.splashes_follow_gravity` (on) the window grows × √4 (12 px) and the splash speed × 2: 334 drops measured. Counted from the start of the dig (the slab lands before the dig ends at 4 g). Every drop lands back.",
     scenario: "fall-lab",
     steps: [
+        // I-0161 run 2 S3: the old splash, which this count was measured with. WHY: its drops flew back into the slab, fell
+        // in the water and were splashed (and counted) again. The new crown throws each once: 182 counted. Seen on
+        // screen they are alike: at most 182 drops in the air at once with either, the crown's a little longer.
+        Debug(Set(key: "particles.splash_way", value: Choice("BackFan"))),
         Debug(Gravity(4.0)),
         Debug(Set(key: "mining.drops_crumbs", value: Bool(false))), // as `splash`: the old mining, no crumbs
         Debug(CrumbFadeS(0.0)),

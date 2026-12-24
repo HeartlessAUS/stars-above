@@ -3,6 +3,7 @@
 //! sits on the Crumbs tab.)
 
 use super::{TuningRow, choice_row};
+use crate::meet::SplashWay;
 use sa_net::SplashAmount;
 
 /// The rows, in the tab's order.
@@ -80,6 +81,11 @@ fn particles() -> Vec<TuningRow> {
             .label("water drag on particles (a tick)")
             .help("Share of a heavy particle's speed water takes away each tick it flies through water.")
             .legacy("Particles(ParticleWaterDrag)"),
+        // I-0161 run 2 S1: where a heavy particle that stops in water lands.
+        TuningRow::switch("particles.heavy_sink_in_water", |t| &mut t.particles.heavy_sink_in_water)
+            .label("heavy particles land in water (!)")
+            .help("On: sand, crumbs and stone chips that stop in water land right there, swapping places with the water (it moves up, as a sinking grain would push it). Off (as before): they were put on the water's surface and sank back from there.")
+            .risk("off: flung sand piles up on the sea's surface for a moment"),
     ]
 }
 
@@ -99,6 +105,15 @@ fn splashes() -> Vec<TuningRow> {
             .label("splash throw (x body speed)")
             .help("Splash water flies at this share of the body's speed.")
             .legacy("Particles(SplashThrowShare)"),
+        // I-0161 run 2 S3 (`meet.rs`).
+        choice_row!("particles.splash_way", SplashWay, particles.splash_way)
+            .label("which way water is thrown (!)")
+            .help("Which way the water a ship or piece hits is thrown. Free side: water hit in the air (a falling column) is carried along and slides off past the hull, and a pool throws a crown, always upwards. Back fan: straight back against the motion wherever the water was, as before. Your own splashes stay as they were.")
+            .risk("back fan: half the splash of a shallow dive is thrown down into the water"),
+        TuningRow::float("particles.spray_air_drag", 0.0, 40.0, |t| &mut t.particles.spray_air_drag)
+            .label("air holds spray back (/s) (!)")
+            .help("How fast the air slows the water a ship knocks out of the air (a falling column it flies through), as a share of its speed each second. The drops start at the ship's own speed; the air then leaves them behind it. Needs 'free side' above. 0 = no air: the drops keep up with the ship.")
+            .risk("0: a ship coasting without its engine is overtaken by its own spray"),
         TuningRow::float("particles.lone_drip_speed", 0.0, 2000.0, |t| &mut t.particles.lone_drip_speed)
             .label("lone drip splash top (px/s)")
             .help("A single drop of water lying on its own (no water beside it) that you splash flies at most this fast. 120 = about 8 px high. 0 = no limit: it flies as fast as water from a pool, which threw lone drips high into the air when you landed or jumped beside them."),

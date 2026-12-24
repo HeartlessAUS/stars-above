@@ -56,6 +56,7 @@ fn particle_rows(ui: &mut Ui, t: &Tuning, cmds: &mut Vec<DebugCmd>) {
     row(ui, t, "particles.clash_speed", cmds);
     row(ui, t, "particles.chip_speed_share", cmds);
     row(ui, t, "particles.water_drag", cmds);
+    row(ui, t, "particles.heavy_sink_in_water", cmds); // I-0161 run 2 S1
 }
 
 /// Splashes: how much of the pushed water flies (high labelled (!): network traffic), from what speed, how fast.
@@ -63,6 +64,8 @@ fn splash_rows(ui: &mut Ui, t: &Tuning, cmds: &mut Vec<DebugCmd>) {
     row(ui, t, "particles.splash", cmds);
     row(ui, t, "particles.splash_speed", cmds);
     row(ui, t, "particles.splash_throw_share", cmds);
+    row(ui, t, "particles.splash_way", cmds); // I-0161 run 2 S3
+    row(ui, t, "particles.spray_air_drag", cmds);
 }
 
 /// What settling and the particles did: counts since the start, and the last tick's cost and frame bytes.
@@ -89,6 +92,11 @@ fn stats_rows(ui: &mut Ui, k: CrumbleStats, p: ParticleStats) {
             k.chipped_px
         ),
     );
+    // I-0161 run 2 S1: what ploughing did (met, flung, blocks switched off now, the worst ledger error).
+    ui.label(None, &sa_client::flight_log::plough::plough_line(&k));
+    ui.label(None, &sa_client::flight_log::knock::knock_line(&k)); // I-0161 run 2 S2: debris knocked loose
+    // I-0161 run 2 S3: the water fast bodies met and threw.
+    ui.label(None, &sa_client::flight_log::water_meet::water_line(&k));
     ui.label(
         None,
         &format!(

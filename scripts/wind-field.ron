@@ -1,0 +1,44 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- wind-field      (no window, PASS/FAIL)
+//
+// Spike 1 M4 slice 1: the wind can be read everywhere, and leaves someone standing still alone. Every script starts
+// calm; a storm picked in F5 eases in (over two minutes from calm: slice 4b); it doesn't reach under the ground, a local
+// wind (a box of blowing air, what a fan will be) does; and calm is exactly no wind again. The player stands still
+// through all of it.
+#![enable(implicit_some)]
+(
+    title: "The wind field: calm, a storm easing in, a local wind indoors, calm again (standing still)",
+    description: "Spike 1 M4 slice 1: on the arena floor, weather calm = exactly 0 px/s; storm picked: still changing after 40 s, blown in after 2 minutes, 0 under the ground; a local source blows there; calm picked: exactly 0 after 2 minutes. The player and the world don't move.",
+    scenario: "arena",
+    steps: [
+        Wait(60),
+        Check(Weather(Calm)),
+        Check(WindAt(min: 0, max: 0)),
+        Mark("still"),
+        Debug(Set(key: "weather.force", value: Choice("Storm"))),
+        Wait(2400),
+        Check(WindAt(min: 5, max: 40)),                        // 40 s in: about a quarter of the storm
+        Wait(4800),
+        Check(Weather(Storm)),                                 // 2 minutes: all of it
+        Check(WindAt(min: 57, max: 135)),                      // 160 px/s x 0.6 at the ground x gusts of ± 40%
+        Check(WindAt(min: 96, max: 224, dy: -500)),            // higher up: all 160, x gusts
+        Check(WindAt(min: 0, max: 0, dy: 24)),                 // inside the floor
+        Debug(Wind(AddSource(x0: 0, y0: 0, x1: 8192, y1: 2048, vx: 0, vy: -300))),
+        Wait(2),
+        Check(WindAt(min: 300, max: 300, dy: 24)),             // a local wind isn't stopped by a roof
+        Debug(Wind(ClearSources)),
+        Wait(2),
+        Check(WindAt(min: 0, max: 0, dy: 24)),
+        Debug(Set(key: "weather.force", value: Choice("Calm"))),
+        Wait(7200),
+        Check(Weather(Calm)),
+        Check(WindAt(min: 0, max: 0)),
+        Check(WindAt(min: 0, max: 0, dy: -500)),
+        Check(MovedX(min: 0, max: 0)),
+        Check(MovedY(min: 0, max: 0)),
+        Check(WorldUnchanged),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+        Check(Suspicious(max: 0)),                             // detector #23: the wind never jumped
+    ],
+)

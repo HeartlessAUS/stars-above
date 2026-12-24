@@ -1,0 +1,51 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. `clients: 2` = this session hosts and client 1 joins it over renet's in-memory link (M7).
+// Run it:  cargo run -p sa_harness -- net-cargo            (no window, prints PASS/FAIL)
+// The same story in two real windows over UDP: net-cargo-host and net-cargo-guest (their headers).
+//
+// Room cargo slice 4 (plan G-0056, pass criterion 9): a guest sees the grains in the boat's rooms. A guest joins the
+// cargo lab and stays on the quay. 400 px of sand go into the boat's cabin: within 4 ticks the guest draws exactly
+// the host's grains (`SeesCargo`: every tick, the guest's cargo grid equals the host's from at most 4 ticks before).
+// Then the boat is tipped to 150°: the sand pours out through the roof hole and the doorways while water floods in
+// round it, and the guest still draws the host's grains AND the host's room water picture (laid round the grains,
+// pixel for pixel: `SeesRoomWaterPixels`) at most 4 ticks late, every tick. The cargo news stays ≤ 20 KB/s for the
+// boat while it pours, the guest's whole link ≤ 90 KB/s, nothing made or lost.
+// WHY GuestsBehind and not ClientsAgree: a capsizing boat churns the basin's water every tick, and a guest gets a
+// chunk at most every `net.chunk_gap` ticks (net-harbour's comment).
+// Fail-first: before slice 4 the guest is never told the grains (`SeesCargo` fails: the guest draws none); checked
+// 23 Dec by building with the `send_cargo_news` call taken out (SeesCargo FAIL, everything else as here).
+#![enable(implicit_some)]
+(
+    title: "Cargo lab over the network: the guest sees the sand in the boat and the water round it",
+    description: "Room cargo slice 4 (plan G-0056): a guest joins the cargo lab and stays on the quay. 400 px of sand go into the boat's cabin: the guest draws exactly the host's grains within 4 ticks. The boat is tipped to 150° and the sand pours out while water floods in round it: the guest still draws the host's grains and the host's room water, pixel for pixel, at most 4 ticks late. The cargo news stays under 20 KB/s for the boat while it pours, the guest is sent at most 90 KB in any second; nothing made or lost.",
+    scenario: "cargo-lab",
+    clients: 2,
+    steps: [
+        Debug(GuestSpawn(ScenarioStart)),                     // the guest appears where the host starts: the quay
+        Join(1),
+        WaitUntilAgree(300),                                  // before the boat lands, the two worlds agree exactly
+        Wait(600),                                            // the boat drops into the basin and settles (10 s)
+        Check(GuestsBehind(max_ticks: 10)),
+        Mark("filling"),
+        Debug(Floating(FillCargo(ship: 0, room: 1, grain: Sand, px: 400))),
+        Wait(120),
+        Check(BodyCargo(body: Ship, room: 1, min: 400, max: 400)),
+        Check(SeesCargo(client: 1, max_ticks: 4)),            // the guest's grains = the host's, ≤ 4 ticks old
+        Mark("pouring"),
+        Debug(Floating(Tip(ship: 0, deg: 150.0))),            // capsized: the sand pours out, water floods in
+        Wait(30),
+        Screenshot("capsized: the sand pouring out"),
+        Wait(270),                                            // 5 s of pouring and flooding
+        Check(CargoPoured(min: 200, max: 2000)),              // it really poured (capsized-boat-pours-out: 513 of 500)
+        Check(SeesCargo(client: 1, max_ticks: 4)),
+        Check(SeesRoomWaterPixels(client: 1, max_ticks: 4)), // the water round the grains, pixel for pixel
+        Check(CargoNewsBytes(max: 20000)),                    // the plan's ≤ 20 KB/s a body while it pours
+        Check(BytesPerSecond(client: 1, max: 90000)),         // P2's peak for the whole link
+        Wait(120),
+        Check(GuestsBehind(max_ticks: 10)),                   // the guest only a few ticks behind, pieces exact
+        Check(CargoMisplaced(max: 0)),
+        Check(RoomWaterFits),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

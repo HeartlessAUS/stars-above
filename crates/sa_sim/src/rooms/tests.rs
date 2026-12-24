@@ -248,6 +248,87 @@ fn a_guests_copy_of_the_room_map_fills_exactly_like_the_servers() {
     assert_eq!(a.surface(2, 0, (0, 256)), None);
 }
 
+/// M3 close-out (P1 speed): the fill that picks the deepest pixels out without sorting the whole room gives exactly
+/// the full sort's list (same pixels, same order) on the boat's rooms, at many angles and water amounts, and on
+/// messy random pixel sets (any order, duplicates too).
+#[test]
+fn the_fast_fill_matches_the_full_sort() {
+    let (w, h, k) = picture(&TINY);
+    let mut a = ShipRooms::build(w, h, &k);
+    a.dig(&block(6, 2));
+    let downs = [
+        (0, 256),
+        (165, 196),
+        (-88, 240),
+        (256, 0),
+        (-256, 0),
+        (0, -256),
+        (181, -181),
+    ];
+    for down in downs {
+        for room in 1..=a.count() {
+            let cells = a.cells(room);
+            for n in [0, 1, 2, 57, 300, 383, 384, 447, 448, 449, 9999] {
+                assert_eq!(
+                    fill_cells(cells, n, down),
+                    fill_cells_by_full_sort(cells, n, down),
+                    "room {room}, {n} px, down {down:?}"
+                );
+            }
+        }
+    }
+    // A messy set: a pseudo-random walk of pixels, some repeated.
+    let mut cells = Vec::new();
+    let mut s: u64 = 12345;
+    for _ in 0..700 {
+        s = s
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        cells.push((((s >> 33) % 40) as i64 - 5, ((s >> 45) % 30) as i64 - 3));
+    }
+    for down in downs {
+        for n in [0, 1, 5, 99, 350, 699, 700, 701] {
+            assert_eq!(
+                fill_cells(&cells, n, down),
+                fill_cells_by_full_sort(&cells, n, down)
+            );
+        }
+    }
+}
+
+/// M3 close-out (P1 speed): the surface picked straight out of the depths is the depth of the (old, full-sort)
+/// fill's last pixel, for every room, angle and amount, and None for no water or no room.
+#[test]
+fn the_fast_surface_matches_the_fill() {
+    let (w, h, k) = picture(&TINY);
+    let mut a = ShipRooms::build(w, h, &k);
+    a.dig(&block(6, 2));
+    for down in [
+        (0, 256),
+        (165, 196),
+        (-88, 240),
+        (256, 0),
+        (0, -256),
+        (37, 253),
+    ] {
+        for room in 1..=a.count() {
+            let cells = a.cells(room);
+            for n in [0, 1, 2, 10, 57, 300, 384, 447, 448, 9999] {
+                let old = fill_cells_by_full_sort(cells, n, down)
+                    .last()
+                    .map(|&(x, y)| depth(x, y, down))
+                    .filter(|_| n > 0);
+                assert_eq!(
+                    surface_of(cells, n, down),
+                    old,
+                    "room {room}, {n} px, down {down:?}"
+                );
+            }
+        }
+    }
+    assert_eq!(surface_of(&[], 5, (0, 256)), None);
+}
+
 // ---- The required proptest (plan G-0024 D1) and its simple independent versions ----
 
 /// The rooms of a picture by a plain flood fill (doorways are walls): empty pixels joined to the outside aren't in
@@ -432,4 +513,28 @@ proptest! {
             prop_assert_eq!(saved_br, live_br, "saved breaches");
         }
     }
+}
+
+/// Fix run 17 (E-0096): the covered runs round-trip: a room's free pixels are its pixels the runs don't cover, in the
+/// room's own order; long runs and touching runs are handled; no runs = the whole room.
+#[test]
+fn covered_runs_leave_exactly_the_free_pixels() {
+    let w = 10i64;
+    let cells: Vec<(i64, i64)> = (0..4).flat_map(|y| (0..w).map(move |x| (x, y))).collect();
+    let mut covered = vec![false; 40];
+    for i in [3, 4, 5, 13, 14, 15, 39] {
+        covered[i] = true;
+    }
+    let runs = covered_runs(&covered);
+    assert_eq!(runs, vec![(3, 3), (13, 3), (39, 1)]);
+    let free = free_cells_of(&cells, &runs, w);
+    let want: Vec<(i64, i64)> = (cells.iter().copied())
+        .filter(|&(x, y)| !covered[(y * w + x) as usize])
+        .collect();
+    assert_eq!(free, want);
+    assert_eq!(
+        free_cells_of(&cells, &[], w),
+        cells,
+        "nothing covered: the whole room"
+    );
 }

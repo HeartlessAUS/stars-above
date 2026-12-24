@@ -24,5 +24,12 @@ pub(super) fn rows() -> Vec<TuningRow> {
             .risk("asleep = sand and water far away hang in the air until someone comes near")
             .legacy("FarChunks")
             .yours("performance.far_chunks"),
+        // Fix run 18 (E-0100): a flooding body far from every player keeps its own patch of the zone.
+        TuningRow::uint("zone.flooding_near_ticks", 0, 600, |t| {
+            &mut t.zone.flooding_near_ticks
+        })
+        .label("flooding body near, ticks (!)")
+        .help("A boat taking in water far from every player is simulated at full speed round it, for this many ticks after its last flow, so it floods and sinks as fast as near you. 0 = off.")
+        .risk("0 = a holed boat far away floods at about half speed (its hole refills every 4th tick)"),
     ]
 }

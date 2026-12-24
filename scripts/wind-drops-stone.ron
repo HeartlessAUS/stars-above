@@ -1,0 +1,23 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- wind-drops-stone      (no window, PASS/FAIL)
+//
+// Spike 1 M4 slice 2: the same drop for a block of stone, nearly four times as heavy: a storm bends its fall by a few px
+// and no more, even in a wind of 200 px/s. (The plan guessed under 4 px; its own formula gives about 5 at 160 px/s and 8 to
+// 9 at 200, in a gust.)
+#![enable(implicit_some)]
+(
+    title: "A storm hardly moves a falling block of stone",
+    description: "Spike 1 M4 slice 2: wind-yard in a wind of 200 px/s: a block of stone dropped from 64 px lands 1 to 10 px downwind, less than half as far as planks in a weaker storm.",
+    scenario: "wind-yard",
+    steps: [
+        Debug(Set(key: "weather.change_s", value: Float(0.0))),
+        Debug(Set(key: "weather.storm", value: Float(200.0))),
+        Debug(Set(key: "weather.force", value: Choice("Storm"))),
+        Mark("up"),
+        Wait(24),
+        Check(BodyMovedX(body: Piece(1), min: -10, max: -1)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+        Check(Suspicious(max: 0)),
+    ],
+)

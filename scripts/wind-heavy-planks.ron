@@ -1,0 +1,23 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- wind-heavy-planks      (no window, PASS/FAIL)
+//
+// Spike 1 M4 slice 2: at 4 g the same block is down in half the time and friction holds it four times as hard: the storm
+// barely moves it.
+#![enable(implicit_some)]
+(
+    title: "On a heavy planet a storm hardly moves a block of planks",
+    description: "Spike 1 M4 slice 2: wind-yard at 4 g in a storm of 160 px/s: the planks land 1 to 8 px downwind and stay there.",
+    scenario: "wind-yard",
+    steps: [
+        Debug(Set(key: "planet_g", value: Float(4.0))),
+        Debug(Set(key: "weather.change_s", value: Float(0.0))),
+        Debug(Set(key: "weather.storm", value: Float(160.0))),
+        Debug(Set(key: "weather.force", value: Choice("Storm"))),
+        Mark("up"),
+        Wait(11),
+        Check(BodyMovedX(body: Piece(0), min: -8, max: -1)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+        Check(Suspicious(max: 0)),
+    ],
+)

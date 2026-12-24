@@ -1,0 +1,30 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- sand-slumps-into-cabin      (no window, PASS/FAIL)
+// In the agent window (screenshots in target/agent/shots/sand-slumps-into-cabin/):
+//   cargo run --profile play -p mq_client -- --agent --script sand-slumps-into-cabin
+//
+// Room cargo slice 3 (plan G-0056: "grains slide in through side openings"): sand poured onto the deck in front of
+// cargo-lab's cabin's left doorway piles up in the doorway, and the pile slumps sideways into the cabin, as a heap
+// spills through a door (a grain resting diagonally above the cabin's edge pixel slides in). Fail-first: before
+// slice 3 grains only got in from straight above, so the heap stayed in the doorway.
+#![enable(implicit_some)]
+(
+    title: "Sand poured into a cabin's doorway slumps in (room cargo)",
+    description: "Room cargo slice 3 (plan G-0056): 1 s of sand poured onto cargo-lab's boat's deck at its cabin's left doorway: the heap slumps sideways into the cabin (at least 60 px of cabin cargo); nothing made or lost.",
+    scenario: "cargo-lab",
+    steps: [
+        Wait(600),
+        Debug(Floating(PutOnDeck(ship: 0, u: -50.0))),       // the bow deck, 30 px left of the doorway
+        Wait(60),
+        Select("sand"), PlaceTool(Pour), Debug(PourRate(600.0)),
+        Aim(34, -24),                                         // over the doorway
+        Hold(Place), Wait(60), Release(Place),
+        Wait(300),
+        Screenshot("the heap in the doorway slumped into the cabin"),
+        // Measured 23 Dec (slice 3): 115 of the 434 px poured slumped into the cabin (0 with cargo.pours_out never).
+        Check(BodyCargo(body: Ship, room: 1, min: 60, max: 434)),
+        Check(CargoMisplaced(max: 0)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

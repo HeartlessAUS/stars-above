@@ -43,6 +43,10 @@ pub use space::SPACE_ZOOM_MINS;
 mod dumby;
 mod water; // Spike 1 M2 (G-0023) // Dumby (bench/dumby): the sandboxed tester window's report folder, cap, stuck detector
 
+// Spike 1 M4 slice 4, window drawing only: grass shoots (category Grass), and the weather's looks (category Look).
+mod grass;
+mod weather_looks;
+
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fmt;
@@ -605,6 +609,8 @@ pub fn spike0_defs() -> Vec<SettingDef> {
     .chain(sim::sim_defs()) // G-0037: the world ticks on its own thread
     .chain(background::background_defs()) // background walls (G-0039): right click, back wall look
     .chain(dumby::dumby_defs()) // Dumby (bench/dumby): the sandboxed tester window
+    .chain(grass::grass_defs()) // Spike 1 M4 slice 4: grass shoots that show the wind
+    .chain(weather_looks::weather_look_defs()) // Spike 1 M4 slice 4: rain, streaks, storm sky
     .collect()
 }
 

@@ -30,6 +30,44 @@ pub(crate) fn tick_box(ui: &mut Ui, id: u64, label: &str, on: &mut bool) {
     ui.checkbox(id, label, on);
 }
 
+/// A button that only works while `on`; else it is grey and a click does nothing. True = clicked.
+pub(crate) fn button_if(ui: &mut Ui, on: bool, label: &str) -> bool {
+    if on {
+        return ui.button(None, label);
+    }
+    thread_local! {
+        // macroquad's skin is made once: see [`with_tick_skin`].
+        static SKIN: OnceCell<Skin> = const { OnceCell::new() };
+    }
+    let skin = SKIN.with(|s| s.get_or_init(|| grey_skin(ui)).clone());
+    ui.push_skin(&skin);
+    ui.button(None, label);
+    ui.pop_skin();
+    false
+}
+
+/// The panel's skin with grey buttons that don't light up under the mouse.
+fn grey_skin(ui: &Ui) -> Skin {
+    let (face, text) = (
+        Color::from_rgba(204, 204, 204, 70),
+        Color::from_rgba(0, 0, 0, 90),
+    );
+    let button_style = ui
+        .style_builder()
+        .margin(RectOffset::new(2.0, 2.0, 2.0, 2.0)) // (the default button's)
+        .color(face)
+        .color_hovered(face)
+        .color_clicked(face)
+        .text_color(text)
+        .text_color_hovered(text)
+        .text_color_clicked(text)
+        .build();
+    Skin {
+        button_style,
+        ..ui.default_skin()
+    }
+}
+
 /// Run `draw` (the panel's contents) with the tick-box skin on `ui`, then put the old skin back.
 pub(crate) fn with_tick_skin<R>(ui: &mut Ui, draw: impl FnOnce(&mut Ui) -> R) -> R {
     thread_local! {

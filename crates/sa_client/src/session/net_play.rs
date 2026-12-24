@@ -10,10 +10,13 @@
 //!   after netcode's 15 s silence.
 //! - **Other players, drawn smoothly** ([`Others`], [`Session::others_draw`]): each other player is blended from its
 //!   last position to the newest over as many ticks as the gap between them. WHY over the gap: on UDP, positions can
-//!   arrive bunched or a tick late; blending over one tick would make them jump and then stand still.
+//!   arrive bunched or a tick late; blending over one tick would make them jump and then stand still. Since HS-0 the
+//!   gap is each player's own: far players' positions come less often, and one that isn't in a message is still there.
+//!   Only the server's `PlayerLeft` takes a player away.
 //! - **What the F5 Network tab shows** ([`Session::guest_rows`], [`Session::join_banner`]).
 
 use super::Session;
+pub use sa_link::udp::new_person_key; // HS-0: for the window's own key file
 use sa_link::{NetHost, NetJoin};
 use sa_net::{HostStats, PlayerId, PlayerState};
 use sa_server::{NET_BUDGET_MAX_KB, TICK_DT};
@@ -50,6 +53,38 @@ struct Blend {
     to: PlayerState,
     gap: f64,
     since: f64,
+    /// The server tick `to` is from (HS-0: each player has its own now).
+    tick: u64,
+}
+
+impl Blend {
+    /// Where the blend is now, `frac` into the next tick, on a planet `width` px round: the spot and, while both ends
+    /// are aboard one ship, the feet on its deck.
+    fn now(&self, frac: f64, width: f64) -> PlayerState {
+        let a = ((self.since + frac) / self.gap).clamp(0.0, 1.0);
+        let (from, to) = (&self.from, &self.to);
+        let aboard = match (from.aboard, to.aboard) {
+            (Some((s, u0, v0)), Some((ship, u, v))) if s == ship => {
+                Some((ship, u0 + (u - u0) * a as f32, v0 + (v - v0) * a as f32))
+            }
+            (_, there) => there,
+        };
+        PlayerState {
+            x: (from.x + shortest_dx(from.x, to.x, width) * a).rem_euclid(width),
+            y: from.y + (to.y - from.y) * a,
+            aboard,
+            ..*to
+        }
+    }
+}
+
+/// A position or a goodbye at most this many ticks older than what we know is late and ignored (UDP: 2 s). Older still,
+/// it is no late message but another world, whose ticks started again.
+const LATE_TICKS: u64 = 120;
+
+/// Is news from `tick` older than what we know from `known`? (See [`LATE_TICKS`].)
+fn is_late(tick: u64, known: u64) -> bool {
+    known > tick && known - tick <= LATE_TICKS
 }
 
 /// Every other player's blend (see the file header). Ours is drawn by `Session::player_draw_pos` as before.
@@ -58,6 +93,8 @@ pub(super) struct Others {
     list: BTreeMap<PlayerId, Blend>,
     /// The server tick of the latest positions.
     last_tick: Option<u64>,
+    /// HS-0: who has left, and after which tick: a position from before that, arriving late, brings nobody back.
+    gone: BTreeMap<PlayerId, u64>,
 }
 
 impl Others {
@@ -68,42 +105,82 @@ impl Others {
         }
     }
 
-    /// New positions (server tick `tick`): each player blends from where it was last told to be to here, over the
-    /// ticks since the last positions. Players not in the list have left.
-    pub(super) fn arrived(&mut self, tick: u64, players: &[PlayerState], me: PlayerId) {
-        let gap = self.last_tick.map_or(1, |t| tick.saturating_sub(t).max(1)) as f64;
+    /// New positions (server tick `tick`, a planet `width` px round): each other player in them blends from where it is
+    /// drawn now to here, over the ticks since ITS last position (HS-0: far players come less often). Players not in
+    /// the list are only not due: they stay until [`Others::left`]. Returns the positions that count, ours included:
+    /// not those that arrived late.
+    ///
+    /// WHY the blend may take longer than the ticks since: someone far away is drawn up to a quarter of a second
+    /// behind. As they come near and every tick brings a position, the blend gets half a tick shorter each time, so
+    /// they catch up at no more than twice their speed; without it they would jump. (A whole tick shorter each time
+    /// ends at four times their speed.)
+    pub(super) fn arrived(
+        &mut self,
+        tick: u64,
+        mut players: Vec<PlayerState>,
+        me: PlayerId,
+        width: f64,
+    ) -> Vec<PlayerState> {
+        players.retain(|p| {
+            let had = self.list.get(&p.id).map(|b| b.tick);
+            let gone = self.gone.get(&p.id).map(|&t| t + 1); // the tick they left at is late too
+            !(had.is_some_and(|t| is_late(tick, t)) || gone.is_some_and(|t| is_late(tick, t)))
+        });
         self.last_tick = Some(tick);
-        self.list
-            .retain(|id, _| players.iter().any(|p| p.id == *id && p.id != me));
         for p in players.iter().filter(|p| p.id != me) {
-            let from = self.list.get(&p.id).map_or(*p, |b| b.to);
-            self.list.insert(
-                p.id,
-                Blend {
-                    from,
+            self.gone.remove(&p.id);
+            let new = match self.list.get(&p.id) {
+                Some(b) => Blend {
+                    from: b.now(0.0, width),
                     to: *p,
-                    gap,
+                    gap: (tick.saturating_sub(b.tick) as f64)
+                        .max(b.gap - 0.5)
+                        .max(1.0),
                     since: 0.0,
+                    tick,
                 },
-            );
+                None => Blend {
+                    from: *p,
+                    to: *p,
+                    gap: 1.0,
+                    since: 0.0,
+                    tick,
+                },
+            };
+            self.list.insert(p.id, new);
         }
+        players
     }
 
-    /// A new world (a `Welcome`): nobody to blend from.
+    /// The server says player `id` left after `tick`. False if that is old news: they have come back since.
+    pub(super) fn left(&mut self, id: PlayerId, tick: u64) -> bool {
+        let back = self.list.get(&id).is_some_and(|b| is_late(tick, b.tick));
+        if !back {
+            self.list.remove(&id);
+            self.gone.insert(id, tick);
+        }
+        !back
+    }
+
+    /// HS-0 (detector #41): the player we have heard nothing of for the longest, and for how many server ticks.
+    pub(super) fn quietest(&self) -> Option<(PlayerId, u64)> {
+        let now = self.last_tick?;
+        (self.list.iter())
+            .map(|(&id, b)| (id, now.saturating_sub(b.tick)))
+            .max_by_key(|&(_, quiet)| quiet)
+    }
+
+    /// A new world (a `Welcome`, or another one loaded): nobody to blend from.
     pub(super) fn clear(&mut self) {
-        self.list.clear();
-        self.last_tick = None;
+        *self = Others::default();
     }
 
     /// Where to draw each other player (top-left of its box): `frac` = how far into the next tick we are (0–1).
     fn draw(&self, frac: f64, width: f64) -> Vec<(PlayerId, f64, f64, i8)> {
         (self.list.iter())
             .map(|(&id, b)| {
-                let a = ((b.since + frac) / b.gap).clamp(0.0, 1.0);
-                let dx = shortest_dx(b.from.x, b.to.x, width);
-                let x = (b.from.x + dx * a).rem_euclid(width);
-                let y = b.from.y + (b.to.y - b.from.y) * a;
-                (id, x, y, b.to.facing)
+                let p = b.now(frac, width);
+                (id, p.x, p.y, p.facing)
             })
             .collect()
     }
@@ -172,14 +249,16 @@ impl Session {
         }
     }
 
-    /// A guest session joining the game hosted at `addr` (127.0.0.1 only) over UDP, as program build `build`. The
-    /// world arrives a few ticks later ([`Session::join_banner`] says how far it has got).
+    /// A guest session joining the game hosted at `addr` (127.0.0.1 only) over UDP, as program build `build` and as the
+    /// person with key `person` (HS-0: the host gives them the player number they had there before; 0 = a stranger).
+    /// The world arrives a few ticks later ([`Session::join_banner`] says how far it has got).
     pub fn join_udp(
         scenario_dir: PathBuf,
         build: &str,
+        person: sa_net::PersonKey,
         addr: SocketAddr,
     ) -> Result<Session, String> {
-        let join = NetJoin::udp(build, addr, renet_allowance())?;
+        let join = NetJoin::udp(build, addr, renet_allowance())?.as_person(person);
         Ok(Session::guest(scenario_dir, join))
     }
 
@@ -244,6 +323,11 @@ impl Session {
         g.catch_up_percent().map(|p| format!("Joining… {p}%"))
     }
 
+    /// HS-0 (detector #41): the other player we heard nothing of for the longest, and for how many server ticks.
+    pub fn quietest_player(&self) -> Option<(PlayerId, u64)> {
+        self.others.quietest()
+    }
+
     /// Every other player (not ours) and where to draw it (top-left of its box, blended between positions; see the
     /// file header), with the way it faces. Spike 1 M3 (B4): one aboard a ship stands on OUR drawn copy of its deck
     /// (`session/aboard_view.rs`).
@@ -285,14 +369,14 @@ mod tests {
     #[test]
     fn another_player_blends_over_the_gap_and_never_jumps() {
         let mut o = Others::default();
-        o.arrived(10, &[at(0, 0.0), at(1, 100.0)], 0);
+        o.arrived(10, vec![at(0, 0.0), at(1, 100.0)], 0, 1000.0);
         assert_eq!(
             o.draw(0.5, 1000.0),
             vec![(1, 100.0, 0.0, 0)],
             "only the other one"
         );
         // The next positions come 3 ticks later (two were lost or late): blend over all 3.
-        o.arrived(13, &[at(0, 0.0), at(1, 130.0)], 0);
+        o.arrived(13, vec![at(0, 0.0), at(1, 130.0)], 0, 1000.0);
         assert_eq!(o.draw(0.0, 1000.0)[0].1, 100.0, "starts where it was");
         o.tick();
         assert_eq!(o.draw(0.5, 1000.0)[0].1, 115.0, "half way after 1.5 ticks");
@@ -300,13 +384,60 @@ mod tests {
         o.tick();
         assert_eq!(o.draw(0.9, 1000.0)[0].1, 130.0, "there, and stays");
         // Across the wrap seam it goes the short way round.
-        o.arrived(14, &[at(1, 995.0)], 0);
-        o.arrived(15, &[at(1, 5.0)], 0);
+        let mut o = Others::default();
+        o.arrived(14, vec![at(1, 995.0)], 0, 1000.0);
+        o.arrived(15, vec![at(1, 5.0)], 0, 1000.0);
         let x = o.draw(0.5, 1000.0)[0].1;
         assert!(!(10.0..=990.0).contains(&x), "the short way: {x}");
-        // A player who left is gone.
-        o.arrived(16, &[at(0, 0.0)], 0);
-        assert!(o.draw(0.0, 1000.0).is_empty());
+    }
+
+    /// HS-0: a player who isn't in a message is still there; only the server's word takes them away, and late messages
+    /// on either lane change nothing.
+    #[test]
+    fn nobody_blinks_out_until_the_server_says_they_left() {
+        let mut o = Others::default();
+        let seen = |o: &Others| o.draw(0.0, 1000.0).len();
+        o.arrived(10, vec![at(0, 0.0), at(1, 100.0)], 0, 1000.0);
+        for tick in 11..25 {
+            o.tick();
+            o.arrived(tick, vec![at(0, 0.0)], 0, 1000.0);
+            assert_eq!(seen(&o), 1, "tick {tick}");
+        }
+        assert_eq!(o.quietest(), Some((1, 14)));
+        assert!(o.left(1, 24));
+        assert_eq!(seen(&o), 0);
+        // A position from before they left, late: they don't come back as a ghost.
+        assert!(o.arrived(24, vec![at(1, 100.0)], 0, 1000.0).is_empty());
+        assert_eq!(seen(&o), 0);
+        // They come back; the goodbye from last time, sent again and late, doesn't take them out.
+        o.arrived(30, vec![at(1, 200.0)], 0, 1000.0);
+        assert!(!o.left(1, 24));
+        assert_eq!(seen(&o), 1);
+        // An older position doesn't pull them back.
+        assert!(o.arrived(29, vec![at(1, 500.0)], 0, 1000.0).is_empty());
+        // Another world, whose ticks start again: everything counts.
+        assert_eq!(o.arrived(2000, vec![at(1, 1.0)], 0, 1000.0).len(), 1);
+        assert_eq!(o.arrived(3, vec![at(1, 2.0)], 0, 1000.0).len(), 1);
+    }
+
+    /// HS-0: a runner (3 px a tick) heard of every 15 ticks, then every tick as they come near: drawn moving all the
+    /// time, never by more than twice their speed in one tick.
+    #[test]
+    fn a_far_player_coming_near_never_jumps() {
+        let mut o = Others::default();
+        let mut last: Option<f64> = None;
+        for tick in 0..200_u64 {
+            o.tick();
+            if tick < 91 && tick % 15 == 0 || tick >= 91 {
+                o.arrived(tick, vec![at(1, 100.0 + 3.0 * tick as f64)], 0, 10_000.0);
+            }
+            let x = o.draw(0.0, 10_000.0)[0].1;
+            if let Some(was) = last.filter(|_| tick > 16) {
+                let step = x - was;
+                assert!((1.5..=6.0).contains(&step), "tick {tick}: {step}");
+            }
+            last = Some(x);
+        }
     }
 
     #[test]

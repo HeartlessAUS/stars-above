@@ -1,0 +1,31 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- dig-body-parts            (no window, prints PASS/FAIL)
+//
+// Plan G-0045 slice 4 (`BodyParts`, a report): a body cut right through stays ONE body (splitting it into separate
+// bodies is Spike 4's "ship breaking", plan G-0045 open question 4), but the cut is counted, so we know how often it
+// happens. In raft-lab the hollow raft (loose piece 0, 12 x 4 blocks, two rooms) has block column 3 cut out at the top
+// and at the bottom (the OpenHole test tool, as a player's dig does): its picture is now in two parts joined by
+// nothing, the second cut is counted as a split, the flight log says so, and nothing is made or lost.
+// A guard, not fail-first: OpenHole cuts loose pieces under `--body-model today` too, and the count is a report.
+#![enable(implicit_some)]
+(
+    title: "A raft cut right through stays one body, and the cut is counted as parts",
+    description: "Plan G-0045 slice 4: the raft-lab raft has one block column cut out at its top and its bottom. Its picture is then in two separate parts; it stays one body (splitting is Spike 4's), the split is counted (DigSplits, BodyParts) and logged for bug reports, and nothing is made or lost.",
+    scenario: "raft-lab",
+    steps: [
+        Wait(300),                                            // the rafts drop in and settle (5 s)
+        Check(BodyParts(body: Piece(0), min: 1, max: 1)),
+        Debug(Floating(OpenHole(ship: 100, bx: 3, by: 0))),   // the deck above the left room
+        Wait(5),
+        Check(BodyParts(body: Piece(0), min: 1, max: 1)),     // still joined along the bottom
+        Debug(Floating(OpenHole(ship: 100, bx: 3, by: 3))),   // the keel below it: cut right through
+        Wait(60),
+        Screenshot("the raft cut right through: two parts, one body"),
+        Check(BodyParts(body: Piece(0), min: 2, max: 2)),
+        Check(DigSplits(min: 1, max: 1)),
+        Check(BodyIsPiece(body: Piece(0), piece: true)),      // still one body
+        Check(FlightLogged("a dig cut a body into separate parts")), // bug reports see it (N-0036)
+        Check(MaterialTotal),
+        Check(WaterTotal),
+    ],
+)

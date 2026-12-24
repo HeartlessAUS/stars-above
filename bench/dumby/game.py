@@ -6,23 +6,29 @@ The window (`stars-above-mq --agent --dumby <port> …`) answers every line with
 rules can read. Python stdlib only.
 """
 
+import datetime as dt
 import re
 import socket
 import subprocess
 import time
 from pathlib import Path
 
-PORTS = range(7810, 7820)
+# Stage 1b: 7810-7819 for nights, 7820-7829 for builders' checks beside a running night (the window allows both).
+PORTS = range(7810, 7830)
 
 
-def launch(project, exe, port, scenario, settings, log_path, gravity=None):
+def launch(project, exe, port, scenario, settings, log_path, gravity=None, night=None):
     """Start the game window (our own process: the driver stops it at the end). Returns the Popen handle.
-    `gravity` (g, e.g. 0.16): the window's `--gravity`, which it applies on every world start, resets included."""
+    `gravity` (g, e.g. 0.16): the window's `--gravity`, which it applies on every world start, resets included.
+    `night` ("2026-12-22"): the window's `--dumby-night`, the folder its reports go into (stage 1b: a night that runs
+    over midnight keeps one folder)."""
     if port not in PORTS:
-        raise ValueError(f"Dumby's port must be 7810-7819, not {port}")
+        raise ValueError(f"Dumby's port must be 7810-7829, not {port}")
     args = [str(exe), "--agent", "--dumby", str(port), "--scenario", scenario, "--settings", str(settings)]
     if gravity is not None:
         args += ["--gravity", f"{gravity:g}"]
+    if night is not None:
+        args += ["--dumby-night", night]
     log = open(log_path, "w", encoding="utf-8", errors="replace")
     return subprocess.Popen(args, cwd=str(project), stdout=log, stderr=subprocess.STDOUT)
 
@@ -80,7 +86,8 @@ _NUM = r"([+-]?\d+(?:\.\d+)?)"
 def parse_view(lines):
     """The reply's text view as a dict (whatever is missing stays out). Keys: ok, head, tick, scenario, gravity
     (the game's words, e.g. "0.16 g (Moon)"), x, y, footing, swimming, riding, aboard, can_board, vx, vy,
-    inside_rock, inside_piece, water_spread, near (list of (kind, id, dx, dy, tilt)), events, suspicious."""
+    inside_rock, inside_piece, water_spread, near (list of (kind, id, dx, dy, tilt)), wet ({id: (under %, rooms'
+    water px or None)}), events, suspicious."""
     v = {"ok": bool(lines) and lines[0].startswith("ok"), "head": lines[0] if lines else ""}
     text = "\n".join(lines)
     m = re.search(r"^tick (\d+) \| scenario (\S+)", text, re.M)
@@ -108,6 +115,13 @@ def parse_view(lines):
         (k, int(i), float(dx), float(dy), float(t))
         for k, i, dx, dy, t in re.findall(rf"(ship|piece) (\d+) dx {_NUM} dy {_NUM} tilt {_NUM}°", text)
     ]
+    # Stage 1b: "(45% under, rooms' water 0 px)" after a body in the water: {id: (under %, rooms' water px or None)}.
+    num = r"[+-]?\d+(?:\.\d+)?"  # a number, not captured
+    v["wet"] = {
+        int(i): (float(u), int(w) if w else None)
+        for i, u, w in re.findall(
+            rf"(?:ship|piece) (\d+) dx {num} dy {num} tilt {num}° \((\d+)% under(?:, rooms' water (\d+) px)?\)", text)
+    }
     m = re.search(r"^last events: (.*)$", text, re.M)
     v["events"] = m.group(1) if m else ""
     m = re.search(r"^last suspicious: (.*)$", text, re.M)
@@ -118,3 +132,14 @@ def parse_view(lines):
 def night_folder(project, date):
     """Where a Dumby window started on `date` writes its reports (the game's `sandbox.rs`)."""
     return Path(project) / "target" / "dumby" / "reports" / date
+
+
+def night_date(now, starts_hour=12):
+    """Stage 1b: the night `now` (a datetime) belongs to, as "YYYY-MM-DD": its START date. A night runs from
+    `starts_hour` (noon by default) to the next day's: 23:45 on the 22nd and 00:25 on the 23rd are both the night
+    of the 22nd, so a night over midnight keeps ONE runs folder and ONE reports folder. (A run at 10:00 also counts
+    as the night before: pass --night to name another.)"""
+    day = now.date()
+    if now.hour < starts_hour:
+        day -= dt.timedelta(days=1)
+    return day.isoformat()

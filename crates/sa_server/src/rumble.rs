@@ -70,6 +70,7 @@ impl Server {
         s.rumbled_px += r.px as u64;
         s.rumble_looked = r.looked;
         s.rumble_moved = r.moved;
+        s.rumble_far_px = s.rumble_far_px.max(r.far_px.ceil() as u64); // fix run 15 (E-0082)
     }
 
     /// Is player `id` holding a mining tool this tick (dig, not the vacuum; or mining a back wall)?

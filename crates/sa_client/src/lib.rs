@@ -48,3 +48,6 @@ pub mod view;
 pub mod waves;
 // Fix run 10c: the camera's zoom and free camera written into recordings and the gameplay log, applied by replays.
 pub mod view_events;
+// Spike 1 M4 slice 4: grass shoots that show the wind, and the storm's looks (rain, streaks, sky). Drawing only.
+pub mod grass;
+pub mod weather_looks;

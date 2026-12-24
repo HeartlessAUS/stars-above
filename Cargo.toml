@@ -33,8 +33,6 @@ sa_server = { path = "crates/sa_server" }
 sa_harness = { path = "crates/sa_harness" }
 sa_save = { path = "crates/sa_save" }
 sa_link = { path = "crates/sa_link" }
-# The physics lab (engine-free part of bench/physbench: scenes + Rapier), without the Avian/Bevy benchmark parts.
-physbench = { path = "bench/physbench", default-features = false }
 
 # Outside crates (MIT/Apache-2.0 unless noted)
 serde = { version = "=1.0.230", features = ["derive"] }

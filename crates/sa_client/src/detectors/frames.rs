@@ -229,4 +229,61 @@ mod tests {
             "0 ms = off"
         );
     }
+
+    /// Run `seconds` (each a list of frame times, ms) through the window's chain (record → once-a-second watch with
+    /// the refresh guess → detector #9, missed-refresh rule, 3 per s, 10 s), with `dev.refresh_guess_steady_pct` =
+    /// `steady_pct`; return how many stutter events it made.
+    fn stutter_events(seconds: &[Vec<f64>], steady_pct: f64) -> usize {
+        use crate::frame_pacing::{FrameRow, FrameStats, UnevenRule, UnevenWatch};
+        let rule = UnevenRule::from_settings("missed_refreshes", 3, 8.0);
+        let (mut stats, mut watch) = (FrameStats::default(), UnevenWatch::default());
+        watch.set_steady_pct(steady_pct);
+        let mut d = Detectors::default();
+        let mut events = 0;
+        for (t, ms) in seconds.iter().flatten().enumerate() {
+            stats.push(FrameRow {
+                frame_ms: *ms,
+                ..FrameRow::default()
+            });
+            watch.frame_with(ms / 1000.0, &stats, rule);
+            if let Some(s) = watch.take_second()
+                && d.frame_second_by(t as u64, &s, rule, 10).is_some()
+            {
+                events += 1;
+            }
+        }
+        events
+    }
+
+    /// Fix run 15 (E-0083, Hearty's "auto uneven frames for 10 s in a row" at a smooth 144 fps, worst frame 7.7 ms,
+    /// "missed refreshes 5"): a hitch second (74 fps: catch-up frames 6.7 ms apart, then four long ones) taught the
+    /// refresh guess 6.7 ms, so every smooth second after it "missed" 5 refreshes. Now only a steady second teaches
+    /// the guess (`dev.refresh_guess_steady_pct` 3): the smooth seconds miss none, while seconds that really drop
+    /// pictures (one frame in 7 taking two refreshes: 126 fps) are still reported. 0 = before fix run 15: it fires.
+    #[test]
+    fn a_hitch_second_does_not_turn_smooth_frames_into_stutter() {
+        let refresh = 1000.0 / 144.0;
+        let smooth = vec![refresh; 144];
+        let mut hitch = vec![6.7; 70];
+        hitch.extend([132.0; 4]);
+        let mut e0083 = vec![smooth.clone(), smooth.clone(), hitch];
+        e0083.extend(std::iter::repeat_n(smooth.clone(), 15));
+        assert_eq!(
+            stutter_events(&e0083, 0.0),
+            1,
+            "before fix run 15: the false alarm"
+        );
+        assert_eq!(stutter_events(&e0083, 3.0), 0, "smooth frames are smooth");
+        let mut dropping: Vec<f64> = Vec::new();
+        for i in 0..126 {
+            dropping.push(if i % 7 == 6 { 2.0 * refresh } else { refresh });
+        }
+        let mut real = e0083.clone();
+        real.extend(std::iter::repeat_n(dropping, 12));
+        assert_eq!(
+            stutter_events(&real, 3.0),
+            1,
+            "real dropped pictures still fire"
+        );
+    }
 }

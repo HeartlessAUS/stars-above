@@ -1,0 +1,31 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. The HOST half of room cargo slice 4's two-window check in the cargo lab: run it in an agent
+// window that hosts over UDP, then start the guest half in a second agent window a few seconds later (any free port;
+// 7777 is the game's):
+//   cargo run --profile play --target-dir target/agent -p mq_client -- --agent --host 7820 --script net-cargo-host
+//   cargo run --profile play --target-dir target/agent -p mq_client -- --agent --join 127.0.0.1:7820
+//       --settings target/agent/settings-guest.ron --script net-cargo-guest
+// Pictures: target/agent/shots/net-cargo-host/ and net-cargo-guest/. Without a window (cargo run -p sa_harness --
+// net-cargo-host) it just plays alone and passes. The headless two-client version with the checks is net-cargo.
+#![enable(implicit_some)]
+(
+    title: "Two windows in the cargo lab: the host's half (sand in the cabin, then it pours out)",
+    description: "Room cargo slice 4 (plan G-0056), host side. The guest appears on the quay where the host starts. While the boat settles the guest window joins; then 400 px of sand go into the boat's cabin (the guest's pictures show the pile in the cabin), and 20 s later the boat is tipped to 150° and the sand pours out into the basin while water floods in round it; then the host waits for the guest's last pictures before closing. Nothing is made or lost.",
+    scenario: "cargo-lab",
+    steps: [
+        Debug(GuestSpawn(ScenarioStart)),
+        Wait(1800),                                           // the boat settles; the guest window joins (30 s)
+        Debug(Floating(FillCargo(ship: 0, room: 1, grain: Sand, px: 400))),
+        Wait(120),
+        Screenshot("host, sand in the cabin"),
+        Wait(1080),                                           // the guest takes its pictures of the pile (20 s)
+        Debug(Floating(Tip(ship: 0, deg: 150.0))),
+        Wait(60),
+        Screenshot("host, the sand pouring out"),
+        Wait(240),
+        Screenshot("host, capsized, flooded round the sand left"),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+        Wait(600),                                            // the guest takes its last pictures
+    ],
+)

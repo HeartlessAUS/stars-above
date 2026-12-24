@@ -13,8 +13,8 @@ path = "src/main.rs"
 required-features = ["avian"]
 
 [features]
-# The benchmark needs both engines. The game's front end uses only the engine-free parts (scenes, Rapier, the
-# physics lab), so it turns this off and never compiles Avian or the Bevy app Avian needs.
+# The comparison needs both engines. Turned off (`--no-default-features`), only the engine-free parts and Rapier are
+# built, without Avian or the Bevy app Avian needs: the automatic checks and the collider benchmark do that.
 default = ["avian"]
 avian = ["dep:avian2d", "dep:bevy"]
 

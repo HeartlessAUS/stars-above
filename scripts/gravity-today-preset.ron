@@ -3,14 +3,18 @@
 #![enable(implicit_some)]
 (
     title: "The gravity-today preset brings back the game before gravity everywhere: no splash on the Moon",
-    description: "Gravity everywhere S3 (G-0049): `presets/gravity-today.ron` switches every law gravity everywhere added OFF (waves, splashes, float drag, slosh), for comparing side by side. This is `gravity-splash-moon` with the preset loaded first: on the Moon the slab hits the water at about 159 px/s, under Earth's 300 px/s splash speed, so with the old numbers it throws NOTHING (0 drops; the same script with the `defaults` preset throws 324). The preset puts gravity back to 1 g like every preset, so Moon is pressed after it (the try-it says the same). Loaded after 2 s of play, as a player would. The water total never changes either way.",
+    description: "Gravity everywhere S3 (G-0049): `presets/gravity-today.ron` switches every law gravity everywhere added OFF (waves, splashes, float drag, slosh), for comparing side by side. This is `gravity-splash-moon` with the preset loaded first: on the Moon the slab hits the water at about 159 px/s, under Earth's 300 px/s splash speed, so with the old numbers it throws NOTHING (0 drops; the same script with the `defaults` preset throws 324). The preset puts gravity back to 1 g like every preset, so Moon is pressed after it (the try-it says the same). The water total never changes either way.",
     scenario: "fall-lab",
     steps: [
-        // WHY the wait first: loading ANY preset (even `defaults`) before fall-lab's first ticks breaks 13 slabs off
-        // the lab's walls (a whole-tuning swap at tick 0; an older bug found by this slice, reported separately).
-        // Hearty loads presets mid-play, which this matches; after 2 s nothing breaks.
-        Wait(120),
+        // Fix run 14 (E-0077): no wait first any more. Loading a preset before fall-lab's first tick used to break 13
+        // slabs off the lab's walls: the preset (a whole tuning) switched the harness's "break off at load" back on
+        // just as the world took its first look. The `Preset` step now keeps the script's choice (`preset_start.rs`).
         Preset("gravity-today"),        // load it FIRST: a preset is a whole set of numbers, gravity (1 g) included
+        // I-0161 run 2 S3: the old water rule and splash too (after the preset, which puts every other setting back to its
+        // default). WHY: this is about the splash SPEED law; with the new rule the slab, at 159 px/s over the meet speed,
+        // knocks 5 falling drops aside.
+        Debug(Set(key: "floating.water_meet", value: Choice("Today"))),
+        Debug(Set(key: "particles.splash_way", value: Choice("BackFan"))),
         Debug(Gravity(0.16)),
         Debug(Set(key: "mining.drops_crumbs", value: Bool(false))), // as `splash`: the old mining, no crumbs
         Debug(CrumbFadeS(0.0)),

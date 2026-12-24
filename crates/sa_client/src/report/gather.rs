@@ -156,6 +156,9 @@ fn where_lines(s: &Session, extra: &[String], log: &FlightLog) -> Vec<String> {
         s.background_report_line((me.x, me.y)), // background walls (G-0039): back walls near the player
         s.crumbs_report_line(),                 // part B: crumbs dropped and collected, by material
         gravity_line(s),                        // gravity everywhere (S0)
+        s.bodies_report_line(), // plan G-0045 slice 5: rooms by shape, aboard a non-ship, dug bodies
+        s.cargo_report_line(),  // plan G-0056 slice 1: grains lying in rooms
+        s.wind_line(),          // Spike 1 M4: the wind at the player and the weather
     ];
     lines.extend(extra.iter().cloned());
     if let Some(line) = log.tick_cost_line() {
@@ -320,6 +323,17 @@ mod tests {
         // Gravity everywhere (S0): "Where and when" says the gravity at the player and the planet's.
         assert!(
             md.contains("- gravity: 1 g (Earth) at the player (the planet: 1 g (Earth))"),
+            "{md}"
+        );
+        // Plan G-0045 slice 5: and the "one kind of body" line (the default scenario: no bodies with rooms).
+        assert!(
+            md.contains(
+                "- bodies (rules by shape): 0 with rooms (0 ships, 0 by shape), 0 px room water"
+            ),
+            "{md}"
+        );
+        assert!(
+            md.contains("aboard: nothing; room finder since the start:"),
             "{md}"
         );
         for f in [

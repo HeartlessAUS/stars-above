@@ -1,0 +1,39 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- grass-gust-rolls      (no window, PASS/FAIL)
+//
+// Spike 1 M4 slice 4: the point of the grass: "that wavyness that moves over grass, not at the same time". In a storm the
+// pattern of which grass leans most slides along with the wind.
+#![enable(implicit_some)]
+(
+    title: "Grass: gusts roll across the field",
+    description: "storm-hill in a storm: over 3 s the pattern of which grass leans most slides downwind in at least three looks out of four.",
+    scenario: "storm-hill",
+    steps: [
+        Debug(Set(key: "weather.change_s", value: Float(0))),    // weather changes at once
+        Debug(Set(key: "weather.force", value: Choice("Storm"))),
+        Wait(300),
+        Mark("blowing"),
+        Wait(30),
+        Screenshot("gust a"),
+        Wait(30),
+        Screenshot("gust b"),
+        Wait(30),
+        Screenshot("gust c"),
+        Wait(30),
+        Screenshot("gust d"),
+        Wait(30),
+        Screenshot("gust e"),
+        Wait(30),
+        Screenshot("gust f"),
+        Check(GrassRolls()),
+        Debug(Set(key: "weather.force", value: Choice("Windy"))),
+        Wait(120),
+        Mark("less"),
+        Wait(300),
+        Check(GrassRolls()),
+        Check(GrassResets(max: 0)),
+        Check(WorldUnchanged),                               // grass is a picture: nothing in the world knows of it
+        Check(MaterialTotal),
+        Check(Suspicious(max: 0)),
+    ],
+)

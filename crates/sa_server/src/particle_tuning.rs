@@ -81,6 +81,20 @@ pub struct ParticleTuning {
     /// this fast (px/s; 120 default ≈ 8 px high at 1 g; 0 = no limit, as before). WHY: a drip got the full splash a
     /// body of water gets, so landing beside one threw it far up (Hearty: "single drips can rise quite high").
     pub lone_drip_speed: f64,
+    /// I-0161 run 2 S1 (G-0058, main's decision on `pillar-by-sinking-ship`): a HEAVY particle (sand, gravel, a
+    /// crumb, a stone chip: denser than water) that stops in water lands right there, swapping places with that
+    /// water pixel (the water goes to the nearest free cell, as it would as the grain sank). Off (as before): it was
+    /// put on the nearest free cell ABOVE, the water's surface, and sank back from there, so flung sand piled up on
+    /// the sea. Light chips (planks) keep the old rule: they float.
+    pub heavy_sink_in_water: bool,
+    /// I-0161 run 2 S3 (`meet.rs`): which way the water a PIECE hits is thrown. Free side (default): water hit in the
+    /// air is carried along and slides back past the hull, a pool throws a crown up and to both sides. ⚠ Back fan: as
+    /// before S3, straight back against the motion wherever the water was. Players keep the back fan.
+    pub splash_way: crate::meet::SplashWay,
+    /// I-0161 run 2 S3 (`meet.rs`): how fast the air slows water a piece hit out of the air (share of its sideways and
+    /// upward speed a second; 0 to 40, default 20). WHY: the drops start at the hull's own speed, and without air a
+    /// coasting ship (which the air does slow) is overtaken by its own spray. 0 = no air, like every other particle.
+    pub spray_air_drag: f64,
 }
 
 impl Default for ParticleTuning {
@@ -104,6 +118,9 @@ impl Default for ParticleTuning {
             splash_speed: 300.0,
             splash_throw_share: 0.6,
             lone_drip_speed: 120.0,
+            heavy_sink_in_water: true,
+            splash_way: crate::meet::SplashWay::FreeSide,
+            spray_air_drag: 20.0,
         }
     }
 }

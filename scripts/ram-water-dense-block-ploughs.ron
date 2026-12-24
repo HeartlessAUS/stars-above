@@ -1,0 +1,39 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- ram-water-dense-block-ploughs
+//
+// I-0161 run 2 slice S3 (plan G-0058, pass criterion 7: "water by the mass met"). Scenario water-drop-blocks: a stone and
+// a planks block of the same size fall side by side into a deep still pool at about 480 px/s. Water has the same mass for
+// both, so the light one is stopped near the surface and the heavy one ploughs on down.
+//
+// Measured 24 Dec: 42 ticks into the fall (about 10 after they touch the water) the stone still sinks at 202 px/s, the
+// planks at 9 (23 times as fast); 1,344 water pixels met, 255 thrown. Fail-first: with the old rule (`--loose-rules
+// today`, water drag by the share under water only) it is 145 against 71 px/s, 2 times: the limit of 5 is between them.
+#![enable(implicit_some)]
+(
+    title: "A stone block ploughs on through water that stops a planks block",
+    description: "I-0161 run 2 S3: a stone and a planks block of the same size fall together into a deep pool. Ten ticks after touching the water the stone is still at least 5 times as fast as the planks; the planks stop near the surface, the stone goes on to the bottom. The momentum ledger balances and no water is made or lost on any tick. Fails with floating.water_meet = today.",
+    scenario: "water-drop-blocks",
+    steps: [
+        Wait(1),
+        Mark("falling"),
+        Wait(28),                                             // both are just above the water
+        Check(FasterThan(body: Piece(1), than: Piece(0), min: 0.99, max: 1.01)),
+        Check(WaterMet(min: 0, max: 0)),                      // nothing billed in the air
+        Screenshot("about to touch the water"),
+        Wait(5),
+        Screenshot("in the water"),
+        Wait(8),                                              // about 10 ticks after they touched it
+        Check(FasterThan(body: Piece(1), than: Piece(0), min: 5.0, max: 1000.0)),
+        Check(BodySpeedY(body: Piece(1), min: 150.0, max: 450.0)),  // slowed, but not stopped
+        Screenshot("the stone ploughs on"),
+        Wait(30),
+        Check(BodyBottomY(body: Piece(0), min: 16, max: 48)), // the planks never went deep
+        Check(BodyBottomY(body: Piece(1), min: 90, max: 200)),
+        Check(WaterMet(min: 500, max: 5000)),
+        Check(SplashMeanY(from: Pool, min: -1000.0, max: -20.0)),   // what flew, flew up
+        Check(MomentumLedger(max_err: 1e-6)),
+        Check(Suspicious(max: 0)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

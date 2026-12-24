@@ -1,0 +1,35 @@
+// A dev scenario: how a test session starts. Edit freely; every field is optional (see ship-pad.ron for the fields).
+// Start it with:  run.cmd --scenario water-drop-blocks
+//
+// WATER DROP BLOCKS (idea I-0161 run 2 slice S3, plan G-0058: "water slows by the mass met"; Hearty's rule: something
+// heavy ploughs on through water that stops something light): a deep pool of still water with a stone and a planks block
+// of the same size (2 x 2 blocks: about 10 kg and 3 kg) hanging side by side high over it. They fall at the start and hit
+// the water together at about 480 px/s. You stand on the pool's left edge.
+//
+//            [PP]            [SS]       <- planks (loose piece 0) and stone (loose piece 1), their bottoms 128 px up
+//
+//    @ you
+//   =====~~~~~~~~~~~~~~~~~~~~~~~~~~=====   the water's surface, 16 px below the edge
+//   =====~~~~~~~~~~~~~~~~~~~~~~~~~~=====   176 px deep
+//   ====================================   stone
+// Scripts: ram-water-dense-block-ploughs, fast-dive-keeps-going.
+#![enable(implicit_some)]
+(
+    title: "Water drop blocks (a stone and a planks block fall into a deep pool)",
+    category: "Ships and floating",
+    tags: ["I-0161", "ships"],
+    description: "I-0161 run 2 S3: a stone block and a planks block of the same size fall side by side into a deep pool of still water. Above the meet speed (F5 Floating) water slows a body by the weight of the water it hits: the stone ploughs on down, the planks stop near the surface and bob up.",
+    seed: 1,
+    start_block_x: 512,
+    zoom: 2,
+    structures: [
+        (material: "air", x: -12, y: -60, w: 60, h: 60),     // clear the sky
+        (material: "stone", x: -12, y: 0, w: 60, h: 34),     // a thick stone slab: edge, walls and floor
+        (material: "air", x: 4, y: 0, w: 32, h: 2),          // 16 px of freeboard
+        (material: "water", x: 4, y: 2, w: 32, h: 22),       // 256 px wide, 176 px deep, still
+    ],
+    pieces: [
+        (material: "crate", x: 12, y: -16, w: 2, h: 2),      // 0: planks (0.7)
+        (material: "stone", x: 25, y: -16, w: 2, h: 2),      // 1: stone (2.6), the same size and height
+    ],
+)

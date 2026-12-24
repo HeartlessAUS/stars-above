@@ -1,0 +1,45 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. AimStart(x, y) is measured from the scenario's start corner, y DOWN. Run it:
+//   cargo run -p sa_harness -- dig-body-away            (no window, prints PASS/FAIL)
+//
+// Plan G-0045 slice 4: a floating chunk dug down to nothing is removed cleanly. In float-lab you step to the quay's
+// edge and dig the middle of the floating 2 x 2 block planks chunk (loose piece 0; the aim on the corner where its
+// four blocks meet takes all four, as block mining does), then aim at what is left: once its last pixel is out it is
+// no longer a body, every one of its 256 pixels came out by digging, and nothing is made or lost (the ledger shows a
+// tool took 256 planks pixels).
+// WHY mining crumbs off here: with crumbs on, the last few pixels rest on their own floating crumbs and settle into
+// blocks before the dig reaches them (a body resting on something settles, as any debris does); this script is about
+// the clean removal. `dig-debris-body` covers the crumbs.
+// Fail-first: with `--body-model today` only ships can be dug, so the chunk is never dug away.
+#![enable(implicit_some)]
+(
+    title: "Dig a floating chunk away: it is removed cleanly",
+    description: "Plan G-0045 slice 4: in float-lab, step to the quay's edge and dig the middle of the floating planks chunk, then what is left of it, until it is gone. It is removed cleanly: no longer a body, every one of its 256 pixels dug out, the flight log says so, and nothing is made or lost. Fails with --body-model today (only ships can be dug).",
+    scenario: "float-lab",
+    steps: [
+        // I-0161 run 2 S3: the water drag this was aimed with. WHY: with the new rule the chunk stops harder when it drops
+        // in, so its remains drift somewhere else and the second aim leaves 10-17 of the 256 px (11 aims tried).
+        Debug(Set(key: "floating.water_meet", value: Choice("Today"))),
+        Debug(Set(key: "mining.drops_crumbs", value: Bool(false))),  // see the top: about the removal, not crumbs
+        Wait(300),                                            // the planks drop in and calm down (5 s)
+        Hold(Right), Wait(14), Release(Right),                // to the quay's edge, within reach of the chunk
+        Wait(30),
+        Mark("dig"),
+        AimStart(72, 19),                                     // where the chunk's four blocks meet
+        Hold(Dig),
+        WaitUntil(BodyDugPx(min: 200, max: 99999), 600),      // most of it is out
+        // What is left has turned and drifted a little to the right: aim at it, as you would with the mouse.
+        AimStart(76, 23),
+        WaitUntil(BodiesDugAway(min: 1, max: 1), 400),        // dug down to nothing
+        Release(Dig),
+        Wait(30),
+        Screenshot("the planks dug away"),
+        Check(BodyIsPiece(body: Piece(0), piece: false)),
+        Check(BodyDugPx(min: 256, max: 256)),                 // every pixel came out by digging, none by settling
+        Check(BodiesDugAway(min: 1, max: 1)),
+        Check(FlightLogged("a body was dug down to nothing")), // bug reports see it (N-0036)
+        Check(Suspicious(max: 0)),
+        Check(MaterialTotal),
+        Check(WaterTotal),
+    ],
+)

@@ -202,6 +202,27 @@ pub enum FloatingCmd {
     /// so its rooms get an opening there. A TOOL: the pixels leave through the nothing-made-or-lost ledger like dug
     /// pixels. Done at once.
     OpenHole { ship: u32, bx: i64, by: i64 },
+    /// An action (room cargo, plan G-0056 slice 1; appended): put `px` grains of `grain` into room `room` of ship
+    /// number `ship`, in the room's deepest free pixels (a TOOL, written in the nothing-made-or-lost ledger like a
+    /// pour). Room water that no longer fits is taken out through the ledger too (counted). Done at once.
+    FillCargo {
+        ship: u32,
+        room: u32,
+        grain: CargoGrain,
+        px: u32,
+    },
+}
+
+/// Room cargo (plan G-0056): which grain `FloatingCmd::FillCargo` puts in. Crumbs of a solid material are its LOOSE
+/// form (as mining drops them).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CargoGrain {
+    #[default]
+    Sand,
+    Gravel,
+    /// Dirt crumbs (the cabin roof's material on the harbour's boat).
+    DirtCrumbs,
+    StoneCrumbs,
 }
 
 /// Run 4 (D6): one ship's room water as a guest is told it: the ship's piece id, the whole-number "down" its water
@@ -213,6 +234,10 @@ pub struct RoomWaterNews {
     pub ship: u32,
     pub down: (i16, i16),
     pub counts: Vec<u32>,
+    /// Fix run 17 (E-0096): the ship's room pixels its loose bodies cover (a crate in the hold), as (first picture
+    /// index `y * w + x`, how many) runs (`sa_sim::rooms::covered_runs`). The water fills only the other pixels, on
+    /// the host and so on the guest. Empty: nothing covers any (1 byte on the wire); a 16 × 16 crate: about 16 runs.
+    pub covered: Vec<(u32, u16)>,
 }
 
 impl FloatingCmd {
@@ -225,6 +250,7 @@ impl FloatingCmd {
                 | FloatingCmd::Tip { .. }
                 | FloatingCmd::FillRoom { .. }
                 | FloatingCmd::OpenHole { .. }
+                | FloatingCmd::FillCargo { .. }
         )
     }
 }

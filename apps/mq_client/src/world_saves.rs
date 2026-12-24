@@ -12,7 +12,7 @@
 //! last save"), when to save (quit, leaving for another scenario, every N minutes), the World tab and the status line.
 //! Every choice is a setting in the **Saves** category (`sa_settings/src/saves.rs`).
 //!
-//! Saves go in `saves/` next to `run.cmd` (the game runs in that folder). Agent mode and benchmark runs never save:
+//! Saves go in `saves/` next to `run.cmd` (the game runs in that folder). Agent mode never saves:
 //! a test script must not change Hearty's saves.
 
 use crate::debug_panel::Tools;
@@ -40,7 +40,7 @@ const PROBLEM_S: f32 = 15.0;
 pub struct WorldSaves {
     /// `saves/` next to `run.cmd`.
     dir: PathBuf,
-    /// False in agent mode and benchmark runs: then nothing is ever saved (see the file header).
+    /// False in agent mode: then nothing is ever saved (see the file header).
     enabled: bool,
     /// The build saving (the build stamp's commit), written into each save.
     game_build: String,
@@ -80,11 +80,9 @@ impl WorldSaves {
     /// Saving for this run. `game_build` is the build stamp's commit.
     pub fn new(game_build: &str) -> WorldSaves {
         let args: Vec<String> = std::env::args().collect();
-        // WHY off in these modes: agent scripts and benchmarks start a fresh world and quit; saving then would
-        // replace Hearty's own save of that world.
-        let enabled = !args
-            .iter()
-            .any(|a| a == "--agent" || a == "--bench-seconds");
+        // WHY off in agent mode: scripts start a fresh world and quit; saving then would replace Hearty's own save of
+        // that world.
+        let enabled = !args.iter().any(|a| a == "--agent");
         WorldSaves {
             dir: PathBuf::from("saves"),
             enabled,
@@ -126,6 +124,7 @@ impl WorldSaves {
             keep_backups: settings.int("saves.keep_backups").clamp(0, 20) as u32,
             whole_world: settings.bool("saves.whole_world"),
             game_build: self.game_build.clone(),
+            saved_at: None, // now
         }
     }
 
@@ -133,7 +132,7 @@ impl WorldSaves {
     /// particles land first (M4 slices 3–4).
     fn save(&mut self, session: &mut Session, settings: &Settings, what: &str) -> bool {
         if !self.enabled {
-            self.say("Saving is off in agent mode and benchmarks".into(), YELLOW);
+            self.say("Saving is off in agent mode".into(), YELLOW);
             return false;
         }
         self.since_save_s = 0.0;
@@ -262,7 +261,7 @@ impl WorldSaves {
     /// F5 "New world": save this one first, then start its scenario fresh.
     fn new_world(&mut self, session: &mut Session, settings: &Settings) {
         if !self.enabled {
-            self.say("Saving is off in agent mode and benchmarks".into(), YELLOW);
+            self.say("Saving is off in agent mode".into(), YELLOW);
             return;
         }
         match session.new_world(&self.dir, &self.options(settings)) {
@@ -422,7 +421,7 @@ pub fn world_section(ui: &mut Ui, info: &WorldInfo) -> Option<WorldAction> {
     ui.label(
         None,
         if !info.enabled {
-            "Saving is off in agent mode and benchmarks."
+            "Saving is off in agent mode."
         } else if info.autosave_on_quit {
             "Saves by itself when you quit (setting: Saves)."
         } else {
@@ -535,7 +534,7 @@ mod tests {
         let (mut session, _) = Session::start(scenarios, "default");
         let settings = Settings::new(sa_settings::spike0_defs());
         let mut saves = WorldSaves::new("test");
-        saves.enabled = false; // as with --agent or --bench-seconds
+        saves.enabled = false; // as with --agent
         let outbox =
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/agent/test-outbox");
         session.take_log_notes();

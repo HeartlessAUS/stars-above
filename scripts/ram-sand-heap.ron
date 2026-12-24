@@ -1,0 +1,52 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- ram-sand-heap
+//
+// Idea I-0161 row 3b (Hearty's N-0052: "fly into … crumbs … crumbs and sand indent like character and debris, fling
+// like an impact"). Scenario ship-ram-grains: from the tower you pour 1.5 s of sand into a heap (454 px: 11 kg at
+// sand's 0.025 kg a pixel, `materials.ron`; this comment said 7 kg before run 2 checked it) under 23 px tall on the
+// floor; once it has settled the tiny ship (46 kg) is thrown right at 400 px/s, skimming 6 px over the floor, into it
+// (air drag off, as in ram-falling-water). Hearty's rule: the heap is dented and flung like an impact; a heavy fast ship
+// ploughs on through 11 kg of sand, keeping at least half its speed.
+//
+// Before I-0161 run 2 (measured 23 Dec, run 1): the ship stopped dead against the heap as against a wall (-14 px/s ten
+// ticks later: it bounced), the heap wasn't touched (454 px in its box before and after), nothing was flung.
+// Since run 2 slice S1 (plan G-0058, `crumble/plough.rs`, `physics/plough.rs`): the ship is faster than the plough
+// speed (300 px/s), so the heap's soft blocks ahead of it are switched off and it ploughs in; every grain it meets is
+// paid for out of its own momentum (next tick) and flung as a Plough particle. Measured 23 Dec: 268.7 px/s ten ticks
+// after the throw, 273 particles, 144 px left in the box, ledger error ~1e-12. (The ship hits the stone tower about
+// 20 ticks in, heap or no heap: that's the scenario, not the sand.)
+// `--loose-rules today` puts the old rule back: then this script fails as it did (the proof the switch works).
+#![enable(implicit_some)]
+(
+    title: "A ship thrown into a heap of sand dents and flings it, and ploughs on",
+    description: "I-0161 row 3b, sand: the tiny ship thrown at 400 px/s into a 450 px heap of sand throws sand about (at least 20 Plough particles), takes at least 100 px out of the heap's box and keeps at least half its speed; no sand inside its hull, nothing made or lost, and the momentum ledger balances every tick.",
+    scenario: "ship-ram-grains",
+    steps: [
+        Debug(Space(AirDrag(0.0))),
+        Wait(30),
+        Check(OnGround(true)),
+        Select("sand"), PlaceTool(Pour), Debug(PourRate(600.0)),
+        AimStart(-30, -20),                                   // the floor left of the tower
+        Hold(Place), Wait(90), Release(Place),
+        Wait(180),
+        Check(ActiveChunks(min: 0, max: 0)),                  // the heap has settled
+        Check(CountAround(what: Material("sand"), dx: -40, dy: -3, rx: 40, ry: 3, min: 150, max: 9999, from: Start)),
+        Debug(Space(PlaceShip(-8.0, 400.0, 0.0))),           // skimming 6 px over the floor
+        Wait(1),
+        Mark("thrown"),
+        Check(BodySpeedX(body: Ship, min: 390, max: 410)),
+        Wait(10),
+        Check(BodySpeedX(body: Ship, min: 200, max: 600)),    // before run 2: -14 px/s (stopped dead)
+        Check(ParticlesMade(min: 20, max: 100000)),           // before run 2: 0
+        Check(ParticlesMade(kind: Plough, min: 20, max: 100000)),
+        Check(WorldInBody(body: Ship, what: Material("sand"), min: 0, max: 0)),
+        Wait(60),
+        Check(CountAround(what: Material("sand"), dx: -40, dy: -20, rx: 40, ry: 20, min: 0, max: 350, from: Start)),  // before run 2: 454
+        Check(WorldInBody(body: Ship, what: Material("sand"), min: 0, max: 0)),
+        Check(MaterialTotal),
+        Check(MomentumLedger(max_err: 1e-6)),                 // every tick since the throw
+        Check(PloughGap(max: 2, min_rows: 20)),               // fix run 22: before, 7 px of air ahead of the hull
+        Check(PloughBlocks(max: 100000, per_tick_max: 60)),   // the plan's cost gate for the tiny ship
+        Screenshot("ploughed through the heap"),
+    ],
+)

@@ -32,6 +32,11 @@ ok quit
 ok label model qwen3:8b
 ok   wait 30  
 ok dig_at +8 20
+ok dig_hull
+ok dig_hull 90
+err dig_hull 0
+err dig_hull 1 2
+err dig_hull deep
 err Wait 30
 err wait 30 please
 err wait thirty

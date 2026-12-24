@@ -9,10 +9,12 @@
 //! ```text
 //!   crumble.rs: a piece with no rider crosses the lost-above line ──► frozen there, counted (lost_above)
 //!   this file, the same tick (space_after_physics), with space.lost_to_space = driftmail:
-//!     its pixels by MATERIAL NAME, its size, this world's name, the game time and the date, its last velocity
+//!     its pixels by MATERIAL NAME, its size, this world's name, the game time, its last velocity
+//!        ──► into the OUT-TRAY (out_tray.rs, HS-0), out of the world, and "exported" in the conservation ledger
+//!            (no folder set? it stays frozen at the line, nothing lost)
+//!   after the tick, whoever owns the folder (Server::post_mail), and the date:
 //!        ──► outbox/<world>-t<tick>-p<piece>.ron        (written to a .tmp first, then renamed: never half a file)
-//!        ──► written? take the piece out of the world, and write "exported" in the conservation ledger
-//!            failed (no folder set, disk full)? it stays frozen at the line, nothing lost, never tried again
+//!            the disk says no? it stays in the tray and is tried again
 //!   space.lost_to_space = keep frozen: nothing here (run 1's rule)
 //! ```
 //!
@@ -77,8 +79,9 @@ pub fn pixel_name(cell: u8) -> String {
     name
 }
 
-/// Turn piece `p` into driftmail (see [`Driftmail`]). `when` = (game tick, Unix seconds now).
-pub fn mail_of(p: &Piece, origin: &str, when: (u64, u64)) -> Driftmail {
+/// Turn piece `p`, leaving world `origin` at game tick `tick`, into driftmail (see [`Driftmail`]). The date stays empty
+/// until the file is written ([`write_mail`]): the tick never reads the real clock.
+pub fn mail_of(p: &Piece, origin: &str, tick: u64) -> Driftmail {
     let mut legend: Vec<(u8, char)> = Vec::new();
     let mut rows = Vec::with_capacity(p.bitmap.h as usize);
     let mut letters = LETTERS.chars();
@@ -105,10 +108,10 @@ pub fn mail_of(p: &Piece, origin: &str, when: (u64, u64)) -> Driftmail {
     Driftmail {
         version: 1,
         origin: origin.to_string(),
-        game_tick: when.0,
-        game_seconds: when.0 as f64 * crate::TICK_DT,
-        date: utc_date(when.1),
-        unix_seconds: when.1,
+        game_tick: tick,
+        game_seconds: tick as f64 * crate::TICK_DT,
+        date: String::new(),
+        unix_seconds: 0,
         size: (p.bitmap.w, p.bitmap.h),
         pixels: p.bitmap.count() as u64,
         velocity: (p.motion.vx, p.motion.vy),
@@ -121,20 +124,49 @@ pub fn mail_of(p: &Piece, origin: &str, when: (u64, u64)) -> Driftmail {
     }
 }
 
-/// Write `mail` into `dir` as `<origin>-t<tick>-p<id>.ron` (a .tmp first, then renamed). Returns the file's path.
-pub fn write_mail(dir: &Path, mail: &Driftmail, id: u32) -> std::io::Result<PathBuf> {
+/// Write `mail` into `dir` as `<origin>-t<tick>-p<id>.ron` (a .tmp first, then renamed), dated `unix_seconds` now.
+/// Returns the file's path. HS-0: if this very parcel is there already (the game stopped between writing it and saving
+/// that it had), nothing is written; another one with the same name is kept, and this one is called `…-2`.
+pub fn write_mail(
+    dir: &Path,
+    mail: &Driftmail,
+    id: u32,
+    unix_seconds: u64,
+) -> std::io::Result<PathBuf> {
     std::fs::create_dir_all(dir)?;
-    let name = format!("{}-t{}-p{id}.ron", safe_name(&mail.origin), mail.game_tick);
-    let path = dir.join(name);
-    let tmp = path.with_extension("ron.tmp");
+    let mail = Driftmail {
+        date: utc_date(unix_seconds),
+        unix_seconds,
+        ..mail.clone()
+    };
     let pretty = ron::ser::PrettyConfig::new().depth_limit(2);
-    let body = ron::ser::to_string_pretty(mail, pretty).map_err(std::io::Error::other)?;
+    let body = ron::ser::to_string_pretty(&mail, pretty).map_err(std::io::Error::other)?;
     let text = format!(
         "// Driftmail from Stars Above (Spike 1 M1; I-0104): a piece that flew past the lost-above line.\n{body}\n"
     );
+    let name = format!("{}-t{}-p{id}", safe_name(&mail.origin), mail.game_tick);
+    let mut path = dir.join(format!("{name}.ron"));
+    for n in 2.. {
+        match std::fs::read(&path) {
+            Ok(there) if same_parcel(&String::from_utf8_lossy(&there), &text) => return Ok(path),
+            Ok(_) => path = dir.join(format!("{name}-{n}.ron")),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
+            Err(e) => return Err(e),
+        }
+    }
+    let tmp = path.with_extension("ron.tmp");
     std::fs::write(&tmp, text)?;
     std::fs::rename(&tmp, &path)?;
     Ok(path)
+}
+
+/// Do two driftmail files hold the same parcel? Everything but the day they were written.
+fn same_parcel(a: &str, b: &str) -> bool {
+    let undated = |line: &&str| {
+        let line = line.trim_start();
+        !line.starts_with("date:") && !line.starts_with("unix_seconds:")
+    };
+    a.lines().filter(undated).eq(b.lines().filter(undated))
 }
 
 /// A world name as a file name: letters, digits, - and _ kept, anything else becomes -.
@@ -168,7 +200,7 @@ pub fn utc_date(unix_seconds: u64) -> String {
 }
 
 /// Seconds since 1970 now (0 if the clock is before it).
-fn unix_now() -> u64 {
+pub(super) fn unix_now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs())
@@ -187,7 +219,8 @@ impl Server {
     }
 
     /// After the physics step (from `space_after_physics`): with `space.lost_to_space` = driftmail, every piece
-    /// frozen at the lost-above line is written to the outbox and taken out of the world (see the file header).
+    /// frozen at the lost-above line goes into the out-tray and out of the world (see the file header). Touches no disk
+    /// (HS-0): the files are written after the tick, `out_tray.rs`.
     pub(crate) fn send_driftmail(&mut self) {
         if self.tuning.space.lost_to_space != sa_net::LostToSpace::Driftmail {
             return;
@@ -203,23 +236,20 @@ impl Server {
         }
     }
 
-    /// Write piece `id` as driftmail and, if that worked, take it out of the world with a ledger line.
+    /// Put piece `id` in the out-tray and take it out of the world with a ledger line. Without a folder it stays.
     fn export_piece(&mut self, id: u32) {
-        let Some(out) = self.space.driftmail.clone() else {
+        let Some(out) = self.space.driftmail.as_ref() else {
             self.keep_frozen(id, "no outbox folder is set");
             return;
         };
-        let Some(piece) = self.crumble.pieces().get(&id) else {
-            return;
-        };
-        let mail = mail_of(piece, &out.origin, (self.tick, unix_now()));
-        if let Err(e) = write_mail(&out.dir, &mail, id) {
-            self.keep_frozen(id, &format!("couldn't write {}: {e}", out.dir.display()));
-            return;
-        }
+        let origin = out.origin.clone();
         let Some(gone) = self.crumble.take_piece(id) else {
             return;
         };
+        let mail = mail_of(&gone, &origin, self.tick);
+        self.space.out_tray.put(id, mail);
+        self.space.stats.mail_waiting += 1;
+        self.cargo_export(id); // plan G-0056 slice 3: a ship's room cargo leaves with it (`room_cargo/release.rs`)
         self.ships_forget_piece(id); // a ship or crate that left: no longer a ship
         for y in 0..gone.bitmap.h {
             for x in 0..gone.bitmap.w {
@@ -234,7 +264,7 @@ impl Server {
         self.space.stats.exported_at_tick = self.tick;
     }
 
-    /// Driftmail couldn't be written for piece `id`: it stays frozen at the line (counted, said once, never retried).
+    /// Nowhere to send piece `id`: it stays frozen at the line (counted, said once, never retried).
     fn keep_frozen(&mut self, id: u32, why: &str) {
         if self.space.stats.driftmail_kept == 0 {
             eprintln!("driftmail: piece {id} stays frozen at the lost-above line: {why}");

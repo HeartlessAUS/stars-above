@@ -1,0 +1,34 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- block-drop-dents-sand
+//
+// I-0161 run 2 slice S1 (plan G-0058 pass criterion 4, "impact dent"; Hearty's N-0052: "crumbs and sand indent like
+// character and debris, fling like an impact"). Scenario ship-ram-sand-bed: a 2 x 2 stone block (about 26 kg) falls
+// from high up onto a 24 px bed of loose sand on a stone floor, hitting it at about 520 px/s (152 px of fall at
+// 900 px/s²), faster than the plough speed (300 px/s). Hearty's rule: it sinks into the sand (at least 4 px), flings
+// sand like an impact (at least 20 Plough particles) and stops on the rock under it, never in it.
+// "Below the start corner": the floor's top row is 0 and the sand's top row -24, so a block resting ON the sand has
+// its lowest row at -25 and one resting on the rock at -1.
+//
+// Before run 2 (measured 23 Dec, `--loose-rules today`): the sand was solid ground to the block, it stopped on top
+// (lowest row -25: sank 0 px) and flung nothing. With S1 (measured 23 Dec): it ploughs through the whole bed (384
+// grains met and flung) and rests on the rock (lowest row -1).
+#![enable(implicit_some)]
+(
+    title: "A stone block dropped onto sand dents it and flings sand, and stops on the rock",
+    description: "I-0161 run 2 S1, impact dent: a 2 x 2 stone block hitting a 24 px bed of sand at about 520 px/s sinks at least 4 px into it, flings at least 20 sand particles and stops above the rock under it; nothing made or lost, and the momentum ledger balances every tick.",
+    scenario: "ship-ram-sand-bed",
+    steps: [
+        Mark("dropped"),
+        Wait(60),                                             // it has landed (about tick 38) and stopped
+        Check(BodyIsPiece(body: Piece(0), piece: true)),
+        Check(BodyBottomY(body: Piece(0), min: -20, max: -1)),   // sank ≥ 4 px, not into the rock (today: -25)
+        Check(ParticlesMade(kind: Plough, min: 20, max: 5000)),  // today: 0
+        Check(GrainsMet(min: 20, max: 5000)),
+        Check(MomentumLedger(max_err: 1e-6)),
+        Check(PloughBlocks(max: 100000, per_tick_max: 60)),
+        Check(WorldInBody(body: Piece(0), what: Material("stone"), min: 0, max: 0)),  // not in the rock
+        Wait(30),
+        Check(MaterialTotal),
+        Screenshot("the block in its dent"),
+    ],
+)

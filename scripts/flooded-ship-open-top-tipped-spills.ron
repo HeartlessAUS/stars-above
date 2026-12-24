@@ -1,0 +1,42 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- flooded-ship-open-top-tipped-spills
+//
+// Fix run 17 (E-0094, item B): the plan's rule "an upside-down open top spills at least 90% within 1 s", under
+// gravity. Scenario ship-drops: the tiny ship's COCKPIT (room 1) holds 300 px of water and its roof is cut open
+// (2 blocks); the test bench's `Tip` turns the ship upside down about its middle, which puts the cockpit's open roof
+// right over the trench in the floor (px 48..64, 384 px of room). The opening now faces DOWN along the room water's
+// "down", with air under it: the water pours out at `floating.pour_rate` (1 px a tick per opening pixel), not at the
+// leak speed, and lands in the trench.
+//
+// WHY this script beside `flooded-ship-open-top-flies`: that one turns the ship over in the AIR, where it is in free
+// fall (the pull it feels is about 0 g, so room water keeps its "down", `floating.room_water_min_g`); its water rightly
+// stays in until it lands. Here the ship lies upside down under the planet's full pull, the case the rule is about.
+// WHY the cockpit and this scenario: tipped on the flat pad, the hold's open roof lies ON the ground, and the water
+// can only fill the 8-px-deep hole (128 px) before the ground stops it; tipped here the cockpit lands over the trench.
+//
+// Measured 23 Dec (fix run 17): 0 px left after 60 ticks, all in the trench. Fail-first (`floating.pour_rate` 0, the
+// leak alone): 216 px left, 81 in the trench (`RoomWater` and `CountAround` FAIL).
+#![enable(implicit_some)]
+(
+    title: "An upside-down ship with an open-topped room spills its water within a second",
+    description: "Fix run 17 (E-0094): the tiny ship's cockpit holds 300 px of water and its roof is cut open; turned upside down over a trench, the water pours out of the opening (now facing down, with air under it) at the pour speed: at most 30 px left a second later, landed in the trench, every pixel accounted for.",
+    scenario: "ship-drops",
+    steps: [
+        Wait(30),
+        Debug(Floating(FillRoom(ship: 0, room: 1, px: 300))),
+        Debug(Floating(OpenHole(ship: 0, bx: 1, by: 0))),    // the roof over the cockpit
+        Debug(Floating(OpenHole(ship: 0, bx: 2, by: 0))),
+        Wait(30),
+        Check(RoomWater(room: 1, min: 300, max: 300)),        // right way up: an open top keeps it
+        Debug(Floating(Tip(ship: 0, deg: 180.0))),
+        Mark("tipped"),
+        Wait(60),
+        Check(RoomWater(room: 1, min: 0, max: 30)),           // at least 90% out within 1 s
+        Check(RoomWaterPeak(room: 2, min: 0, max: 0)),        // none into the hold
+        // In the trench under the cockpit's hole (px 48..64, 24 px deep).
+        Check(CountAround(what: Material("water"), dx: 56, dy: 12, rx: 8, ry: 12, min: 200, max: 384, from: Start)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+        Screenshot("tipped over, emptied"),
+    ],
+)

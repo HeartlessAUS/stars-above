@@ -1,0 +1,33 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- heavy-hold-does-not-shake
+//
+// Ship tests S4: the water's weight moves the ship, which changes the pull the water feels, which moves the water. This
+// asks whether that ring can feed itself. The harbour boat gets as much water as it can carry and stay afloat, is
+// shoved sideways hard, and is then left alone: the swinging has to die away.
+#![enable(implicit_some)]
+(
+    title: "A boat with a hold full of water comes to rest after a hard shove",
+    description: "Ship tests S4: the harbour boat, with all the water it can carry in its holds, is shoved at 2 g for a quarter of a second and left alone: the pull inside swings a few times at most, and 20 s later the water lies still and flat.",
+    scenario: "harbour",
+    steps: [
+        Wait(600),                                            // the boats settle (10 s)
+        Debug(Floating(FillRoom(ship: 0, room: 2, px: 350))),
+        Debug(Floating(FillRoom(ship: 0, room: 3, px: 350))),
+        Wait(300),
+        Mark("resting"),
+        Wait(600),                                            // at rest in the water
+        Check(RoomSwings(max: 0)),
+        Check(RoomLeanPeak(min_deg: 0, max_deg: 10)),
+        Mark("shoved"),
+        Debug(Space(ShipAccel(-2.0, 0.0, 15))),
+        Wait(300),
+        Check(RoomSwings(max: 4)),
+        Wait(900),
+        Mark("left alone"),
+        Wait(300),
+        Check(RoomSwings(max: 0)),
+        Check(RoomLeanPeak(min_deg: 0, max_deg: 10)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

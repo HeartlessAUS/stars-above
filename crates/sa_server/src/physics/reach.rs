@@ -69,6 +69,12 @@ impl PxBox {
         }
     }
 
+    /// Do the two boxes overlap where they are, wrap or no wrap? For bodies in Rapier's own strip, which never see each
+    /// other round the wrap (`physics/apart.rs`).
+    pub fn overlaps_here(&self, o: &PxBox) -> bool {
+        self.x0 <= o.x1 && o.x0 <= self.x1 && self.y0 <= o.y1 && o.y0 <= self.y1
+    }
+
     /// Do the two boxes overlap, on a planet `width` px round (either may be a whole width further along the strip)?
     pub fn overlaps(&self, o: &PxBox, width: f64) -> bool {
         if self.y1 < o.y0 || o.y1 < self.y0 {
@@ -82,10 +88,10 @@ impl PxBox {
 
 /// One body as the reach rule sees it: its box this tick and how thin it is (px).
 #[derive(Clone, Copy, Debug)]
-struct Reachable {
-    id: u32,
-    is_piece: bool,
-    bbox: PxBox,
+pub(super) struct Reachable {
+    pub id: u32,
+    pub is_piece: bool,
+    pub bbox: PxBox,
     thin: f64,
 }
 
@@ -98,10 +104,22 @@ impl Physics {
 
     /// The substep count by the reach rule (see the file header), at least 1, at most `max_substeps`.
     pub(super) fn substeps_by_reach(&self, dt: f64, gravity_at: &dyn Fn(f64) -> f64) -> u32 {
+        (self.substep_needs(dt, gravity_at).into_iter())
+            .fold(1, |n, (_, needs)| n.max(needs))
+            .clamp(1, self.max_substeps)
+    }
+
+    /// The substeps each piece needs that can reach something this tick (not limited to `max_substeps`), in piece-id
+    /// order. The tick's count is the most of them; `physics/apart.rs` asks per group instead.
+    pub(super) fn substep_needs(
+        &self,
+        dt: f64,
+        gravity_at: &dyn Fn(f64) -> f64,
+    ) -> Vec<(u32, u32)> {
         let width = self.size.width_px() as f64;
         let bodies = self.reachables(dt, gravity_at);
         let block = BLOCK_PX as f64;
-        let mut n = 1;
+        let mut needs = Vec::new();
         for (me, travel) in self.movers(dt, gravity_at) {
             let Some(mine) = bodies.iter().find(|b| b.is_piece && b.id == me) else {
                 continue;
@@ -117,14 +135,14 @@ impl Physics {
             }
             if thin.is_finite() {
                 let thinnest = thin.min(mine.thin).min(block);
-                n = n.max((travel / (thinnest / 2.0)).ceil() as u32);
+                needs.push((me, (travel / (thinnest / 2.0)).ceil() as u32));
             }
         }
-        n.clamp(1, self.max_substeps)
+        needs
     }
 
     /// Every awake moving piece and how far it could go this tick (px), in piece-id order.
-    fn movers(&self, dt: f64, gravity_at: &dyn Fn(f64) -> f64) -> Vec<(u32, f64)> {
+    pub(super) fn movers(&self, dt: f64, gravity_at: &dyn Fn(f64) -> f64) -> Vec<(u32, f64)> {
         (self.pieces.iter())
             .filter_map(|(id, h)| Some((*id, self.world.bodies.get(*h)?)))
             .filter(|(_, rb)| rb.is_dynamic() && !rb.is_sleeping())
@@ -134,7 +152,7 @@ impl Physics {
 
     /// Every piece and player box, each grown by how far it could go this tick (pieces at rest: not grown; players:
     /// by a block).
-    fn reachables(&self, dt: f64, gravity_at: &dyn Fn(f64) -> f64) -> Vec<Reachable> {
+    pub(super) fn reachables(&self, dt: f64, gravity_at: &dyn Fn(f64) -> f64) -> Vec<Reachable> {
         let mut out = Vec::new();
         for (id, h) in &self.pieces {
             let Some(rb) = self.world.bodies.get(*h) else {

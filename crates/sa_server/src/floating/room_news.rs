@@ -27,16 +27,22 @@ use std::collections::{BTreeMap, BTreeSet};
 /// net settings are gathered; 4 matches the plan's P2 budget (a sinking ship ≤ 30 KB/s).
 const ROOM_WATER_EVERY: u64 = 4;
 
+/// One ship's room water as last sent: (down, counts, covered runs; fix run 17 added the covered runs).
+type SentWater = ((i16, i16), Vec<u32>, Vec<(u32, u16)>);
+
 /// What the guests were last told.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct RoomNewsState {
     /// Ships whose room map must go out at the end of this tick.
     maps_due: BTreeSet<u32>,
-    /// Each ship's room water as last sent: (down, counts).
-    water_sent: BTreeMap<u32, ((i16, i16), Vec<u32>)>,
+    /// Each ship's room water as last sent (see [`SentWater`]).
+    water_sent: BTreeMap<u32, SentWater>,
     /// Messages sent (harness and F3): room maps and room water news.
     pub(crate) maps_sent: u64,
     pub(crate) water_sent_count: u64,
+    /// Room cargo slice 4 (plan G-0056; appended): what the guests were last told about the grains in rooms
+    /// (`floating/cargo_news.rs`).
+    pub(crate) cargo: super::cargo_news::CargoNewsState,
 }
 
 impl Server {
@@ -49,6 +55,7 @@ impl Server {
     pub(crate) fn room_ship_gone(&mut self, id: u32) {
         self.floating.news.maps_due.remove(&id);
         self.floating.news.water_sent.remove(&id);
+        self.cargo_news_gone(id); // room cargo slice 4: its grains go with it
     }
 
     /// Ship `id`'s room map as a message (None: no rooms).
@@ -66,40 +73,53 @@ impl Server {
     /// Ship `id`'s room water as news (None: no room water record).
     fn room_water_news(&self, id: u32) -> Option<RoomWaterNews> {
         let w = self.floating.water.get(&id)?;
-        let (dx, dy) = w.down();
+        let (dx, dy) = self.floating.room_down(id);
         Some(RoomWaterNews {
             ship: id,
             down: (dx as i16, dy as i16),
             counts: w.counts.clone(),
+            covered: self.floating.covered_runs(id), // fix run 17: the pixels bodies cover
         })
     }
 
-    /// End of a tick: room maps that changed, and (every [`ROOM_WATER_EVERY`] ticks) room water that changed.
+    /// End of a tick: room maps that changed, and (every [`ROOM_WATER_EVERY`] ticks) room water that changed. Room
+    /// cargo slice 4: a ship whose room map goes out this tick also gets its water news now if that changed, off the
+    /// rhythm. WHY: the guest lays the water out over the map it has; a new map with the old water is a picture the
+    /// host never had (a dig growing a room: up to 3 ticks of wrong pixels; `net-dug-room-water-pixels`).
     pub(crate) fn send_room_news(&mut self) {
+        self.cargo_news_tick(); // room cargo slice 4: last tick's per-body bytes no longer apply
         let due: Vec<u32> = std::mem::take(&mut self.floating.news.maps_due)
             .into_iter()
             .collect();
-        for id in due {
+        for &id in &due {
             if let Some(m) = self.ship_rooms_message(id) {
                 self.floating.news.maps_sent += 1;
                 self.tell_guests(m);
             }
         }
-        if !self.tick.is_multiple_of(ROOM_WATER_EVERY) {
+        let on_rhythm = self.tick.is_multiple_of(ROOM_WATER_EVERY);
+        if !on_rhythm && due.is_empty() {
             return;
         }
+        if on_rhythm {
+            // Room cargo slice 4 (plan G-0056): the grains first, in the same batch as the water (`cargo_news.rs`).
+            self.send_cargo_news();
+        }
         let changed: Vec<RoomWaterNews> = (self.floating.water.keys())
+            .filter(|id| on_rhythm || due.contains(id))
             .filter_map(|&id| self.room_water_news(id))
             .filter(|n| {
                 let sent = self.floating.news.water_sent.get(&n.ship);
-                sent.is_none_or(|(d, c)| *d != n.down || *c != n.counts)
+                // Fix run 17: a body moving in the room changes the picture too (the covered pixels).
+                sent.is_none_or(|(d, c, cov)| *d != n.down || *c != n.counts || *cov != n.covered)
             })
             .collect();
         if changed.is_empty() {
             return;
         }
         for n in &changed {
-            (self.floating.news.water_sent).insert(n.ship, (n.down, n.counts.clone()));
+            let sent = (n.down, n.counts.clone(), n.covered.clone());
+            self.floating.news.water_sent.insert(n.ship, sent);
         }
         self.floating.news.water_sent_count += 1;
         self.tell_guests(ServerMsg::RoomWater {
@@ -122,10 +142,14 @@ impl Server {
         let water: Vec<RoomWaterNews> = (self.floating.water.keys())
             .filter_map(|&id| self.room_water_news(id))
             .collect();
+        let cargo = self.cargo_welcome(guest); // room cargo slice 4: every body's grains, whole
         let Some(v) = self.clients.get_mut(guest) else {
             return;
         };
         for m in maps {
+            v.push_must(m);
+        }
+        if let Some(m) = cargo {
             v.push_must(m);
         }
         if !water.is_empty() {
@@ -169,7 +193,7 @@ mod tests {
                     )),
                     "the local player reads the server"
                 );
-                sent.extend(s.messages_for(guest, &mut |_: sa_net::Channel, _| true));
+                sent.extend(s.messages_for(guest, sa_net::Room::plenty()));
             }
         };
         run(&mut s, 2, &mut sent);

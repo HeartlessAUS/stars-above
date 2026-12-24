@@ -1,0 +1,43 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- ram-packed-crumbs-heap
+//
+// A GUARD FOR HEARTY'S CHOICE (24 Dec, plan G-0058's open question 3): packed crumbs stay FIRM. Crumbs that have packed
+// into dirt are ground, for a ship as for a player walking on them: no keeping them soft for a while, no crushing them
+// back into crumbs. So the tiny ship thrown at 400 px/s into a heap that has packed stops, and the heap stays.
+// Its twin `ram-loose-crumbs` is the same heap and the same throw while the crumbs are still loose: there the ship
+// ploughs on through. Together they replace `ram-crumbs-heap` (I-0161 row 3b's expected failure).
+//
+// WHY 180 ticks after the pour: the heap is asleep by then and 325 of its 447 px have packed. The 122 still loose lie
+// on its surface and edges, in block cells that never reach the 48 px it takes to pack; the ship may fling those.
+// If this script fails because the ship keeps going, a rule has started to soften or crush packed dirt: ask Hearty
+// before changing the numbers.
+#![enable(implicit_some)]
+(
+    title: "A ship thrown into a heap of packed crumbs stops: packed dirt is firm",
+    description: "Hearty's choice for plan G-0058's open question 3: crumbs that have packed into dirt stay firm. The tiny ship thrown at 400 px/s into a 447 px heap that has packed is stopped by it (at most 40 px/s ten ticks later), the packed dirt stays where it is (at least 300 px of it; 325 measured before the throw), no dirt ends up inside the hull, and nothing is made or lost.",
+    scenario: "ship-ram-grains",
+    steps: [
+        Debug(Space(AirDrag(0.0))),
+        Wait(30),
+        Check(OnGround(true)),
+        Select("dirt"), PlaceTool(Pour), Debug(PourRate(600.0)),  // the same pour as ram-loose-crumbs
+        AimStart(-30, -20),
+        Hold(Place), Wait(90), Release(Place),
+        Wait(180),
+        Check(ActiveChunks(min: 0, max: 0)),                  // the heap has settled
+        Check(CountAround(what: Firm("dirt"), dx: -40, dy: -20, rx: 40, ry: 20, min: 300, max: 9999, from: Start)),  // packed
+        Debug(Space(PlaceShip(-8.0, 400.0, 0.0))),
+        Wait(1),
+        Mark("thrown"),
+        Check(BodySpeedX(body: Ship, min: 390, max: 410)),
+        Wait(10),
+        Check(BodySpeedX(body: Ship, min: -100, max: 40)),    // stopped: -14.1 px/s
+        Check(WorldInBody(body: Ship, what: Material("dirt"), min: 0, max: 0)),
+        Wait(60),
+        Check(CountAround(what: Firm("dirt"), dx: -40, dy: -20, rx: 40, ry: 20, min: 300, max: 9999, from: Start)),  // still there
+        Check(WorldInBody(body: Ship, what: Material("dirt"), min: 0, max: 0)),
+        Check(MaterialTotal),
+        Check(MomentumLedger(max_err: 1e-6)),
+        Screenshot("stopped by the packed dirt"),
+    ],
+)

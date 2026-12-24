@@ -1,0 +1,33 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- net-weather-changes      (no window, PASS/FAIL)
+//
+// Spike 1 M4 slice 4b: a guest works out the same weather while it changes. The host picks a heavy storm, changes its
+// mind half-way, picks a drizzle (whose wind is a roll of the dice) and lets go: at every step the guest's own wind is
+// the server's for the same tick, bit for bit. Nothing of the weather is sent but the settings.
+// 60 ticks = 1 second. `clients: 2` = this session hosts and client 1 joins it over renet's in-memory link (M7).
+#![enable(implicit_some)]
+(
+    title: "Weather: a guest has the same weather, also in the middle of a change",
+    description: "Host and guest on storm-hill: calm to heavy storm, called off half-way for a drizzle, then back to auto. The guest's own wind equals the server's at six places each time.",
+    scenario: "storm-hill",
+    clients: 2,
+    steps: [
+        WaitUntilAgree(1800),
+        Debug(Set(key: "weather.force", value: Choice("HeavyStorm"))),
+        Wait(3000),
+        Check(WindAgrees(client: 1)),
+        Debug(Set(key: "weather.force", value: Choice("Drizzle"))),
+        Wait(600),
+        Check(WindAgrees(client: 1)),
+        Wait(6000),
+        Check(Weather(Drizzle)),
+        Check(WindAgrees(client: 1)),
+        Debug(Set(key: "weather.force", value: Choice("Auto"))),
+        Wait(900),
+        Check(WindAgrees(client: 1)),
+        Wait(9000),
+        Check(WindAgrees(client: 1)),
+        Check(MaterialTotal),
+        Check(Suspicious(max: 0)),
+    ],
+)

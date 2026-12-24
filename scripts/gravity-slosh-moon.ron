@@ -15,7 +15,10 @@
         Debug(Gravity(0.16)),
         Wait(28),
         Debug(Floating(FillRoom(ship: 0, room: 2, px: 200))),
-        Debug(Floating(TestPath(SlideRoll(lift_px: 80.0, speed: 300.0, roll_deg: 20.0, period_s: 2.0)))),
+        // WHY 200 px/s and not Earth's 300 (fix run 22): 300 is 70% of the speed that orbits this moon, and what's aboard
+        // weighs half as much there: under `floating.room_water_min_g`, so the water hangs in the hull instead of sloshing.
+        // (It used to weigh the same at any speed.) The roll, which is what makes it lag, is the same.
+        Debug(Floating(TestPath(SlideRoll(lift_px: 80.0, speed: 200.0, roll_deg: 20.0, period_s: 2.0)))),
         Wait(360),                                            // the hover (1 s), the slide, rolling under way
         Mark("rolling"),
         Wait(360),                                            // 3 rolls

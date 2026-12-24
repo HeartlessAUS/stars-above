@@ -1,4 +1,4 @@
-//! The **debug panel** (F5): change how the game feels while you play. Sixteen tabs:
+//! The **debug panel** (F5): change how the game feels while you play. Seventeen tabs:
 //! - **Movement**: gravity, the "Gravity follows" group (gravity everywhere S3: every setting that makes a system
 //!   follow the planet's gravity, in one place), step-up, run and jump speed.
 //! - **Mining**: the block-mining experiment (mode, order, speed, multi-block edge).
@@ -38,6 +38,8 @@
 //!   server (drawing only).
 //! - **Floating** (Spike 1 M3 run 6a, G-0024 F1, `debug_panel/floating_tab.rs`): every floating, walking-aboard,
 //!   flooding, digging and sinking setting in one tab, and what the floating things did last tick.
+//! - **Wind** (Spike 1 M4, `debug_panel/wind_tab.rs`): the weather (auto, or hold one kind), how hard each kind blows,
+//!   gusts, height and shelter, and what blows at you now.
 //!
 //! Every tuning change is sent to the server as a `DebugCmd` message (the same way a host will tune a multiplayer
 //! game), so what you feel is exactly what the server does. The tool choice is yours alone (each player picks their
@@ -75,6 +77,7 @@ mod ship_tab; // M5
 mod space_tab; // Spike 1 M1 run 2
 mod tick_box; // fix run 8 (E-0043): tick boxes with a tick
 mod water_tab; // Spike 1 M2
+mod wind_tab; // Spike 1 M4
 
 /// What this player's buttons do (F5 "Tools" tab). Sent with every input, so the server applies it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -121,8 +124,8 @@ const LABEL_W: f32 = 255.0;
 /// **Floating** tab (15) is appended after Look (append only: every tab keeps its number). Sixteen tabs would need a
 /// fourth row of five (22 px taken from every tab's content), so the rows go back to SIX a row (88 px each, as at
 /// twelve tabs): three rows of 6, 6 and 4, room for M4's Wind (16) and one more. The longest label, "Sand & water",
-/// is 84 px; "Floating" is 56 px.
-const TABS: [&str; 16] = [
+/// is 84 px; "Floating" is 56 px. Spike 1 M4's **Wind** tab (16) makes the rows 6, 6 and 5.
+const TABS: [&str; 17] = [
     "Movement",
     "Mining",
     "Sand & water",
@@ -139,6 +142,7 @@ const TABS: [&str; 16] = [
     "Space",
     "Look",
     "Floating",
+    "Wind",
 ];
 
 /// How many tabs go in each row (three rows since Spike 1 M2; six a row since M3 run 6a's Floating tab).
@@ -250,6 +254,7 @@ pub fn show(
                         preset_action = space_tab::section(ui, &t, stats, &names, &mut cmds);
                     }
                     14 => look_tab::section(ui, settings), // visual bench: window settings, nothing sent
+                    16 => wind_tab::section(ui, &t, session, settings, &mut cmds), // Spike 1 M4
                     _ => floating_tab::section(
                         ui,
                         &t,

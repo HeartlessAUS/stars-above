@@ -1,0 +1,36 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- wind-pushes-nothing      (no window, PASS/FAIL)
+//
+// Spike 1 M4 slice 2, the off-switch: with "wind pushes" on nothing, players on never and flying pixels at 0, a storm
+// moves nothing, and nobody looks at the wind at all.
+#![enable(implicit_some)]
+(
+    title: "With its pushes switched off a storm moves nothing",
+    description: "Spike 1 M4 slice 2: wind-yard in a storm with wind.pushes nothing, wind.players never and wind.particles 0: the planks drop straight down, a jump lands where it began, 0 looks at the wind.",
+    scenario: "wind-yard",
+    steps: [
+        Debug(Set(key: "weather.change_s", value: Float(0.0))),
+        Debug(Set(key: "weather.storm", value: Float(200.0))),
+        Debug(Set(key: "wind.pushes", value: Choice("Nothing"))),
+        Debug(Set(key: "wind.players", value: Choice("Never"))),
+        Debug(Set(key: "wind.particles", value: Float(0.0))),
+        Debug(Set(key: "weather.force", value: Choice("Storm"))),
+        Mark("up"),
+        Wait(24),
+        Check(BodyMovedX(body: Piece(0), min: 0, max: 0)),
+        Hold(Left),
+        Wait(120),
+        Release(Left),
+        Wait(30),
+        Mark("jump"),
+        Hold(Jump),
+        Wait(60),
+        Release(Jump),
+        Wait(60),
+        Check(MovedX(min: 0, max: 0)),
+        Check(WindLooks(max: 0)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+        Check(Suspicious(max: 0)),
+    ],
+)

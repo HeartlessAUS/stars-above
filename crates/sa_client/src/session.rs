@@ -44,7 +44,7 @@ use sa_link::{HostEvent, NetHost, NetJoin};
 
 mod net_play;
 mod net_view;
-pub use net_play::GuestRow;
+pub use net_play::{GuestRow, new_person_key};
 use sa_net::{
     ClientMsg, LocalLink, ParticleDot, PiecePose, PlayerId, PlayerInput, PlayerState, ServerMsg,
 };
@@ -200,6 +200,10 @@ pub struct Session {
     /// G-0037: the simulation thread, when the window's `sim.own_thread` is on and we play alone (`session/sim_play.rs`;
     /// all empty in plain mode, which the harness always uses).
     sim: sim_play::SimSide,
+    /// Spike 1 M4 slice 4: this window's own wind (grass, rain and streaks ask it; `session/wind.rs`).
+    own_wind: wind::OwnWind,
+    /// Fix run 22: grains fast bodies have just cleared, drawn until the bodies are (`session/swept.rs`).
+    swept: swept::Swept,
 }
 
 /// Report key run 2: the look after each tick in [`Session::update_watched`] (the session, the tick's time in µs).
@@ -254,6 +258,7 @@ mod log_notes;
 mod place_watch; // fix run 10b (E-0061): the place key's tool in the gameplay log, detector #11
 // Spike 1 M3 run 4 (D6): ships' rooms and room water as this window knows them (`session/room_view.rs`).
 mod back_view;
+mod bodies_view; // plan G-0045 slice 5: the report's "one kind of body" line
 mod crumbs_view; // background walls part B (G-0039): the collected tally, F3 and report lines
 mod room_view; // background walls (G-0039): F3 and report lines
 pub use room_view::{GuestRooms, ShipRoomMap, water_key};
@@ -261,11 +266,15 @@ pub use room_view::{GuestRooms, ShipRoomMap, water_key};
 // (`session/sim_play.rs`).
 mod sim_play;
 mod sim_thread;
+mod swept; // fix run 22: grains a fast body has cleared but isn't drawn over yet
+mod wind; // Spike 1 M4: the wind at the player (F3, F5, logs), a scenario's starting weather
 pub use saves::{
     LoadReport, SaveOptions, SaveReport, StartPlan, last_save, start_plan, world_name,
 };
 pub use sim_play::{SimThreadOptions, SimThreadStats};
 use sim_thread::ServerRead;
+pub use wind::skip_words;
+pub(crate) use wind::weather_words;
 
 impl Session {
     /// Start with the named scenario. If it can't be loaded, use the built-in default and return the reason.
@@ -364,6 +373,8 @@ impl Session {
             log_notes: Vec::new(),
             place_watch: Default::default(),
             sim: Default::default(),
+            own_wind: Default::default(),
+            swept: Default::default(),
         }
     }
 
@@ -417,6 +428,13 @@ impl Session {
         }
     }
 
+    /// Take the server out and let the rest of the session go (None for a guest). For the server load bench
+    /// (`sa_loadtest`): it builds each planet exactly as the game does, then ticks many servers without any window.
+    pub fn into_server(mut self) -> Option<Server> {
+        self.bring_server_home(); // the simulation thread may be holding it (never in the bench)
+        self.server.map(|s| *s)
+    }
+
     /// The host's end of the link (None unless hosting): the harness connects in-memory guests through it.
     pub fn net_host_mut(&mut self) -> Option<&mut NetHost> {
         self.host.as_deref_mut()
@@ -429,7 +447,7 @@ impl Session {
 
     /// What this session reads from its built-in server (not a guest): the server itself in plain mode, or, while the
     /// simulation thread owns it (G-0037), the copy of its numbers made after the last tick we applied.
-    fn srv(&self) -> Option<&dyn ServerRead> {
+    pub(crate) fn srv(&self) -> Option<&dyn ServerRead> {
         if let Some(s) = self.server.as_deref() {
             return Some(s);
         }
@@ -452,6 +470,10 @@ impl Session {
         // Spike 1 M1 run 2 (C9): the scenario's F5 preset first, so the scenario's own gravity still wins.
         let preset_problem = self.use_scenario_preset(&mut server, &scenario);
         server.tuning.planet_g = scenario_gravity(scenario.gravity); // the planet's own gravity
+        server
+            .tuning
+            .weather
+            .start_with(wind::scenario_weather(scenario.weather)); // Spike 1 M4: no line = calm
         for st in &scenario.structures {
             let (x0, y0, x1, y1) = st.rect_px();
             let (ox, oy) = self.origin;
@@ -508,10 +530,17 @@ impl Session {
             materials: self.materials.to_ron(),
         });
         self.players.clear();
+        self.others.clear(); // HS-0: only `PlayerLeft` takes someone out, and this world never says it of the old one's
         // Guests already connected start again on the new world: a fresh Welcome each. A guest the world was saved
         // with comes back where it was; anyone else appears by the host. Saved players with nobody connected for
         // them (a guest who has since left) are taken out, so no empty body stands in the world.
         let start = self.start_position();
+        // HS-0: a guest who stays may have another number in this world: theirs in its list, or a new one.
+        if let Some(host) = self.host.as_deref_mut() {
+            std::mem::swap(&mut host.people, &mut server.people);
+            host.renumber();
+            std::mem::swap(&mut host.people, &mut server.people);
+        }
         let connected: Vec<PlayerId> = self.host.as_deref().map_or(Vec::new(), |h| h.players());
         let stale: Vec<PlayerId> = (server.players().iter().map(|p| p.id))
             .filter(|&id| id != ME && !connected.contains(&id))
@@ -775,6 +804,7 @@ impl Session {
         for m in server.tick() {
             self.link.send_to_client(m);
         }
+        server.post_mail(); // HS-0: what left the planet goes into the outbox folder, after the tick
         self.host_send();
         recording::after_tick(
             &mut self.recorder,
@@ -795,7 +825,9 @@ impl Session {
             return;
         };
         host.set_max_players(server.tuning.net.max_players);
+        std::mem::swap(&mut host.people, &mut server.people); // HS-0: the world's list of whose number is whose
         host.update(sa_link::TICK);
+        std::mem::swap(&mut host.people, &mut server.people);
         while let Some(event) = host.poll() {
             match event {
                 HostEvent::Joined(id) => {
@@ -822,15 +854,15 @@ impl Session {
         }
     }
 
-    /// Hosting: each guest's messages for this tick, inside its byte budget, onto its link. The outbox asks the link
-    /// before each world message (renet disconnects a guest whose reliable channel overflows).
+    /// Hosting: each guest's messages for this tick, inside its byte budget and the room its link has left, onto its link
+    /// (renet disconnects a guest whose reliable channel overflows).
     fn host_send(&mut self) {
         let (Some(host), Some(server)) = (self.host.as_deref_mut(), self.server.as_deref_mut())
         else {
             return;
         };
         for id in host.players() {
-            let msgs = server.messages_for(id, &mut |ch, bytes| host.can_send(id, ch, bytes));
+            let msgs = server.messages_for(id, host.room(id)); // HS-0: the room left, as two numbers
             for m in &msgs {
                 host.send(id, m);
             }
@@ -841,7 +873,12 @@ impl Session {
     /// Apply one message from the server to our copy.
     fn receive(&mut self, m: ServerMsg) {
         // Chunks (M7): whole and packed, or an XOR delta on top of our copy.
+        // Fix run 22 (`session/swept.rs`): beside a fast body, the grains this news takes away are remembered.
+        let old = swept::chunk_of(&m).and_then(|c| self.before_chunk(c));
         if let Some((cx, cy)) = sa_server::apply_chunk(&mut self.world, &m) {
+            if let Some(old) = old {
+                self.after_chunk((cx, cy), &old);
+            }
             self.redraw.insert((cx, cy));
             // Edges are shaded by the pixel above/below, so the chunks above and below may look different.
             self.redraw.insert((cx, cy - 1));
@@ -852,9 +889,12 @@ impl Session {
         match m {
             ServerMsg::Players { tick, players } => {
                 self.last_tick = tick;
+                self.swept.on_tick(tick);
                 let params = self.tuning().water.spring_params();
                 (self.waves).on_players_tick(&self.world, &self.materials, tick, params); // D3: no frozen ripples
-                self.others.arrived(tick, &players, self.me_id);
+                // HS-0: whoever isn't in here is only not due; `PlayerLeft` says who has gone.
+                let width = self.world.size().width_px() as f64;
+                let players = self.others.arrived(tick, players, self.me_id, width);
                 if let Some(me) = players.iter().find(|p| p.id == self.me_id) {
                     // A guest's first sight of itself since the Welcome (M7 step C): no blending from the spot it
                     // was given before it knew (0, 0), and a new generation so the window puts its camera here.
@@ -866,7 +906,7 @@ impl Session {
                         self.generation += 1;
                     }
                 }
-                self.players = players.into_iter().map(|p| (p.id, p)).collect();
+                self.players.extend(players.into_iter().map(|p| (p.id, p)));
             }
             ServerMsg::PieceAdded {
                 id,
@@ -901,10 +941,16 @@ impl Session {
             }
             ServerMsg::PieceRemoved { id } => {
                 self.pieces.remove(&id);
+                // Room cargo slice 4: a guest forgets the rooms, water and cargo of a piece that went.
+                if let Some(g) = self.guest.as_mut() {
+                    g.rooms.retain(|r| r != id);
+                }
             }
             ServerMsg::Welcome(w) => self.welcome(*w),
-            ServerMsg::PlayerLeft { id } => {
-                self.players.remove(&id);
+            ServerMsg::PlayerLeft { id, tick } => {
+                if self.others.left(id, tick) {
+                    self.players.remove(&id);
+                }
             }
             ServerMsg::Bye(why) => {
                 if let Some(g) = self.guest.as_deref_mut() {
@@ -929,6 +975,7 @@ impl Session {
             | ServerMsg::ShipRooms { .. }
             | ServerMsg::ShipBack { .. } // background walls (G-0039): a ship's mined back wall
             | ServerMsg::Collected(_) // part B: our own collected tally
+            | ServerMsg::RoomCargo { .. } // room cargo slice 4: the grains in bodies' rooms
             | ServerMsg::RoomWater { .. }) => self.guest_extra(m),
             // PlayerJoined: the new player shows up in the next `Players`. Chunk messages were applied above.
             _ => {}

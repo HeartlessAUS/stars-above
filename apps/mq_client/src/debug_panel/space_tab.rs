@@ -230,8 +230,13 @@ fn stats_rows(ui: &mut Ui, k: SpaceStats) {
     ui.label(
         None,
         &format!(
-            "driftmail sent {} ({} px), kept frozen {} | ticks at top speed {}",
-            k.exported, k.exported_px, k.driftmail_kept, k.top_speed_ticks
+            "driftmail sent {} ({} px), in the out-tray {}{}, kept frozen {} | ticks at top speed {}",
+            k.exported,
+            k.exported_px,
+            k.mail_waiting,
+            if k.mail_stuck { " (the disk says no)" } else { "" },
+            k.driftmail_kept,
+            k.top_speed_ticks
         ),
     );
 }

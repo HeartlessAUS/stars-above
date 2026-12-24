@@ -24,6 +24,12 @@ LINES = [
     "drop_block 8 stone", "swim up 20", "board", "wait 30", "fly to mars", "wait 9999", "report smoke test: the red button",
     "reset", "view",
 ]
+# Stage 1b, `--hull`: walk onto the harbour boat and dig its hull below the waterline; the views should show the dig
+# ("digging into ship", "stopped digging a ship: N px dug out") and the boat's rooms' water growing.
+HULL_LINES = [
+    "view", "label hull proof", "walk_to -175", "view", "dig_hull", "wait 120", "view", "dig_hull", "wait 240",
+    "view", "dig_hull", "wait 600", "view", "wait 600", "view",
+]
 
 
 def main(argv=None):
@@ -31,7 +37,9 @@ def main(argv=None):
     p.add_argument("--port", type=int, default=7810)
     p.add_argument("--focus", default="harbour")
     p.add_argument("--exe", default="target/agent/play/stars-above-mq.exe")
+    p.add_argument("--hull", action="store_true", help="stage 1b: the dig_hull proof instead of one of each line")
     args = p.parse_args(argv)
+    lines = HULL_LINES if args.hull else LINES
     _, scenario, gravity = dumby.read_focus(args.focus)
     project = dumby.PROJECT
     night = game.night_folder(project, dt.date.today().isoformat())
@@ -45,10 +53,12 @@ def main(argv=None):
     window = None
     try:
         window = game.Window(args.port)
-        for line in LINES:
+        for line in lines:
             t = time.time()
             reply = window.send(line)
             print(f"{line!r:40} -> {reply[0] if reply else '(nothing)'}  [{time.time() - t:.1f} s]")
+            if args.hull and line in ("view", "dig_hull") and reply:
+                print("    " + "\n    ".join(r for r in reply[1:] if r.startswith(("you:", "near:", "last events"))))
         print("\nlast view:\n" + "\n".join(reply[1:]))
     finally:
         dumby.finish(window, proc)

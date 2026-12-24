@@ -44,3 +44,19 @@ fn the_v1_fixture_loads_with_every_section() {
     assert_eq!(file.sim.tick, 20);
     assert!(file.tuning_ron.contains("planet_g"));
 }
+
+/// Fix run 16 (E-0079): every committed save from before the `loose` section loads, with an empty loose-piece list
+/// and no warning (the list is optional: a save without it is simply an older save).
+#[test]
+fn saves_from_before_the_loose_section_load_with_an_empty_list() {
+    for name in [
+        "v1-drop-lab.sav",
+        "f1-pieces3-sim2-ships1-ship-pad.sav",
+        "f2-sky-lab.sav",
+        "f3-float-boat-flooding.sav",
+    ] {
+        let (file, warnings) = SaveFile::from_bytes(&fixture(name)).expect(name);
+        assert!(warnings.is_empty(), "{name}: {warnings:?}");
+        assert!(file.loose.is_empty(), "{name}");
+    }
+}

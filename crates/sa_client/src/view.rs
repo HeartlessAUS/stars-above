@@ -204,6 +204,23 @@ fn crumb_shade(cell: u8, wx: i64, wy: i64) -> i32 {
         }
 }
 
+/// The colour a loose grain `cell` at world pixel (`wx`, `wy`) is drawn in, for one the world no longer has (fix run 22,
+/// `session/swept.rs`): the same tint, grain and crumb speckle as [`pixel_colour`]'s, and its light top edge when there
+/// was nothing on it (`open_above`).
+pub fn grain_colour(
+    materials: &MaterialTable,
+    cell: u8,
+    (wx, wy): (i64, i64),
+    open_above: bool,
+) -> [u8; 3] {
+    let block_tint =
+        (hash01(11, wx.div_euclid(BLOCK_PX), wy.div_euclid(BLOCK_PX)) * 13.0) as i32 - 6;
+    let grain = (hash01(22, wx, wy) * 17.0) as i32 - 8;
+    let edge = if open_above { 28 } else { 0 };
+    let d = block_tint + grain + edge + crumb_shade(cell, wx, wy);
+    (materials.colour(Material::from_u8(cell))).map(|c| (c as i32 + d).clamp(0, 255) as u8)
+}
+
 /// [`pixel_colour`] with back walls drawn at `back_shade` (0..1 of the material's brightness).
 ///
 /// An empty pixel (air) shows what is behind it: its back wall, darker and with the same per-block tint and grain as
@@ -218,20 +235,31 @@ pub fn pixel_colour_shaded(
     height_px: i64,
     back_shade: f64,
 ) -> [u8; 3] {
+    colour_unless_sky(world, materials, (wx, wy), ground, back_shade)
+        .unwrap_or_else(|| sky(wy, height_px))
+}
+
+/// [`pixel_colour_shaded`], or None where nothing hides the sky. Spike 1 M4 slice 4: the world's pictures are
+/// see-through there and the window draws the sky behind them, so a storm can darken it without a single picture
+/// being made again.
+fn colour_unless_sky(
+    world: &World,
+    materials: &MaterialTable,
+    (wx, wy): (i64, i64),
+    ground: i64,
+    back_shade: f64,
+) -> Option<[u8; 3]> {
     let cell = world.get_cell(wx, wy);
     let m = Material::from_u8(cell);
     if m == Material::Air {
         let back = world.back_cell(wx, wy);
         if back != 0 {
-            return back_colour(materials, back, wx, wy, back_shade);
+            return Some(back_colour(materials, back, wx, wy, back_shade));
         }
         // No back wall: the sky shows through (the old "cave darkness" only for a world with no back walls at all,
         // so test benches made without generation look as before).
-        return if wy < ground || !world.natural_back().top.is_empty() {
-            sky(wy, height_px)
-        } else {
-            [30, 24, 22]
-        };
+        let sky_shows = wy < ground || !world.natural_back().top.is_empty();
+        return (!sky_shows).then_some([30, 24, 22]);
     }
     let [r, g, b] = materials.colour(m);
     let liquid = materials.kind(cell) == Behaviour::Liquid;
@@ -258,7 +286,7 @@ pub fn pixel_colour_shaded(
     };
     let d = block_tint + grain + edge + crumb;
     let shade = |c: u8| (c as i32 + d).clamp(0, 255) as u8;
-    [shade(r), shade(g), shade(b)]
+    Some([shade(r), shade(g), shade(b)])
 }
 
 /// The colour of a back wall pixel (background byte `back`, not 0): its material's colour with the same per-block
@@ -276,7 +304,7 @@ pub fn back_colour(materials: &MaterialTable, back: u8, wx: i64, wy: i64, shade:
     [f(r), f(g), f(b)]
 }
 
-/// [`chunk_rgba`] with back walls at `back_shade` (setting `look.background_shade`).
+/// [`chunk_rgba`] with back walls at `back_shade` (setting `look.background_shade`). See-through where only the sky is.
 pub fn chunk_rgba_shaded(
     world: &World,
     surface: &[i64],
@@ -286,22 +314,22 @@ pub fn chunk_rgba_shaded(
 ) -> Vec<u8> {
     let n = CHUNK_PX as usize;
     let mut data = vec![0u8; n * n * 4];
-    let height_px = world.size().height_px();
     for px in 0..CHUNK_PX {
         let wx = cx * CHUNK_PX + px;
         let ground = surface[wx as usize];
         for py in 0..CHUNK_PX {
             let wy = cy * CHUNK_PX + py;
             let i = (py as usize * n + px as usize) * 4;
-            let c = pixel_colour_shaded(world, materials, wx, wy, ground, height_px, back_shade);
-            data[i..i + 3].copy_from_slice(&c);
-            data[i + 3] = 255;
+            if let Some(c) = colour_unless_sky(world, materials, (wx, wy), ground, back_shade) {
+                data[i..i + 3].copy_from_slice(&c);
+                data[i + 3] = 255;
+            }
         }
     }
     data
 }
 
-/// [`tile_rgba`] with back walls at `back_shade` (setting `look.background_shade`).
+/// [`tile_rgba`] with back walls at `back_shade` (setting `look.background_shade`). See-through where only the sky is.
 pub fn tile_rgba_shaded(
     world: &World,
     surface: &[i64],
@@ -311,16 +339,16 @@ pub fn tile_rgba_shaded(
 ) -> Vec<u8> {
     let n = TILE_PX as usize;
     let mut data = vec![0u8; n * n * 4];
-    let height_px = world.size().height_px();
     for px in 0..TILE_PX {
         let wx = tx * TILE_PX + px;
         let ground = surface[wx as usize];
         for py in 0..TILE_PX {
             let wy = ty * TILE_PX + py;
             let i = (py as usize * n + px as usize) * 4;
-            let c = pixel_colour_shaded(world, materials, wx, wy, ground, height_px, back_shade);
-            data[i..i + 3].copy_from_slice(&c);
-            data[i + 3] = 255;
+            if let Some(c) = colour_unless_sky(world, materials, (wx, wy), ground, back_shade) {
+                data[i..i + 3].copy_from_slice(&c);
+                data[i + 3] = 255;
+            }
         }
     }
     data
@@ -363,6 +391,39 @@ mod tests {
         let i = (3 * 64 + 3) * 4;
         let colour = pixel_colour(&w, &table, 3, -61, 0, w.size().height_px());
         assert_eq!(rgba[i..i + 3], colour, "shaded as on the planet");
+    }
+
+    /// Slice 4 of the wind milestone: a planet picture is see-through exactly where nothing hides the sky (and what it
+    /// shows elsewhere is the pixel's own colour), so the sky drawn behind it can darken in a storm.
+    #[test]
+    fn a_planet_picture_is_see_through_where_the_sky_shows() {
+        let size = WorldSize {
+            chunks_x: 16,
+            chunks_y: 8,
+        };
+        let world = generate(3, size);
+        let surface: Vec<i64> = (0..size.width_px()).map(|x| world.surface_y(x)).collect();
+        let table = MaterialTable::builtin();
+        let (cx, h) = (5, size.height_px());
+        let cy = surface[(cx * CHUNK_PX) as usize] / CHUNK_PX; // the chunk with the ground line in it
+        let rgba = chunk_rgba(&world, &surface, &table, cx, cy);
+        let (mut clear, mut opaque) = (0, 0);
+        for (i, px) in rgba.as_chunks::<4>().0.iter().enumerate() {
+            let (x, y) = (cx * CHUNK_PX + i as i64 % 64, cy * CHUNK_PX + i as i64 / 64);
+            let open = world.get_cell(x, y) == 0 && world.back_cell(x, y) == 0;
+            assert_eq!(px[3], if open { 0 } else { 255 }, "({x}, {y})");
+            if open {
+                clear += 1;
+            } else {
+                let colour = pixel_colour(&world, &table, x, y, surface[x as usize], h);
+                assert_eq!(px[..3], colour, "({x}, {y})");
+                opaque += 1;
+            }
+        }
+        assert!(
+            clear > 100 && opaque > 100,
+            "{clear} clear, {opaque} opaque"
+        );
     }
 
     #[test]

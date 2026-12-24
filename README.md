@@ -11,8 +11,10 @@ Crumble") built one small planet that wraps around (walk far enough and you're b
 and water, structures that crumble into physics pieces and settle back into pixels, a tiny ship with a crate in its
 hold, saves, and a second player over the network on one PC. Spike 1 so far adds flying up through a thinning
 atmosphere into orbit (three flight models to compare), the sky as real buildable world, water that levels and waves,
-wood that floats and boats that right themselves, walking aboard a moving ship, and a recorder that replays a play
-session tick for tick. Still to come in Spike 1: flooding, wind and sails. Then **Spike 2** (procedural everything).
+wood that floats, boats that right themselves, flood and sink, cargo and water that move about inside ships, walking
+aboard a moving ship, weather with wind that pushes what it should (drizzle to heavy storms, grass that bends, shelter
+behind walls), a load test for hosted servers, and a recorder that replays a play session tick for tick. Still to come
+in Spike 1: wind on water and sand, then sails. After that, **Spike 2**: a whole star system to fly around in.
 Single-player first, built so co-op and hosted servers can be switched on later.
 
 ## Try it
@@ -24,7 +26,7 @@ Windows, with Rust installed ([rustup.rs](https://rustup.rs)).
    By the ship's seat, **E** gets in and out; **W** fires the thruster, **A/D** tilt.
 
 All keys can be changed in `settings.ron`. F3 shows what the game is doing, F5 opens the debug panel (every tuning
-number, live), F6 shows which pixels are holding each other up, Tab opens the physics lab. Your world saves when you
+number, live), F6 shows which pixels are holding each other up. Your world saves when you
 quit (Esc) and comes back next time; `run.cmd --new` starts fresh. F5 → Network → "Open a second window" starts a
 second player.
 
@@ -32,10 +34,10 @@ second player.
 [![checks](https://github.com/HeartlessAUS/stars-above/actions/workflows/checks.yml/badge.svg)](https://github.com/HeartlessAUS/stars-above/actions/workflows/checks.yml)
 Every push runs all of the below on Windows (and on Linux for information) through GitHub Actions
 (`.github/workflows/checks.yml`).
-- `cargo test --workspace`: unit and property tests (about 750).
-- `cargo run -p sa_harness -- --all`: **158 scripted play-throughs** in `scripts/` (walk, dig, collapse, swim, fly to
-  orbit, float, save and load, two players). Each one plays the real game without a window and checks what happened, e.g.
-  "nothing made or lost", "the crate stayed in the hold", "the guest saw the same world".
+- `cargo test --workspace`: unit and property tests (about 1,500).
+- `cargo run -p sa_harness -- --all`: **383 scripted play-throughs** in `scripts/` (walk, dig, collapse, swim, fly to
+  orbit, float, flood, storms, save and load, two players). Each one plays the real game without a window and checks what
+  happened, e.g. "nothing made or lost", "the crate stayed in the hold", "the guest saw the same world".
 - `--record --verify-replay` records every script and replays it tick for tick; `--replay <folder>` replays one
   recording.
 - `--agent --script <name>` plays a script in a real window and saves screenshots; `bench/speed/` measures frame
@@ -54,6 +56,7 @@ through the server, so multiplayer is the same code. See [`docs/architecture.md`
 | `crates/sa_net`, `sa_link`, `sa_client` | the messages, the connection, the client's copy of the world |
 | `crates/sa_save`, `sa_settings`, `sa_scenarios` | save files, settings, test rooms |
 | `crates/sa_harness` | the scripted play-throughs |
+| `crates/sa_loadtest` | the load test: many planets and players on one server |
 | `apps/mq_client` | the macroquad window: drawing, input, debug panel |
 | `data/`, `scenarios/`, `scripts/` | materials, test rooms, test scripts (all plain text, `.ron`) |
 

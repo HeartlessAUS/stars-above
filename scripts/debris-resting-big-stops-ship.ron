@@ -1,0 +1,32 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- debris-resting-big-stops-ship
+//
+// Idea I-0161 row 3c, run 2 slice S2 (Hearty's N-0052: "bigger size can stop the ship moving, basically"). Scenario
+// ship-ram-debris: the big stone block (6 x 6 blocks, 93 kg, twice the ship) has fallen and settled at px 160..208. It is
+// 36 blocks, more than `bodies.knock_max_blocks` (16), so as the game comes it is landscape by now and stops a ship like
+// any rock. Here the setting is raised to 64, so it is remembered as debris: the ship, thrown at 800 px/s over your head,
+// knocks it loose, and is stopped by its weight all the same, with the block pushed on.
+//
+// Before S2 there was no knocking loose (`KnockedLoose` 0) and the block didn't move.
+#![enable(implicit_some)]
+(
+    title: "A settled block twice the ship's weight comes loose but stops the ship",
+    description: "I-0161 row 3c: with the size limit raised, a ship thrown at 800 px/s into a settled 93 kg stone block knocks it loose; the ship keeps at most 15% of its speed and the block is pushed the way the ship was going.",
+    scenario: "ship-ram-debris",
+    steps: [
+        Debug(Set(key: "bodies.knock_max_blocks", value: Int(64))),
+        Debug(Space(AirDrag(0.0))),
+        Wait(240),                                            // both blocks have landed (and settled)
+        Check(BodyIsPiece(body: Piece(1), piece: false)),
+        Check(CountAround(what: Material("stone"), dx: 184, dy: -24, rx: 24, ry: 24, min: 2280, max: 2360, from: Start)),  // the block (2,292 px: it chipped as it landed) and a row of floor
+        Debug(Space(PlaceShip(40.0, 800.0, 0.0))),
+        Wait(1),
+        Mark("thrown"),
+        Wait(30),
+        Check(KnockedLoose(min: 1, max: 1)),
+        Check(BodySpeedX(body: Ship, min: -400, max: 120)),   // 45 (of 800)
+        Check(CountAround(what: Material("stone"), dx: 163, dy: -24, rx: 3, ry: 24, min: 0, max: 40, from: Start)),  // its left edge has moved on
+        Screenshot("stopped by a big settled block"),
+        Check(MaterialTotal),
+    ],
+)

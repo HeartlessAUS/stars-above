@@ -1,0 +1,46 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. AimStart(x, y) is measured from the scenario's start corner, y DOWN. Run it:
+//   cargo run -p sa_harness -- dig-debris-body            (no window, prints PASS/FAIL)
+//
+// Plan G-0045 slice 4 (pass criterion 7): dig a block out of a body that isn't a ship and has no rooms. In float-lab
+// the 2 x 2 block planks chunk (loose piece 0) floats about 70% under, 64..80 px right of the start. You step to the
+// quay's edge and dig the block under your aim (in the chunk's own block grid) until a block's worth (64 px) is out.
+// Its pixels drop as mining crumbs where they were cut, as the ground's do, the crumbs near the dig rumble, it is still
+// a floating body, and nothing is made or lost (the ledger nets to 0: every dug pixel is a crumb in the world now).
+// WHY 64..72 px and not exactly 64: the chunk turns as its first block goes (an L of three blocks floats lopsided),
+// so the cut that finishes the block can take a few pixels of the next one (measured 67-71 over six aim points). The
+// exact "one block = 64 px, nothing else" is proven on a body that holds still: the unit test
+// `a_player_digs_exactly_one_block_out_of_a_debris_slab` (`floating/body_dig.rs`).
+// Fail-first: with `--body-model today` only ships can be dug, so the dig does nothing to the chunk (`BodyDugPx` 0).
+#![enable(implicit_some)]
+(
+    title: "Dig a block out of a floating chunk that isn't a ship: its pixels drop as crumbs",
+    description: "Plan G-0045 slice 4: in float-lab, step to the quay's edge and dig the floating planks chunk (no rooms, not a ship) until a block's worth is out. Its pixels drop as crumbs where they were cut (as digging the ground does), the crumbs near the dig rumble, it stays a floating body, and nothing is made or lost. Fails with --body-model today (only ships can be dug).",
+    scenario: "float-lab",
+    steps: [
+        Wait(300),                                            // the planks drop in and calm down (5 s)
+        Hold(Right), Wait(14), Release(Right),                // to the quay's edge, within reach of the chunk
+        Wait(30),
+        Check(BodyPixels(body: Piece(0), min: 256, max: 256)),
+        Mark("dig"),
+        AimStart(68, 15),                                     // a block of the chunk, near its top
+        Hold(Dig),
+        WaitUntil(BodyDugPx(min: 64, max: 99999), 180),       // a block's worth is out (planks mine fast)
+        Release(Dig),
+        Wait(10),
+        Screenshot("a block dug out of the floating planks"),
+        Check(BodyDugPx(min: 64, max: 72)),                   // one block, plus at most a few pixels (see the top)
+        Check(BodyPixels(body: Piece(0), min: 184, max: 192)),
+        Check(BodyDigCrumbs(min: 60, max: 72)),               // nearly every dug pixel found a cell for its crumb
+        Check(CrumbsRumbled(min: 1, max: 99999)),             // the crumbs near the dig shuffled, as on the ground
+        Check(CrumbsRumbled(strays: true, min: 0, max: 0)),
+        Check(BodiesDugAway(min: 0, max: 0)),
+        Check(BodyIsPiece(body: Piece(0), piece: true)),      // still a body
+        Wait(300),
+        Check(BodySunk(body: Piece(0), sunk: false)),         // still floating
+        Check(FlightLogged("dug into a body that isn't a ship")), // bug reports see it (N-0036)
+        Check(Suspicious(max: 0)),
+        Check(MaterialTotal),
+        Check(WaterTotal),
+    ],
+)

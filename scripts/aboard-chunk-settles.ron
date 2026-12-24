@@ -1,0 +1,37 @@
+// Plan G-0045 slice 3 (pass criterion 6, the hand-back): aboard a chunk until it settles back into blocks, then back
+// on the planet in the same tick, where you stood. Fail-first: with `--body-model today` you're never aboard, so
+// nothing hands you back (`BodyHandBack` 0) and you never boarded (`BoardedBodies` 0).
+// Measured (22 Dec, by shape): the slab settles about 80 ticks after the neck breaks; the hand-back moved the player
+// 0.000 px (a transfer keeps the world spot; settling keeps the blocks out of the player's box).
+// Deviation from the plan (which named tilt-lab's slope): tilt-lab's slab is one block thick, below the 2 x 2 size,
+// and a slab on any ramp steep enough to slide (pieces' friction 0.7) tumbled end over end in the probes, so the
+// ledge lab's slab tips onto a gentle ramp and rests instead.
+#![enable(implicit_some)]
+(
+    title: "Aboard a chunk until it settles: handed back to the ground where you stand",
+    description: "Plan G-0045 slice 3: the ledge lab's slab breaks off with you on it and tips onto the ramp. When it has rested long enough it settles back into blocks; you are handed back to the planet in that same tick, your spot moving under half a pixel, never inside solid ground, standing on the settled slab. Nothing made or lost once the digging stops. Fails with --body-model today (never aboard, so never handed back).",
+    scenario: "ledge-lab",
+    steps: [
+        Debug(Set(key: "mining.drops_crumbs", value: Bool(false))),
+        Wait(60),
+        AimStart(-4, -132),                           // the neck under the slab's left end
+        Hold(Dig),
+        WaitUntil(BrokenOff(min: 1, max: 1), 240),
+        Release(Dig),
+        Mark("aboard"),
+        WaitUntil(Settled(min: 1, max: 1), 600),      // the slab comes to rest and settles into blocks
+        Check(BoardedBodies(min: 1, max: 1)),         // aboard it from the tick after it broke off
+        Check(BodyHandBack(min: 1, max: 1, max_jump_px: 0.5)), // handed back in the settling tick itself
+        Check(FlightLogged("the body you were aboard settled into blocks")), // bug reports see it (N-0036)
+        Mark("back on the planet"),
+        Wait(30),
+        Screenshot("handed back onto the settled slab"),
+        Check(BodyHandBack(min: 0, max: 0, max_jump_px: 0.5)),
+        Check(AboardShare(min_pct: 0, max_pct: 0)),
+        Check(OnGround(true)),
+        Check(InsideSolid(false)),
+        Check(NeverInsideSolid),
+        Check(Pieces(min: 0, max: 0)),
+        Check(Suspicious(max: 0)),
+    ],
+)

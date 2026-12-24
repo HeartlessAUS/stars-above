@@ -1,0 +1,31 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- collect-cargo      (no window, PASS/FAIL)
+//
+// Room cargo slice 2 (plan G-0056): cargo is collected like ground crumbs. 300 px of dirt crumbs lie in cargo-lab's
+// cabin; you walk in from the bow deck. Within `crumbs.collect_radius_px` of you there are more than a block's worth
+// (`crumbs.collect_px`, 64), so whole blocks' worth are pulled into you as hauls and banked in your tally, through the
+// existing haul path (the ledger's collected line: MaterialTotal stays exact). Fail-first: before slice 2 (or with
+// `cargo.collect` off) none are taken.
+#![enable(implicit_some)]
+(
+    title: "Walking into a cabin with crumbs on its floor collects them (room cargo)",
+    description: "Room cargo slice 2 (plan G-0056): 300 px of dirt crumbs in cargo-lab's cabin; you walk in from the bow deck and jump onto them: whole blocks' worth (64 px each) are collected through the ground's haul path; the cabin ends with fewer than 300; nothing made or lost.",
+    scenario: "cargo-lab",
+    steps: [
+        Wait(600),
+        Debug(Floating(FillCargo(ship: 0, room: 1, grain: DirtCrumbs, px: 300))),
+        Debug(Floating(PutOnDeck(ship: 0, u: -44.0))),
+        Wait(60),
+        Mark("walk"),
+        Hold(Right), WaitUntil(MovedX(min: 16, max: 9999), 60),   // up to the doorway
+        Hold(Jump), Wait(8), Release(Jump),                        // up onto the crumbs
+        WaitUntil(MovedX(min: 42, max: 9999), 60), Release(Right), // the cabin's middle
+        Wait(240),
+        // Measured 23 Dec (slice 2): 256 collected (4 blocks' worth), 44 left (under a block's worth: they stay).
+        Check(CargoTaken(min: 192, max: 300)),
+        Check(BodyCargo(body: Ship, room: 1, min: 0, max: 108)),
+        Check(CargoMisplaced(max: 0)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

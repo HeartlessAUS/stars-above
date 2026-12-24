@@ -191,6 +191,23 @@ fn depth_of(id: u32, info: &FloatInfo, weight_kg: f64) -> Option<DepthOff> {
 /// rock, sand, crumbs, anything but air and liquid? The body's own pixels aren't world pixels, so only what's round
 /// it counts.
 fn touches_world(footprint: &[(i64, i64)], world: &World, table: &MaterialTable) -> bool {
+    // M3 close-out (P1 speed): the world is read through a `CellCursor` (the last chunk remembered), the same bytes
+    // as `World::get_cell`; "any pixel touches" doesn't depend on the order. `touches_world_old` (kept for the test)
+    // is the pixel-by-pixel version.
+    let mut cells = super::column_read::CellCursor::new(world);
+    footprint.iter().any(|&(x, y)| {
+        [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)]
+            .into_iter()
+            .any(|(nx, ny)| {
+                let c = cells.get(nx, ny);
+                c != 0 && table.kind(c) != Behaviour::Liquid
+            })
+    })
+}
+
+/// The pixel-by-pixel [`touches_world`] (gravity S1), kept for the test that the cursor version agrees.
+#[cfg(test)]
+fn touches_world_old(footprint: &[(i64, i64)], world: &World, table: &MaterialTable) -> bool {
     footprint.iter().any(|&(x, y)| {
         [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)]
             .into_iter()
@@ -310,5 +327,46 @@ mod tests {
             "across the seam"
         );
         assert!(!touches_box(boat, (120, 20, 136, 47), 1000), "3 px above");
+    }
+
+    /// M3 close-out (P1 speed): the cursor `touches_world` answers as the pixel-by-pixel one for blobs all over a
+    /// world with sand, stone, water and gaps in it, across the wrap seam too; both answers come up often.
+    #[test]
+    fn the_cursor_touches_world_matches_the_pixel_read() {
+        use sa_world::Material;
+        let t = MaterialTable::builtin();
+        let mut w = crate::tests::flat_world();
+        let width = w.size().width_px();
+        let mut s: u64 = 3;
+        let mut next = |n: u64| {
+            s = s
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (s >> 33) % n
+        };
+        for x in 0..width {
+            let y = 60 + next(140) as i64;
+            let m = [Material::Water, Material::Sand, Material::Stone][next(3) as usize];
+            w.set(x, y, m);
+        }
+        let (mut yes, mut no) = (0, 0);
+        for _ in 0..500 {
+            let (x0, y0) = (next(width as u64 + 60) as i64 - 30, 40 + next(150) as i64);
+            let (bw, bh) = (1 + next(30) as i64, 1 + next(12) as i64);
+            let blob: Vec<(i64, i64)> = (0..bh)
+                .flat_map(|dy| (0..bw).map(move |dx| (x0 + dx, y0 + dy)))
+                .collect();
+            let new = touches_world(&blob, &w, &t);
+            assert_eq!(
+                new,
+                touches_world_old(&blob, &w, &t),
+                "blob at ({x0}, {y0})"
+            );
+            if new { yes += 1 } else { no += 1 }
+        }
+        assert!(
+            yes > 50 && no > 50,
+            "both answers tested ({yes} yes, {no} no)"
+        );
     }
 }

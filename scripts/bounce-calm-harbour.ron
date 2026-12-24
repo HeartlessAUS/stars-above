@@ -1,0 +1,24 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- bounce-calm-harbour
+//
+// Run 2 slice S2 of the ship tests: bodies bounce off each other only when they meet fast (`bodies.bounce_speed`, 120
+// px/s), so nothing at rest rattles. The harbour's blocks land on each other in the first seconds (those are real hits),
+// then the moored boat bobs with its crates and pieces beside it for 20 s: not one more fast meeting, and nothing is
+// knocked loose.
+#![enable(implicit_some)]
+(
+    title: "Harbour: moored boats and resting pieces never bounce",
+    description: "Run 2 slice S2: once the harbour's drops have landed, no two bodies meet fast enough to bounce for 20 s, and nothing settled is knocked loose.",
+    scenario: "harbour",
+    steps: [
+        Mark("start"),
+        Wait(600),                                            // the drops land, the boats settle (10 s)
+        Mark("calm"),
+        Wait(1200),
+        Check(FastMeetings(max: 0)),
+        Check(KnockedLoose(min: 0, max: 0)),
+        Check(Suspicious(max: 0)),
+        Check(MaterialTotal),
+        Check(WaterTotal),
+    ],
+)

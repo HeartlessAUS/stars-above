@@ -31,7 +31,7 @@ use sa_settings::{Settings, Value};
 /// The world's "follows gravity" rows shown in the group, in order: first the boats' model (real or arcade), then
 /// the on/off laws gravity everywhere added (S1, S2), then the older rows that already followed gravity before it.
 /// A test checks every `Follows::Setting` row of the law table is here (or is [`DETECTORS_KEY`]).
-pub(crate) const WORLD_ROWS: [&str; 8] = [
+pub(crate) const WORLD_ROWS: [&str; 9] = [
     "floating.gravity_model",
     "floating.drag_follows_gravity",
     "floating.slosh_follows_gravity",
@@ -40,6 +40,7 @@ pub(crate) const WORLD_ROWS: [&str; 8] = [
     "sim.water_follows_gravity",
     "sky.sand_gravity",
     "space.thrust_reference",
+    "bodies.plough_follows_gravity", // I-0161 run 2 S1: the plough speed × √g (law row PLOUGH_SPEED)
 ];
 
 /// The laws the two buttons switch: the on/off settings gravity everywhere added (on = its default; off = the game

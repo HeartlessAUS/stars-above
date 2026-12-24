@@ -23,4 +23,8 @@
         drag_follows_gravity: false,
         slosh_follows_gravity: false,
     ),
+    // I-0161 run 2 S1 (plan G-0058): the plough speed is 300 px/s on every planet (not × √g).
+    bodies: (
+        plough_follows_gravity: false,
+    ),
 )

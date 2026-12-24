@@ -1,0 +1,26 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- grass-calm      (no window, PASS/FAIL)
+//
+// Spike 1 M4 slice 4: calm costs nothing. After a storm the grass stands up within 5 s, comes to rest, and then no point
+// of it is moved and the wind isn't asked.
+#![enable(implicit_some)]
+(
+    title: "Grass: calm grass stands still and costs nothing",
+    description: "storm-hill: a storm, then calm: within 5 s every shoot is back within 2 degrees of its rest; a few seconds later not one point is moved a tick.",
+    scenario: "storm-hill",
+    steps: [
+        Debug(Set(key: "weather.change_s", value: Float(0))),    // weather changes at once
+        Debug(Set(key: "weather.force", value: Choice("Storm"))),
+        Wait(300),
+        Check(GrassSteps(min: 300, max: 24000)),
+        Debug(Set(key: "weather.force", value: Choice("Calm"))),
+        Wait(300),
+        Check(GrassLean(max_deg: 2, share: 95)),             // all but what the player stands in
+        Wait(300),
+        Check(GrassSteps(max: 200)),                         // only the patch the player stands in
+        Check(GrassResets(max: 0)),
+        Check(WorldUnchanged),                               // grass is a picture: nothing in the world knows of it
+        Check(MaterialTotal),
+        Check(Suspicious(max: 0)),
+    ],
+)

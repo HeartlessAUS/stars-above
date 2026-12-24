@@ -89,7 +89,7 @@ fn particles(s: &mut Server, c: ParticleCmd) {
 fn a_taken_cell_is_a_clash_the_pixel_flies_and_land_all_puts_every_particle_down() {
     let mut world = flat_world();
     world.fill_block(30, 10, Material::Stone); // one block floating; it falls onto the ground at x 240..248
-    let mut s = Server::new(world);
+    let mut s = Server::new(world).in_calm(); // straight down
     particles(&mut s, ParticleCmd::Settle(false));
     particles(&mut s, ParticleCmd::ChipMaxPx(0));
     for _ in 0..240 {

@@ -80,14 +80,14 @@ impl Session {
         )
     }
 
-    /// F3's piece budget line (M3 run 5b, finding 3): pieces now of the limit, and the "permanent" ones (afloat or
-    /// orbiting) of their own budget, e.g. "Pieces: 12 / 200 | permanent (floating, orbiting) 3 / 100". None on a
-    /// guest's window (its server is the host's).
+    /// F3's piece budget line (M3 run 5b, finding 3): pieces now of the limit, and the "permanent" ones (afloat,
+    /// orbiting, or a raft a closed room keeps) of their own budget, e.g. "Pieces: 12 / 200 | permanent (floating,
+    /// orbiting, rafts) 3 / 100". None on a guest's window (its server is the host's).
     pub fn piece_budget_f3_line(&self) -> Option<String> {
         let s = self.srv()?;
         let t = s.tuning();
         Some(format!(
-            "Pieces: {} / {} | permanent (floating, orbiting) {} / {}",
+            "Pieces: {} / {} | permanent (floating, orbiting, rafts) {} / {}",
             s.pieces().len(),
             t.max_pieces,
             s.permanent_pieces(),

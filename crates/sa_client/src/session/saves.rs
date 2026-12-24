@@ -49,6 +49,9 @@ pub struct SaveOptions {
     pub whole_world: bool,
     /// The game build saving (the build stamp's commit), written into the save.
     pub game_build: String,
+    /// The time to write into the save (seconds since 1970). None (the game, always): now. Fix run 20: test scripts
+    /// give a fixed time, so the same world always makes the same file, byte for byte.
+    pub saved_at: Option<u64>,
 }
 
 impl Default for SaveOptions {
@@ -57,6 +60,7 @@ impl Default for SaveOptions {
             keep_backups: 3,
             whole_world: false,
             game_build: "unknown".into(),
+            saved_at: None,
         }
     }
 }
@@ -180,6 +184,11 @@ impl Session {
         let bytes = file.to_bytes().map_err(|e| e.to_string())?;
         sa_save::write_save(dir, &name, &bytes, opts.keep_backups).map_err(|e| e.to_string())?;
         sa_save::write_last(dir, &name).map_err(|e| e.to_string())?;
+        // HS-0: the save on disk holds the out-tray, so what's in it may go now (`space/out_tray.rs`).
+        if let Some(server) = self.server.as_mut() {
+            server.saved_to_disk();
+            server.post_mail();
+        }
         Ok(SaveReport {
             name,
             bytes: bytes.len() as u64,
@@ -219,7 +228,7 @@ impl Session {
         }
         file.info = SaveInfo {
             game_build: opts.game_build.clone(),
-            saved_unix_s: now_unix_s(),
+            saved_unix_s: opts.saved_at.unwrap_or_else(now_unix_s),
         };
         file.world.scenario_name = self.scenario_name.clone();
         file.world.scenario_ron = ron::to_string(&self.scenario).unwrap_or_default();
@@ -267,6 +276,10 @@ impl Session {
         }
         let prior = self.prior_tuning(); // report key: the old server's numbers (install_server keeps their net part)
         self.use_loaded(name, &file, ready);
+        // HS-0: from now on the out-tray waits for saves (a replay's start, `load_save_bytes`, has none to wait for).
+        if let Some(server) = self.server.as_mut() {
+            server.saved_to_disk();
+        }
         let size = bytes.len() as u64;
         self.loaded_save(name, bytes, prior); // report key: the recorder's start point (`session/recording.rs`)
         let choices = file

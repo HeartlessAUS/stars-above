@@ -1,0 +1,31 @@
+// Plan G-0045 slice 3 (pass criterion 8), a guard: a body smaller than `bodies.min_size_blocks` each way is never
+// walked aboard; you stand on it as an obstacle, as before. Passes on today's code and must keep passing.
+// WHY float-lab's planks block with the smallest size raised to 3 blocks (not a 1 x 1 crate at the default 2): a loose
+// single block settles back into the ground moments after it lands, and a ship's crate sits inside the ship you're
+// already aboard, so neither can be stood on as a loose body. A 2 x 2 block floating in the pool never settles, and
+// with the limit at 3 it is "small" in exactly the way a 1 x 1 crate is at 2. `BodyFeetSlip` fails if you never
+// stood still on a body, so it proves you were on the block.
+#![enable(implicit_some)]
+(
+    title: "A body below the smallest size is stood on, never walked aboard",
+    description: "Plan G-0045 slice 3 guard: in the float lab, with F5 Floating > Rafts, chunks and other bodies > 'body: smallest size (blocks)' set to 3, the 2 x 2 block planks crate floating in the pool is too small to walk aboard. Put on top of it, you stand on it as an obstacle (never aboard it in its own frame). Nothing made or lost, nothing suspicious.",
+    scenario: "float-lab",
+    steps: [
+        // I-0161 run 2 S3: the water drag this was timed with. WHY: the crate now stops harder when it drops in and bobs
+        // out of step; the slip under your feet swings from 25 to 167 px/s with the moment you step on it (on the old
+        // rule too), and this script is about boarding, not the bob.
+        Debug(Set(key: "floating.water_meet", value: Choice("Today"))),
+        Debug(Set(key: "bodies.min_size_blocks", value: Int(3))),
+        Wait(180),                                            // the planks crate drops into the pool and floats
+        Debug(Floating(PutOnDeck(ship: 100, u: 0.0))),        // stand on it (loose piece 0)
+        Wait(10),
+        Mark("on the crate"),
+        Wait(60),
+        Screenshot("standing on the small floating crate"),
+        Check(AboardShare(min_pct: 0, max_pct: 0)),
+        Check(BoardedBodies(min: 0, max: 0)),
+        Check(BodyFeetSlip(max_px_s: 30.0)),                  // stood on a body (the crate) for a while; it bobs
+        Check(Suspicious(max: 0)),
+        Check(MaterialTotal),
+    ],
+)

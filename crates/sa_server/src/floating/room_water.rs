@@ -7,8 +7,7 @@
 //!
 //! ```text
 //!   each tick, each ship with room water (before physics, from floating_before_physics):
-//!     down (in the ship's own picture) = the world's down turned by the ship's angle, LAGGING the roll by
-//!        floating.slosh_lag_s (0.3 s): water takes a moment to run across a tilting hold
+//!     down (in the ship's own picture) = the pull its contents feel, LAGGING by floating.slosh_lag_s (`room_down.rs`)
 //!     ──► whole-number direction (×256) ──► each room's n deepest pixels (integers only: every copy agrees)
 //!     ──► weight = n × the water one pixel holds, DOWN, at the middle of the filled pixels (in the world)
 //!        ──► the force pass (physics/float.rs FloatPlan.load): water on one side tips the ship that way, and water
@@ -16,23 +15,11 @@
 //!   conservation: every room's count is water in the world's totals (material_totals): WaterTotal stays exact
 //! ```
 //!
-//! WHY the world's down turned by the angle, not the full felt gravity (the plan's "felt gravity at k = 1"): the
-//! felt pull also has the ship's own acceleration in it; for a floating boat that is small, and the roll is what
-//! sloshes. A ship accelerating hard (thrusters) is slice E's business.
+//! Which way it lies, and why it feels the ship's own acceleration, is `room_down.rs`'s business (room cargo asks
+//! there too).
 //!
-//! Spike 0, or `floating.room_water_weight` off: the water stays counted (nothing lost) but weighs nothing.
-//!
-//! **Run 4 changes.** The lag now takes the short way round ([`step_lag`], wrap-up finding 1: past upside down it
-//! swung the long way for ~0.3 s), runs first (`room_water_lag`) so flooding reads the same lagged "down" the weight
-//! uses (design gap 8(1)), and water's density comes from the materials table (finding 6).
-//!
-//! **Decided in run 4, built later (design gap 8(3)): below 0.1 g the water keeps its last "down".** Today "down" is
-//! the world's down turned by the ship's angle, at any pull, so in weightless space room water still "falls" toward
-//! the planet's direction as the hull spins. The decision (the plan's default, yes): when the pull at the ship is
-//! under 0.1 g, the lag stops following the roll and the water keeps the "down" it had, so a tumbling wreck's water
-//! spins with the hull instead of sloshing. It waits for slice E / M4 (ships in space with water aboard), when it
-//! becomes a setting (`floating.weightless_below_g`, 0.1) with a fail-first script; nothing reaches space with room
-//! water before then except `driftmail-room-water`, which only needs the water to leave with the ship.
+//! Spike 0, or `floating.room_water_weight` off: the water stays counted (nothing lost) but weighs nothing. Water's
+//! density comes from the materials table (run 4, finding 6).
 
 use crate::Server;
 use crate::physics::FloatPlan;
@@ -40,50 +27,23 @@ use sa_sim::rooms::Side;
 use sa_world::{MATERIAL_IDS, Material, MaterialTable};
 use std::collections::BTreeMap;
 
-/// One ship's room water: a count per room (index = room id − 1) and the lagged roll it lies under.
+/// One ship's room water: a count per room (index = room id − 1). The roll it lies under is the body's
+/// (`room_down.rs`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct ShipWater {
     pub(crate) counts: Vec<u32>,
-    /// The roll the water lies under (radians, clockwise +), lagging the ship's.
-    pub(crate) lag_angle: f64,
     /// A count changed since the last tick: wake the ship (a sleeping body ignores forces).
     pub(crate) changed: bool,
     /// Run 4 (D4, `flooding.rs`): each (room, side)'s flow not yet a whole pixel (+ = into the room).
     pub(crate) carry: BTreeMap<(u16, Side), f64>,
-}
-
-impl ShipWater {
-    /// "Down" in the ship's picture for the lagged roll, as whole numbers (×256).
-    pub(crate) fn down(&self) -> (i32, i32) {
-        let (s, c) = self.lag_angle.sin_cos();
-        ((s * 256.0).round() as i32, (c * 256.0).round() as i32)
-    }
-}
-
-/// One tick of the slosh lag: the water's roll `lag` moves `share` (0–1) of the way toward the ship's roll `angle`.
-/// Run 4 (wrap-up finding 1): the way is the SHORT way round. Rapier reports angles in −π..π, so a boat rolling past
-/// upside down jumps from +3.1 to −3.1 rad; blending the raw difference (−6.2 rad) swung the water the long way round
-/// the hold for about the lag's length, putting its weight on the wrong side exactly when a capsizing boat needs it
-/// right. The result is kept in −π..π too.
-pub(crate) fn step_lag(lag: f64, angle: f64, share: f64) -> f64 {
-    let diff = wrap_angle(angle - lag);
-    wrap_angle(lag + diff * share)
-}
-
-/// An angle brought into −π..π (radians). WHY untouched when already inside: `+ π − π` rounds, and every room
-/// water script's numbers should stay what they were where nothing wraps.
-pub(crate) fn wrap_angle(a: f64) -> f64 {
-    use std::f64::consts::{PI, TAU};
-    if a > -PI && a <= PI {
-        return a;
-    }
-    let r = (a + PI).rem_euclid(TAU) - PI;
-    if r <= -PI { r + TAU } else { r }
+    /// Fix run 17 (`flooding/pour.rs`): each (room, into?) pour's budget not yet a whole pixel (only with
+    /// `floating.pour_rate` under 1; not saved: under a pixel).
+    pub(crate) pour_carry: BTreeMap<(u16, bool), f64>,
 }
 
 /// The water one pixel holds when it's a room's (kg): the same yardstick as `MASS_PER_DENSITY` (density 1, 256 pixels
 /// a square metre), times water's density in the materials table (run 4, wrap-up finding 6: it was fixed at 1.0).
-fn kg_per_water_px(table: &MaterialTable) -> f64 {
+pub(super) fn kg_per_water_px(table: &MaterialTable) -> f64 {
     crate::crumble::MASS_PER_DENSITY as f64 / 256.0 * water_density(table)
 }
 
@@ -107,9 +67,10 @@ impl super::FloatingState {
         let rooms = self.rooms.get(&id)?;
         let (w, h) = rooms.size();
         let mut wet = vec![false; (w * h) as usize];
-        let down = water.down();
+        let down = self.room_down(id);
         for (i, &count) in water.counts.iter().enumerate() {
-            for (x, y) in rooms.fill(i as u16 + 1, count, down) {
+            // Fix run 17 (E-0096): in the room's free pixels (`room_space.rs`), round any bodies in it.
+            for (x, y) in self.room_fill(id, i as u16 + 1, count, down) {
                 wet[(y * w + x) as usize] = true;
             }
         }
@@ -131,7 +92,18 @@ impl Server {
         else {
             return;
         };
+        // Fix run 17 (E-0096): only the room's pixels no loose body covers (`room_space.rs`).
+        let size = match self.room_space_of(id) {
+            Some(space) => (room as usize)
+                .checked_sub(1)
+                .and_then(|i| space.free.get(i))
+                .map_or(size, |f| f.len() as u32),
+            None => size,
+        };
         let rooms = self.ship_rooms(id).map_or(0, |r| r.count() as usize);
+        if !self.floating.water.contains_key(&id) {
+            self.floating.first_water_roll(id, 0.0); // a tool: laid along the picture's own floor, then it runs
+        }
         let w = self.floating.water.entry(id).or_default();
         w.counts.resize(rooms.max(w.counts.len()), 0);
         let Some(c) = w.counts.get_mut((room as usize).wrapping_sub(1)) else {
@@ -161,52 +133,12 @@ impl Server {
         Some((c.w, c.h, c.wet))
     }
 
-    /// Ship `id`'s room water's lagged roll (radians, clockwise +) and the whole-number "down" it lies along (×256),
-    /// or None while it has no room water record. The harness's `RoomWaterLagPeak` and guests' news (D6) read it.
-    pub fn room_water_down(&self, id: u32) -> Option<(f64, (i32, i32))> {
-        (self.floating.water.get(&id)).map(|w| (w.lag_angle, w.down()))
-    }
-
     /// Every room's water, over every ship (pixels): part of the world's water (`material_totals`).
     pub(crate) fn room_water_total(&self) -> u64 {
         (self.floating.water.values())
             .flat_map(|w| w.counts.iter())
             .map(|&c| c as u64)
             .sum()
-    }
-
-    /// Before physics, first: move every ship's water toward its roll (the lag, the short way round: [`step_lag`]).
-    /// Run 4 split this out of [`Server::room_water_loads`] so flooding (`flooding.rs`) reads the same lagged
-    /// "down" the weight does (design gap 8(1)).
-    pub(crate) fn room_water_lag(&mut self) {
-        let f = self.tuning.floating;
-        let ids: Vec<u32> = self.floating.water.keys().copied().collect();
-        for id in ids {
-            let Some(p) = self.crumble.pieces().get(&id) else {
-                continue;
-            };
-            let angle = p.pose.angle;
-            // Gravity everywhere S1 (G-0049): the lag × 1/√g where the ship is (exactly 0.3 s at 1 g, or with
-            // `floating.slosh_follows_gravity` off): water runs across a hold slower on a light planet.
-            let here = self.tuning.gravity_here(p.pose.x, p.pose.y);
-            let lag = (crate::TICK_DT / f.slosh_lag_here(&here).max(crate::TICK_DT)).min(1.0);
-            // Run 5a (design gap 8(3)): with (almost) no pull there's no down to find: the water keeps lying the way
-            // it lay, so it turns with the hull instead of sloshing toward the planet's direction.
-            if self.felt_pull_g(id, p.pose.y) < f.room_water_min_g {
-                continue;
-            }
-            let water = self.floating.water.get_mut(&id).expect("listed above");
-            water.lag_angle = step_lag(water.lag_angle, angle, lag);
-        }
-    }
-
-    /// Run 5a (design gap 8(3)): the pull ship `id` (its middle at height `y`) feels now, in g: the planet's
-    /// gravity there less the ship's own acceleration (smoothed, `floating/aboard_tick.rs`): about 1 floating on
-    /// water, about 0 falling freely or coasting in orbit.
-    fn felt_pull_g(&self, id: u32, y: f64) -> f64 {
-        let g = self.tuning.gravity_px_at(y);
-        let a = self.floating.felt_accel(id);
-        (0.0 - a.0).hypot(g - a.1) / super::ONE_G_PX
     }
 
     /// Before physics, after flooding: add each ship's room water's weight to its floating plan (making one for a
@@ -225,15 +157,19 @@ impl Server {
             if !(f.rooms_on() && f.room_water_weight) {
                 continue;
             }
-            let (down, water) = (water.down(), water.clone());
-            let Some(rooms) = self.floating.rooms.get(&id) else {
+            // M3 close-out (P1 speed): only the counts are needed (the whole record held the carry map too), and the
+            // ship's sin/cos is the same for every pixel, so it's worked out once (the same numbers: same sums).
+            let counts = water.counts.clone();
+            let down = self.floating.room_down(id);
+            if !self.floating.rooms.contains_key(&id) {
                 continue;
-            };
+            }
+            let (s, c) = pose.angle.sin_cos();
             let (mut n, mut sx, mut sy) = (0.0, 0.0, 0.0);
-            for (i, &count) in water.counts.iter().enumerate() {
-                for (x, y) in rooms.fill(i as u16 + 1, count, down) {
+            for (i, &count) in counts.iter().enumerate() {
+                // Fix run 17 (E-0096): laid out in the room's free pixels (`room_space.rs`).
+                for (x, y) in self.floating.room_fill(id, i as u16 + 1, count, down) {
                     let (u, v) = (x as f64 + 0.5 - w / 2.0, y as f64 + 0.5 - h / 2.0);
-                    let (s, c) = pose.angle.sin_cos();
                     (n, sx, sy) = (
                         n + 1.0,
                         sx + pose.x + u * c - v * s,
@@ -258,34 +194,6 @@ impl Server {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Wrap-up finding 1 (fail-first: the old blend `lag += (angle − lag) × share` fails it): a boat rolling past
-    /// upside down, 3.1 → −3.1 rad (0.08 rad apart the short way), barely moves its water's "down", and the lag
-    /// still closes on the ship the short way round. A plain roll (no wrap) blends exactly as before.
-    #[test]
-    fn the_slosh_lag_takes_the_short_way_round_past_upside_down() {
-        let share = crate::TICK_DT / 0.3;
-        let old = 3.1f64;
-        let new = step_lag(old, -3.1, share);
-        let water = |a: f64| ShipWater {
-            lag_angle: a,
-            ..ShipWater::default()
-        };
-        let (d0, d1) = (water(old).down(), water(new).down());
-        let moved = (((d1.0 - d0.0).pow(2) + (d1.1 - d0.1).pow(2)) as f64).sqrt();
-        assert!(moved <= 2.0, "down moved {moved} /256: {d0:?} -> {d1:?}");
-        // Sixty ticks on, the lag has caught up with the ship (within 0.01 rad), never swinging through 0.
-        let mut lag = old;
-        for _ in 0..120 {
-            lag = step_lag(lag, -3.1, share);
-            assert!(lag.abs() > 3.0, "swung the long way: {lag}");
-        }
-        assert!((lag - -3.1).abs() < 0.01, "{lag}");
-        // No wrap: the same blend as before, to the last bit for small angles.
-        let plain = 0.2 + (0.35 - 0.2) * share;
-        assert!((step_lag(0.2, 0.35, share) - plain).abs() < 1e-15);
-        assert!((wrap_angle(3.0 * std::f64::consts::PI) - std::f64::consts::PI).abs() < 1e-12);
-    }
 
     /// Run 5a (design gap 8(3)), fail-first: a ship tumbling where nothing pulls (gravity 0) keeps its room water's
     /// "down": the lagged roll stays where it was while the hull turns, so the water turns with the hull. With the

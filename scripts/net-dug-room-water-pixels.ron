@@ -1,0 +1,43 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. `clients: 2` = this session hosts and client 1 joins it over renet's in-memory link (M7).
+// Run it:  cargo run -p sa_harness -- net-dug-room-water-pixels            (no window, prints PASS/FAIL)
+//
+// Room cargo slice 4 (plan G-0056, "host and guest fills must match pixel for pixel"): net-harbour's story (the host
+// digs the bow below the waterline, the bow hold floods, the boat sinks while the guest watches from the quay),
+// checked pixel for pixel: on every tick the guest's room water PICTURE is the host's from at most 4 ticks before
+// (`SeesRoomWaterPixels`), not only its counts (net-harbour's `SeesRoomWaterWithin`).
+// Found by the cargo soak's new check (23 Dec): while a dig grows a room, its new room map reached guests at the end
+// of the tick but its water only on the next 4th tick, so for up to 3 ticks the guest laid the OLD water over the NEW
+// map: a picture the host never had (harbour-soak: 4 such ticks). Since slice 4 a ship whose room map goes out also
+// gets its water news on the same tick when that changed.
+// Fail-first: before that fix (slice 4's checks, map and water still on different ticks) `SeesRoomWaterPixels` failed
+// on 3 of 904 ticks (first: 85 ticks into the dig) while `SeesRoomWaterWithin` passed; checked 23 Dec.
+#![enable(implicit_some)]
+(
+    title: "Harbour over the network: the guest's room water picture is the host's while a dug hold floods",
+    description: "Room cargo slice 4 (plan G-0056): a guest joins the harbour and stays on the quay; the host walks onto the bow deck and digs the bow below the waterline. While the hole grows the room and the hold floods and the boat sinks, the guest's picture of the water in the boat's rooms is the host's from at most 4 ticks before on every tick, pixel for pixel. Nothing made or lost.",
+    scenario: "harbour",
+    clients: 2,
+    steps: [
+        Debug(GuestSpawn(ScenarioStart)),                     // the guest appears where the host starts: the quay
+        Join(1),
+        WaitUntilAgree(300),
+        Wait(600),                                            // the boats settle (10 s)
+        Hold(Left),
+        WaitUntil(MovedX(min: -9999, max: -250), 400),        // quay, stern deck, cabin, out onto the bow deck
+        Release(Left),
+        Wait(30),
+        Mark("dig"),
+        AimStart(-276, 15),                                   // the bow's outer wall, under water (net-harbour)
+        Hold(Dig), Wait(90), Release(Dig),
+        Check(RoomWater(room: 2, min: 1, max: 1344)),         // the bow hold is flooding
+        Hold(Right), Wait(240), Release(Right),               // back through the cabin to the quay
+        WaitUntil(ShipSunk(true), 3600),
+        Check(SeesRoomWaterPixels(client: 1, max_ticks: 4)), // the picture, pixel for pixel, ≤ 4 ticks old
+        Check(SeesRoomWaterWithin(client: 1, max_ticks: 4)),  // and the counts (net-harbour's check)
+        Check(SeesCargo(client: 1, max_ticks: 4)),            // the crumbs dug into the hold, too
+        Check(BytesPerSecond(client: 1, max: 90000)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

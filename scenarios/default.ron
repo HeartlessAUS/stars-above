@@ -10,4 +10,5 @@
     seed: 1,
     start_block_x: 512,
     zoom: 3,
+    weather: auto, // Spike 1 M4: auto, calm, breezy, windy, drizzle, storm or heavy_storm (without this line: calm)
 )

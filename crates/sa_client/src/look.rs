@@ -29,6 +29,7 @@ pub mod attached; // fix run 4 (E-0015): a ship's seat and rider drawn on the hu
 pub mod ground_first; // fix run 4 (E-0012): waves and splash drops never drawn over ground
 pub mod picture_stamp; // fix run 6 (E-0019): a new world redraws every cached piece picture
 pub mod pixel_turn; // pixel-locked and RotSprite turning (steps 3-4)
+pub mod swim_gap; // fix run 15 (E-0085/E-0086): a swimmer's air box drawn as water round a figure drawn a tick behind
 pub mod turn_async; // fix run 10c (E-0048/E-0055): the turns on a helper thread, so the window never waits
 pub mod turn_fast; // fix run 10b (E-0048): RotSprite with the same pixels in less time (rows in parallel)
 pub mod underlay; // fix run 4 (E-0011): what the world sees of a piece, drawn under its picture (no gaps)

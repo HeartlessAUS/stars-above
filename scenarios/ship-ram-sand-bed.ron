@@ -1,0 +1,46 @@
+// A dev scenario: how a test session starts. Edit freely; every field is optional (see ship-pad.ron for the fields).
+// Start it with:  run.cmd --scenario ship-ram-sand-bed
+//
+// SHIP RAM SAND BED (idea I-0161 run 2 slice S1, plan G-0058: "grains give way"; Hearty's N-0052: "crumbs and sand
+// indent like character and debris, fling like an impact"): ship-pad's stone floor under a 24 px bed of loose sand, the
+// tiny ship (no crate, 46 kg) parked on the sand at the left, a stone tower you start on, and two stone blocks (2 x 2
+// blocks, about 26 kg each) that fall at the start:
+//   - loose piece 0: DROPPED from high up (its bottom 152 px over the sand): it hits the sand at about 520 px/s,
+//     faster than the plough speed (300 px/s), so it should dent the bed and fling sand, and stop above the rock;
+//   - loose piece 1: SET GENTLY, its bottom one block (8 px) over the sand: it lands at about 120 px/s, slower than
+//     the plough speed, so the sand should hold it like ground (it sinks 0 px).
+//
+//      [##] <- piece 0, high up
+//
+//                              @  <- you on the tower (px 0..16, 72 px up)
+//   HHHHHHH                    ||          [##] <- piece 1, 8 px up
+//   H..H..H                    ||
+//   HS.H..H                    ||
+//   HHHTHHH                    ||
+//   :::::::::::::::::::::::::::||::::::::::::::::::::  24 px of loose sand (blocks y -3..0)
+//   =================================================  stone floor
+//   ship: blocks -18..-11 (px -144..-88), resting on the sand
+// Scripts: block-drop-dents-sand, block-rests-on-sand, slow-ship-lands-on-heap.
+#![enable(implicit_some)]
+(
+    title: "Ship ram sand bed (drop stone blocks onto a bed of sand; land the ship on it)",
+    category: "Ships and floating",
+    tags: ["I-0161", "ships"],
+    description: "I-0161 run 2 S1: a flat stone floor under a 24 px bed of loose sand, the tiny ship parked on it, and two stone blocks that fall at the start: one from high up (it should dent the sand and fling it like an impact) and one from just above (the sand should hold it like ground).",
+    seed: 1,
+    start_block_x: 512,
+    zoom: 3,
+    structures: [
+        (material: "air", x: -60, y: -60, w: 100, h: 60),    // clear the sky
+        (material: "stone", x: -60, y: 0, w: 100, h: 4),     // a flat stone floor
+        (material: "sand", x: -60, y: -3, w: 100, h: 3),     // 24 px of loose sand on it
+        (material: "stone", x: 0, y: -9, w: 2, h: 9),        // the tower you start on (px 0..16, 72 px up)
+    ],
+    ships: [
+        (x: -18, y: -8, with_crate: false),                   // the tiny ship, parked on the sand at the left
+    ],
+    pieces: [
+        (material: "stone", x: 8, y: -24, w: 2, h: 2),        // 0: dropped: its bottom 152 px over the sand
+        (material: "stone", x: 24, y: -6, w: 2, h: 2),        // 1: set gently: its bottom 8 px over the sand
+    ],
+)

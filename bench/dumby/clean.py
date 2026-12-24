@@ -25,6 +25,9 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 PROJECT = HERE.parent.parent
 PLACE_PX = 128
+sys.path.insert(0, str(HERE))
+
+import game  # noqa: E402  (stage 1b: the night's date rule)
 
 
 def read_report(folder):
@@ -117,10 +120,12 @@ def write_md(result, path):
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--date", default=dt.date.today().isoformat())
+    p.add_argument("--date", default=None,
+                   help="the night (its START date); default: last night (today after noon), as dumby.py names it")
     p.add_argument("--max-groups", type=int, default=200)
     p.add_argument("--reports", default="target/dumby/reports", help="relative to the project")
     args = p.parse_args(argv)
+    args.date = args.date or game.night_date(dt.datetime.now())
     night = PROJECT / args.reports / args.date
     if not night.is_dir():
         sys.exit(f"no Dumby reports for {args.date} ({night.relative_to(PROJECT).as_posix()})")

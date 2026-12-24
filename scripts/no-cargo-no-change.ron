@@ -1,0 +1,22 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- no-cargo-no-change      (no window, PASS/FAIL)
+//
+// Room cargo slice 1 (plan G-0056), the guard: a minute in the harbour with nobody digging. No grain gets into any
+// room, no cargo grid is ever stepped, and the entry pass costs at most one world read per opening pixel to the outside
+// a tick (both boats' doorways: 48 measured).
+#![enable(implicit_some)]
+(
+    title: "No cargo, no change: the harbour for a minute with nobody digging (room cargo guard)",
+    description: "Room cargo slice 1 (plan G-0056): the harbour for 60 s, no digging: no grain in any room, no cargo step, entry reads at most the boats' opening pixels a tick; nothing made or lost.",
+    scenario: "harbour",
+    steps: [
+        Mark("start"),
+        Wait(3600),
+        Check(CargoTotal(min: 0, max: 0)),
+        Check(CargoSteps(max: 0, per_tick_max: 0)),
+        Check(CargoEntryReads(max: 48)),                      // measured 23 Dec: 48 (both boats' outside openings)
+        Check(CargoMisplaced(max: 0)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

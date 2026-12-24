@@ -29,6 +29,9 @@ const BLOCKED_AFTER_TICKS: u64 = 90;
 const INTERACT_WAIT_TICKS: u32 = 30;
 /// drop_block: how far above your middle (px) the block is put, in open air.
 const DROP_HEIGHT_PX: i64 = 40;
+/// dig_hull without a tick count and without the setting at hand (the window passes `dev.dumby_dig_hull_ticks`).
+/// WHY 70: the first model night's 30-tick digs never opened a hull; a ship block takes about a second.
+pub const DIG_HULL_TICKS: u32 = 70;
 
 /// Where the player is this frame, as an action needs it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -43,6 +46,9 @@ pub struct Here {
     pub tick: u64,
     /// Riding a ship now.
     pub riding: bool,
+    /// dig_hull (stage 1b): where the hull pixel it's digging is this frame, px from the player's middle (y down);
+    /// None when no dig_hull is running or its boat has gone.
+    pub hull_aim: Option<(f64, f64)>,
 }
 
 /// An action in progress.
@@ -72,6 +78,7 @@ impl Running {
             | Command::Thrust { ticks }
             | Command::Tilt { ticks, .. }
             | Command::Wait { ticks } => *ticks,
+            Command::DigHull { ticks } => ticks.unwrap_or(DIG_HULL_TICKS),
             Command::PlaceAt { .. } | Command::DropBlock { .. } => PLACE_TICKS,
             Command::Board | Command::Leave => INTERACT_WAIT_TICKS,
             Command::WalkTo { .. } => max_ticks,
@@ -117,6 +124,14 @@ impl Running {
                 (i.aim_x, i.aim_y) = aim_at(*dx, *dy);
                 i.dig = true;
                 i.remove_tool = RemoveTool::Dig;
+            }
+            // Stage 1b: aim at the hull pixel where the boat is NOW (it bobs); nothing to aim at = no dig.
+            Command::DigHull { .. } => {
+                if let Some((dx, dy)) = here.hull_aim {
+                    (i.aim_x, i.aim_y) = (here.centre.0 + dx, here.centre.1 + dy);
+                    i.dig = true;
+                    i.remove_tool = RemoveTool::Dig;
+                }
             }
             Command::PlaceAt { dx, dy, material } => {
                 (i.aim_x, i.aim_y) = aim_at(*dx, *dy);
@@ -223,6 +238,7 @@ mod tests {
             width: 65536.0,
             tick,
             riding: false,
+            hull_aim: None,
         }
     }
 
@@ -281,6 +297,24 @@ mod tests {
         let i = r.input(&here(1000.0, 0));
         assert!(i.dig);
         assert_eq!((i.aim_x, i.aim_y), (1008.0, 120.0));
+    }
+
+    /// Stage 1b: dig_hull holds dig for its ticks (70 by default) at the hull pixel the window found, wherever the
+    /// boat has bobbed to; without a hull to aim at it holds nothing.
+    #[test]
+    fn dig_hull_aims_where_the_hull_is_now() {
+        let mut r = Running::start(Command::DigHull { ticks: None }, &here(1000.0, 0), 600);
+        assert_eq!(r.ticks, DIG_HULL_TICKS);
+        let mut h = here(1000.0, 5);
+        h.hull_aim = Some((-30.0, 24.0));
+        let i = r.input(&h);
+        assert!(i.dig);
+        assert_eq!((i.aim_x, i.aim_y), (970.0, 124.0));
+        assert!(!r.input(&here(1000.0, 6)).dig, "no hull: no dig");
+        assert_eq!(r.finished(&here(1000.0, 69)), None);
+        assert!(r.finished(&here(1000.0, 70)).is_some());
+        let r = Running::start(Command::DigHull { ticks: Some(90) }, &here(1000.0, 0), 600);
+        assert_eq!(r.ticks, 90);
     }
 
     #[test]

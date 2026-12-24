@@ -23,6 +23,9 @@
     description: "N-0031 probe: on the floating test boat, E into the seat and E out again: you stay beside the seat (within 64 px), never inside solid ground or a piece, no suspicious event.",
     scenario: "float-boat",
     steps: [
+        // I-0161 run 2 S3: the old water drag, for the boat's drop at the start. WHY: with the new rule the drop splashes
+        // no water into the cabin, and this script needs the 5 px it did (the wet floor of E-0022, see below).
+        Debug(Set(key: "floating.water_meet", value: Choice("Today"))),
         // M3 run 4 (D4) turned flooding off here: the boat's drop splashes ~5 px of water into the cabin through its
         // doorways, and with it under the seat this script spent 10 ticks with the box a pixel row into the cabin
         // floor after E out (E-0022). Run 5a found why (standing in shallow room water nothing "lands", so the feet

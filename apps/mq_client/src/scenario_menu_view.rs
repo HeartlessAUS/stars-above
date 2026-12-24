@@ -139,7 +139,7 @@ pub fn draw(g: &mut Game) {
     }
 }
 
-/// Number key 1–9 (F3 on, not in the physics lab): load that favourite, or in "pages" mode that scenario of the
+/// Number key 1–9 (F3 on): load that favourite, or in "pages" mode that scenario of the
 /// page (the old way).
 pub fn number_key(g: &mut Game, digit: usize) {
     let name = if pages_mode(&g.settings) {

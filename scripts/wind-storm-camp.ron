@@ -1,0 +1,44 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- wind-storm-camp      (no window, PASS/FAIL)
+//
+// Spike 1 M4 slice 2: everything the wind pushes at once, for a minute and a half, in a heavy storm (200 px/s) and with
+// pictures for the agent window: planks blown off their fall, a raft across its pond, a splash, a jumping player. What
+// must hold: nothing made or lost, nothing rattles on or digs itself in, no detector fires, and the wind is looked at
+// a few dozen times a tick at most.
+#![enable(implicit_some)]
+(
+    title: "A minute and a half of a heavy storm over the camp",
+    description: "Spike 1 M4 slice 2: storm-camp at 200 px/s: planks and stone drop, the raft drifts to the pond's left end and lies there, the player jumps about; no detector fires, all water and material is there on every tick, 90 looks at the wind at most in one tick.",
+    scenario: "storm-camp",
+    steps: [
+        Debug(Set(key: "weather.change_s", value: Float(0.0))),
+        Debug(Set(key: "weather.heavy", value: Float(200.0))),
+        Debug(Set(key: "weather.force", value: Choice("HeavyStorm"))), // (every script starts calm)
+        Mark("start"),
+        Wait(30),
+        Screenshot("planks falling"),
+        Wait(15),
+        Screenshot("planks landing"),
+        Check(BodyMovedX(body: Piece(1), min: -200, max: -25)),   // planks
+        Check(BodyMovedX(body: Piece(3), min: -40, max: -3)),     // stone
+        Hold(Jump),
+        Wait(20),
+        Screenshot("jumping"),
+        Release(Jump),
+        Wait(60),
+        Check(MovedX(min: -80, max: -10)),
+        Wait(475),
+        Screenshot("ten seconds"),
+        Check(BodyMovedX(body: Piece(0), min: -200, max: -20)),   // the raft
+        Wait(2400),
+        Mark("later"),
+        Wait(2400),
+        Screenshot("a minute and a half"),
+        Check(BodyMovedX(body: Piece(0), min: -4, max: 4)),       // against the pond's end, lying still
+        Check(FastMeetings(max: 5)),
+        Check(WindLooks(min: 3, max: 90)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+        Check(Suspicious(max: 0)),
+    ],
+)

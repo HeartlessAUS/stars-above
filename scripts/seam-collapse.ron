@@ -13,6 +13,9 @@
         // neck is dug out; with mining crumbs on, the cut stays full of crumbs, which hold the tower up (a heap holds)
         // until they are collected.
         Debug(Set(key: "mining.drops_crumbs", value: Bool(false))),
+        // Plan G-0045 slice 4: digging stays the ground's here. Since slice 4 the dig still held after the neck goes
+        // would nibble the falling tower (any body can be dug), and this script counts the tower's own pixels.
+        Debug(Set(key: "bodies.dig", value: Choice("ShipsOnly"))),
         // The slice 2 world (M4 slices 3–4 have their own scripts): pieces stay pieces once they land; no chips.
         Debug(Particles(Settle(false))),
         Debug(Particles(ChipMaxPx(0))),

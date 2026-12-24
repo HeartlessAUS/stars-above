@@ -131,6 +131,12 @@ impl Server {
             floating: self.floating_to_save(), // Spike 1 M3 F2: rooms and room water (`floating/snapshot.rs`)
             background: self.back_to_save(), // background walls (G-0039): changed back walls (`background.rs`)
             crumbs: self.crumbs_to_save(), // part B: collected tallies and pack waits (`collect.rs`)
+            loose: self.loose_to_save(), // fix run 16 (E-0079): the scenario's loose-piece list (`floating/loose.rs`)
+            cargo: self.cargo_to_save(), // plan G-0056: grains in bodies' rooms (`floating/cargo_snapshot.rs`)
+            room_pull: self.room_pull_to_save(), // ship tests S4: the pull inside them (`floating/room_down.rs`)
+            authors: self.crumble.authors_to_save(), // HS-0: who made and touched what (`crumble/authors.rs`)
+            people: people_to_save(&self.people),    // HS-0: whose player number is whose
+            out_tray: self.out_tray_to_save(), // HS-0: what has left and isn't in a file yet (`space/out_tray.rs`)
         }
     }
 
@@ -228,7 +234,13 @@ impl Server {
         s.ships_from_save(&save.ships, &mut warnings); // M5: ships, crates, riders back in their seats
         s.find_rooms_after_load(); // plan G-0045 slice 2: every body's rooms by shape, at once (`floating/body_rooms.rs`)
         s.floating_from_save(&save.floating, &mut warnings); // Spike 1 M3 F2: rooms and room water back
+        s.cargo_from_save(&save.cargo, &mut warnings); // plan G-0056: grains in rooms (after the rooms)
         s.aboard_from_save(&save.aboard, &mut warnings); // Spike 1 M3: players back aboard their ships
+        s.loose_from_save(&save.loose); // fix run 16 (E-0079): the scenario's loose-piece list
+        s.room_pull_from_save(&save.room_pull); // ship tests S4: after the rooms, the cargo and the frames
+        s.crumble.authors_from_save(&save.authors); // HS-0: after the pieces; an older save: nobody's
+        s.people = people_from_save(save); // HS-0: whose player number is whose
+        s.out_tray_from_save(&save.out_tray); // HS-0
         let pieces: Vec<NewPiece> = s.crumble.pieces().values().map(new_piece).collect();
         if let Some(local) = s.clients.get_mut(LOCAL_PLAYER) {
             local.already_has_pieces(&pieces, size);
@@ -243,6 +255,31 @@ impl Server {
         }
         Ok((s, warnings))
     }
+}
+
+/// HS-0: the list of whose player number is whose, for the save (empty while nobody has ever joined).
+fn people_to_save(people: &sa_net::People) -> sa_save::PeopleSection {
+    let (highest, known) = people.parts();
+    sa_save::PeopleSection {
+        highest,
+        known: known.collect(),
+    }
+}
+
+/// HS-0: the list back from a save. Every number that owns something in it counts as used, whatever the list says: a
+/// save from before the list has none, and its things must not go to the next stranger.
+fn people_from_save(save: &SaveFile) -> sa_net::People {
+    let list = &save.people;
+    let mut people = sa_net::People::from_parts(list.highest, list.known.iter().copied());
+    let players = save.players.iter().map(|p| p.id);
+    let collected = save.crumbs.players.iter().map(|c| c.id);
+    let placed = save.authors.placed.iter().map(|r| r.who);
+    let bodies = (save.authors.bodies.iter())
+        .flat_map(|b| b.made_by.into_iter().chain(b.touched.map(|t| t.who)));
+    for number in players.chain(collected).chain(placed).chain(bodies) {
+        people.used(number);
+    }
+    people
 }
 
 /// Lay the saved chunks over the generated world. A chunk outside the world or of the wrong size means a damaged

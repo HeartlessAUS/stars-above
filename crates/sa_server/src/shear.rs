@@ -108,6 +108,16 @@ pub fn world_pixel(t: Turned, centre: (f64, f64)) -> (i64, i64) {
     )
 }
 
+/// Where a body lay when it settled into blocks (fix run 21): its piece id, the angle its pixels were turned by (after the
+/// snap to a quarter turn) and the centre they were turned about (after the slide onto the block grid). [`turn`] and
+/// [`world_pixel`] with these give each picture pixel's world cell, so what lay in its rooms can follow it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SettledAt {
+    pub id: u32,
+    pub angle: f64,
+    pub centre: (f64, f64),
+}
+
 /// The size (w, h) of a `w` × `h` bitmap after `k` quarter turns.
 pub fn turned_size(w: i64, h: i64, k: i64) -> (i64, i64) {
     if k.rem_euclid(2) == 0 { (w, h) } else { (h, w) }

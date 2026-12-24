@@ -5,7 +5,7 @@ REM
 REM  What it does: builds the macroquad version in "play" mode (optimised, quick
 REM  to rebuild) and starts it. The FIRST build takes about 30 seconds; after a
 REM  code change it rebuilds in about a second. bench.cmd reruns the physics
-REM  comparison. Tab in the game opens the physics lab.
+REM  comparison.
 REM  Extra options are passed to the game, e.g.:  run.cmd --scenario wrap-seam
 REM  Your world saves itself when you close the game and comes back next time
 REM  (run.cmd --new starts a fresh world; F5 > World: Save now, Load, New world).

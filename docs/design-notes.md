@@ -66,14 +66,26 @@ flowchart TD
   B --> S3["M3: floating, flooding, walking aboard (G-0024)"]
   S3 --> F["Flight track: flight models, smooth zoom, landing helpers (G-0027)"]
   S3 --> K["Report key and gameplay log (G-0026)"]
+  S3 --> W["M4: wind and weather (first slices merged)"]
 ```
+
+**M3 is built.** Beside its first pieces (floating, flooding, walking aboard) the play-tests added one kind of body
+([G-0045](#g-0045)), room cargo ([G-0056](#g-0056)), the ship tests ([I-0161](#i-0161), with their rules in
+[G-0058](#g-0058)) and gravity everywhere ([G-0049](#g-0049)). All of it is merged; a few checks by hand (click-throughs of
+the F5 groups) were still to do when the notes were last updated. **M4 (wind and weather) is partly merged.** A wind field
+that every window works out for itself from the planet's seed and the tick; six weathers (calm, breezy, windy, drizzle,
+storm, heavy storm) that take longer to change the bigger the change is; what the wind pushes (loose pieces, rafts, boats
+and ships, players in the air, flying pixels); grass, rain and storm skies drawn by each window; and rain that lands on
+ships. The rest of M4 is not built yet.
 
 Play-testing with the report key then turned up bugs. Each became an **issue** (an `E` note), whether Hearty reported
 it with the F9 key, a glitch detector caught it, or an agent found it. Issues were fixed in numbered **fix runs**
 ([G-0031](#g-0031) to [G-0036](#g-0036)): every bug starts as a script that fails, then gets its fix, then a one-line
 check Hearty can try. Two tools for choosing how the game looks and which scenario to load were built beside them
 ([G-0028](#g-0028), [G-0029](#g-0029)). Fix runs 7 to 10 carried on the same way (boarding a ship through a hole,
-water pillars, stutter, right click). Two bigger pieces of work came out of the same play-testing: the simulation
+water pillars, stutter, right click: [G-0043](#g-0043)), and fix runs 11 to 19 after them (lost aboard a sunk boat, crumbs
+on decks, rafts and saves, rooms meeting the world: [G-0050](#g-0050), [G-0054](#g-0054), [G-0055](#g-0055),
+[G-0057](#g-0057)). Two bigger pieces of work came out of the same play-testing: the simulation
 thread, so a slow world tick can't delay a frame ([G-0037](#g-0037)), and background walls, a second layer behind the
 world ([G-0039](#g-0039)).
 
@@ -104,13 +116,20 @@ world ([G-0039](#g-0039)).
 | [G-0036](#g-0036) | plan | fix run 6: boat and crate pictures mixed up after switching scenarios |
 | [G-0037](#g-0037) | plan | the simulation thread: the world ticks on its own thread so a slow tick never delays a frame |
 | [G-0039](#g-0039) | plan | background walls: a per-pixel layer behind the world, mined with right click, mining crumbs |
-| [G-0045](#g-0045) | plan | one kind of body: rooms, walking aboard and digging decided by what a body is, not a ship label (slice 1 built) |
-| [G-0049](#g-0049) | plan | gravity everywhere: waves, splashes and detectors follow the live gravity; one `gravity_here` function |
-| [G-0050](#g-0050) | plan | fix run 11: lost aboard a sunk boat, a water tower by a tilted deck, spin alarms, awash counts as sunk |
+| [G-0043](#g-0043) | plan | fix run 10b: right click in the sky, the uneven-frames rule, agent windows behind, a rebuilt space test |
+| [G-0045](#g-0045) | plan | one kind of body: rooms, walking aboard and digging decided by what a body is, not a ship label (all five slices built) |
+| [G-0049](#g-0049) | plan | gravity everywhere: waves, splashes, ship drag and detectors follow the live gravity; one `gravity_here` function (built) |
+| [G-0050](#g-0050) | plan | fix run 11: lost aboard a sunk boat, a water tower by a tilted deck, spin alarms, awash counts as sunk (merged) |
+| [G-0054](#g-0054) | plan | fix run 15: crumbs on a deck, air round a swimmer, the rumble's reach, water round players |
+| [G-0055](#g-0055) | plan | fix run 16: swimming up from the seabed, saves keep loose pieces, a slow settle tick, rafts that fell apart |
+| [G-0056](#g-0056) | plan | room cargo: sand and crumbs fall into a ship's rooms, weigh it down, pour out when tipped, show in every window |
+| [G-0057](#g-0057) | plan | fix run 17: rooms meet the world (hatches, drains, crates, bodies in room water, falling water) |
+| [G-0058](#g-0058) | plan | ship tests run 2: bodies plough through grains, knock debris loose, meet water by its mass, feel thrust |
 | [V-0006](#v-0006) | review | the F5 panel clicked in a real window: four fixes |
 | [V-0007](#v-0007) | review | water-lite review: ten findings, mostly cost, all fixed |
 | [V-0010](#v-0010) | review | M4 scale review: twenty findings about falling pieces, all fixed |
 | [V-0012](#v-0012) | review | Spike 1 readiness: 22 places Spike 0's code would trip Spike 1 up |
+| [V-0022](#v-0022) | review | plan check: the ship-test and wind plans against today's code |
 | [P-0011](#p-0011) | proposal | safety guards: no push to the public copy without Hearty's OK |
 | [P-0013](#p-0013) | proposal | the Spike 1 plan: space, water, wind and more physics |
 | [P-0016](#p-0016) | proposal | six groundwork fixes folded into Spike 1's first milestone |
@@ -170,10 +189,12 @@ world ([G-0039](#g-0039)).
 | [I-0146](#i-0146) | idea | public falling-water scripts that need no private save |
 | [I-0150](#i-0150) | idea | player-made wind (fans, turbines, tunnels): not built, shapes the wind design |
 | [I-0153](#i-0153) | idea | threads: the world ticks on its own thread; async isn't needed |
-| [I-0154](#i-0154) | idea | one kind of body: what a piece can do comes from its shape, not a ship label |
+| [I-0154](#i-0154) | idea | one kind of body: what a piece can do comes from its shape, not a ship label (built) |
 | [I-0155](#i-0155) | idea | mining crumbs: every mined pixel drops one; a block's worth near you is collected |
 | [I-0157](#i-0157) | idea | a starter ship and ship foundations before star systems (not built) |
+| [I-0161](#i-0161) | idea | ship tests: ships against falling water, flooded flight, grains and debris (built) |
 | [I-0162](#i-0162) | idea | crumbs rumble sideways while you mine so a cut visibly opens |
+| [I-0167](#i-0167) | idea | the Dumby test bot's "water top uneven" rule follows gravity |
 | [R-0007](#r-0007) | research | how pixel games do water, and three costed options |
 | [R-0008](#r-0008) | research | how other games handle support, break-off bodies and pixel particles |
 | [R-0010](#r-0010) | research | Spike 1 prior art: orbits, water, wind and deeper physics |
@@ -181,7 +202,10 @@ world ([G-0039](#g-0039)).
 | [X-0023](#x-0023) | delivery | Spike 1 M0 play-test: water-safe building, a real simulation zone, smoother sand falls |
 | [T-0006](#t-0006) | troubleshooting | why the game reads `.git` itself instead of running git |
 | [T-0008](#t-0008) | troubleshooting | why `run.cmd` calls cargo by its full path |
+| [T-0014](#t-0014) | troubleshooting | why some test scripts replay a report's inputs, and other traps in the test harness |
 | [N-0031](#n-0031) | inbox drop | a ship on water can drop the player through its floor |
+| [N-0036](#n-0036) | inbox drop | "bug reporting is a living feature": new features log themselves and get a detector |
+| [N-0052](#n-0052) | inbox drop | a bunch of new test scenarios for ships (it became I-0161) |
 | [L-0014](#l-0014) | session log | the first play-test fixes: ground jitter, step-up, gravity panel |
 | [E-0001](#e-0001) | issue | getting out of the floating boat's seat threw the player about 3,700 px |
 | [E-0002](#e-0002) | issue | the player sank through the deck over the boat's bow hold |
@@ -211,6 +235,7 @@ world ([G-0039](#g-0039)).
 | [E-0032](#e-0032) | issue | you couldn't enter a ship through a hole from below |
 | [E-0033](#e-0033) | issue | debris flung into space vanished with no word (driftmail) |
 | [E-0034](#e-0034) | issue | water climbed floating pieces; a deck never stayed clear |
+| [E-0035](#e-0035) | issue | water beside a heap of rubble kept fidgeting (the heap part fixed; a moored boat's loop remains) |
 | [E-0037](#e-0037) | issue | standing on crumbs under water popped the player up |
 | [E-0038](#e-0038) | issue | the stutter detector read a clock that alternates on steady frames |
 | [E-0039](#e-0039) | issue | float-boat: 7 ms of window work on tick frames (the underlay picture remade) |
@@ -239,12 +264,40 @@ world ([G-0039](#g-0039)).
 | [E-0063](#e-0063) | issue | uneven frames in the harbour while digging (a duplicate of E-0048) |
 | [E-0064](#e-0064) | issue | uneven frames with a sunk ship (a duplicate of E-0048) |
 | [E-0065](#e-0065) | issue | more water pillars from a sinking ship and player movement (a duplicate of E-0051) |
+| [E-0067](#e-0067) | issue | ships ignored the gravity setting: bob, drag and slosh now follow it |
+| [E-0068](#e-0068) | issue | "gravity heavily underused": a second report (a duplicate of E-0067) |
 | [E-0069](#e-0069) | issue | an F9 report "reports may be broken": the game ran from an agent's copy of the project |
 | [E-0070](#e-0070) | issue | a "floating piece keeps turning" alarm that was a fair tumble |
 | [E-0071](#e-0071) | issue | the same spin alarm again (a duplicate of E-0070) |
 | [E-0072](#e-0072) | issue | fell through the floor: still treated as aboard a sunk boat far away |
 | [E-0073](#e-0073) | issue | agent scripts ended with "os error 3" when saving their report |
-| E-0042, E-0099 | issue | not real notes: example ids used in comments and tests |
+| [E-0076](#e-0076) | issue | on the Moon a boat bobbed once and stopped (its bob is still short) |
+| [E-0077](#e-0077) | issue | loading a preset before the first tick broke 13 slabs off a test world |
+| [E-0079](#e-0079) | issue | a save forgot which pieces the scenario had dropped (rafts became "debris") |
+| [E-0080](#e-0080) | issue | one tick took 33–37 ms when a raft settled with water in its rooms |
+| [E-0081](#e-0081) | issue | crumbs couldn't enter a ship's rooms (it led to room cargo) |
+| [E-0082](#e-0082) | issue | the crumb rumble moved crumbs far from the mining point |
+| [E-0083](#e-0083) | issue | an automatic "uneven frames" report on smooth frames: a false alarm |
+| [E-0084](#e-0084) | issue | crumbs on a ship's deck pushed the player upwards |
+| [E-0085](#e-0085) | issue | falling into water left a small air pocket at the swimmer's feet |
+| [E-0086](#e-0086) | issue | the same air pocket on the left and right (a duplicate of E-0085) |
+| [E-0087](#e-0087) | issue | water jumped up beside falling crumbs (a duplicate of E-0091) |
+| [E-0088](#e-0088) | issue | a dug raft "exploded into stable sand" while water was poured on it |
+| [E-0089](#e-0089) | issue | an automatic "water 29 px above the sea" report on a raft: a false alarm |
+| [E-0090](#e-0090) | issue | a player on a ship could hold water back like a wall |
+| [E-0091](#e-0091) | issue | water climbed a gravel cone as grains fell into a pool |
+| [E-0092](#e-0092) | issue | water "26 px above the sea" on the Moon: the simulation zone was centred in the wrong frame |
+| [E-0093](#e-0093) | issue | water couldn't pour into or through a ship's open hatch |
+| [E-0094](#e-0094) | issue | room water drained at the leak speed, whichever way the hole faced |
+| [E-0095](#e-0095) | issue | the crate safety net kept a crate inside a holed ship |
+| [E-0096](#e-0096) | issue | room water ignored the loose bodies in its room |
+| [E-0097](#e-0097) | issue | falling water took far too much speed from a ship crossing it |
+| [E-0098](#e-0098) | issue | an automatic "box inside a piece" report on a tilted deck: a false alarm |
+| [E-0099](#e-0099) | issue | the water leveller never levelled a sea far from every player (also a sample id in a test) |
+| [E-0100](#e-0100) | issue | a dug harbour boat didn't sink while the player was far away |
+| [E-0101](#e-0101) | issue | a "fell through a deck" report while standing on a ship lying on its side: a false alarm |
+| [E-0102](#e-0102) | issue | the same false alarm with the ship nearly upside down (a duplicate of E-0101) |
+| E-0042 | issue | not a real note: an example id used in comments and tests |
 
 ---
 
@@ -917,6 +970,30 @@ and `crumbs_view.rs`, `crates/sa_harness/src/back_checks.rs` and `crumb_checks.r
 `bg-boat-back-hole-floods`, `net-bg-guest-sees`, `mine-drops-crumbs`, `crumbs-collected` and
 `crumbs-pack-when-left` scripts.
 
+### G-0043
+**Fix run 10b: right click, uneven frames, agent windows, and a rebuilt space test.**
+The second track of the tenth fix run (22 Dec), built beside fix run 10a (water and ships) and merged. Its items, in order:
+- **Right click put water in the sky** ([E-0061](#e-0061)): at 144 Hz a quick press can go down and up inside one tick.
+  A press released before its tick now keeps the tool it was pressed with. New detector #11 and the `right-click-tap-sky`
+  script.
+- **The uneven-frames detector and the real frame spikes** ([E-0048](#e-0048), [E-0055](#e-0055), and the duplicates
+  [E-0060](#e-0060), [E-0063](#e-0063), [E-0064](#e-0064)). The detector now counts *missed refreshes* instead of the
+  spread of frame starts, so a steady 144 fps with V-sync no longer reports (`dev.uneven_frames_rule`,
+  `dev.uneven_frames_missed`). The real cost was turning a bobbing boat's picture, 4 to 27 ms a turn: `look/turn_fast.rs`
+  gives the same pixels with rows spread over threads (`graphics.turn_threads`, 4). It is **partly** done: on one report
+  frame-start p99 fell from 14.2 to 8.7 ms, but turns of 4 to 14 ms remain under load.
+- **Flying high** ([E-0062](#e-0062)): measured, not changed. Rebuilding the support grid for each new sky row is left to
+  a later work scheduler.
+- **Agent test windows open behind your work** ([I-0070](#i-0070)): `dev.agent_window_behind` (on).
+- **A test that recreates [E-0013](#e-0013)** (a rider tilting a ship in space). The old replay stopped reaching space
+  once fix run 8 changed the boat, so it no longer measured anything. `player-tilts-ship-in-space` is rebuilt as a script
+  that sets up the report's moment (the test boat about 5,800 px up, the rider at the deck's left end for 12 s). With the
+  old full weight the boat turns −91°; with the fix, −4.5°. [E-0028](#e-0028)'s situation couldn't be recreated and is
+  left.
+Only two scripts changed their fingerprint: the rebuilt one and the new right-click one.
+
+*Shaped:* the `player-tilts-ship-in-space` script (not in this repository).
+
 ### G-0045
 **One kind of body: what a body can do comes from what it is, not from a ship label.**
 Everything that falls, floats or flies is already one physics body made of pixels. What differed was a label: only things
@@ -926,17 +1003,30 @@ big enough. A hollow raft of debris would then flood, a big tumbling chunk could
 a broken boat would keep their rooms. Flying (seat, thrusters, air drag, heat) stays "made as a ship" until the starter
 ship step ([I-0157](#i-0157)). The order is a pure refactor first, then one capability at a time, each behind a setting.
 
-**Built so far: slice 1 only, and it changes nothing in play.** `crumble/caps.rs` is now the one place that answers
-"rooms? walk aboard? dig?", and the many places that used to ask "is it in the ships list?" ask it instead; it still
-answers exactly as before. Nine settings (`bodies.*`) sit at the end of the F5 Floating tab, under More, with help text
-saying which later slice brings each to life, and `--body-model today` in the test harness proves the old answers are
-kept: every existing script gives the same result as before. Planned, not built: rooms by shape (slice 2), walking
-aboard any big body (3), digging any body (4), then saves, network and speed checks (5). Splitting a dug ship into
-separate bodies is left to ship breaking in a later spike.
+**Built: all five slices are merged (22 and 23 Dec).** Slice 1 was a refactor that changes nothing in play.
+`crumble/caps.rs` became the one place that answers "rooms? walk aboard? dig?", and the many places that used to ask "is
+it in the ships list?" ask it instead. `--body-model today` in the test harness proves the old answers are kept: every
+older script gives the same result with it. The rest, one capability at a time, each behind a `bodies.*` setting:
+- **Slice 2, rooms by shape.** Any closed body gets rooms from its shape (at least 2 × 2 blocks, and a pocket of at least
+  `bodies.room_min_px`). A hollow raft floods and lists; a stone-keel raft sinks and settles with its water. A rule says
+  sand, rock or another body inside a pocket means it is not a room. Test worlds: `raft-lab`, `boat-halves`,
+  `flooded-chunk`.
+- **Slice 3, walking aboard any big body.** It depends on size, not on a label. A body that settles hands its riders
+  back to the planet that tick, and a tumbling non-ship body throws you off past `bodies.aboard_max_tilt_deg` (90).
+  Test world: `ledge-lab`.
+- **Slice 4, digging any body.** A ship, raft, crate or chunk. Dug pixels become crumbs as on the ground
+  (`bodies.dig_crumbs`). A body dug to nothing is removed that tick and its room water poured back into the world. A cut
+  right through leaves one body: splitting it is left to ship breaking in a later spike.
+- **Slice 5.** Every `bodies.*` row in one F5 group, "Rafts, chunks and other bodies"; a save fix (after any load a dry
+  raft had lost its rooms); the network (a guest sees the raft and its water); a two-minute soak; a bodies line in bug
+  reports. The soak found two follow-up bugs, now fixed ([E-0079](#e-0079), [E-0080](#e-0080)).
+One check by hand was still open when the note was last updated: Hearty's click through the F5 group.
 
 *Shaped:* `crates/sa_server/src/crumble/caps.rs`, `bodies_tuning.rs` and `tuning_table/bodies.rs`,
-`crates/sa_client/src/session/ships.rs`, `flight_log.rs` and `sim_play.rs`, `crates/sa_harness/src/body_model_flag.rs`
-and `floating_checks.rs`, `crates/sa_net/src/lib.rs` (protocol version 24), `scripts/README.md`.
+`crates/sa_server/src/floating/body_rooms.rs`, `body_dig.rs`, `body_settle.rs` and `aboard_bodies.rs`,
+`crates/sa_client/src/session/ships.rs`, `bodies_view.rs`, `flight_log.rs` and `sim_play.rs`,
+`crates/sa_harness/src/body_model_flag.rs`, `body_checks.rs`, `dig_checks.rs`, `aboard_checks.rs` and
+`floating_checks.rs`, `crates/sa_net/src/lib.rs`, `scripts/README.md`.
 
 ### G-0049
 **Gravity everywhere: every system follows the gravity where it is.**
@@ -959,16 +1049,26 @@ and reports, with harness flags `--gravity` and `--gravity-sweep`. **S2** made t
 run at √g, splash speeds scale by √g, detector #12's window by 1/√g
 (`water.waves_follow_gravity`, `water.splashes_follow_gravity`, `dev.detectors_follow_gravity`); the network's
 `Waves` message now carries the gravity its springs stepped at, so two windows stay in step after a mid-ripple change.
-S0 and S2 are built and merged. **S1** (floating-body drag and slosh following gravity, with the "real" and "arcade"
-float models) is being built. **S3** (the Dumby test bot and a gravity sweep, plus one F5 "Gravity follows" group)
-comes later.
+S0 and S2 were merged first. **S1** (floating bodies) made the drag and slosh follow gravity: float drag × √g, slosh
+lag × 1/√g (`floating.drag_follows_gravity`, `floating.slosh_follows_gravity`), with the "real" and "arcade" float models
+(`floating.gravity_model`, arcade ⚠). It also fixed a sleeping boat ignoring a change of gravity, added the `BobPeriod`
+check and detector #15 "floats at the wrong depth", and gave nine `gravity-*` scripts. Measured share under water: Earth
+62.1%, Moon 63.1%, Heavy 61.7%. **S3** added the Dumby test bot's Moon and Heavy worlds (its "water top uneven" rule now
+follows gravity too, [I-0167](#i-0167)), one F5 group, **Movement → "Gravity follows"** (eight rows, a tick box for the
+detectors, and "all on" and "all off (as before)" buttons), and a `gravity-today` preset that switches the four S1 and S2
+rules off. A sweep of 265 scripts at five gravities passes 174 on the Moon, 207 on Mars, 265 on Earth, 219 at Heavy and
+202 at Crush (S0: 132, 175, 231, 186, 172 of 231). All four slices are merged. Left when last checked: the Moon boat
+bobbed once ([E-0076](#e-0076), since fixed, with its period still short), a click check of the F5 group by Hearty, and
+the detectors tick box isn't saved to the settings file.
 
 *Shaped:* `crates/sa_server/src/gravity_here.rs`, `water_tuning.rs` and `tuning_table/water.rs`,
-`crates/sa_settings/src/dev.rs`, `crates/sa_net/src/lib.rs` (the `Waves` message).
+`crates/sa_server/src/floating/buoyancy.rs`, `crates/sa_settings/src/dev.rs`,
+`crates/sa_net/src/lib.rs` (the `Waves` message), `apps/mq_client/src/debug_panel/gravity_follows.rs`,
+`crates/sa_client/src/presets.rs`, `presets/gravity-today.ron`.
 
 ### G-0050
 **Fix run 11: lost aboard a sunk boat, the water tower beside a tilted deck, spin alarms, awash counts as sunk.**
-Fixes from one play session in the harbour. Hearty fell through the floor while the game still thought they were aboard
+Built and merged (22 Dec). Fixes from one play session in the harbour. Hearty fell through the floor while the game still thought they were aboard
 a sunk boat hundreds of pixels away ([E-0072](#e-0072)), and two false "a floating piece keeps turning" alarms
 ([E-0070](#e-0070), [E-0071](#e-0071)) came from the same session. What the run changed:
 - **Lost aboard:** a player lifted out of the ground used the *ship's* "up", which on a boat lying at about 57° pushed
@@ -976,7 +1076,8 @@ a sunk boat hundreds of pixels away ([E-0072](#e-0072)), and two false "a floati
   Now they are lifted along the world's up, a blocked step-off goes to the nearest free spot, and a player well
   outside the boat's picture is put back on the planet.
 - **A 43 px tower of water** in the same session: a player on a tilted deck pushed water out of a box round their
-  middle instead of their feet. This was also the root of the earlier water pillars ([E-0051](#e-0051)).
+  middle instead of their feet. This was also the root of the earlier water pillars ([E-0051](#e-0051)). A later find
+  ([E-0092](#e-0092): the simulation zone centred on a boat-frame position) showed one more cause of towers near boats.
 - **Spin alarm:** the planks block had been swum into and jumped on, so its roll was a fair tumble. The watch now
   ignores turning while a player touches the piece (and for 2 s after); a block that spins by itself is still caught.
 - **Log flicker:** a boat rocking at the waterline logged "sunk" and "back up" every 2-5 ticks. The state must now
@@ -992,6 +1093,162 @@ stay private (see "Behind closed doors" in the README); public unit tests and sc
 *Shaped:* `crates/sa_server/src/player/aboard.rs`, `ship/exit_aboard.rs` and `floating/aboard_tick.rs`,
 `crates/sa_server/src/floating/tuning.rs`, `crates/sa_client/src/flight_log.rs`, `scripts/README.md` (the fix-run
 section).
+
+### G-0054
+**Fix run 15: crumbs on a deck, air round a swimmer, the rumble's reach, water round players.**
+The fifteenth fix run (23 Dec), from Hearty's harbour play-test reports. Built and merged with the zone fix of
+[E-0092](#e-0092). Each item started as the report replayed, failing, and ended as a script that passes:
+- **A.** [E-0084](#e-0084): crumbs lifted the player. Crumbs and sand inside an aboard player's box are pushed out, and the
+  lift stops at the hull. Detector #16.
+- **B.** [E-0085](#e-0085) and [E-0086](#e-0086): an air gap round a swimmer. Drawing only (`look.swim_gap`).
+- **C.** [E-0082](#e-0082): the rumble reached six blocks. It now reaches two (`crumbs.rumble_radius_px`, 16). Detector #17.
+- **D.** [E-0083](#e-0083): a false stutter alarm. Only steady seconds teach the refresh guess.
+- **E.** [E-0091](#e-0091), with [E-0087](#e-0087): water climbed a gravel cone. A grain from the air pushes water aside
+  (`sim.powder_moves_water_aside`).
+- **F.** [E-0090](#e-0090): a player held water back. Water flows past players (`sim.water_past_players`). Detector #18.
+[E-0099](#e-0099) (far seas never levelled) was fixed in the same merge. About 66 older scripts changed their fingerprint,
+each traced to one of the new defaults, and each new setting's off value gives the old result back. Three recordings
+needed a decision. `floating-block-rests` is read after the boat has filled, because the smaller rumble leaves crumbs in
+the dug hole and the boat floods for longer, which is right. `raft-deck-water-isnt-a-tower` became a quiet guard,
+beside a built script (`raft-pour-beside-isnt-a-tower`) that makes a deck spill on purpose. The raft recording of
+[E-0088](#e-0088) was re-aimed in fix run 17 ([G-0057](#g-0057)).
+
+*Shaped:* `scripts/README.md` (the fix run 15 part), and the code listed under each issue above.
+
+### G-0055
+**Fix run 16: swimming up from the seabed, saves that remember rafts, a slow settle tick, rafts that fell apart.**
+The sixteenth fix run (23 Dec), built and merged beside fix run 15.
+- **A. Swimming up off the harbour seabed.** The test bot Dumby had filed five "stuck on the seabed, can't swim up"
+  reports. The new `harbour-seabed-swim-up` script stands the player on the seabed 152 px under the start and holds
+  jump: 60 ticks lift them 119 px, and holding on takes them out of the water. It passes on the unchanged game, so this
+  was **not a game fault**. The bot held the key for 30 to 60 ticks and let go short of the surface, or swam up under the
+  moored boat's hull. Only the bot's seabed wording changed.
+- **B.** [E-0079](#e-0079): a save keeps the scenario's loose-piece list (a new optional save section).
+- **C.** [E-0080](#e-0080): the 33 to 37 ms wet-settle tick was particles searching through rock; now 7.8 ms.
+- **D.** [E-0088](#e-0088): a dug raft fell apart into grains. Loose powder holds a body up only if it rests on something
+  solid (`floating.powder_ground_px`).
+- **E.** [E-0089](#e-0089): water spilling off a raft's deck read as a tower. Detector #12 reads standing water only.
+Only `dig-debris-body` changed its fingerprint (item D; the setting at 0 gives the old one back).
+
+*Shaped:* the `harbour-seabed-swim-up` script, `scripts/README.md` (the fix run 16 part).
+
+### G-0056
+**Room cargo: sand and crumbs inside ships.**
+[E-0081](#e-0081) showed that a ship's rooms held water only, so crumbs dug from the cabin roof piled on it and never fell
+in. Hearty chose option A: any loose grain (a mining crumb, sand, gravel) that reaches a room's opening falls in and
+becomes **room cargo**. It is built in four slices, all merged on 23 Dec. One check was still to do when the note was
+last updated: Hearty's click through the F5 group and a two-window try-out. Nothing is ever made or lost: `MaterialTotal`
+and `WaterTotal` stay exact on every tick of every new script.
+- **A grid for each body.** One byte per picture pixel, only for a body that holds cargo, and only on room pixels. Grains
+  move by the ground's own sand rules (fall, slide off diagonally, rest) in the ship's own frame. "Down" snaps to the
+  nearest of four picture directions and changes only past `cargo.tip_deg` (45°), so a bobbing boat's cargo goes to sleep
+  (after `cargo.sleep_ticks`, 30).
+- **How grains get in.** A loose grain in the world cell straight above an opening pixel moves in, at most
+  `cargo.enter_cap_px` (32) a tick for each body. A pixel dug from inside a room drops its crumb into the grid. A heap
+  resting diagonally above a side opening slumps in.
+- **Sharing a room with water.** Water fills only the room's free pixels (the room minus the cargo, built on the free-pixel
+  idea of [E-0096](#e-0096)). A grain entering a room whose water no longer fits swaps with one pixel of that water, so the
+  total stays exact. Grains fall through water as through air.
+- **Weight.** Each grain adds its material's weight to the room water's load. 576 px of dirt sits the `cargo-lab` boat 6.4
+  px deeper, and 2,000 px of sand sinks it within a minute. Cargo is a weight, not yet mass: spin and collisions treat a
+  loaded ship as empty.
+- **Standing on it and taking it.** Aboard, cargo is ground (only the gentle lift applies) and your box is solid to
+  grains, so sand rests on your head. You collect cargo crumbs like ground crumbs, a dig scoops a block's worth, and the
+  Vacuum takes it, all through the existing haul path. You only reach the rooms your box is in.
+- **Pouring out.** A grain whose fall lands on an opening leaves, into air or swapping with water below the waterline. A
+  sideways slide leaves only past `cargo.tip_deg` or when capsized, so an upright doorway holds a pile like a sill while a
+  floor hole drains. Capsized at 150°, 93% is out in 5 s; at 20°, none. A body dug away, settled or gone puts its cargo
+  back into the world (driftmail exports it).
+- **Saves.** A critical `!cargo` section written only when some body holds cargo, so other saves are byte for byte as
+  before. An older build refuses such a save rather than silently deleting the sand: the plan's default, which Hearty
+  could change.
+- **Every window.** `ServerMsg::RoomCargo` sends each changed body's grid as (byte, count) runs every 4th tick, with the
+  room water news, only to guests, and whole to a joining guest. A guest draws the same pile and lays its water round it
+  pixel for pixel like the host. Busiest body 2.5 KB/s (limit 20), link peak 34 KB/s (limit 90).
+- **Old behaviour kept.** `cargo.model: today` (and the harness's `--cargo-model today`) makes grains bounce off openings
+  as before: every older script gives its exact old result. With no cargo the work costs −0.018 ms a tick (limit +0.05).
+Ten `cargo.*` settings (F5 → Floating, "Sand and crumbs in rooms"); detector #19 (a grain left waiting above an open
+opening) and #20 (a guest got broken cargo news); `CargoMisplaced` is always 0. Found and fixed on the way: crumbs dug
+from inside a hull wall lifted the player 8.1 px (`floating/aboard_cargo.rs`); a resting wreck's cargo was reworked every
+tick (harbour soak 2.9 → 1.6 ms); a dug room's new map reached guests before its water; a guest joining a running game
+threw away every room map.
+
+*Shaped:* `crates/sa_sim/src/cargo.rs` and `rooms.rs`; in `crates/sa_server/src/`: `floating/room_cargo.rs` with
+`room_cargo/take.rs`, `pour.rs`, `release.rs` and `weight.rs`, `floating/aboard_cargo.rs`, `aboard_crumbs.rs`,
+`cargo_news.rs`, `cargo_snapshot.rs`, `room_space.rs`, `room_news.rs`, `body_dig.rs`, `body_settle.rs`, `cargo_tuning.rs`,
+`tuning_table/cargo.rs`, `collect.rs`, `player/aboard.rs`, `save.rs`, `space/driftmail.rs`; `crates/sa_save/src/cargo.rs`;
+`crates/sa_net/src/cargo_news.rs` and `floating.rs`; `crates/sa_client/src/session/room_view.rs`, `flight_log/cargo_log.rs`,
+`detectors.rs`; `crates/sa_harness/src/cargo_checks.rs`, `net_cargo_checks.rs` and `cargo_model_flag.rs`;
+`apps/mq_client/src/world_view.rs`; `scenarios/cargo-lab.ron`; the `cargo-*`, `net-cargo*`, `capsized-boat-pours-out`,
+`stand-on-cargo`, `collect-cargo`, `dig-cargo`, `vacuum-cargo`, `tilt-keeps-cargo`, `sand-slumps-into-cabin` and
+`no-cargo-no-change` scripts.
+
+### G-0057
+**Fix run 17: rooms meet the world (hatches, drains, crates, bodies in water, falling water).**
+The seventeenth fix run (23 Dec), built and merged. The ship tests of [I-0161](#i-0161) had left a list of expected
+failures; Hearty wanted them done before the floating milestone (M3) counted as finished. Each fix turned one expected
+failure into a pass without loosening its check:
+- **A.** [E-0093](#e-0093): water pours into an opening that faces up, at `floating.pour_rate`.
+- **B.** [E-0094](#e-0094): room water pours out of an opening that faces down with air outside.
+- **C.** [E-0095](#e-0095): the crate safety net only puts a crate back if it left through hull.
+- **D.** [E-0096](#e-0096): room water lies on free pixels and floats the bodies in it.
+- **E.** [E-0097](#e-0097): falling water beside a body holds nothing up and drags nothing.
+- **F.** [E-0092](#e-0092) (the Moon sea heap) went to its own probe, which found the simulation-zone fault.
+Eight of the expected-failure ship scripts now pass; 42 older fingerprints moved, each traced to one new setting.
+Round 2 settled three things: `flooded-ship-open-top-flies` keeps its thrust on while it turns over, with a new guard,
+`flooded-ship-open-top-falls-keeps`, for a ship in free fall; the raft recording of [E-0088](#e-0088) was re-aimed at "the
+raft stays a raft" with its old exact numbers kept in a guard; and a guest's water is laid over the same free pixels as
+the host's (the network message gained a `covered` field). One caveat was written down: the upside-down open-top ship
+spills only because room water then ignored the ship's own acceleration. Ship tests S4 ([G-0058](#g-0058)) fixed that.
+
+*Shaped:* `crates/sa_server/src/floating/pour.rs`, `room_space.rs`, `tuning.rs`, `crates/sa_server/src/tuning_table/floating.rs`,
+`crates/sa_net/src/lib.rs`, `apps/mq_client/src/debug_panel/floating_tab.rs`, the `ship-drop-water-*`,
+`flooded-ship-*`, `hold-*`, `ram-falling-water` and `net-sea-join` scripts, and `raft-floating-crumbs-hold-nothing-up` (a
+private recording, so not in this repository).
+
+### G-0058
+**Ship tests run 2: bodies meet water, grains and debris.**
+Run 1 of the ship tests ([I-0161](#i-0161)) found, with failing scripts, four rules the game didn't have. This plan builds
+them in four slices (S1 to S4), all merged on 24 Dec. Every rule has a setting, and `--loose-rules today` puts the lot
+back: every older script then gives its old result, except the few that prove the new rules. Nothing is made or lost, and
+a new **momentum ledger** balances on every tick: what a body pays equals what flung grains and the world take.
+- **S1, grains give way.** Before: the terrain collider counted loose sand, gravel and crumbs, even falling sand, as
+  rock, so a heap was a wall and a pile on a roof could pin a ship. Now a body faster than `bodies.plough_speed` (300 px/s
+  × √g) dents loose grains and flings them as `Plough` particles, paying for each out of its own momentum. A flung grain
+  is carried along at the body's speed and slides off sideways, and a body that was fast keeps ploughing for a few ticks
+  below that speed. Grains never hold a body down. Slow bodies still rest on sand, and **packed crumbs stay firm** (Hearty's
+  choice). Heavy flung grains that stop in water sink (`particles.heavy_sink_in_water`).
+  Found on the way: one fast piece anywhere set the physics substeps for the *whole world*, so debris falling under the
+  sea floor made the harbour drift. Now touching pieces form a group that takes its own steps (`bodies.fast_step_apart`):
+  the harbour with blocks falling 3,000 px away is bit for bit the harbour alone. A grain landing at your feet under a
+  heap on your head also lifted you 3 px (`floating.aboard.lift_headroom`).
+- **S2, knock it loose.** A small piece that settled whole is remembered (up to 16 blocks, 256 pieces; dug, built-on or
+  packed pieces are forgotten; not saved). A body faster than `bodies.knock_speed` (120 px/s × √g) breaks it loose again and
+  the two share the hit by weight. Coming down on it steeper than 45° leaves it as ground. Bodies meeting fast now bounce
+  (`bodies.bounce`, 0.5, only above 120 px/s so nothing at rest rattles). The plan thought the engine bounced already; it
+  had none, so bounce 0 is the old world exactly.
+- **S3, water slows a body by the mass it meets.** Above `floating.meet_speed` (120 px/s × √g) a body pays for each water
+  pixel it newly covers, using S1's meeting rule. A stone block ploughs on through water that stops a planks block of the
+  same size (23 times the speed 10 ticks in; the old rule gave 2 times). The plain drag stops growing at that speed and what
+  it took counts toward the bill. Spray from water hit in the air streams back past the hull; in a pool it leaves as a crown
+  at the waterline (`particles.splash_way`). 115 older scripts moved because the harbour boats drop into the sea faster
+  than that speed; each is explained.
+- **S4, room water and sand feel thrust.** "Down" inside a ship is the pull it feels: gravity less the ship's own
+  speeding up. Thrust presses water and sand to the floor, even upside down; a hard brake throws them forward. Water over
+  an opening's edge runs out whichever way it faces (`floating.spill_covered`). Detector #27 reports the pull swinging.
+Detectors added: #21 "stopped by grains", #22 "pinned under grains", #30 "bounced off water", #31 "momentum lost", #33
+"stopped by settled debris" and #34 "bodies keep rattling". **Known gaps:** loaded bodies (cargo, room water) still hit
+and plough as if empty; sand spills more slowly than water; a very fast dive can empty an open hold; ploughed sand keeps a
+gap of about 7 px ahead of the hull; the splash crown is thin for a wide ship; and water in a very fast ship leans along
+its curved path. The plan check [V-0022](#v-0022) corrected the S2 to S4 designs before they were built.
+
+*Shaped:* in `crates/sa_server/src/`: `physics/plough.rs`, `apart.rs`, `bounce.rs`, `float.rs`, `crumble/plough.rs`,
+`knock.rs`, `settle.rs`, `meet.rs`, `particles.rs`, `particle_tuning.rs`, `bodies_tuning.rs`, `tuning_table/bodies.rs`,
+`gravity_here.rs`, `floating/aboard_crumbs.rs` and `buoyancy.rs`; `crates/sa_client/src/detectors/plough.rs` and
+`water_meet.rs`, `flight_log/plough.rs` and `water_meet.rs`; `crates/sa_harness/src/plough_checks.rs`, `meet_checks.rs`
+and `loose_rules_flag.rs`; `crates/sa_harness/tests/far_debris.rs`; `presets/gravity-today.ron`; `scenarios/ship-ram-sand-bed.ron`
+and `water-drop-blocks.ron`; the `ram-*`, `block-*`, `plough-soak`, `sand-pile-on-roof-lifts`, `slow-ship-lands-on-heap` and
+`ship-drops-into-sea-crown` scripts.
 
 ---
 
@@ -1083,6 +1340,34 @@ through particles, players falling off decks). It also found a Spike 0 bug: plac
 water. Six of the findings became M0 work ([P-0016](#p-0016), [G-0020](#g-0020)); the other sixteen are listed in the
 plans for the later Spike 1 milestones (camera, getting out of the ship in space, save fields for orbits, wind
 shelter, and more).
+
+### V-0022
+**Plan check: the ship-test and wind plans against today's code.**
+A read-only check, with nothing run (numbers marked "calculated" were worked out by hand). It compared two plans that
+weren't built yet with the game as it stood after room cargo and one kind of body: ship tests S2 to S4
+([G-0058](#g-0058)) and the first slice of wind and weather. Three things in S4, one in S3 and three in the wind's first
+slice would have gone wrong as written, and each came with the exact correction; the other rows would have misled or were
+cosmetic. The ones the code now cites:
+- **S2's memory of settled pieces.** The plan hashed a block with `area_fingerprint`, which also hashes the 8 blocks
+  round it, loose grains and water included, so one crumb rolling past would make a piece landscape for good. The memory
+  hashes the block's own firm pixels instead. A piece that settled with cargo or room water in it must not be remembered
+  either: its cargo lies loose in the world now, and a loaded body must not come back as an empty one.
+- **S3's splash.** The plan said to reuse S1's `impact_fling`. **The code does something else:** `slide_off` in `meet.rs`.
+  `impact_fling` throws a drop sideways at a dice-rolled speed whatever the distance, and with it 179 of 193 drops were
+  still ahead of the ship 18 ticks later, which is what Hearty asked not to see. S3 also needed its own set of bodies,
+  because S1 only meets grains for bodies it ploughs with and its splash branch ran first.
+- **S4's pull.** Water and cargo are a weight, not mass, so a loaded ship falls faster than 1 g and the plan's "gravity
+  less the ship's acceleration" could point up. The felt pull is g − a × m ÷ (m + load). A brim-full hatch must not swap
+  the same pixels in and out every tick, so water spills only when it stands a whole pixel over the opening.
+- **Wind, first slice.** A roof shelters only within `wind.roof_reach` (256 px) above you, because the sky is real world
+  up to 102,400 px and one platform in orbit would otherwise becalm the ground below. Every script starts calm. New
+  gravity-dependent numbers need a row in the gravity law table. A full ship is blown like an empty one until loads become
+  mass.
+It also listed five design questions with the default to build on (cargo as real mass: not yet; sand feels thrust as water
+does: yes; a storm may fill an open hold: yes, held back by a cap and logged; a roof shelters up to 256 px; wind speed is
+the same on every planet).
+
+*Shaped:* `crates/sa_server/src/crumble/knock.rs`, `crates/sa_server/src/meet.rs`.
 
 ---
 
@@ -1843,7 +2128,8 @@ body made of pixels. The difference was a ship-only label that switched on rooms
 body's own frame, and digging into the hull. That broke the sandbox promise: a raft built from debris couldn't take on
 water, and the two halves of a broken ship would lose their rooms and your footing at once. The idea is to ask each body
 what it is (does it enclose space, is it big enough) and treat "ship" as simply "a body with a seat". It became plan
-[G-0045](#g-0045); only its first step (a refactor with no change in play, plus nine settings) is built.
+[G-0045](#g-0045); all five of its steps are now built and merged (rooms by shape, walking aboard and digging any big
+body, settings, saves and network), and the first step's nine settings grew to eleven `bodies.*` rows.
 
 *Cited in:* `crates/sa_server/src/bodies_tuning.rs`.
 
@@ -1853,7 +2139,8 @@ Hearty's brief: mining the front or the back wall drops a crumb for every pixel;
 a while; when a full block's worth is in a small range round you, they are pulled in and (for now) disappear into a
 tally, ready for Spike 5 to turn into a weakly packed block in the inventory. Mixed materials count as the most common
 one. Built as part B of [G-0039](#g-0039): `mining.drops_crumbs`, `crumbs.collect_px` (64) and
-`crumbs.collect_radius_px`, with the tally kept per player and sent to guests.
+`crumbs.collect_radius_px`, with the tally kept per player and sent to guests. Crumbs inside a ship's rooms are collected
+the same way ([G-0056](#g-0056)), and pixels dug from any body drop crumbs too ([G-0045](#g-0045), step 4).
 
 *Cited in:* `crates/sa_server/src/collect.rs`, `crates/sa_net/src/crumbs.rs`, `apps/mq_client/src/debug_panel.rs`.
 
@@ -1864,9 +2151,43 @@ systems (Spike 2). Today's ship is a small test box. The idea is a mapped-out sh
 thrusters that share out the thrust (so a lopsided ship turns) and controls, built from ship-part blocks, functional
 enough to travel between planets and easy to deepen when ships get their full treatment (Spike 4: wiring, fuel,
 building). Nothing of it is built. It matters to the code now because [G-0045](#g-0045) leaves flying, seats, air
-drag, heat and cargo as "made as a ship" until this step turns them into parts of the body.
+drag, heat and cargo as "made as a ship" until this step turns them into parts of the body. Room cargo
+([G-0056](#g-0056)) adds weight, not yet mass, so a loaded ship still hits, ploughs and is blown as if it were empty.
 
 *Cited in:* `crates/sa_server/src/crumble/caps.rs`.
+
+### I-0161
+**Ship test scenarios: ships against water, grains and debris.**
+Hearty asked for a set of test scenarios that put ships against everything loose in the world, to come after
+[I-0154](#i-0154) because then a ship and a piece of debris are one kind of body. The four rows (the code's comments say
+"row 3b" and so on):
+1. **Water falling onto a ship from a height:** onto a flat deck (it runs off, 1a), onto a deck with an opening (it falls
+   inside, 1b), through holes in roof and floor (it falls through, 1c).
+2. **Flying a ship full of water:** sealed, open at the top, open at the bottom, and both. Hearty then asked for the same
+   four cases with crumbs and sand inside, and with loose bodies (a crate, a chunk), and with water and bodies together.
+3. **Flying into falling water and still water (3a), crumbs and sand (3b) and debris (3c):** water splashes the other way
+   and doesn't slow a ship unless enough still water is in the way; crumbs and sand dent and fling like an impact, as they
+   do for the player; debris gains momentum in the ship's direction, taken from the ship by size, so a big enough piece
+   can stop it.
+4. **The same with crumbs and sand through holes:** flying, falling and still.
+Hearty also said this had to be done before M3 counted as finished, so M3 was reopened until it landed.
+**Run 1** (23 Dec) changed no game behaviour. It built six test worlds (`ship-drops`, `ship-flood-fly`, `ship-hold-bodies`,
+`ship-ram-water`, `ship-ram-grains`, `ship-ram-debris`), 23 scripts and six new checks (`ship_test_checks.rs`), and a "ships
+against loose things" focus for the Dumby test bot. A script that passes shows a rule Hearty wanted already held; one
+marked as an expected failure names the gap. **Today's game got 7 cases right and 16 wrong.** The gaps became work:
+water into a hatch, room water draining at one speed, the crate safety net, room water ignoring bodies, and falling water
+over-slowing a ship ([E-0093](#e-0093) to [E-0097](#e-0097), fixed in [G-0057](#g-0057)); grains inside ships (room cargo,
+[G-0056](#g-0056)); and grains as walls, settled debris, water slowing by the mass met, splash direction and thrust on room
+water (ship tests run 2, [G-0058](#g-0058)). Two later test worlds, `ship-ram-sand-bed` and `water-drop-blocks`, serve run 2.
+
+*Cited in:* `crates/sa_harness/src/ship_test_checks.rs`, `meet_checks.rs`, `plough_checks.rs` and `loose_rules_flag.rs`;
+`crates/sa_server/src/` (`crumble/plough.rs`, `knock.rs`, `settle.rs`, `meet.rs`, `physics/plough.rs`, `apart.rs`,
+`bounce.rs`, `float.rs`, `particles.rs`, `particle_tuning.rs`, `bodies_tuning.rs`, `gravity_here.rs`,
+`floating/aboard_crumbs.rs`, `buoyancy.rs`, `tuning.rs`); `crates/sa_client/src/detectors/` and `flight_log/` (plough,
+water meet); `apps/mq_client/src/debug_panel/floating_tab.rs`, `particles_tab.rs` and `gravity_follows.rs`;
+`bench/dumby/focus/ships-vs-loose.md`; the `ship-*` scenarios; and the scripts for each row: `ship-drop-*`,
+`flooded-ship-*`, `hold-*`, `cargo-ship-*`, `ram-*`, `debris-resting-*`, `block-drop-dents-sand`, `sand-pile-on-roof-lifts`
+and the rest named in `scripts/README.md`.
 
 ### I-0162
 **Crumbs rumble when you mine, so mining stays readable.**
@@ -1877,10 +2198,24 @@ world seed, tick and pixel (never a clock, so replays stay exact). Crumbs only m
 the rumble stops the tick mining stops. `crumbs.rumble` is labelled ⚠ because heaps near you move. With the rumble on,
 a 2-block tunnel was 87% open 3 s after digging against 18% without, which let the collect radius drop from 48 px to 24.
 It is sideways-only, so a pit dug straight down stays full until collected (a "hop" option was left as later work). Detector
-#14 reports a rumble with nobody mining.
+#14 reports a rumble with nobody mining. Fix run 15 later cut the rumble's reach from 48 px to 16 px, two blocks round the
+mining point ([E-0082](#e-0082)).
 
 *Cited in:* `crates/sa_harness/src/crumb_checks.rs`, `crates/sa_client/src/detectors.rs`,
 `crates/sa_client/src/session/crumbs_view.rs`, `crates/sa_net/src/codec.rs`.
+
+### I-0167
+**The Dumby test bot's "water top uneven" rule follows gravity.**
+Dumby is the test bot that plays the game and presses the report key when something looks wrong. One of its rules fires
+when the water's top near the player is uneven by more than 48 px at 1 g. In gravity S3's Moon run ([G-0049](#g-0049)),
+8 of its 9 presses were normal splash plumes (51 to 111 px). A drop thrown by a falling block rises as high as on Earth
+but hangs in the air 1/√g times longer, so the bot sees more of them. Fix (fix run 14): the allowance grows as 1/√g on
+lighter worlds (the Moon, 0.16 g: 48 → 120 px), which covers every Moon press measured. It is never stricter than Earth's
+on heavy worlds, because nobody has measured what is normal there yet and a smaller allowance could only add false
+alarms. The old rule is still there as `--water-spread-fixed` (it reports normal splashes on the Moon), and
+`--water-spread <px>` sets the 1 g number. The bot's summary says which rule a run used.
+
+*Cited in:* `bench/dumby/bot.py`, `dumby.py` and `test_menu.py`.
 
 ---
 
@@ -2035,6 +2370,29 @@ If you installed Rust normally, `cargo run --profile play -p mq_client` does the
 
 *Cited in:* `run.cmd`.
 
+### T-0014
+**Why some test scripts replay a report's inputs instead of an exact copy.**
+A test script made from a play report can replay it two ways. An exact replay checks every tick against the recording; a
+`ReplayInputs` replay feeds the same inputs and keeps the checks. Once a fix changes the behaviour the recording
+captured, an exact replay *must* differ: "first difference at tick N". It can never pass again, so the script is
+switched to `ReplayInputs` with a comment naming the fix or merge that changed things (several scripts say "as T-0014
+says"). Other lessons from the same notes, each as symptom → cause → fix:
+- **A new tuning field grows the join message.** Every join carries the whole tuning, so `net-sea-join`'s byte window must
+  be measured again, from a dry join with a margin of 5%, in the same change.
+- **A script started from a report's save fails the pixel total**, because the worlds hold mined crumbs that fade on
+  their own, so stone "vanishes". Use the water and material totals instead.
+- **Settings can't reach a replay.** A `Set` before a replay is lost, because the replay session reloads the recording's
+  own tuning, and a brand-new setting takes its new default inside it. To prove a "watching only" fix, replay the report on
+  code with the new physics setting off.
+- **Scripts change meaning after a feature lands.** After mining crumbs, a script that digs and expects an empty hole
+  turns `mining.drops_crumbs` off; checks that wait for the sea to be still need `Bob(...)`, because springs keep moving.
+- **Small traps:** a setting's choice needs the variant's capital letter (`Choice("Never")`), or it is refused with only
+  a line on stderr and the script runs with the default; adding a field to a recorded input breaks every recording, so new
+  input jobs are appended enum variants; save names can't have spaces.
+
+*Cited in:* the `crumbs-under-water`, `inside-piece-on-deck`, `raft-deck-water-isnt-a-tower` and `walk-on-tipped-keel`
+scripts (private recordings, so not in this repository).
+
 ---
 
 ## Inbox drops
@@ -2049,6 +2407,33 @@ deck": the player was aboard a ship recently, and their feet are now inside its 
 first probe script puts a player in a floating boat, gets in and out while it bobs, and stands on the deck.
 
 *Cited in:* `crates/sa_client/src/detectors.rs` and `recorder.rs`, `scripts/README.md`.
+
+### N-0036
+**"Bug reporting is a living feature": keep the report tools growing.**
+A raw note from Hearty about the report key and the test harness ([I-0052](#i-0052)): the feature needs constant
+development. An agent that builds something new, or notices something that isn't logged but would help a report, should
+add the logging itself (or write a proposal if it is big), and the harness's information should be fed to the agents that
+write code. Hearty's worry was that agents forget what they made, so the feature would soon go unused unless it is nudged.
+Turned into a standing rule for every agent working on the game: **each new feature logs its own state in the flight log and
+gets a detector or check for its most obvious failure, in the same run**; when a report lacks something needed to find its
+cause, add the logging; and a fix starts from the report's own folder. That is why the flight log has so many small
+files, each opening with "what it's for", and why scripts end with a check that "bug reports see it".
+
+*Cited in:* `crates/sa_client/src/flight_log.rs` and its `flight_log/` files (`cargo_log.rs`, `far_flooding.rs`,
+`plough.rs`, `room_finder.rs`, `water_meet.rs`), the `aboard-chunk-settles`, `climb-falling-chunk`, `dig-body-away`,
+`dig-body-parts` and `dig-debris-body` scripts.
+
+### N-0052
+**A bunch of new test scenarios needed for ships.**
+A raw note from Hearty listing four sets of ship tests: water falling onto a ship (flat deck, deck with an opening, holes
+top and bottom); flying a ship filled with water (sealed, open top, open bottom, both); flying into falling and still
+water, crumbs, sand and debris to see how they react; and crumbs and sand through holes. It asked that they come after
+"one kind of body" ([I-0154](#i-0154)), because debris and ships become one system. It became the idea
+[I-0161](#i-0161), and most of the test scripts quote a few words of it in their headers.
+
+*Cited in:* the `ship-drops`, `ship-flood-fly`, `ship-ram-debris`, `ship-ram-grains`, `ship-ram-sand-bed` and
+`ship-ram-water` scenarios and the `ship-drop-*`, `flooded-ship-*`, `ram-*`, `block-drop-dents-sand` and
+`debris-resting-big-stops-ship` scripts.
 
 ---
 
@@ -2452,6 +2837,20 @@ the harbour: the decks stay clear.
 *Shaped:* `crates/sa_server/src/floating/deck_water.rs` and `floating.rs`, `crates/sa_client/src/flight_log.rs`,
 `crates/sa_harness/src/lib.rs`, the `deck-stays-dry` script.
 
+### E-0035
+**Water beside a heap of rubble kept fidgeting instead of settling.**
+Hearty's F9 in the harbour: by a heap of crumbs at the shore the water surface kept spiking and never rested. A
+re-measure in fix run 10a, from the report's own end save, found the heap itself was fine: the water beside it is level
+within 1 px and its chunks sleep. What still fidgets is the moored boat 500 to 800 px away, off the report's screen. Its
+bob of under a pixel covers and uncovers one water pixel at the hull's bottom edge. Covered, the pixel is pushed up into
+the gap between boat and quay; uncovered, the leveller sends it back down. That loop keeps four or five chunks awake for
+ever. **Only the heap part is fixed**: the loop is a separate fault, and the `water-settles-by-crumbs` script still
+expects to fail on it. Check: in the harbour, mine stone, put gravel into the shore water, wait 20 s: the surface beside
+the heap is flat and still.
+
+*Shaped:* the `water-settles-by-crumbs` script (it starts from a private recorded play session, so it isn't in this
+repository).
+
 ### E-0037
 **Standing on crumbs under water popped the player up.**
 Hearty's F9 in the harbour: standing on a heap of crumbs under water, on top of the sunk boat, "teleports you up". A
@@ -2852,6 +3251,29 @@ sea plus 3 px (`water.push_max_rise_px`), the same ceiling applies to a player s
 `crates/sa_server/src/floating/aboard_tick.rs` (a player on a sunk ship never gets a pillar over them),
 `crates/sa_client/src/detectors.rs`.
 
+### E-0067
+**Ships ignored the gravity setting.**
+Hearty's F9 on the float-boat: "ships not effected by gravity setting". Heavy gravity should bob the boat lower, or sink
+it, and crush gravity shouldn't let it float. The first finding was that real physics gives the same float level
+everywhere: gravity scales the boat's weight and the water's weight by the same factor, so it floats 61–64% under from
+0.16 g to 4 g. What did ignore gravity was the *motion*: bob, water drag and slosh were tuned at 1 g. Fix (gravity
+everywhere S1, [G-0049](#g-0049)): in the default "real" model the level stays but the bob follows gravity. Heavy bobs
+quick and short (0.68 s against Earth's 1.12 s) and the Moon sinks in slowly. An "arcade" model, labelled ⚠ in F5 →
+Floating, makes Heavy sink the boat and lifts it high on the Moon. A settled boat now wakes when gravity or the model
+changes. Left at the time: the Moon boat bobbed only once ([E-0076](#e-0076)). Check: float-boat, F5 Moon: it sinks in
+slowly; Heavy: quick short bobs; Floating → arcade, then Heavy: it sinks.
+
+*Shaped:* the `gravity-boat-heavy` and `gravity-boat-moon` scripts.
+
+### E-0068
+**Gravity "heavily underused": a second F9, a minute later.**
+The same session as [E-0067](#e-0067), marked a duplicate: gravity needs more work, splashes and waves don't change, ships
+don't behave. The water half was built as gravity everywhere S2 ([G-0049](#g-0049)): ripples roll at √g, splash speeds
+scale by √g (a slab dropped on the Moon made no drops before and 177 after), two windows agree on gravity, and the
+water-tower alert no longer false-alarms on the Moon. The ships half is [E-0067](#e-0067).
+
+*Shaped:* the same two scripts as [E-0067](#e-0067).
+
 ### E-0069
 **An F9 report said "reports may be broken": the game was running from an agent's work-in-progress copy.**
 The report itself said nothing more, and the reports were fine. That game window had been built from a work-in-progress
@@ -2907,6 +3329,348 @@ fails with the same error on the old code. This only affects the agent window, n
 
 *Shaped:* `crates/sa_harness/src/lib.rs`, `apps/mq_client/src/agent.rs`.
 
-### E-0099 (example id)
-Not a real note. A test in `crates/sa_harness/src/to_script.rs` uses it as a sample issue number for a report folder
-outside the project.
+### E-0076
+**On the Moon a boat bobbed once and stopped.**
+Found by the gravity S1 measurements ([G-0049](#g-0049)): lifted 4 px, a Moon boat came back once and then sat still.
+The cause was first unknown, because even with no drag the Moon boat bobbed every 1.94 s, only 1.6 to 1.9 times Earth's
+instead of the 2.5 times real physics gives. Fix run 14 found it: the physics engine lets a body fall asleep under a fixed
+speed (0.05 m/s), tuned for Earth's quicker bobs. The Moon's bob is 2.5 times slower, so after one bob the boat dipped
+under that speed and slept, and a sleeping boat wakes only when the waterline beside it moves a whole pixel. The sleep
+speed now follows √g, with the same switch as the water drag (`floating.drag_follows_gravity`); at 1 g nothing changes.
+A new check, `BobTurns`, counts a body's turns: the Moon boat now turns three times (fail-first: once). **Not fully
+right yet:** its bob is still shorter than the law gives (1.88 s), so `gravity-boat-moon` still expects to fail on its
+period check. Check: float-boat, F5 Moon: the boat sinks in slowly and bobs two or three times before it settles.
+
+*Shaped:* `crates/sa_server/src/floating/buoyancy.rs` and `tuning.rs`, `crates/sa_server/src/gravity_here.rs`,
+`crates/sa_server/src/physics/float.rs`, `crates/sa_harness/src/lib.rs`, the `gravity-boat-moon` script.
+
+### E-0077
+**Loading a preset before the first tick broke 13 slabs off a test world.**
+Found by gravity S3: in the `fall-lab` test world, loading *any* preset, even "defaults", before its first tick broke 13
+slabs off the walls; after 2 s of play nothing broke. It only hit test scripts. A preset is a whole tuning with "break
+off at load" on, and loaded before the first tick it undid the harness's start-of-script switch just as the world took
+its first look. Fix (fix run 14): a `Preset` before the first tick keeps the script's own choice
+(`preset_start.rs`). The new script `preset-at-tick-0` failed with 13 broken slabs before and passes now.
+`gravity-today-preset` no longer waits 2 s first, and five flight scripts that load `spike1-defaults` first now start
+like every other script (their fingerprints changed, every check still passes).
+
+*Shaped:* `crates/sa_harness/src/lib.rs` and `preset_start.rs`, the `preset-at-tick-0` and `gravity-today-preset` scripts,
+`scripts/README.md`.
+
+### E-0079
+**A save forgot which pieces the scenario had dropped (rafts became "debris" after a load).**
+A scenario can drop loose pieces (a raft, a crate). Only the test harness handed that list back after a load; the game
+forgot it, so the flight log called a raft "debris" and the test bench's "ship: 100+" found nothing. Fix (fix run 16): a
+new optional save section, `loose` (version 1). It is written last and only when the scenario dropped loose pieces, so
+every other save is byte for byte as before, and an older build skips it and loses only the names. The harness no longer
+restores the list and `SameAsSaved` compares it. Fail-first: without the section `save-load-raft-flooding` failed three
+checks. Check: raft-lab, save and load, then F9: the raft is listed as a body, not debris.
+
+*Shaped:* `crates/sa_save/src/loose.rs`, `format.rs` and `lib.rs`, `crates/sa_save/tests/frozen_sections.rs` and
+`save_old_version.rs`, `crates/sa_server/src/floating/loose.rs` and `save.rs`, `crates/sa_harness/src/saves.rs`.
+
+### E-0080
+**One tick took 33–37 ms when a raft settled with water in its rooms.**
+In the `bodies-soak` test, the stone-keel raft settling with its 1,344 px of room water made a single tick take 33 to
+37 ms, far over the 8 ms worst-tick target. Cause (fix run 16): not the settle itself (about 1 ms) but its leftover
+pixels turning into flying particles. Each one searched outward for its nearest free cell, through solid rock
+(`Particles::add`). Fix: a ready-made nearest-first order that also remembers how far the last answer was
+(`particle_search.rs`, behind `sim.shortcuts`). A property test proves it picks the same cell in the same order, and
+every particle start is identical with the shortcut on and off. The tick's cost split gained a `settle_drops` part. In
+`bodies-soak --cost` the worst tick went from 32.0 to 7.8 ms and the settle part from 30.9 to 1.6 ms.
+
+*Shaped:* `crates/sa_server/src/particle_search.rs`, `particles.rs`, `tick_cost.rs` and `lib.rs`.
+
+### E-0081
+**Crumbs couldn't enter a ship's rooms.**
+Hearty's F9 in the harbour: "crumbs cannot enter rooms". Digging the cabin roof from above piled crumbs on the roof and
+in the hole, but never dropped them into the dark cabin. This was by design so far, not a slip. A room held only water.
+Inside a room the world is masked off, so loose grains couldn't enter, and crumbs from a dug body were never placed
+inside a room. Three options went to Hearty: room cargo (grains that reach an opening fall in and are kept beside the
+room's water), "matter inside ends the room", or leave it. Hearty chose room cargo; it became [G-0056](#g-0056).
+Scripts: `crumbs-into-cabin` (the report's own recording: 188 px fall in) and `dig-cabin-roof-crumbs-fall-in` (64 of
+64 dug pixels land on the cabin floor); detector #19 reports a crumb left waiting above an open room opening. Check:
+harbour, stand on the cabin roof and dig straight down: the crumbs drop through and heap on the cabin floor.
+
+*Shaped:* `crates/sa_server/src/floating/room_cargo.rs` and `room_cargo/take.rs`, `crates/sa_sim/src/cargo.rs`,
+`crates/sa_client/src/detectors.rs`, `flight_log/cargo_log.rs` and `report/policy.rs`, `crates/sa_settings/src/dev.rs`,
+the `dig-cabin-roof-crumbs-fall-in`, `ship-drop-crumbs-deck-hole` and `ship-drop-sand-deck-hole` scripts, and
+`crumbs-into-cabin` (a private recording, so not in this repository).
+
+### E-0082
+**The crumb rumble moved crumbs far from the mining point.**
+Hearty's F9 in the harbour: the rumble ([I-0162](#i-0162)) moved crumbs on the grass four full blocks away from where
+they were mining. The rumble's reach (`crumbs.rumble_radius_px`) was 48 px, which is six 8 px blocks. Fix (fix run 15):
+16 px, two blocks round the mining point. A new check, `CrumbsRumbled(far: true)`, reads the furthest a moved crumb was
+from the mining point (48 before, 16 now), and detector #17 reports a rumble that reaches too far. The cut still opens
+(`crumbs-rumble-opens-cut`: 91 of 105 px). `save-load-particles` pins the old 48 because its timing depends on it.
+
+*Shaped:* `crates/sa_server/src/rumble.rs` and `collect.rs`, `crates/sa_sim/src/rumble.rs`,
+`crates/sa_client/src/detectors.rs` and `flight_log.rs`, `crates/sa_harness/src/crumb_checks.rs` and `lib.rs`, the
+`save-load-particles` script, and `crumbs-rumble-reach` and `floating-block-rests` (private recordings, so not in this
+repository).
+
+### E-0083
+**An automatic "uneven frames" report on smooth frames (a false alarm).**
+The game reported uneven frames for 10 s in a row at 144 fps, with a frame p99 of 7.3 ms and a worst frame of 7.7 ms:
+nothing a player would see. Cause (fix run 15): the stutter rule guesses the screen's refresh time, and one hitchy
+second had taught it a wrong guess (6.7 ms), so smooth frames counted as missed refreshes. Fix: only steady seconds teach
+the guess (`dev.refresh_guess_steady_pct`, 3). A test in `detectors/frames.rs` shows the old false alarm at 0 and none at
+3; real stutter is still caught.
+
+*Shaped:* `crates/sa_client/src/detectors/frames.rs` and `frame_pacing.rs`, `crates/sa_settings/src/display.rs`,
+`apps/mq_client/src/frame_pacing_view.rs` and `debug_panel/look_tab.rs`.
+
+### E-0084
+**Crumbs on a ship's deck pushed the player upwards.**
+Hearty's F9 in the harbour: "crumbs on deck pushing player upwards". The shot shows the player well above the cabin roof
+on a thin column of crumbs dug from the hull. Crumbs are world grains, so a bobbing ship carried the player's box into
+crumbs resting on their head, and the "unstick" step lifted them 3 px a tick: up through the crumbs and, under the cabin
+roof, up through the roof. Fix (fix run 15): crumbs above the feet are pushed out of the body (`floating.aboard.push_crumbs`,
+with `crumbs_lift_px` 4 and `crumb_push_px` 32), and the lift stops at the hull (`unstick_not_into_hull`). New check
+`CrumbsPushedAboard`, and detector #16, "lifted aboard" (`dev.aboard_lift_px`, 8). Fail-first: with the four new
+switches off, the exact replay kept the fault and #16 fired 8 times. Sand and gravel are pushed out the same way, and
+under water a pushed crumb swaps with water. Check: in the harbour dig the cabin roof and wall while standing under
+them: crumbs never lift you or pop you onto the roof.
+
+*Shaped:* `crates/sa_server/src/floating/aboard_crumbs.rs` and `aboard_tick.rs`, `crates/sa_server/src/player/aboard.rs`,
+`crates/sa_server/src/floating.rs`, `tuning.rs` and `tuning_table/floating.rs`, `crates/sa_sim/src/motion.rs`,
+`crates/sa_client/src/detectors.rs`, `apps/mq_client/src/debug_panel/floating_tab.rs`, the `crumbs-on-deck-lift` script
+(a private recording, so not in this repository).
+
+### E-0085
+**Falling into water left a small air pocket at the swimmer's feet.**
+Hearty's F9 in the harbour: "falling in water leaves a small air pocket at feet". The shot shows a light gap under the
+swimmer's feet in deep water. The server's water was right. The window draws the figure blended up to a tick behind the
+player's box, which the body has already pushed dry, so a pocket of air showed round it. Fix (fix run 15), drawing
+only: the gap is painted in the water's colour (`look.swim_gap`; tests in `look/swim_gap.rs`). There is no script,
+because only the picture was wrong. Check: fall fast into deep water, then walk the seabed: no light sliver at your feet
+or front.
+
+*Shaped:* `crates/sa_client/src/look.rs` and `look/swim_gap.rs`, `crates/sa_settings/src/display.rs`,
+`apps/mq_client/src/world_view.rs` and `debug_panel/look_tab.rs`.
+
+### E-0086
+**The same air pocket, on the left and right of the swimmer.**
+A second F9 right after [E-0085](#e-0085), marked a duplicate: the pocket also showed beside the swimmer. Same cause, same
+fix.
+
+*Shaped:* the same code as [E-0085](#e-0085).
+
+### E-0087
+**Water jumped up beside falling crumbs.**
+Hearty's F9 in the harbour: "water jumping up falling crumbs". The shot, taken after the event, shows a pile of sand and
+crumbs on the hilltop and small steps in the sea surface either side. Marked a duplicate of [E-0091](#e-0091), which
+caught the same fault with a clearer picture: a falling grain was lifting water up the pile. The cause and fix are in
+[E-0091](#e-0091).
+
+*Shaped:* the same code as [E-0091](#e-0091).
+
+### E-0088
+**A dug raft "exploded into stable sand" while water was poured on it.**
+Hearty's F9 on `raft-lab`: "ship exploded into stable sand from spamming water". After a lot of digging and pouring, the
+near raft was an open frame with loose grains across its middle. The water wasn't the cause, and matter stayed exact.
+Cause (fix run 16): crumbs dug out of the raft floated on the sea under it, and one crumb under one column made "does it
+rest on solid ground?" say yes in deep water. The raft then settled into blocks there, and the blocks fell apart into
+grains. Fix: loose powder holds a body up only if it rests on rock, the ground or another piece within
+`floating.powder_ground_px` (32; ⚠ 0 gives the old rule; F5 → Floating). The recorded play session now ends with the raft
+still a body: settled pieces 14 → 13 and rubble 3,558 → 2,160 px (13 are the lab's own start). `dig-debris-body-stays-afloat`
+digs a floating chunk and watches it for 15 s. Fix run 17 re-aimed the recorded script at "the raft stays a raft" and
+kept its old exact numbers in a guard that replays with fix run 17's two water rules switched back.
+Check: raft-lab, dig a lot of the raft and pour water on it: it stays a raft.
+
+*Shaped:* `crates/sa_server/src/floating/buoyancy.rs` and `tuning.rs`, `crates/sa_server/src/tuning_table/floating.rs`,
+`tests.rs` and `crates/sa_server/tests/tuning_golden.rs`, `crates/sa_net/src/lib.rs`,
+`apps/mq_client/src/debug_panel/floating_tab.rs`, the `dig-debris-body-stays-afloat` script, and
+`raft-floating-crumbs-hold-nothing-up` with its `-old-water` guard (private recordings, so not in this repository).
+
+### E-0089
+**An automatic "water standing 29 px above the sea" report on a raft (a false alarm).**
+In `raft-lab`, water Hearty had placed sat as a sheet on the raft's deck and round the player. A body holds that water,
+so it is not a tower. Cause (fix run 16): the read beside a floating body took the *first* water pixel, so a drop
+spilling off the deck read as 29 px high for 30 ticks and fired detector #12. Fix: the read now also says whether the
+water *stands* on the sea (wet all the way from its top down to the sea's row), and #12 judges only standing water
+(`FloatingStats::water_standing_above_sea_px`). The harness checks and the flight log keep the old reach read, so the
+spill is still seen (29 px) but no longer reported. The `pillar-*` scripts pass unchanged. Check: raft-lab, pour water on
+the deck round you: no "water standing above the sea" report.
+
+*Shaped:* `crates/sa_server/src/floating/beside_ceiling.rs` and `buoyancy.rs`, `crates/sa_client/src/detectors.rs` and
+`flight_log.rs`, the `raft-pour-beside-isnt-a-tower` script, and `raft-deck-water-isnt-a-tower` (a private recording, so
+not in this repository).
+
+### E-0090
+**A player on a ship could hold water back like a wall.**
+Hearty's F9 on `raft-lab`: "player can hold back water if on ship". On a raft with a stone pile, a block of water stood
+at the player's left up to head height, well above the sea. A player's box is solid to water, so water piled against it
+like against a wall. Fix (fix run 15): `sim.water_past_players` (on). Water stopped by a player's box flows through to
+the free pixel past it on its row, when it would flow there anyway. Detector #18, "holding back water"
+(`dev.water_held_rows`, 8 rows for 30 ticks), reports it: resting water on one side, open space on the other, none under
+falling water. Fail-first: with the switch off, #18 fired three times on the recorded session (18, 14 and 17 rows). Check:
+raft-lab, pour water onto the stone pile beside you: it runs past you and never stands against your side.
+
+*Shaped:* `crates/sa_sim/src/motion.rs` and `motion/liquid.rs`, `crates/sa_sim/src/lib.rs`,
+`crates/sa_server/src/tuning_table/water.rs`, `crates/sa_client/src/detectors.rs` and `flight_log.rs`,
+`crates/sa_settings/src/dev.rs`, `crates/sa_net/src/lib.rs`, the `raft-pour-beside-isnt-a-tower` script, and
+`water-past-aboard-player` (a private recording, so not in this repository).
+
+### E-0091
+**Water climbed a gravel cone as grains fell into a pool.**
+Hearty's F9 on the float-boat, placing gravel at a pool's edge: "water climbs gravel as it falls into
+water" (the report calls it a second showing of [E-0087](#e-0087)). The shot shows a cone about 250 px high at the pool's
+edge with water pixels on its slope, right up to the peak. Cause (fix run 15): a falling grain *swapped* with the water
+cell under it, which put the water on top of the grain, and the next grain lifted it again. Water rode up the pile one
+pixel per grain, 7 to 34 px of it on the cone and up to about 50 px above the pool. Fix: `sim.powder_moves_water_aside`
+(on). A grain coming from the air pushes the water pixel beside it or diagonally below out of the way (two swaps, exact);
+under water it still swaps. `water-climbs-gravel` counts water on the cone: 30 px with the switch off (fail-first), 0 on.
+The same fix moved the `crumbs-under-water` replay of [E-0037](#e-0037): a sunk boat carried the player into a 20 px sand
+column, so sand and gravel are now pushed out of an aboard player's box like crumbs (`floating.aboard.push_sand`). Check:
+float-boat, keep placing gravel at the pool's edge: the cone stays dry.
+
+*Shaped:* `crates/sa_sim/src/motion.rs` and `lib.rs`, `crates/sa_server/src/floating/tuning.rs`,
+`crates/sa_server/src/tuning_table/tests.rs`, `crates/sa_server/tests/tuning_golden.rs`, `crates/sa_net/src/lib.rs`, and
+`water-climbs-gravel` (a private recording, so not in this repository).
+
+### E-0092
+**Water "standing 26 px above the sea" on the Moon: a real fault in the simulation zone.**
+An automatic report in the harbour at 0.16 g. At first it looked like slow Moon waves. The pale area under the right-hand
+boat was air, about 12,000 px of it: a hole the hull had left in the sea when it sank and came back up, with sky showing
+through. It should have filled in about a second and took over 40 s. Cause: a player aboard a body keeps their spot in
+the *body's* frame, a few pixels from its middle, and the simulation zone read that as a world position near x = 0. So
+the whole harbour counted as far away: it stepped only every 4th tick, and the sea never levelled. The water pushed aside
+stood 26 to 31 px high, so detector #12 was right. Fix: the zone centres on the player's world position
+(`Player::world_centre`; for a player on the planet the number is identical). After it the same replay peaks at 24 px
+for two ticks and the hole is gone in about 6 s. 44 scripts changed their fingerprint, all with a player aboard a body.
+The harbour round a boat now gets the normal near-zone work (about 0.9 ms a tick more in one test). This probably
+explains older tower reports ([E-0047](#e-0047), [E-0051](#e-0051)). It also turned up [E-0099](#e-0099) and
+[E-0100](#e-0100). The `sinking-tower-off` script showed towers still form when a sinking boat is far from every player
+with the beside ceiling off, so that ceiling is still needed. Check: Moon harbour, sink and refloat a boat while aboard:
+the sea round it closes in a few seconds and no "water standing above the sea" report appears.
+
+*Shaped:* `crates/sa_server/src/zone.rs`, the `sinking-tower-off` script, and `harbour-aboard-keeps-sim-near` and
+`pillar-beside-tilted-deck-guard` (private recordings, so not in this repository).
+
+### E-0093
+**Water couldn't pour into or through a ship's open hatch.**
+Found by the ship test scripts ([I-0161](#i-0161)). World water landing on a room's opening only entered by flooding, one
+pixel at a time at the underwater leak speed. An open hatch took 6 px of 250 poured on it, and nothing passed through
+holes in both roof and floor. Fix (fix run 17): an opening facing within 60° of up takes falling or resting water at
+`floating.pour_rate`, 1 px a tick for each opening pixel (`floating/pour.rs`; ⚠ 0 gives the leak alone, as before). The
+hatch now takes 245 px (was 6), and 245 px reach the trench through a roof-and-floor hole (was 0). Scripts:
+`ship-drop-water-deck-hole` and `ship-drop-water-through`, both expected failures until then.
+
+*Shaped:* `crates/sa_server/src/floating/pour.rs`, `flooding.rs` and `tuning.rs`, `crates/sa_server/src/floating.rs`,
+`crates/sa_server/src/tuning_table/floating.rs`, the two scripts above.
+
+### E-0094
+**Room water drained at the leak speed, whichever way the hole faced.**
+Found by the ship test scripts. Water in a room left only at `floating.leak_speed`, whatever the hole faced and whatever
+was outside. An upside-down open hold kept 259 of 300 px after about a second; an open floor in the air still had 157 px
+after 1.5 s. Fix (fix run 17): an opening facing down with air outside pours room water out at the same pour rate as
+[E-0093](#e-0093) (`pour_max_angle_deg` 60); with water outside it levels as before. An open floor in flight keeps 0 (was
+157), a tipped open top spills in a second, and a ship in free fall keeps its water (296 of 300; guard
+`flooded-ship-open-top-falls-keeps`). Round 2 kept the thrust on while the ship turns over, so `flooded-ship-open-top-flies`
+passes; its comment says it spills only because room water then ignored the ship's own acceleration. Ship tests S4
+([G-0058](#g-0058)) later made room water follow that pull.
+
+*Shaped:* `crates/sa_server/src/floating/pour.rs` and `flooding.rs`, `crates/sa_server/src/floating.rs` and
+`floating/tuning.rs`, `crates/sa_server/src/tuning_table/tests.rs`, the `flooded-ship-open-bottom-flies`,
+`-open-both-flies`, `-open-top-flies`, `-open-top-falls-keeps` and `-open-top-tipped-spills` scripts.
+
+### E-0095
+**The crate safety net kept a crate inside a holed ship.**
+Found by the ship test scripts. A safety net in `ship/crates.rs` puts back any crate whose middle leaves the ship's
+rectangle, even when it falls out through a hole in the hold, so a crate could never leave a holed ship (the net fired 3
+to 14 times in `hold-bodies-open-bottom-flies`). Fix (fix run 17): the net puts a crate back only if it left through
+*hull* (it tunnelled); through an opening it is let go (`floating.crate_net_hull_only`; ⚠ off gives the old rule). The
+flight log notes "a crate fell out of its ship through an opening (let go)". Put-backs: 0 (was 3).
+
+*Shaped:* `crates/sa_server/src/ship.rs` and `ship/crates.rs`, `crates/sa_server/src/floating/tuning.rs`,
+`crates/sa_client/src/flight_log.rs`, the `hold-bodies-open-bottom-flies` script.
+
+### E-0096
+**Room water ignored the loose bodies in its room.**
+Found by the ship test scripts. `FillRoom` put 340 px of water into a hold that had only 256 free pixels beside a crate
+and a chunk: the water overlapped them, and a planks crate never floated in it (it moved 0.0 px). Fix (fix run 17):
+room water lies only on the room's *free* pixels, those no loose body covers, and it floats the bodies in it
+(`floating.room_water_fits_bodies`, `floating.room_water_floats_bodies`; `floating/room_space.rs`). 256 px now fit, and
+the crate rises 16.5 px. A guest is told the covered pixels (about one byte a ship, about 25 with an 8 × 8 crate), so both
+windows draw the same water pixel for pixel. Room cargo ([G-0056](#g-0056)) later built on these free pixels.
+
+*Shaped:* `crates/sa_server/src/floating/room_space.rs`, `room_water.rs`, `buoyancy.rs`, `flooding.rs` and `tuning.rs`,
+`crates/sa_sim/src/rooms.rs`, `crates/sa_net/src/floating.rs`, `crates/sa_client/src/session/room_view.rs`, the
+`hold-water-and-bodies` script.
+
+### E-0097
+**Falling water took far too much speed from a ship crossing it.**
+Found by the ship test scripts. A 46 kg ship at 506 px/s crossing an 8 px wide column of falling water left at 191 px/s
+and was pushed down 50 px, though that water could carry only about 5 kg × 500 px/s. Fix (fix run 17): falling water
+beside a body reads as dry for floating and drag (`floating.falling_water_lifts`; ⚠ on gives the old behaviour). The ship
+now keeps 97% of its speed (was 38%). The flight log counts the columns read as dry. Ship tests S3 ([G-0058](#g-0058))
+later added a charge for the mass of water met above a set speed, which this fix leaves alone.
+
+*Shaped:* `crates/sa_server/src/floating/buoyancy.rs`, `flooding.rs`, `waterline.rs` and `tuning.rs`,
+`crates/sa_server/src/floating.rs`, `crates/sa_client/src/flight_log.rs`, the `ram-falling-water` script.
+
+### E-0098
+**An automatic "the player's box is inside a piece" report on a tilted deck (a false alarm).**
+Aboard a ship tilted about 14°, with small loose dirt blocks piled against the player's side, detector #2 said the box was
+inside a piece. It never was. Hearty marked the report "not a bug". Cause (fix run 18): aboard, the box is turned with
+the deck, and the detector measured an upright box, whose corners stick about 2.7 px out of the turned one. Fix: the
+detector measures the turned box (`dev.aboard_box_turned`, on; off gives the old measure). A test shows the old upright
+box reads the pile as inside you (2 events, depth 3) and the turned box doesn't (none, depth 1). `PieceDepthPeak` reads
+the same measure. Check: harbour, stand at the low end of a tilted boat and pile dirt blocks against you: no "inside a
+piece" report.
+
+*Shaped:* `crates/sa_client/src/detectors.rs` and `flight_log.rs`, `crates/sa_settings/src/dev.rs`,
+`apps/mq_client/src/dev_settings.rs`, `crates/sa_harness/src/lib.rs`, and `aboard-tilted-deck-loose-pieces` (it starts
+from a private report save, so it isn't in this repository).
+
+### E-0099
+**The water leveller never levelled a sea far from every player.**
+Found with [E-0092](#e-0092). The leveller skipped any water body that was waiting for a rescan, and a moving body far
+from every player is always waiting on its due ticks (far chunks step every 4th tick, and rescans are capped at 24 a
+tick). So a far sea never levelled at all. Fix (fix run 15, merged with [E-0092](#e-0092)): a far body that was due on a
+tick it couldn't be levelled is owed a level on the next fresh tick (`level_owed`). Fail-first test: a far U-bend levelled
+0 px in 600 ticks before, and its two sides end at most 2 px apart now. No fingerprint moved. This number is also used as
+a sample issue number in a test, for a report folder outside the project (`crates/sa_harness/src/to_script.rs`).
+
+*Shaped:* `crates/sa_sim/src/lib.rs` and `water/level.rs`, and `crates/sa_harness/src/to_script.rs` (the sample use).
+
+### E-0100
+**A dug harbour boat didn't sink while the player was far away.**
+Found with [E-0092](#e-0092). With the "beside ceiling" on and the player about 860 px up the beach, the dug harbour boat
+didn't sink in 3,000 ticks, though it does when the player stays near. Cause (fix run 18): flooding only flows through an
+opening with world water against it. As the hull bobs, the hole's world pixels must be refilled by the simulation, and far
+away that happens every 4th tick. Fix: a body that moved water to or from the world in the last
+`zone.flooding_near_ticks` ticks (60; ⚠ 0 gives the old behaviour; F5 → Groundwork) and isn't already wholly in a player's
+zone becomes a zone centre too, so its sea steps every tick. In the test run the bow hold holds 882 px at 20 s and the boat
+goes down awash after 852 ticks (before: 570 px, and not down in 2,400; standing near: 912 px, 801 ticks). A later fix
+run stopped a full wreck counting as flooding, so the zone lets it go. Flight-log lines say when the zone keeps a far
+flooding body at full speed. Check: `far-dug-boat-floods` passes (a holed boat far away floods about as fast as a near one).
+
+*Shaped:* `crates/sa_server/src/zone.rs`, `tuning.rs` and `floating/flooding.rs`,
+`crates/sa_server/src/tuning_table/groundwork.rs`, `crates/sa_client/src/flight_log/far_flooding.rs`,
+`crates/sa_harness/src/harbour_checks.rs`, `crates/sa_net/src/lib.rs`, the `far-dug-boat-floods` and `sinking-tower-off`
+scripts.
+
+### E-0101
+**An automatic "fell through a deck: the feet are below its keel" report while standing on a tipped ship (a false alarm).**
+The report came from `ship-drops`: the tiny ship (56 × 40 px) lay on its side (−90°) and the player stood on it. Detector
+#3 measured "below the keel" along the *ship's* down, which is only right for a player aboard. On a ship lying on its
+side that direction is sideways in the world, so walking along its top counted as falling through it. Fix (fix run 19): for
+a player who isn't aboard, the keel test and "standing on it" look along the world's down (`dev.keel_world_down`, on; ⚠ off
+gives the old measure). An upright ship gives exactly the old test, and a real drop through a tipped ship still fires (unit
+tests for both). Before the fix, the scripts that step back on the ship and walk its keel line gave one event each; after,
+none. Check: `ship-drops`, tip the tiny ship onto its side, stand on it and walk off its edge: no report.
+
+*Shaped:* `crates/sa_client/src/detectors.rs` and `flight_log.rs`, `crates/sa_settings/src/dev.rs`,
+`apps/mq_client/src/dev_settings.rs`, `crates/sa_harness/src/lib.rs`, and `tipped-ship-keel-walk` and
+`tipped-ship-keel-replay` (private recordings, so not in this repository).
+
+### E-0102
+**The same false alarm with the ship nearly upside down (−153°), a duplicate of E-0101.**
+From `ship-flood-fly`: the tiny ship lay almost upside down and the player stood on it. Same cause and fix as
+[E-0101](#e-0101).
+
+*Shaped:* the same code as [E-0101](#e-0101), and `upturned-ship-keel-walk` and `upturned-ship-keel-replay` (private
+recordings, so not in this repository).

@@ -7,12 +7,14 @@
 //! folder is capped (`dev.dumby_report_cap_mb`, 500 MB): past it, reports that night are refused.
 //!
 //! ```text
-//!  dev.dumby_reports = sandbox ──► target/dumby/reports/<date the window started>/<stamp>-f9|auto|crash/
+//!  dev.dumby_reports = sandbox ──► target/dumby/reports/<night>/<stamp>-f9|auto|crash/
 //!                    = off     ──► no reports at all (Dumby still plays)
 //!  before each write: the night's folder ≥ cap? ──► refused ("Dumby's report cap …"), noted in the gameplay log
 //! ```
 //!
-//! WHY the date the window STARTED: a night runs over midnight (1-3 am); one run's reports stay in one folder.
+//! WHY one night's folder: a night runs over midnight (1-3 am) and holds several runs; the driver passes the night's
+//! START date (`--dumby-night`, stage 1b), so every run and report of one night stays in one folder. Without the flag
+//! the window uses the date of the write.
 
 use std::path::{Component, Path, PathBuf};
 

@@ -1,0 +1,31 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- cargo-falls-into-flooded-hold     (no window, PASS/FAIL)
+//
+// Fix run 21: sand falling from a dry cabin into a flooded hold swaps places with the hold's water, pixel for pixel.
+// Both holds of the harbour boat are filled to the top, 300 px of sand lie on the cabin's floor, and a hole is cut
+// through the deck between the cabin and the bow hold. Fail-first: before the fix each grain took a pixel of the hold
+// and its water stayed as well, so the hold held more water than it had room for (the extra was drawn nowhere and
+// weighed nothing, and vanished uncounted if the boat was then dug away).
+#![enable(implicit_some)]
+(
+    title: "Sand falls from the cabin into a flooded hold and pushes its water up",
+    description: "Fix run 21: the harbour boat's two holds are full of water and its cabin has 300 px of sand on the floor. A hole through the deck lets the sand fall into the bow hold: every grain swaps places with one pixel of water, so every room's water always fits beside its sand; nothing made or lost on any tick.",
+    scenario: "harbour",
+    steps: [
+        Wait(30),
+        Mark("fill"),
+        Debug(Floating(FillRoom(ship: 0, room: 2, px: 1344))),
+        Debug(Floating(FillRoom(ship: 0, room: 3, px: 1344))),
+        Debug(Floating(FillCargo(ship: 0, room: 1, grain: Sand, px: 300))),
+        Wait(10),
+        Debug(Floating(OpenHole(ship: 0, bx: 7, by: 4))),     // the deck between the cabin and the bow hold
+        Wait(300),
+        Screenshot("sand in the flooded hold"),
+        Check(BodyCargo(body: Ship, room: 2, min: 100, max: 300)),   // it fell in
+        Check(RoomWaterFits),                                 // on every tick
+        Check(CargoMisplaced(max: 0)),
+        Check(Suspicious(max: 0)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

@@ -82,6 +82,8 @@ fn list() -> Vec<(&'static str, VariantFinder)> {
         ("FlightModel", variants::<FlightModel>), // flight track run 1 (G-0027 A)
         ("SeatExit", variants::<SeatExit>),   // fix run 3 (I-0144)
         ("FloatGravityModel", variants::<FloatGravityModel>), // gravity everywhere S1 (G-0049)
+        ("CargoGrain", variants::<CargoGrain>), // room cargo slice 1 (G-0056)
+        ("WindCmd", variants::<WindCmd>),     // Spike 1 M4 slice 1
     ]
 }
 

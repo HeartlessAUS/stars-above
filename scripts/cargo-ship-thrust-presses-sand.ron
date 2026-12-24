@@ -1,0 +1,34 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- cargo-ship-thrust-presses-sand
+//
+// Ship tests S4: the sand twin of `flooded-ship-thrust-presses-water`: upside down under thrust, sand stays on the floor.
+#![enable(implicit_some)]
+(
+    title: "Flying upside down under thrust, a ship's sand stays on its floor",
+    description: "Ship tests S4: the tiny ship's open-topped hold holds 300 grains of sand. It climbs, turns over and flies on upside down with its thrust on, in a world without air: every grain stays.",
+    scenario: "ship-flood-fly",
+    steps: [
+        Debug(Space(AirDrag(0.0))),
+        Wait(30),
+        Debug(Floating(FillCargo(ship: 0, room: 2, grain: Sand, px: 300))),
+        Debug(Floating(OpenHole(ship: 0, bx: 4, by: 0))),    // the roof over the hold
+        Debug(Floating(OpenHole(ship: 0, bx: 5, by: 0))),
+        Wait(30),
+        Hold(Right), Wait(60), Release(Right),
+        Hold(Interact), Wait(1), Release(Interact), Wait(1),
+        Check(RidingShip(true)),
+        ShipControls(Mouse), Aim(0, -300),
+        Mark("lift"),
+        Hold(Thrust), Wait(150),
+        Aim(100, 300),                                         // turn over clockwise, thrust still on
+        Wait(85),
+        Check(ShipTilt(min: 110, max: 180)),
+        Check(ShipHeight(min: 100, max: 9999)),
+        Check(BodyCargo(body: Ship, room: 2, min: 300, max: 300)),
+        Check(RoomLeanPeak(min_deg: 0, max_deg: 30)),
+        Check(CargoMisplaced(max: 0)),
+        Check(MaterialTotal),
+        Screenshot("upside down, sand on the floor"),
+        Release(Thrust),
+    ],
+)

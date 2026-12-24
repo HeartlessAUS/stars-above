@@ -58,9 +58,11 @@ use crate::splash::{self, SplashRule};
 use crate::tuning::Tuning;
 use crate::water;
 use crate::water_fall::{FallingContact, FallingNear};
+use crate::wind::WindPlayerModel;
+use crate::wind::players::PlayerWind;
 use sa_net::{PlayerId, PlayerInput, PlayerState};
 use sa_sim::PixelMask;
-use sa_world::{MaterialTable, World, noise::hash01};
+use sa_world::{BLOCK_PX, MaterialTable, World, noise::hash01};
 use std::sync::Arc;
 
 // Saving and loading a player (M6): `player/snapshot.rs`.
@@ -148,8 +150,11 @@ pub struct Player {
     /// (`x`/`y` in the ship's own pixels). Changed only by `place::transfer`. Always the planet in slice A.
     pub place: Place,
     /// A push from outside the controller, px/s² (Spike 1 M3 A3): added to the speed before the move each tick.
-    /// Slice B: a speeding-up ship's push on a player aboard; M4: wind. (0, 0) = none (every player today).
+    /// Slice B: a speeding-up ship's push on a player aboard. (The wind has its own field below.) (0, 0) = none.
     pub extra_accel: (f64, f64),
+    /// Spike 1 M4 slice 2: the wind on them this tick (`wind/players.rs`). Set by the server before each step, used up
+    /// by it; None = none.
+    pub(crate) wind: Option<PlayerWind>,
 }
 
 /// Does a player box with its top-left at (x, y) overlap any solid pixel? The box covers whole pixels from
@@ -166,7 +171,7 @@ pub fn box_in_piece(pieces: &PixelMask, x: f64, y: f64) -> bool {
 }
 
 /// Move `value` toward `target` by at most `step`.
-fn approach(value: f64, target: f64, step: f64) -> f64 {
+pub(crate) fn approach(value: f64, target: f64, step: f64) -> f64 {
     if value < target {
         (value + step).min(target)
     } else {
@@ -228,6 +233,7 @@ impl Player {
             splashed: Vec::new(),
             place: Place::Planet,
             extra_accel: (0.0, 0.0),
+            wind: None,
         }
     }
 
@@ -533,6 +539,24 @@ impl Player {
             (false, true) => t.air_accel,
             (false, false) => t.air_decel,
         };
+        // Spike 1 M4 slices 2 and 2b: the wind on you (`wind/players.rs`), never in water or under sand. None in calm and
+        // in anything weaker than a heavy storm, so nothing below changes then. On foot it only makes a walk slower or
+        // faster; in the air (or ⚠ always) it carries you. WHY not just `on_ground`: walking down a slope the feet
+        // leave the ground for a few ticks at every step.
+        let wind = (self.wind.take()).filter(|_| !swimming && !buried);
+        let on_foot = wind.is_some()
+            && (self.on_ground
+                || (self.vy >= 0.0 && terrain.blocked(self.x, self.y + BLOCK_PX as f64)));
+        let carried = wind.filter(|w| w.always || !on_foot); // sideways
+        let (target, accel) = match (&carried, &wind) {
+            (Some(w), _) => w.steer(target, accel, dir != 0.0),
+            (None, Some(w)) => (w.walk(target), accel),
+            (None, None) => (target, accel),
+        };
+        let wind = wind.filter(|w| w.always || !self.on_ground); // up and down, from here on
+        if let Some(w) = carried.filter(|w| w.model == WindPlayerModel::Force) {
+            self.vx += w.push.0 * dt; // ⚠ force: a push, before the speed step, as step 0's
+        }
         self.vx = approach(self.vx, target, accel * dt);
         if input.move_x != 0 {
             self.facing = input.move_x.signum();
@@ -564,8 +588,12 @@ impl Player {
             self.coyote = 0.0;
             self.on_ground = false;
         }
-        if !input.jump && self.vy < -t.jump_cut_speed {
-            self.vy = -t.jump_cut_speed; // let go early: short hop
+        let cut = match &wind {
+            Some(w) => w.jump_cut(t.jump_cut_speed),
+            None => t.jump_cut_speed,
+        };
+        if !input.jump && self.vy < -cut {
+            self.vy = -cut; // let go early: short hop
         }
 
         // 2b. The water's surface (Hearty's play-test, X-0017): the exit jump, treading water, the dunk. See
@@ -583,7 +611,11 @@ impl Player {
         } else {
             // The pull where the player is: the one gravity function (Spike 1 M0), asked of the terrain (Spike 1 M3
             // B3: in a ship's frame it's the felt pull into the deck).
-            self.vy = (self.vy + terrain.gravity_px(t, self.y) * drag * dt).min(t.max_fall * drag);
+            let pull = terrain.gravity_px(t, self.y) * drag;
+            self.vy = (self.vy + pull * dt).min(t.max_fall * drag);
+            if let Some(w) = &wind {
+                self.vy = w.lift(self.vy, pull, t.air_decel, dt); // a fan or vent under you (M4 slice 2)
+            }
         }
         // 3a. Falling water on you carries you down (fix run 2, E-0007; `water_fall.rs`). Fix run 3 (I-0144): with
         //     `water.fall_push_swim_top` on, a swimmer only up to the water's top speed (see the function).
@@ -612,7 +644,11 @@ impl Player {
             Some(_) if !self.on_ground && self.vy > 0.0 => self.landing_cushion(t),
             _ => 0,
         };
-        self.move_x(terrain, sand, t, self.vx * dt);
+        let vx = match &carried {
+            Some(w) => self.vx + w.drift(), // `drift`: carried along besides your own speed
+            None => self.vx,
+        };
+        self.move_x(terrain, sand, t, vx * dt);
         self.move_y(terrain, sand, self.vy * dt, cushion);
         if let Some(width) = terrain.wraps() {
             self.x = self.x.rem_euclid(width as f64);

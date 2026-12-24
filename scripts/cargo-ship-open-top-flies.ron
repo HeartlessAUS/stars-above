@@ -1,0 +1,54 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- cargo-ship-open-top-flies
+//
+// Idea I-0161 row 2, grains inside (Hearty, 23 Dec: "CRUMBS/SAND inside (needs room cargo G-0056, not built)"): the
+// open-top case. Scenario ship-flood-fly: the hold's roof is cut open, you walk up to the ship and pour half a second
+// of dirt (it pours as loose crumbs, about 250 px) onto the hole from beside it, get in and fly: a level climb, then
+// turned nearly upside down. Hearty's rules with room cargo (plan G-0056): the crumbs fall into the hold and lie on its
+// floor (at most 8 px left in the hole); the level climb keeps them in; upside down they pour out of the top.
+//
+// What happens today (measured 23 Dec, run 1): the crumbs pile on the roof over the hole (194 px of dirt there 3 s
+// later; partly packed into dirt blocks) and never get in. Worse, the ship can't lift off: under full thrust it moves
+// 0.2 px. The pile on its roof is part of the planet (the physics engine's terrain), so the hull is pinned under it as
+// under a rock ceiling. (The same pour on the open-both ship, cargo-ship-open-both-flies, happened to leave it free.)
+// XFAIL until 23 Dec on two counts: room cargo (plan G-0056: `CountAround` on the hole), and the missing rule 3b
+// (grains are solid ground to a body, run 2: `ShipMovedY`, the pinned climb). Sand poured the same way pins it too.
+// Room cargo slice 1 (G-0056) flipped it: the crumbs fall into the hold (246 px in room 2, 0 left on the hole), so no
+// pile is left on the roof to pin the hull and the climb passes too (rule 3b is still I-0161 run 2's, for grains
+// that DO lie on a body). Still to come: the upside-down pour-out (slice 3: a cargo count under 30 px after the coast)
+// and sealed / open-bottom scripts using `FillCargo`.
+#![enable(implicit_some)]
+(
+    title: "Crumbs poured into a ship's open-topped hold stay in climbing and pour out upside down (room cargo)",
+    description: "I-0161 row 2, grains, open top: dirt crumbs poured onto the hole in the tiny ship's roof fall into its hold (at most 8 px left in the hole) and lie there as room cargo; the ship lifts off and climbs with them. (Pouring them out upside down is room cargo slice 3.)",
+    scenario: "ship-flood-fly",
+    steps: [
+        Wait(30),
+        Debug(Floating(OpenHole(ship: 0, bx: 4, by: 0))),    // the roof over the hold: blocks 4..5 = px 80..96
+        Debug(Floating(OpenHole(ship: 0, bx: 5, by: 0))),
+        Hold(Right), Wait(60), Release(Right),               // walk up to the hull (beside the seat)
+        Select("dirt"), PlaceTool(Pour), Debug(PourRate(600.0)),  // dirt pours as loose crumbs
+        AimStart(88, -48),                                   // over the hole (pulled in to your reach)
+        Hold(Place), Wait(30), Release(Place),
+        Wait(180),
+        // The roof hole (px 80..96, rows -40..-33) and the 8 px above it: FAILS today (194 px).
+        Check(CountAround(what: Material("dirt"), dx: 88, dy: -40, rx: 8, ry: 8, min: 0, max: 8, from: Start)),
+        Check(WorldInBody(body: Ship, what: Material("dirt"), min: 0, max: 0)),
+        Check(BodyCargo(body: Ship, room: 2, min: 200, max: 300)),   // room cargo slice 1: 246 measured
+        Check(CargoMisplaced(max: 0)),
+        Hold(Interact), Wait(1), Release(Interact), Wait(1),
+        Check(RidingShip(true)),
+        ShipControls(Mouse), Aim(0, -300),
+        Mark("lift"),
+        Hold(Thrust), Wait(90),
+        Check(ShipMovedY(min: -9999, max: -60)),             // FAILS today: -0.2 px (pinned)
+        Release(Thrust),
+        Aim(100, 300), Wait(70),                              // turning over, falling freely
+        Check(ShipTilt(min: 80, max: 180)),                   // on its side and still turning (90° measured)
+        // Ship tests S4: nothing presses the crumbs anywhere in free fall, so they stay in.
+        Check(BodyCargo(body: Ship, room: 2, min: 200, max: 300)),
+        Check(WorldInBody(body: Ship, what: Material("dirt"), min: 0, max: 0)),
+        Check(MaterialTotal),
+        Screenshot("pinned under its crumbs"),
+    ],
+)

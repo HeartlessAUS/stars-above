@@ -1,0 +1,63 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- net-weather-skip      (no window, PASS/FAIL)
+//
+// Spike 1 M4 slice 4c: the button under F5 > Wind's weather picker, "Skip the weather change". The host skips one by
+// hand and one of the seed's own; then the guest, who is allowed to use F5, skips one: everybody has the new weather on
+// the same tick (`WindAgrees`), and no detector calls it a jump (#23) or a swing (#35). Skipped into a heavy storm, the
+// raft and the planks speed up as in any wind: nothing is flung, and nothing outruns the wind (#36).
+// `clients: 2` = this session hosts and client 1 joins it over renet's in-memory link (M7).
+#![enable(implicit_some)]
+(
+    title: "Skipping a weather change: at once, for everybody, and nothing is flung",
+    description: "Spike 1 M4 slice 4c: host and guest on storm-camp: calm to heavy storm skipped after 1 s, back to auto skipped, then the guest skips a change to a storm. The guest's wind equals the server's each time, the raft drifts and isn't flung, no detector fires.",
+    scenario: "storm-camp",
+    clients: 2,
+    steps: [
+        WaitUntilAgree(1800),
+        Debug(Wind(SkipChange)),                               // nothing is changing: nothing happens
+        Wait(5),
+        Check(Weather(Calm)),
+        Mark("calm"),
+        Debug(Set(key: "weather.force", value: Choice("HeavyStorm"))),
+        Wait(60),
+        Check(WeatherTakes(min: 149, max: 150)),
+        Check(RainFalls(min: 0, max: 0.1)),
+        Screenshot("changing"),                                // (with `--panel Wind`: the button)
+        Debug(Wind(SkipChange)),
+        Wait(2),
+        Screenshot("skipped"),                                 // (and the button grey)
+        Check(Weather(HeavyStorm)),
+        Check(RainFalls(min: 3, max: 3)),
+        Check(WeatherTakes(min: 0, max: 0)),
+        Check(BodySpeedX(body: Piece(0), min: -20, max: 20)),  // the raft: not flung
+        Wait(30),
+        Check(WindAgrees(client: 1)),
+        Check(RainInside(client: 1, max: 0)),
+        Wait(300),
+        Check(BodySpeedX(body: Piece(0), min: -80, max: 80)),
+        Check(BodyMovedX(body: Piece(0), min: -200, max: -2)), // but blown along, as in any heavy storm
+        // The seed's own weather, skipped too.
+        Debug(Set(key: "weather.force", value: Choice("Auto"))),
+        Wait(60),
+        Debug(Wind(SkipChange)),
+        Wait(2),
+        Check(WeatherTakes(min: 0, max: 0)),
+        Wait(30),
+        Check(WindAgrees(client: 1)),
+        // The guest presses the button.
+        Debug(Set(key: "net.guests_can_debug", value: Bool(true))),
+        Debug(Set(key: "weather.force", value: Choice("Storm"))),
+        Wait(60),
+        As(1),
+        Debug(Wind(SkipChange)),
+        As(0),
+        Wait(30),
+        Check(Weather(Storm)),
+        Check(RainFalls(min: 1, max: 1)),
+        Check(WindAgrees(client: 1)),
+        Wait(300),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+        Check(Suspicious(max: 0)),
+    ],
+)

@@ -68,7 +68,8 @@ impl Guests {
         let Some(link) = host.net_host_mut() else {
             return Err(format!("Join({n}): the script needs `clients: 2` or more"));
         };
-        let join = link.add_memory_guest(BUILD);
+        // HS-0: client n is always the same person, so it is player n again when it comes back.
+        let join = link.add_memory_guest(BUILD).as_person(n as u128);
         self.list[slot] = Some(Session::guest(host.scenario_dir.clone(), join));
         Ok(())
     }
@@ -232,6 +233,12 @@ impl Guests {
         (c as usize)
             .checked_sub(1)
             .and_then(|i| self.list.get(i)?.as_ref())
+    }
+
+    /// Spike 1 M4 slice 4: client `c`'s session, to keep its window's own wind up to date (drawing only).
+    pub(crate) fn get_mut(&mut self, c: u32) -> Option<&mut Session> {
+        let i = (c as usize).checked_sub(1)?;
+        self.list.get_mut(i)?.as_mut()
     }
 
     /// Spike 1 M1 run 3: how many guest places this run has (joined or not).

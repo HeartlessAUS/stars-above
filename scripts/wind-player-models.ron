@@ -1,0 +1,42 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- wind-player-models      (no window, PASS/FAIL)
+//
+// Spike 1 M4 slice 2: the other two ways the wind can move a player, for Hearty to compare with steer
+// (`wind-jump-heavy-storm`). Drift carries you at half the wind's speed for as long as you are in the air; force is a real
+// push that builds up (what it gave you stays until you land, when your feet brake it). (Slice 2b: in a heavy storm; an
+// ordinary one moves nobody any more.)
+#![enable(implicit_some)]
+(
+    title: "The wind on players: drift and force",
+    description: "Spike 1 M4 slice 2: wind-yard, a heavy storm of 200 px/s: the jump of wind-jump-heavy-storm with wind.player_model drift, then force: both land downwind.",
+    scenario: "wind-yard",
+    steps: [
+        Debug(Set(key: "weather.change_s", value: Float(0.0))),
+        Debug(Set(key: "weather.heavy", value: Float(200.0))),
+        Debug(Set(key: "weather.force", value: Choice("HeavyStorm"))),
+        Hold(Left),
+        Wait(130),                                             // 200 px from the wall: in the open
+        Release(Left),
+        Wait(30),
+        Check(OnGround(true)),
+        Debug(Set(key: "wind.player_model", value: Choice("Drift"))),
+        Mark("drift"),
+        Hold(Jump),
+        Wait(12),
+        Release(Jump),
+        Wait(48),
+        Check(OnGround(true)),
+        Check(MovedX(min: -45, max: -12)),
+        Debug(Set(key: "wind.player_model", value: Choice("Force"))),
+        Mark("force"),
+        Hold(Jump),
+        Wait(12),
+        Release(Jump),
+        Wait(48),
+        Check(OnGround(true)),
+        Check(MovedX(min: -45, max: -5)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+        Check(Suspicious(max: 0)),
+    ],
+)

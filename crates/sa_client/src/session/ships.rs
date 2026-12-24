@@ -98,7 +98,8 @@ impl Session {
             .unwrap_or_default()
     }
 
-    /// Plan G-0045: every body walked aboard in its own frame on the built-in server (slice 1: the ships). A guest:
+    /// Plan G-0045: every body walked aboard in its own frame on the built-in server (the ships, and since slice 3 any
+    /// big body by shape). A guest:
     /// none.
     pub fn walk_aboard_bodies(&self) -> Vec<u32> {
         self.srv()
@@ -185,6 +186,62 @@ impl Session {
         self.srv()
             .map(ServerRead::ship_dig_stats)
             .unwrap_or_default()
+    }
+
+    /// Room cargo (plan G-0056): its numbers on the built-in server (a guest: zeros; guests see cargo in slice 4).
+    pub fn cargo_stats(&self) -> sa_server::CargoStats {
+        self.srv().map(ServerRead::cargo_stats).unwrap_or_default()
+    }
+
+    /// Room cargo slice 4 (plan G-0056): the cargo news this host has sent its guests (`RoomCargo` messages, bytes,
+    /// this tick's bytes per body). Hosting always runs the server on this thread, so a threaded or guest window
+    /// reads zeros.
+    pub fn cargo_news_stats(&self) -> sa_server::CargoNewsStats {
+        (self.server.as_deref()).map_or_else(Default::default, |s| s.cargo_news_stats())
+    }
+
+    /// Room cargo (plan G-0056): body `id`'s cargo as this window knows it (None: none). Slice 4: a guest's from the
+    /// host's `RoomCargo` news (`room_view.rs`), so every window draws the grains.
+    pub fn body_cargo(&self, id: u32) -> Option<sa_server::BodyCargo> {
+        self.body_cargo_seen(id)
+    }
+
+    /// Room cargo (plan G-0056): grains lying on a pixel that isn't a room pixel now (should be 0; a guest: 0).
+    pub fn cargo_misplaced(&self) -> u32 {
+        self.srv().map_or(0, ServerRead::cargo_misplaced)
+    }
+
+    /// Room cargo (plan G-0056): the bug report's line, e.g. "room cargo (rooms take grains): 64 px in 1 body;
+    /// since the start 64 fell in, 0 dug in, 0 by tool, 0 left with a body; 0 misplaced". Slice 4: a guest's line
+    /// says what it was told instead (the host's counts aren't sent).
+    pub fn cargo_report_line(&self) -> String {
+        if let Some((px, bodies, tick, news, broken)) = self.guest_cargo_seen() {
+            return format!(
+                "room cargo (a guest's view): {px} px in {bodies} bodies as last told (host tick {tick}); {news} \
+                 cargo messages applied, {broken} ignored as broken"
+            );
+        }
+        let model = match self.tuning().cargo.model {
+            sa_server::CargoModel::RoomsTakeGrains => "rooms take grains",
+            sa_server::CargoModel::Today => "today: grains bounce off rooms",
+        };
+        let st = self.cargo_stats();
+        format!(
+            "room cargo ({model}): {} px in {} bodies; since the start {} fell in, {} dug in, {} by tool, {} pushed \
+             in from a player's body, {} left with a body ({} of them lost: no free cell); room water swapped out {} \
+             px, {} px over-full now; {} misplaced",
+            st.total_px,
+            st.bodies,
+            st.entered,
+            st.dug_in,
+            st.filled,
+            st.pushed_in,
+            st.left_with_body,
+            st.released_no_room,
+            st.water_swapped + st.water_pushed_out + st.crossing_swaps,
+            st.over_full_px + st.over_full_body_px,
+            st.misplaced
+        )
     }
 
     /// Spike 1 M3 run 5a (E2): is ship `id` sunk now (its highest pixel under the waterline beside it)? None: no

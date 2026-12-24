@@ -15,7 +15,7 @@
 //!
 //! A child of `crumble.rs` (so it can see the private fields) to keep the hook there to one line.
 
-use super::{BodyKind, Crumble, MASS_PER_DENSITY, Motion, Piece, average_density};
+use super::{Authors, BodyKind, Crumble, MASS_PER_DENSITY, Motion, Piece, average_density};
 use crate::physics::{Drive, Physics};
 use crate::piece::{Bitmap, Pose, footprint};
 use crate::tuning::Tuning;
@@ -69,6 +69,7 @@ impl Crumble {
                 born: self.ticks,
                 ..Motion::default()
             },
+            authors: Authors::default(), // HS-0: a scenario's ship or raft is nobody's until someone touches it
         };
         piece.set_footprint(footprint(&piece.bitmap, pose));
         self.outbox.push(ServerMsg::PieceAdded {

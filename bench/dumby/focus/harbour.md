@@ -5,14 +5,17 @@ scenario: harbour
 ## What's here
 The sea's beach. You start on the sand at x 0. To your LEFT (x negative) a stone quay runs out over the sea (its top
 is level with the boat's deck). At the quay's end, about x -150 to x -290, the harbour boat floats, moored: it has a
-deck, a cabin with a seat (stand next to it and `board` to get in, `leave` to get out), and holds below. Further left,
+deck, a cabin with a seat, and holds below. Walking onto the deck already puts you aboard (the view says "aboard: ship
+1"); `board` only takes the seat, when you stand next to it and the view says "can board: ship 1" (`leave` gets out). Further left,
 about x -420 to x -560, a sealed boat floats in deeper water. Between the boats a planks block floats and a stone block
 sank to the bottom. The sea is about 6 px below your feet at the start and gets deep (100-170 px) to the left.
 
 ## What to test tonight
 - Walk along the quay onto the boat and back; jump on the deck; walk into the cabin and out.
 - Jump into the sea from the quay and from the boat; swim up and climb back out.
-- Dig at the boat's hull below the waterline (`dig_at` with dy + about 10-30): it should flood, tip bow first and sink.
+- Sink the boat: `dig_hull` (stand on its deck or the quay next to it) digs its hull under the water; it should flood
+  (the boat's "rooms' water" in the view grows), tip bow first and sink. `dig_at 0 20` digs under your own feet: the
+  quay or the deck, above the water, which never sinks a boat.
 - Drop blocks (`drop_block`) onto the deck, into the water beside the boats, onto your own head.
 - Get into the boat (`board` next to the seat) and try `thrust` and `tilt`, then `leave` on the water.
 - Place blocks in the water and on the deck; dig the quay's legs.
@@ -28,6 +31,7 @@ sank to the bottom. The sea is about 6 px below your feet at the start and gets 
 - walk_to 5
 - jump 4
 - dig_at 4
+- dig_hull 3
 - place_at 2
 - mine_back_at 1
 - swim 3

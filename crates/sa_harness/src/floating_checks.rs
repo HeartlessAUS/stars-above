@@ -262,6 +262,16 @@ pub(crate) fn check(c: &Check, s: &Session, mark: &Mark, since: &str) -> (bool, 
         Check::BobPeriod { body, min_s, max_s } => {
             bob_period_check(m, *body, *min_s, *max_s, since)
         }
+        Check::BobTurns { body, min, max } => {
+            let turns = turning_points(&followed_ys(m, *body), BOB_TURN_PX);
+            (
+                (*min..=*max).contains(&turns.len()),
+                format!(
+                    "BobTurns({body:?}) {min}..{max}: it turned round {} times (at ticks {turns:?}) {since}",
+                    turns.len()
+                ),
+            )
+        }
         Check::Bob {
             body,
             min_px,
@@ -371,26 +381,56 @@ pub(crate) fn check(c: &Check, s: &Session, mark: &Mark, since: &str) -> (bool, 
                 ),
             )
         }
-        Check::WaterAboveSeaPeak { max } => {
-            let peak = m.samples.iter().map(|x| x.above_sea).max().unwrap_or(0);
-            (
-                peak <= *max,
-                format!(
+        Check::WaterAboveSeaPeak { max, held_ticks } => {
+            let above: Vec<u64> = m.samples.iter().map(|x| x.above_sea).collect();
+            let peak = held_peak(&above, *held_ticks);
+            let text = match *held_ticks <= 1 {
+                // The instant reading: the same words as before fix run 14.
+                true => format!(
                     "WaterAboveSeaPeak ..{max}: water stood at most {peak} px above the sea round a floating body or a player {since}"
                 ),
-            )
+                false => format!(
+                    "WaterAboveSeaPeak ..{max}: water stood at most {peak} px above the sea round a floating body or a player for {held_ticks} ticks in a row (for one tick: {} px) {since}",
+                    held_peak(&above, 1)
+                ),
+            };
+            (peak <= *max, text)
         }
-        Check::WaterAboveSeaPeakAtLeast { min } => {
-            let peak = m.samples.iter().map(|x| x.above_sea).max().unwrap_or(0);
+        Check::WaterAboveSeaPeakAtLeast { min, held_ticks } => {
+            let above: Vec<u64> = m.samples.iter().map(|x| x.above_sea).collect();
+            let peak = held_peak(&above, *held_ticks);
+            let held = match *held_ticks <= 1 {
+                true => String::new(), // the instant reading: the same words as before fix run 14
+                false => format!(" for {held_ticks} ticks in a row"),
+            };
             (
                 peak >= *min,
                 format!(
-                    "WaterAboveSeaPeakAtLeast {min}..: water stood at most {peak} px above the sea round a floating body or a player {since}"
+                    "WaterAboveSeaPeakAtLeast {min}..: water stood at most {peak} px above the sea round a floating body or a player{held} {since}"
                 ),
             )
         }
         _ => (false, format!("{c:?} isn't a floating check")),
     }
+}
+
+/// Fix run 14: `WaterAboveSeaPeak`'s default `held_ticks`: detector #12's window at 1 g (`dev.water_tower_ticks`,
+/// 30 ticks = half a second), so the check and the in-game detector agree on what a water tower is. Plain ticks: it
+/// doesn't stretch on the Moon the way the detector's window does (a Moon script writes its own `held_ticks`).
+pub(crate) fn default_held_ticks() -> u32 {
+    sa_client::detectors::DetectorSettings::default().water_tower_ticks
+}
+
+/// Fix run 14: the tallest reading `values` held for `ticks` samples in a row: the largest h such that some run of
+/// `ticks` neighbouring samples is h or more on every one of them (the max over every window of the window's min).
+/// `ticks` 0 or 1 = the plain peak; fewer samples than `ticks` = 0 (nothing was held that long).
+/// WHY: water standing above the sea for one or two ticks is a splash falling through; a tower or a pillar stays.
+pub(crate) fn held_peak(values: &[u64], ticks: u32) -> u64 {
+    let w = (ticks as usize).max(1);
+    (values.windows(w))
+        .map(|win| win.iter().copied().min().unwrap_or(0))
+        .max()
+        .unwrap_or(0)
 }
 
 /// Gravity everywhere S1: how far (px) a body's y must come back from a turning point before that turn counts (a
@@ -405,8 +445,7 @@ fn bob_period_check(
     max_s: f64,
     since: &str,
 ) -> (bool, String) {
-    let i = FOLLOWED.iter().position(|b| *b == body).unwrap_or(0);
-    let ys: Vec<f64> = m.samples.iter().filter_map(|x| x.body_y[i]).collect();
+    let ys = followed_ys(m, body);
     let turns = turning_points(&ys, BOB_TURN_PX);
     match bob_period(&turns) {
         Some(s) => (
@@ -426,6 +465,12 @@ fn bob_period_check(
             ),
         ),
     }
+}
+
+/// `body`'s y on every tick since the mark (the ticks it was followed; `BobPeriod`, `BobTurns`).
+fn followed_ys(m: &FloatMark, body: FloatBody) -> Vec<f64> {
+    let i = FOLLOWED.iter().position(|b| *b == body).unwrap_or(0);
+    m.samples.iter().filter_map(|x| x.body_y[i]).collect()
 }
 
 /// The ticks (index into `ys`) where a body's y turned round: the deepest point of each dip and the highest of
@@ -556,5 +601,47 @@ mod tests {
         let noise: Vec<f64> = (0..600).map(|i| 100.0 + 0.1 * (i as f64).sin()).collect();
         assert!(turning_points(&noise, BOB_TURN_PX).is_empty());
         assert_eq!(bob_period(&[]), None);
+    }
+
+    /// Fix run 14: a 2-tick splash of 25 px over a sea that holds 10 px reads 10 when held 30 ticks, 25 for one tick;
+    /// a pillar of 40 px held 30 ticks reads 40 either way; fewer samples than the window read 0; the default window
+    /// is detector #12's (30 ticks).
+    #[test]
+    fn held_water_counts_only_what_stays() {
+        let mut splash = vec![10u64; 100];
+        splash[50] = 25;
+        splash[51] = 25;
+        assert_eq!(held_peak(&splash, 30), 10);
+        assert_eq!(held_peak(&splash, 1), 25);
+        assert_eq!(held_peak(&splash, 0), 25, "0 = the plain peak too");
+        let mut pillar = vec![0u64; 100];
+        pillar[20..50].iter_mut().for_each(|v| *v = 40);
+        assert_eq!(held_peak(&pillar, 30), 40);
+        assert_eq!(held_peak(&pillar, 31), 0, "held 30 ticks, not 31");
+        assert_eq!(held_peak(&[5, 6], 30), 0);
+        assert_eq!(held_peak(&[], 1), 0);
+        assert_eq!(default_held_ticks(), 30);
+    }
+
+    /// Fix run 14: a script that leaves `held_ticks` out gets detector #12's window; `held_ticks: 1` is the old instant
+    /// reading.
+    #[test]
+    fn water_above_sea_peak_reads_its_window() {
+        let c: Check = ron::from_str("WaterAboveSeaPeak(max: 23)").unwrap();
+        assert!(matches!(
+            c,
+            Check::WaterAboveSeaPeak {
+                max: 23,
+                held_ticks: 30
+            }
+        ));
+        let c: Check = ron::from_str("WaterAboveSeaPeak(max: 4, held_ticks: 1)").unwrap();
+        assert!(matches!(
+            c,
+            Check::WaterAboveSeaPeak {
+                max: 4,
+                held_ticks: 1
+            }
+        ));
     }
 }

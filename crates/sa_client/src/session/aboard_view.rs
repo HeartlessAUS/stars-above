@@ -89,7 +89,8 @@ mod tests {
             aboard: Some((4, 2.5, -20.0)),
             ..PlayerState::default()
         };
-        s.others.arrived(1, &[other], me);
+        let width = s.world.size().width_px() as f64;
+        s.others.arrived(1, vec![other], me, width);
         let (_, x, y, _) = s.others_draw()[0];
         assert!(
             (x - at.0).abs() < 1e-9 && (y - at.1).abs() < 1e-9,

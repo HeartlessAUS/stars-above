@@ -71,6 +71,7 @@ pub(crate) fn step(
         width,
         changed: BTreeSet::new(),
         moved_px: 0,
+        waters_aside: 0,
         current: 0,
         g: t.gravity_g.max(MIN_GRAVITY_G),
         liquid_rows: HashMap::new(),
@@ -81,6 +82,7 @@ pub(crate) fn step(
         pass.chunk(i);
     }
     let (changed, moved_px, still_rows) = (pass.changed, pass.moved_px, pass.still_rows);
+    let water_aside = pass.waters_aside;
     // Spike 1 M2 (C1): a fall counter whose pixel isn't water any more (a player, a piece or a tool moved it) goes.
     if sim.water.speeds_up() {
         sim.falling.prune(world, table);
@@ -97,6 +99,7 @@ pub(crate) fn step(
         step_us: started.elapsed().as_micros() as u64,
         crumb_chunks: sim.crumb_chunks.len(),
         still_rows,
+        water_aside,
     };
     changed
 }
@@ -112,6 +115,8 @@ struct Pass<'a> {
     width: i64,
     changed: BTreeSet<(i64, i64)>,
     moved_px: usize,
+    /// Fix run 15: water pixels a falling grain pushed aside this step (`SimStats::water_aside`).
+    waters_aside: usize,
     /// The chunk being worked on (list index).
     current: usize,
     /// The gravity (g) things in that chunk fall at (see [`Pass::gravity`]), worked out once per chunk (Spike 1
@@ -272,6 +277,13 @@ impl Pass<'_> {
             // checked where a 0 roll is possible, so Earth-gravity sand (and the sandstorm benchmark) is unchanged.
             if waiting || (self.low_gravity() && self.falling_below(x, y)) {
                 self.sim.wake_around(x, y); // it can move, just not this tick: stay awake
+            } else if self.t.powder_moves_water_aside
+                && let Some(aside) = self.water_aside(x, y, tx, ty)
+            {
+                // Fix run 15 (E-0087, E-0091): the water goes beside, the grain into its place (two swaps: exact).
+                self.swap(tx, ty, aside.0, aside.1);
+                self.swap(x, y, tx, ty);
+                self.waters_aside += 1;
             } else {
                 self.swap(x, y, tx, ty);
             }
@@ -313,6 +325,35 @@ impl Pass<'_> {
             .into_iter()
             .find(|&dx| self.free_for_powder(x + dx, y + 1) || self.sinks_into(x + dx, y + 1, d))
             .map(|dx| (x + dx, y + 1))
+    }
+
+    /// Fix run 15 (E-0087, E-0091; Hearty: "continuously place gravel near body of water, water climbs gravel as it
+    /// falls into water"). A grain at (x, y) is about to sink into the liquid pixel at (tx, ty) below it. A plain swap
+    /// lifts that water into the grain's old cell, on TOP of the grain, and with grains pouring on the same spot the
+    /// next one lands on it and lifts it again: a drop rode up the growing pile, a pixel per grain, to its peak far
+    /// above the sea. Real water is pushed aside, not up through the grain:
+    ///
+    /// ```text
+    ///   the grain comes from the air (no liquid right above it, and not a swimmer's dry box)?   (else: a swap)
+    ///     a free pixel right beside the water (its row), or diagonally below it?  the water goes there
+    ///     none (the surface of a pool: water both sides)                       a swap, as before
+    /// ```
+    /// The lifted pixel at a pool's surface is then a single drop on the grain; the next grain moves it aside and
+    /// it runs back into the pool. Returns where the water goes (None = swap). `sim.powder_moves_water_aside` (on).
+    fn water_aside(&self, x: i64, y: i64, tx: i64, ty: i64) -> Option<(i64, i64)> {
+        if self.table.kind(self.world.get_cell(tx, ty)) != Behaviour::Liquid
+            || self.table.kind(self.world.get_cell(x, y - 1)) == Behaviour::Liquid
+            || self.player_at(x, y - 1)
+        {
+            // A slide into air, a grain already under water, or a grain at a swimmer's dry box: the "air" above it
+            // is the body holding the water back, not open air, so it sinks as it would under water (a swap).
+            return None;
+        }
+        let first = self.first_side(tx, ty);
+        let spots = [(first, 0), (-first, 0), (first, 1), (-first, 1)];
+        (spots.into_iter())
+            .map(|(dx, dy)| (tx + dx, ty + dy))
+            .find(|&(ax, ay)| (ax, ay) != (x, y) && self.free_for_liquid(ax, ay))
     }
 
     /// Swap two pixels' bytes (a move into air, or a sink through water), and do the bookkeeping.
@@ -405,6 +446,104 @@ mod tests {
     /// The y of the top pixel matching `f` in column x (or None).
     fn top(w: &World, x: i64, f: impl Fn(u8) -> bool) -> Option<i64> {
         (0..w.size().height_px()).find(|&y| f(w.get_cell(x, y)))
+    }
+
+    /// Fix run 15 (E-0090): a player standing on the floor beside a 4 px wide column of water (held in by a rock wall
+    /// on its other side, 20 px deep: below their head) used to hold it back like a dam, air on their other side.
+    /// With `water_past_players` on it flows through the box and out over the floor past them; the box stays dry and
+    /// not one pixel of water is made or lost. Off: it stands against the box, as before fix run 15.
+    #[test]
+    fn water_flows_through_a_player_instead_of_standing_against_them() {
+        let table = MaterialTable::builtin();
+        let run = |past: bool| {
+            let mut w = floor_world();
+            let floor = (0..w.size().height_px())
+                .find(|&y| w.get_cell(100, y) != 0)
+                .unwrap();
+            fill(&mut w, 110, floor - 20, 114, floor, WATER); // lower than the head: it can't spill over the top
+            fill(&mut w, 114, floor - 60, 118, floor, Material::Stone as u8);
+            let player = [Obstacle {
+                id: 0,
+                x: 100,
+                y: floor - 22,
+                w: 10,
+                h: 22,
+            }];
+            let t = SimTuning {
+                water_past_players: past,
+                ..SimTuning::default()
+            };
+            let mut sim = Sim::new(w.size());
+            let s = w.size();
+            sim.wake_rect(0, 0, s.width_px(), s.height_px());
+            for tick in 1..=600 {
+                sim.step(&mut w, &table, &t, &player, tick);
+            }
+            let left = count(&w, 0, 0, 100, floor, |c| c == WATER);
+            let inside = count(&w, 100, floor - 22, 110, floor, |c| c == WATER);
+            let total = count(&w, 0, 0, s.width_px(), s.height_px(), |c| c == WATER);
+            (left, inside, total)
+        };
+        let (left, inside, total) = run(true);
+        assert!(left > 40, "most of the water flowed past: {left} px");
+        assert_eq!((inside, total), (0, 80), "a dry box, nothing made or lost");
+        let (left, _, total) = run(false);
+        assert_eq!((left, total), (0, 80), "before fix run 15: held back");
+    }
+
+    /// Fix run 15 (E-0087, E-0091): ten 6 × 6 blocks of sand placed one after another high above a single drop of
+    /// water on the floor, the way Hearty poured gravel. With `powder_moves_water_aside` on, a grain landing on the
+    /// drop pushes it aside: it gets at most 3 px up the heap (measured 3: it can still squeeze up between a block's
+    /// own grains). Off (before fix run 15), each grain swapped it up on top of itself and it rode 7 px up the heap.
+    /// Nothing made or lost either way.
+    #[test]
+    fn a_drop_under_poured_blocks_of_sand_is_pushed_aside_not_up() {
+        let table = MaterialTable::builtin();
+        let run = |aside: bool| {
+            let mut w = floor_world();
+            let floor = (0..w.size().height_px())
+                .find(|&y| w.get_cell(100, y) != 0)
+                .unwrap();
+            w.set_cell(100, floor - 1, WATER);
+            let mut sim = Sim::new(w.size());
+            let t = SimTuning {
+                powder_moves_water_aside: aside,
+                ..SimTuning::default()
+            };
+            let s = w.size();
+            let mut highest = 0;
+            for tick in 1..=600u64 {
+                if tick % 20 == 1 && tick < 200 {
+                    for x in 97..103 {
+                        for y in floor - 66..floor - 60 {
+                            w.set_cell(x, y, SAND); // another block placed high above the same spot
+                            sim.pixel_written(x, y, SAND);
+                        }
+                    }
+                }
+                sim.wake_rect(0, 0, s.width_px(), s.height_px());
+                sim.step(&mut w, &table, &t, &[], tick);
+                let top = (0..s.height_px())
+                    .find(|&y| (0..s.width_px()).any(|x| w.get_cell(x, y) == WATER))
+                    .unwrap();
+                highest = highest.max(floor - 1 - top);
+            }
+            let water = count(&w, 0, 0, s.width_px(), s.height_px(), |c| c == WATER);
+            let sand = count(&w, 0, 0, s.width_px(), s.height_px(), |c| c == SAND);
+            (highest, water, sand)
+        };
+        let (rise, water, sand) = run(true);
+        assert_eq!((water, sand), (1, 360), "nothing made or lost");
+        assert!(
+            rise <= 3,
+            "pushed aside: at most 3 px up (measured 3), not {rise}"
+        );
+        let (rise, water, sand) = run(false);
+        assert_eq!((water, sand), (1, 360));
+        assert!(
+            rise >= 7,
+            "before fix run 15 it rode up the heap: {rise} px (measured 7)"
+        );
     }
 
     /// Spike 1 M0 (D2, I-0075): sand in a chunk FAR from every player steps only on the ticks the zone says it's due

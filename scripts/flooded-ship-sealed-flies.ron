@@ -1,0 +1,42 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- flooded-ship-sealed-flies
+//
+// Idea I-0161 row 2 (Hearty's N-0052: "fill a ship with water, test flying with it closed off"). Scenario
+// ship-flood-fly: 300 px of water put into the tiny ship's hold (room 2, 384 px) with the F5 test tool, then you walk
+// over, get in and fly with mouse steering: 1.5 s straight up, a hard turn to the right with the thruster on, then the
+// thruster off and the ship turned nearly upside down while it coasts. Hearty's rule: a sealed ship keeps its water,
+// all of it, whatever it does. Measured 23 Dec (run 1): 300 px in the hold at every check, the cockpit dry, not a pixel
+// on the pad.
+#![enable(implicit_some)]
+(
+    title: "A sealed ship keeps its water while it flies, turns and tumbles",
+    description: "I-0161 row 2, sealed: the tiny ship's hold holds 300 px of water; it climbs, turns hard right under thrust and is turned nearly upside down: every check finds exactly 300 px in the hold, none in the cockpit and none on the pad; nothing made or lost.",
+    scenario: "ship-flood-fly",
+    steps: [
+        Wait(30),
+        Debug(Floating(FillRoom(ship: 0, room: 2, px: 300))),  // the hold: 300 of its 384 px
+        Wait(30),
+        Check(RoomWater(room: 2, min: 300, max: 300)),
+        Hold(Right), Wait(60), Release(Right),               // walk up to the hull
+        Hold(Interact), Wait(1), Release(Interact), Wait(1),
+        Check(RidingShip(true)),
+        ShipControls(Mouse), Aim(0, -300),                   // the ship turns its up to the pointer: straight up
+        Mark("lift"),
+        Hold(Thrust), Wait(90),
+        Check(ShipMovedY(min: -9999, max: -120)),            // it really climbed (171 px measured)
+        Check(RoomWater(room: 2, min: 300, max: 300)),
+        Aim(300, -20), Wait(40),                              // a hard turn right, thruster on
+        Check(ShipTilt(min: 30, max: 120)),
+        Check(RoomWater(room: 2, min: 300, max: 300)),
+        Release(Thrust),
+        Aim(100, 300), Wait(70),                              // turned nearly upside down while it coasts
+        Check(ShipTilt(min: 110, max: 180)),
+        Check(RoomWater(room: 2, min: 300, max: 300)),
+        Check(RoomWaterPeak(room: 2, min: 300, max: 300)),   // every tick since the lift-off
+        Check(RoomWaterPeak(room: 1, min: 0, max: 0)),       // the cockpit stayed dry
+        Check(CountAround(what: Material("water"), dx: 0, dy: -10, rx: 400, ry: 10, min: 0, max: 0, from: Start)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+        Screenshot("tumbling, still full"),
+    ],
+)

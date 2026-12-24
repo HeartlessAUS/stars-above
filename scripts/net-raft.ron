@@ -1,0 +1,53 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. `clients: 2` = this session hosts and client 1 joins it over renet's in-memory link (M7).
+// Run it:  cargo run -p sa_harness -- net-raft            (no window, prints PASS/FAIL)
+// The same story in two real windows over UDP: net-raft-host and net-raft-guest (their headers).
+//
+// Plan G-0045 slice 5 (pass criterion 11): the raft that isn't a ship, over the network. A guest joins the raft lab
+// and stays on the quay. The host jumps onto the hollow raft and stands there while it bobs: the guest's window draws
+// the host's feet on its own copy of the raft's deck (within 1 px) and shows them aboard. A hole is cut in the raft's
+// left side below the water: the guest's copy of the raft's room water is never more than 4 ticks behind the host's.
+// The guest checks watch the scenario's first loose piece here, because raft-lab has no ship (`harbour_checks.rs`
+// `watched_body`).
+// WHY GuestsBehind and not ClientsAgree: a bobbing raft churns the water at its ends every tick, and a guest gets a
+// chunk at most every `net.chunk_gap` ticks, so the two worlds are never equal on one tick (net-harbour's comment).
+// Ranges are the plan's (P2: ≤ 90 KB/s peak; B4: feet within 1 px of the deck; D6: room water news ≤ 4 ticks old).
+// Fail-first: with `--body-model today` the raft has no rooms and nobody walks aboard it (`BoardedBodies`,
+// `GuestFeetOnDeck`, `SeesAboard`, `SeesRoomWaterWithin` fail).
+#![enable(implicit_some)]
+(
+    title: "Raft lab over the network: the guest sees the host standing on the raft and its room water",
+    description: "Plan G-0045 slice 5: a guest joins the raft lab and stays on the quay. The host jumps onto the hollow raft (it isn't a ship) and stands there while it bobs: the guest's window draws the host's feet on its own copy of the raft's deck (within 1 px) and shows them aboard. A hole is cut in the raft's left side below the water: the guest's copy of the raft's room water is never more than 4 ticks behind the host's. The guest is sent at most 90 KB in any second; afterwards its world is the host's but for chunks on their way, every piece exact; nothing made or lost.",
+    scenario: "raft-lab",
+    clients: 2,
+    steps: [
+        Debug(GuestSpawn(ScenarioStart)),                     // the guest appears where the host starts: the quay
+        Join(1),
+        WaitUntilAgree(300),                                  // before the rafts land, the two worlds agree exactly
+        Wait(300),                                            // the rafts drop in and settle (5 s)
+        Check(GuestsBehind(max_ticks: 10)),
+        Mark("onto the raft"),
+        Hold(Left), Wait(100),                                // along the quay to the raft's side (walk-raft-in-waves)
+        Hold(Jump), Wait(10), Release(Jump),                  // up onto its deck
+        Wait(30), Release(Left),
+        Wait(60),                                             // stand still on it
+        Check(BoardedBodies(min: 1, max: 1)),                 // the host is aboard the raft in its own frame
+        Mark("on deck"),
+        Debug(Floating(Tip(ship: 100, deg: 10.0))),           // set it rocking, as a wave would
+        Wait(120),
+        Check(GuestFeetOnDeck(client: 1, max_px: 1.0)),       // B4: drawn standing on the guest's own copy of the deck
+        Check(SeesAboard(client: 1, min_pct: 100)),
+        Mark("flooding"),
+        Debug(Floating(OpenHole(ship: 100, bx: 0, by: 2))),   // loose piece 0's left side, lower block row (raft-floods)
+        Wait(600),                                            // 10 s of flooding and listing
+        Check(BodyRoomWater(body: Piece(0), min: 1, max: 1024)),
+        Check(SeesRoomWaterWithin(client: 1, max_ticks: 4)),  // D6: the guest's room water ≤ 4 ticks old, every tick
+        Check(GuestFeetOnDeck(client: 1, max_px: 1.0)),       // still on the deck as it lists
+        Check(BytesPerSecond(client: 1, max: 90000)),         // P2 peak while it floods
+        Wait(120),
+        Check(GuestsBehind(max_ticks: 10)),                   // the guest only a few ticks behind, pieces exact
+        Check(Suspicious(max: 0)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

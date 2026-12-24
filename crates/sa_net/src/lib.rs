@@ -29,6 +29,8 @@ pub mod link;
 pub mod rle;
 
 pub use link::{Channel, LocalLink, channel_of, client_channel_of};
+mod room; // HS-0: the room left on a player's link, as two numbers
+pub use room::Room;
 
 use serde::{Deserialize, Serialize};
 
@@ -92,7 +94,66 @@ use serde::{Deserialize, Serialize};
 /// (`FloatGravityModel`), `floating.drag_follows_gravity`, `floating.slosh_follows_gravity` and
 /// `floating.depth_watch_still_s` appended to `Tuning.floating`, which change the `ServerMsg::Tuning` bytes. No message
 /// changed shape (the wire hash is 22's).
-pub const PROTOCOL_VERSION: u32 = 25;
+/// 26: plan G-0045 slice 3 (walk aboard any big body): `bodies.aboard_max_tilt_deg` appended to `Tuning.bodies`, which
+/// changes the `ServerMsg::Tuning` bytes. No message changed shape (the wire hash is 22's).
+/// 27: plan G-0045 slice 4 (dig any body): `bodies.dig_crumbs` appended to `Tuning.bodies`, which changes the
+/// `ServerMsg::Tuning` bytes. No message changed shape (the wire hash is 22's).
+/// 28: fix run 16 (E-0088): `floating.powder_ground_px` appended to `Tuning.floating`, which changes the
+/// `ServerMsg::Tuning` bytes. No message changed shape (the wire hash is 22's). The save is unaffected by this number.
+/// 29: fix run 15 (E-0084, E-0090, E-0087/E-0091), built beside fix run 17: five `floating.aboard` rows,
+/// `sim.water_past_players` and `sim.powder_moves_water_aside` appended, which changes the `ServerMsg::Tuning` bytes.
+/// No message changed shape (the wire hash was 22's).
+/// 30: fix run 17 (G-0057): six fields appended to `Tuning.floating` (`pour_rate` … `falling_water_lifts`), and
+/// `RoomWaterNews` gained `covered` (the room pixels loose bodies cover, so a guest fills the host's free pixels).
+/// (29 is fix run 15's, built beside it.)
+/// 31: fix run 15 merged after fix run 17: both sets of `Tuning` rows together (29's and 30's), so a 29 or a 30 build
+/// can't read this one's `Tuning`. The message shapes are 30's (the wire hash is 30's).
+/// 34: fix run 18 (E-0100): `zone.flooding_near_ticks` appended to `Tuning.zone`, which changes the `ServerMsg::Tuning`
+/// bytes. No message changed shape (the wire hash is 31's). (32 and 33 are room cargo slice 1's and I-0161 run 2 S1's,
+/// built beside it: whoever merges later takes main's next number.)
+/// 35: room cargo slice 1 (plan G-0056; built as 32, merged after fix run 18): `Tuning.cargo` appended (six `cargo.*`
+/// rows), which changes the `ServerMsg::Tuning` bytes, and `FloatingCmd::FillCargo` appended (a client message). No
+/// server message changed shape (the wire hash is 34's).
+/// 37: room cargo slices 2 and 3 (plan G-0056; 36 is I-0161 run 2 S1's, built beside it: whoever merges later takes
+/// main's next number): `cargo.weight`, `cargo.stand`, `cargo.collect` and `cargo.pours_out` appended to
+/// `Tuning.cargo`, which changes the `ServerMsg::Tuning` bytes. No message changed shape (the wire hash is 35's).
+/// 39: room cargo slice 4 (plan G-0056; 38 was I-0161 run 2 S1's while it was built beside it, and never reached
+/// main): `ServerMsg::RoomCargo` appended (the grains in a body's rooms, for guests' windows).
+/// 41: Spike 1 M4 slice 1 (wind and weather; 40 was I-0161 run 2 S1's while it was built beside it, and never reached
+/// main): `Tuning.wind` and `Tuning.weather` appended, which changes the `ServerMsg::Tuning` bytes, and
+/// `DebugCmd::Wind` appended (a client message). No server message changed shape (the wire hash is 39's).
+/// 42: I-0161 run 2 slice S1 (plan G-0058, grains give way; built as 33, 36, 38 and 40): twelve `bodies.*` rows appended
+/// to `Tuning.bodies` (`grains` … `fast_step_apart`), `floating.aboard.lift_headroom` and
+/// `particles.heavy_sink_in_water`, which change the `ServerMsg::Tuning` bytes. No message changed shape (the wire hash
+/// is 39's).
+/// 45: I-0161 run 2 slice S2 (plan G-0058, knock it loose; 43 is S4's and 44 S3's, built beside it): seven `bodies.*`
+/// rows appended to `Tuning.bodies` (`knock_loose` … `bounce_speed`), which change the `ServerMsg::Tuning` bytes. No
+/// message changed shape (the wire hash is 39's).
+/// 46: ship tests S4 (built as 43): `floating.room_water_feels_thrust`, `floating.room_water_feel_min_g` and
+/// `floating.spill_covered` appended to `Tuning.floating`, which changes the `ServerMsg::Tuning` bytes, and
+/// `SpaceCmd::ShipAccel` appended (a client message). No server message changed shape.
+/// 47: I-0161 run 2 slice S3 (plan G-0058, water by the mass met; built as 44):
+/// `floating.water_meet`, `floating.meet_speed`, `particles.splash_way` and `particles.spray_air_drag` appended, which
+/// change the `ServerMsg::Tuning` bytes. No message changed shape (the wire hash is 39's).
+/// 48: Spike 1 M4 slice 4b (drizzle and heavy storms): thirteen `weather.*` rows and three fields of the last change of
+/// weather appended, a storm's defaults changed (160 px/s, gusts 0.4), and a picked weather has a short wire form
+/// (`sa_server` `wind/on_the_wire.rs`), which change the `ServerMsg::Tuning` bytes. No message changed shape (the wire
+/// hash is 39's).
+/// 49: Spike 1 M4 slice 2 (the wind pushes): eight fields appended to `Tuning.wind` (`pushes` … `particles`), which
+/// change the `ServerMsg::Tuning` bytes and the defaults an untouched wind stands for. No message changed shape.
+/// 50: Spike 1 M4 slice 4c: `skipped_at` appended to the last change of weather, which changes the `ServerMsg::Tuning`
+/// bytes once a weather was picked, and `WindCmd::SkipChange` appended (a client message). No server message changed
+/// shape.
+/// 51: Spike 1 M4 slice 2b (wind on foot, a raft stays a raft): four fields appended to `Tuning.wind` (`player_from` …
+/// `walk_with`) and `rooms_stay_body` to `Tuning.bodies`, which change the `ServerMsg::Tuning` bytes and the defaults an
+/// untouched wind stands for. No message changed shape.
+/// 52: server groundwork HS-0: `ClientMsg::Hello` gained `person` (row 3), `ServerMsg::PlayerLeft` gained `tick` and
+/// `Tuning.net` its positions-by-interest rows (row 6). Both messages changed shape.
+pub const PROTOCOL_VERSION: u32 = 52;
+
+// HS-0: one person, one player number, for as long as the world exists.
+mod people;
+pub use people::{People, PersonKey};
 
 mod particles;
 pub use particles::{ParticleCmd, ParticleDot, SplashAmount};
@@ -128,6 +189,11 @@ pub use floating::{
 };
 // Gravity everywhere S1 (G-0049): how floating feels gravity (`floating.gravity_model`).
 pub use floating::FloatGravityModel;
+// Room cargo (plan G-0056): the grain `FloatingCmd::FillCargo` puts in.
+pub use floating::CargoGrain;
+// Room cargo slice 4 (plan G-0056): the grains in a body's rooms as a guest is told them (`ServerMsg::RoomCargo`).
+mod cargo_news;
+pub use cargo_news::{MAX_PICTURE_PX, RoomCargoNews, cargo_from_runs, cargo_runs, picture_px};
 
 // Spike 1 bridge (G-0025 T1–T2): one setting's value for `DebugCmd::Set`, and the choice lists the settings table and
 // the F5 panel share.
@@ -141,6 +207,10 @@ pub use sky::{SkyBlocksHold, SkySandGravity};
 // Background walls part B (G-0039 step 11): a player's collected crumbs (`ServerMsg::Collected`).
 mod crumbs;
 pub use crumbs::{Tally, TallyRow};
+
+// Spike 1 M4: local wind sources (`DebugCmd::Wind`).
+mod wind;
+pub use wind::WindCmd;
 
 /// Which player. 0 is the local (or host) player.
 pub type PlayerId = u32;
@@ -488,6 +558,9 @@ pub enum DebugCmd {
         key: String,
         value: TuneValue,
     },
+    // ---- Spike 1 M4 "wind and weather" (appended AFTER the bridge's `Set`, so every number above stays put) ----
+    /// Local winds (see [`WindCmd`]): `Debug(Wind(AddSource(…)))`, `Debug(Wind(ClearSources))`.
+    Wind(WindCmd),
 }
 
 /// Client → server. New variants go at the end (see the file header).
@@ -500,7 +573,12 @@ pub enum ClientMsg {
     Debug(DebugCmd),
     // ---- M7 ----
     /// The first message a guest sends: which build it is. A different build or protocol is refused with `Bye`.
-    Hello { build: String, protocol: u32 },
+    /// `person` (HS-0) = the key that gets this person their own player number back (`people.rs`; 0 = none).
+    Hello {
+        build: String,
+        protocol: u32,
+        person: PersonKey,
+    },
     /// The guest's rebuilt planet didn't match the host's start fingerprint: send every chunk instead.
     ResyncAll,
     /// The guest is leaving.
@@ -558,7 +636,8 @@ pub enum ServerMsg {
     /// A chunk changed: here are all its 4,096 bytes. **No longer sent** (M7 sends [`ServerMsg::ChunkRle`] or
     /// [`ServerMsg::ChunkDelta`]); kept so the message numbers don't move.
     Chunk { cx: i64, cy: i64, cells: Vec<u8> },
-    /// Every player's state after a tick, and the tick number.
+    /// Players' states after a tick, and the tick number. The host's own window gets everyone; a guest gets itself and
+    /// whoever is due (HS-0: near players every tick, far ones less often).
     Players {
         tick: u64,
         players: Vec<PlayerState>,
@@ -599,8 +678,10 @@ pub enum ServerMsg {
     Welcome(Box<Welcome>),
     /// Another player joined.
     PlayerJoined { id: PlayerId },
-    /// A player left.
-    PlayerLeft { id: PlayerId },
+    /// A player left, after tick `tick` (HS-0). Only this says so: a player missing from [`ServerMsg::Players`] is just
+    /// not due. WHY the tick: positions travel on the other lane, so an older one can arrive after this (it is
+    /// ignored), and this can arrive after the player has come back (then it is).
+    PlayerLeft { id: PlayerId, tick: u64 },
     /// The host is closing the connection, and why ("a different build", "the host has left").
     Bye(String),
     // ---- M4 slices 3–4 (G-0015) ----
@@ -685,6 +766,15 @@ pub enum ServerMsg {
     /// This guest's own collected tally (crumbs pulled in, by material), whole, whenever it changes and when it
     /// joins. Only the guest it belongs to is sent it; the host's own window reads its server.
     Collected(crumbs::Tally),
+    // ---- Room cargo slice 4 (plan G-0056; appended) ----
+    /// Bodies whose room cargo (grains lying in their rooms) changed, each as its whole cargo grid in runs
+    /// (`RoomCargoNews`; empty runs = it holds none now): sent with the room water news, at most every 4 ticks and
+    /// only when something moved, and every body holding grains to a guest that has just joined. `tick` is the host's.
+    /// World lane: cargo is matter (it weighs, you stand on it), not a look.
+    RoomCargo {
+        tick: u64,
+        bodies: Vec<cargo_news::RoomCargoNews>,
+    },
 }
 
 /// What a guest's F3 shows about the host (M7 step C, `ServerMsg::Stats`): what the host's outbox is doing for

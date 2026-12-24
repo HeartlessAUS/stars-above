@@ -1,0 +1,49 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- ram-falling-water
+//
+// Idea I-0161 row 3a (Hearty's N-0052: "fly into falling … water … water splashes other direction and based on speed
+// doesnt slow ship unless enough water is stationary"). Scenario ship-ram-water: a column of water (8 px wide, 3,200 px)
+// starts falling from high over the pool; the tiny ship (about 46 kg) is thrown right at 500 px/s about 150 px up
+// (F5 Space `PlaceShip`), level, so it flies through the falling column. Hearty's rule: a fast ship isn't slowed much
+// by falling water: it only meets the slice of the column its height covers (about 8 x 40 px = 5 kg, a tenth of its
+// weight), so it should keep most of its speed (85% here) and throw that water aside.
+//
+// WHY air drag is off: at 500 px/s the air alone takes 15% of the ship's speed in a sixth of a second (terminal speed
+// 600 px/s), which would hide the water's share. WHY speeds can grow: on the ring planet a body falling while it moves
+// sideways speeds up sideways (measured, about +1% here before the hit; most likely the orbit maths, not checked).
+//
+// What happens today (measured 23 Dec, run 1): 506 px/s just before the column, 191 px/s 20 ticks later (38% kept),
+// pushed down 50 px as well; 57 splash drops. XFAIL (an M3 bug): falling water takes far more than its own momentum
+// from a body that crosses it (46 kg x 315 px/s lost, against about 5 kg x 500 px/s the water it met could carry).
+#![enable(implicit_some)]
+(
+    title: "A fast ship flies through a falling column of water without being stopped",
+    description: "I-0161 row 3a, falling water: the tiny ship thrown sideways at 500 px/s (air drag off) through a thin column of falling water keeps at least 85% of its speed and splashes the water aside; nothing made or lost. XFAIL: today it keeps 38%.",
+    scenario: "ship-ram-water",
+    // Fix run 17 (E-0097, `floating/waterline.rs`): PASS: 491 px/s after the column (97% kept): falling water beside
+    // the hull no longer reads as deep water to float and drag in. `floating.falling_water_lifts` on gives back the
+    // XFAIL (191 px/s).
+    steps: [
+        Debug(Space(AirDrag(0.0))),
+        Wait(1),
+        Debug(Space(PlaceShip(120.0, 500.0, -60.0))),         // about 150 px over the pool, flying right, level-ish
+        Wait(1),
+        Mark("thrown"),
+        Wait(15),
+        Check(BodySpeedX(body: Ship, min: 480, max: 530)),    // not reached the column yet (506 measured)
+        Check(BodyMovedX(body: Ship, min: 100, max: 160)),
+        Wait(20),
+        Check(BodyMovedX(body: Ship, min: 200, max: 330)),    // past the column (it was at moved ~184-240)
+        Check(ShipHeight(min: 20, max: 200)),                 // still above the pool (58.7 measured)
+        Check(BodySpeedX(body: Ship, min: 430, max: 600)),    // FAILS today: 191 px/s (38% kept)
+        Check(Splashed(min: 20, max: 100000)),                // the water was thrown about (57 drops)
+        Check(WorldInBody(body: Ship, what: Material("water"), min: 0, max: 0)),
+        Check(FlightLogged("falling water beside a body read as dry")), // fix run 17: the counter says why
+        // I-0161 run 2 S3: the ship pays for the water it meets by its mass (measured 24 Dec: 518 to 483 px/s, 93% kept,
+        // 285 px met). Which way the drops go: `ram-falling-water-splash-way`.
+        Check(MomentumLedger(max_err: 1e-6)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+        Screenshot("through the column"),
+    ],
+)

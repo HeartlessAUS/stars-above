@@ -1,0 +1,37 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- ram-debris-big-falling
+//
+// Idea I-0161 row 3c (Hearty's N-0052: "steals from ship depending on size (bigger size can stop the ship moving,
+// basically)"). Scenario ship-ram-debris: the big stone block (loose piece 1, 6 x 6 blocks, about 93 kg, twice the
+// ship) drops from 880 px; at tick 40 the tiny ship (about 46 kg) is thrown right at 400 px/s about 150 px up (air
+// drag off), so it meets the block in mid-air. Hearty's rule: the big block takes most of the momentum and stops the
+// ship.
+//
+// Measured 23 Dec (run 1), 45 ticks after the throw: the block moves right at 267 px/s (134% of the throw's momentum)
+// and the ship bounces BACK at -160 px/s; the total is 94% of the throw's. That is a near-elastic bounce (for these
+// masses an elastic one gives -145 and +283 px/s). It meets Hearty's rule (the ship no longer goes forward, the block
+// takes the momentum), so this guards it; whether a heavy hull should bounce back that hard (Rapier's restitution) or
+// mostly stop dead is a question for run 2's 3c rule, not a bug.
+// Run 2's slice S2 answered it (24 Dec): head-on in empty space the engine had NO bounce (both went on together); the
+// kick back here comes from the block's fall (it drops past at several hundred px/s and spins the ship round). With the
+// set bounce (`bodies.bounce` 0.5): ship -156 px/s, block 277, 101% of the momentum kept.
+#![enable(implicit_some)]
+(
+    title: "A ship hitting a big falling block is stopped and the block is pushed on",
+    description: "I-0161 row 3c, big debris: the tiny ship thrown at 400 px/s meets a falling stone block twice its weight: the ship no longer goes forward (at most 40 px/s, it may bounce back), the block is pushed right at 150 px/s or more and holds most of the momentum; the total sideways momentum is kept (85-115%).",
+    scenario: "ship-ram-debris",
+    steps: [
+        Debug(Space(AirDrag(0.0))),
+        Wait(40),                                             // the big block falls to the ship's path as it arrives
+        Debug(Space(PlaceShip(116.0, 400.0, 0.0))),           // about 150 px up, flying right
+        Wait(1),
+        Mark("thrown"),
+        Wait(45),
+        Check(BodySpeedX(body: Ship, min: -300, max: 40)),    // stopped (bounced back: -160 measured)
+        Check(BodySpeedX(body: Piece(1), min: 150, max: 450)),   // pushed on (267)
+        Check(MomentumShareX(body: Piece(1), min_pct: 80, max_pct: 160)),  // most of it (134%)
+        Check(MomentumKeptX(min_pct: 85, max_pct: 115)),      // 94.3
+        Check(MaterialTotal),
+        Screenshot("stopped by the block"),
+    ],
+)

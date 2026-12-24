@@ -10,7 +10,8 @@
 //! what `--all --jobs 1` prints (plus the closing `RAN` line), and tools that read it (`rust-gates.sh`) need no change.
 //!
 //! WHAT it must not do: a script that measures REAL time (a `TickBudget` check: "no tick took longer than 8 ms")
-//! would be slowed by its neighbours and fail for no reason. `main.rs` runs those few alone, before the others start.
+//! would be slowed by its neighbours and print numbers that aren't its own. `main.rs` runs those few alone, before the
+//! others start. (Fix run 20: here they are only measured; `--perf`, `perf.rs`, is where they pass or fail.)
 //!
 //! Nothing here knows about sessions or scripts: the work is a function from a name to a result (`--all`'s is an
 //! [`Outcome`], the gravity sweep's a row of table cells), which keeps this file small and lets its tests run in
@@ -96,8 +97,8 @@ where
 }
 
 /// [`run_in_order`], except that the names `alone` picks run FIRST, one by one, before any other run starts.
-/// WHY: a script that measures real time (a `TickBudget` check) would be slowed by its neighbours and fail for no
-/// reason. Their results are kept and handed out at their usual place in the list, so the printed order doesn't
+/// WHY: a script that measures real time (a `TickBudget` check) would be slowed by its neighbours, and its numbers
+/// would be theirs. The results are kept and handed out at their usual place in the list, so the printed order doesn't
 /// change. Returns how many ran alone (for the closing `RAN` line).
 pub fn run_alone_first<R, A, W, P, E>(
     names: &[String],

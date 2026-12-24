@@ -1,0 +1,66 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- ram-sand-stream-through-holes
+//
+// Idea I-0161 row 4 (Hearty's N-0052: "crumbs and sand through holes, flying"), with row 3's rule for grains: scenario
+// ship-ram-grains. The tiny ship's hold is cut open top and bottom; from the tower you pour a stream of sand from
+// about 100 px up; once it is falling the ship is thrown right through it at 400 px/s, about 40-80 px up (air drag off,
+// as in ram-falling-water). Hearty's rules: a fast ship isn't stopped by a thin falling stream (keep 85% of its
+// speed); grains that fall into the roof hole as it passes go through the room and out of the floor hole (room cargo,
+// plan G-0056); nothing ends up inside the hull.
+//
+// What run 1 measured (23 Dec): 15 ticks after the throw the ship had moved 78 px and bounced back (-97 px/s); it was
+// put down to the falling sand being a wall to it (but see below: it was the tower).
+//
+// I-0161 run 2 S1 (plan G-0058, 23 Dec): PASSES, re-aimed so it measures what its title says.
+// WHY re-aimed: the old stream (30 px left of the tower) stood right against the tower, and the old check came 15
+// ticks after the throw. With NO sand poured at all the ship hits the stone tower at tick 13 and bounces at -97.4 px/s
+// (exactly run 1's "-97 px/s"), so that check measured the tower, not the stream. Now the stream is poured 70 px left
+// of the tower: the ship crosses it at ticks 6-7 and the speed is read at tick 9, after the stream and four ticks
+// before the tower (no pour: 401.9 px/s at tick 6, 408.1 at tick 9, the tower at tick 13).
+// WHY 85% is physically right here: the ship (46 kg) meets 98 grains of sand (0.025 kg each: 2.45 kg). Each grain is
+// a perfectly inelastic meet, so it keeps 46 / (46 + 2.45) = 94.9% (the grain-by-grain product, e^(-2.45/46), is
+// 94.8%). Measured: 401.9 -> 378.2 px/s over the crossing tick (94.1%) and 379.2 at tick 9 against the no-pour 408.1
+// (92.9%). The 340 px/s line is 85% of the 400 px/s throw.
+// WHY a top line (400 px/s) too, and what run 1 got wrong: with the old rules (`--loose-rules today`) the ship crosses
+// the stream UNTOUCHED at any aim (408.1 px/s at tick 9, as with no pour; then the tower). A thin falling stream never
+// fills a block enough to count as solid, so it was never a wall: run 1's "-97 px/s" was the tower all along. The
+// real old bug is that the ship paid nothing for 2.45 kg of sand. Physics says about 387 px/s here; 400 leaves room
+// for rounding and fails the old rule's 408.
+// (Before the fixes to the meet rule from main's review, 23 Dec, the ship met the same grains again and again, up to
+// 350 meets, and kept only 83.8%: see `crumble/plough.rs`, `impact_fling` and `Meeting::meet`.)
+// Room cargo (plan G-0056) adds its checks for the grains that go through the holes once it lands.
+// WHY `Wait(30)` before the holes: an `OpenHole` before the first tick is written in the ledger before the harness
+// takes its starting totals, so `MaterialTotal` then counts the cut hull twice (a harness quirk; every other script
+// here waits first).
+#![enable(implicit_some)]
+(
+    title: "A ship with holes top and bottom flies through a falling stream of sand",
+    description: "I-0161 row 4, flying: the tiny ship, its hold open top and bottom, thrown at 400 px/s through a stream of sand falling from about 100 px up: just after the stream it keeps at least 85% of its speed but pays for the sand (the masses give about 95%), with no sand inside its hull, nothing made or lost and the momentum ledger exact.",
+    scenario: "ship-ram-grains",
+    steps: [
+        Debug(Space(AirDrag(0.0))),
+        Wait(30),
+        Check(OnGround(true)),
+        Debug(Floating(OpenHole(ship: 0, bx: 4, by: 0))),    // the hold's roof
+        Debug(Floating(OpenHole(ship: 0, bx: 5, by: 0))),
+        Debug(Floating(OpenHole(ship: 0, bx: 4, by: 4))),    // and its floor
+        Debug(Floating(OpenHole(ship: 0, bx: 5, by: 4))),
+        Select("sand"), PlaceTool(Pour), Debug(PourRate(600.0)),
+        AimStart(-70, -100),                                  // about 100 px above the floor, 70 px left of the tower
+        Hold(Place), Wait(30),                                // the stream is falling
+        Debug(Space(PlaceShip(26.0, 400.0, 0.0))),            // middle about 60 px up, flying right
+        Wait(1),
+        Mark("thrown"),
+        Check(BodySpeedX(body: Ship, min: 390, max: 410)),
+        Wait(9),                                              // through the stream, before the tower (tick 13)
+        Check(BodySpeedX(body: Ship, min: 340, max: 400)),    // 85%..; and it paid for the sand (the old rule: 408)
+        Check(GrainsMet(min: 50, max: 160)),                  // the stream in its path: 98 grains (2.45 kg)
+        Check(MomentumLedger(max_err: 1e-6)),
+        Check(WorldInBody(body: Ship, what: Material("sand"), min: 0, max: 0)),
+        Release(Place),
+        Wait(60),
+        Check(WorldInBody(body: Ship, what: Material("sand"), min: 0, max: 0)),
+        Check(MaterialTotal),
+        Screenshot("through the stream"),
+    ],
+)

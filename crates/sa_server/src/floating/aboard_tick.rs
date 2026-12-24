@@ -21,6 +21,8 @@
 //! switching either off moves everyone aboard back to the planet at once (same spot, same world speed).
 
 use super::FloatingState;
+use super::aboard_cargo::{AboardPush, RoomDrop};
+use super::aboard_crumbs::{PushRule, push_crumbs_out};
 use crate::crumble::Crumble;
 use crate::physics::{Physics, PlayerBox};
 use crate::piece::Pose;
@@ -71,9 +73,26 @@ pub struct AboardStats {
     /// with nowhere free near was put back on the planet anyway. Each one means something carried a player away from
     /// their ship: the flight log notes it, so a report shows it.
     pub lost_put_back: u64,
+    /// Plan G-0045 slice 3: of `left`, the times the body a player stood aboard settled back into blocks (or went)
+    /// under them, so they were handed back to the planet where they stood, in the same tick
+    /// (`floating/aboard_bodies.rs`; the flight log notes them).
+    pub body_gone: u64,
+    /// Plan G-0045 slice 3: the biggest jump (px) in a player's world spot at one of those hand-backs (a transfer keeps
+    /// the spot, so this stays 0; harness `BodyHandBack`).
+    pub body_gone_jump_max_px: f64,
+    /// Plan G-0045 slice 3: of `boarded`, the times the body walked aboard wasn't made as a ship (a raft, a chunk).
+    pub boarded_bodies: u64,
+    /// Plan G-0045 slice 3: of `left`, the times a body (not a ship) turned past `bodies.aboard_max_tilt_deg` threw
+    /// its player off (`floating/aboard_bodies.rs`; the flight log notes them).
+    pub tipped_off: u64,
+    /// Fix run 15 (E-0084, `floating/aboard_crumbs.rs`): crumbs a ship's motion carried into a player aboard (above
+    /// their feet) that were pushed out of the body, and those that had nowhere to go (the player was lifted).
+    pub crumbs_pushed: u64,
+    pub crumbs_stuck: u64,
 }
 
-/// A ship's accelerations as a player aboard feels them: smoothed over `floating.aboard.feel_smoothing_s`.
+/// A ship's accelerations as a player aboard feels them (`place.rs` `Frame::felt_push`, and its spin's): smoothed over
+/// `floating.aboard.feel_smoothing_s`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Felt {
     accel: (f64, f64),
@@ -105,7 +124,8 @@ impl FloatingState {
 }
 
 /// One tick of movement for player `p` (from `move_players_and_edit`). Aboard a ship: on its own cells with the felt
-/// acceleration (see the file header); on the planet: exactly as before, `Player::step_with`.
+/// acceleration (see the file header); on the planet: exactly as before, `Player::step_with`. Returns what fix run
+/// 15's crumb push did for a player aboard (nothing on the planet), with any crumbs it put into the ship's rooms.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn step_player(
     p: &mut Player,
@@ -116,13 +136,13 @@ pub(crate) fn step_player(
     input: &PlayerInput,
     t: &Tuning,
     others: &[(i64, i64)],
-) {
+) -> AboardPush {
     let Place::Ship(id) = p.place else {
         p.step_with(world, table, input, t, TICK_DT, others);
-        return;
+        return AboardPush::default();
     };
     let (Some(piece), Some(frame)) = (crumble.pieces().get(&id), crumble.places().frame(id)) else {
-        return; // its ship has just gone: the handover after the physics step moves them off it
+        return AboardPush::default(); // its ship has just gone: the handover after the physics step moves them off it
     };
     let k = t.floating.aboard.feel.clamp(0.0, 100.0) / 100.0;
     let feet = (p.x + PLAYER_W as f64 / 2.0, p.y + PLAYER_H as f64);
@@ -138,6 +158,10 @@ pub(crate) fn step_player(
     // Run 4 (E-0018): where the body was, for the push. Fix run 11: the box the world sees (`push_box_corner`).
     let push_box = |p: &Player| push_box_corner(frame, width, p.x, p.y, t);
     let start = push_box(p);
+    // Fix run 15 (E-0084): crumbs the ship carried into the body go out of it before the controller's unstick looks.
+    // Room cargo (plan G-0056, `aboard_cargo.rs`): with cargo on, a free pixel of this ship's rooms may take them.
+    let drop = RoomDrop::of(id, piece, floating, t, world.size().width_px());
+    let crumbs = push_crumbs_aboard(p, world, frame, t, others, drop);
     let mut terrain = ShipTerrain {
         bitmap: &piece.bitmap,
         frame: *frame,
@@ -152,6 +176,13 @@ pub(crate) fn step_player(
         room_water: room_water.as_ref(),
         unstick_px: t.floating.aboard.unstick_px,
         unstick_world_up: t.floating.aboard.unstick_world_up, // fix run 11 (E-0072)
+        unstick_not_into_hull: t.floating.aboard.unstick_not_into_hull, // fix run 15 (E-0084)
+        // Room cargo slice 2 (plan G-0056): piles in the ship's rooms are ground (`cargo.stand`).
+        cargo: t
+            .cargo
+            .stand_on()
+            .then(|| floating.cargo_grid(id))
+            .flatten(),
     };
     p.step_on(&mut terrain, table, input, t, TICK_DT, others);
     p.falling_near = falling;
@@ -162,6 +193,59 @@ pub(crate) fn step_player(
         let now = push_box(p);
         push_world_water_aboard(p, world, table, t, (start, now), others);
     }
+    crumbs
+}
+
+/// Fix run 15 (E-0084, `floating/aboard_crumbs.rs`): before a player aboard steps, push the world crumbs the ship's
+/// motion carried into their body (above their feet) out of it, so the unstick doesn't lift them up through the
+/// crumbs on their head. The boxes: the one the controller collides with (round the box's middle) and the one the
+/// rest of the world sees (on the feet); on a level deck they're the same. `drop`: room cargo's free room pixels of
+/// this ship (None: rooms are no destination).
+fn push_crumbs_aboard(
+    p: &mut Player,
+    world: &mut World,
+    frame: &Frame,
+    t: &Tuning,
+    others: &[(i64, i64)],
+    drop: Option<RoomDrop<'_>>,
+) -> AboardPush {
+    let a = &t.floating.aboard;
+    if !a.push_crumbs {
+        return AboardPush::default();
+    }
+    let width = world.size().width_px() as f64;
+    let floor = |(x, y): (f64, f64)| (x.floor() as i64, y.floor() as i64);
+    let collide = floor(world_box_corner(frame, width, p.x, p.y));
+    let seen = {
+        // As `Player::world_pos` works it out: the upright box standing on the world spot of the feet.
+        let (w, h) = (PLAYER_W as f64, PLAYER_H as f64);
+        let (fx, fy) = frame.to_world((p.x + w / 2.0, p.y + h));
+        floor((fx.rem_euclid(width) - w / 2.0, fy - h))
+    };
+    let boxes = if seen == collide {
+        vec![collide]
+    } else {
+        vec![collide, seen]
+    };
+    // Room cargo: the drop books room pixels as the push asks (a RefCell: the push only holds a shared look).
+    let drop = drop.map(std::cell::RefCell::new);
+    let take =
+        |at: (i64, i64), cell: u8| drop.as_ref().is_some_and(|d| d.borrow_mut().take(at, cell));
+    let rule = PushRule {
+        lift_px: a.crumbs_lift_px,
+        reach_px: a.crumb_push_px.max(1),
+        pieces: p.pieces.as_deref(),
+        others,
+        sand: a.push_sand,
+        into_water: a.push_crumbs_into_water,
+        headroom: a.lift_headroom,
+        rooms: drop
+            .is_some()
+            .then_some(&take as &dyn Fn((i64, i64), u8) -> bool),
+    };
+    let push = push_crumbs_out(world, &rule, &boxes, &mut p.touched);
+    let into_rooms = drop.map(|d| d.into_inner().into_booked());
+    AboardPush { push, into_rooms }
 }
 
 /// Fix run 11 (the 43 px water pillar in E-0072's session): the top-left (world px, x wrapped) of the box a player
@@ -394,10 +478,13 @@ impl Server {
             return; // Spike 0: nothing M3 adds runs (and nobody is aboard)
         }
         self.smooth_felt();
+        self.room_pulls_after_physics(); // ship tests S4: the same for what lies in their rooms (`room_down.rs`)
         let on = aboard_on(&self.tuning);
         for i in 0..self.players.len() {
             match self.players[i].place {
                 Place::Planet if on => self.try_board(i),
+                // Plan G-0045 slice 3: a tumbling body that isn't a ship throws you off (`floating/aboard_bodies.rs`).
+                Place::Ship(id) if on && self.tipped_past(id) => self.tip_off(i, id),
                 Place::Ship(id) => self.try_leave(i, id, !on),
                 Place::Planet => {}
             }
@@ -423,8 +510,8 @@ impl Server {
             let old = self.floating.felt.get(&id).copied().unwrap_or_default();
             let felt = Felt {
                 accel: (
-                    old.accel.0 + (f.acceleration.0 - old.accel.0) * share,
-                    old.accel.1 + (f.acceleration.1 - old.accel.1) * share,
+                    old.accel.0 + (f.felt_push.0 - old.accel.0) * share,
+                    old.accel.1 + (f.felt_push.1 - old.accel.1) * share,
                 ),
                 spin_accel: old.spin_accel + (f.spin_acceleration - old.spin_accel) * share,
             };
@@ -451,8 +538,9 @@ impl Server {
         let ship = places.frames().find_map(|(id, f)| {
             let bitmap = &self.crumble.pieces().get(&id)?.bitmap;
             let (u, v) = f.to_local(feet_w, places.width());
+            // Plan G-0045 slice 3: nor a body (not a ship) turned past `bodies.aboard_max_tilt_deg`.
             let far = u.abs() > bitmap.w as f64 + 32.0 || v.abs() > bitmap.h as f64 + 32.0;
-            if far {
+            if far || self.tipped_past(id) {
                 return None;
             }
             let lift = (0..=BOARD_LIFT_PX)
@@ -483,6 +571,8 @@ impl Server {
         transfer(p, Place::Ship(id), places);
         p.y -= lift;
         self.floating.stats.boarded += 1;
+        // Plan G-0045 slice 3: a raft or a chunk rather than a ship (the flight log names the body).
+        self.floating.stats.boarded_bodies += !self.ships.made_as_ship(id) as u64;
         self.floating.stats.through_opening += via_opening as u64;
         // Fix run 9 (E-0046/E-0052): the opening rule's lift past the deck's 2 px is on purpose (see AboardStats).
         self.note_handover_jump(i, before, (lift - BOARD_LIFT_PX as f64).max(0.0));
@@ -490,7 +580,7 @@ impl Server {
 
     /// Player `i`, aboard ship `id`: back to the planet if they've left its outline (or `forced`: the setting went
     /// off, or the ship is gone) and there's a free spot below the edge of space; otherwise they stay aboard.
-    fn try_leave(&mut self, i: usize, id: u32, forced: bool) {
+    pub(super) fn try_leave(&mut self, i: usize, id: u32, forced: bool) {
         let mut places = self.crumble.places().clone();
         let gone = places.frame(id).is_none();
         if gone {
@@ -536,7 +626,7 @@ impl Server {
     ///                                                              (the planet's unstick lifts them out; logged)
     ///   else  ──► stay aboard, counted as refused (as before: room may open up next tick)
     /// ```
-    fn leave_blocked(&mut self, i: usize, id: u32, places: &Places, spot: (f64, f64)) {
+    pub(super) fn leave_blocked(&mut self, i: usize, id: u32, places: &Places, spot: (f64, f64)) {
         let a = self.tuning.floating.aboard;
         if let Some(free) = self.nearest_free_spot(spot, a.leave_search_px) {
             let before = self.players[i].world_pos(places);
@@ -592,7 +682,7 @@ impl Server {
     }
 
     /// Is a player box with its top-left at world `spot` free (no rock, no piece) and below the edge of space?
-    fn free_in_world(&self, spot: (f64, f64)) -> bool {
+    pub(super) fn free_in_world(&self, spot: (f64, f64)) -> bool {
         let mask = self.crumble.mask();
         self.tuning.can_leave_at(spot.1)
             && !box_blocked(&self.world, spot.0, spot.1)
@@ -601,7 +691,7 @@ impl Server {
 
     /// Move player `i` off ship `id` onto the planet: same world spot and speed, then the jump-off rule takes away
     /// what they don't keep of the ship's own speed there (`floating.aboard.jump_off`).
-    fn leave_place(&mut self, i: usize, id: u32, places: &Places) {
+    pub(super) fn leave_place(&mut self, i: usize, id: u32, places: &Places) {
         let jump_off = self.tuning.floating.aboard.jump_off;
         let p = &mut self.players[i];
         let before = p.world_pos(places);

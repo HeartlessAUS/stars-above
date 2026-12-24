@@ -189,7 +189,9 @@ impl ReportKey {
             &mut self.pending_auto,
         );
         session.update_watched(dt, input, &mut |s, us| {
-            let f = flight_log::facts_with(s, det.settings.deck_sink_px); // fix run 3: `dev.deck_sink_px`
+            // The detectors' settings (fix run 3: `dev.deck_sink_px`; 18: `dev.aboard_box_turned`) and the tick before
+            // (fix run 22: what the feet came through).
+            let f = flight_log::facts_after(s, &det.settings, det.last());
             log.observe(s, &f, Some(us));
             for e in det.observe(&f) {
                 log.note(e.tick, format!("suspicious: {}", e.text));
@@ -362,6 +364,34 @@ impl ReportKey {
         let need = settings.int("dev.uneven_frames_report_s").max(0) as u32;
         let rule = crate::frame_pacing_view::uneven_rule(settings);
         let Some(e) = (self.detectors).frame_second_by(tick, second, rule, need) else {
+            return;
+        };
+        self.log.note(e.tick, format!("suspicious: {}", e.text));
+        if self.pending_auto.is_none() && self.auto.allowed(get_time()) {
+            self.pending_auto = Some((e, false));
+        }
+    }
+
+    /// Spike 1 M4 slice 4, detector #26: this window had to stand `resets` broken grass shoots up again. The first one
+    /// becomes a suspicious event and an auto-report, like any detector's.
+    pub fn grass_broke(&mut self, tick: u64, resets: u64) {
+        if self.watching {
+            let e = self.detectors.grass(tick, resets);
+            self.looks_went_wrong(e);
+        }
+    }
+
+    /// Spike 1 M4 slice 4c, detector #37: this window has drawn `drops` raindrops inside or under a ship or a piece.
+    pub fn rain_inside(&mut self, tick: u64, drops: u64) {
+        if self.watching {
+            let e = self.detectors.rain_inside(tick, drops);
+            self.looks_went_wrong(e);
+        }
+    }
+
+    /// Something only this window can see fired: into the gameplay log, and an auto-report if one is allowed now.
+    fn looks_went_wrong(&mut self, e: Option<sa_client::detectors::Suspicion>) {
+        let Some(e) = e else {
             return;
         };
         self.log.note(e.tick, format!("suspicious: {}", e.text));

@@ -12,6 +12,7 @@
 //!   Crate (in a hold)    no                     no          no          yes
 //!   Lost  (frozen high)  no                     no          no          no
 //!   * read by M3 slices B–E
+//!   Debris with a closed room (a raft) doesn't settle either (Spike 1 M4 slice 2b, `floating/body_settle.rs`).
 //! ```
 //!
 //! Rooms, walking aboard and digging aren't asked of the kind: `crumble/caps.rs` decides them (plan G-0045, which

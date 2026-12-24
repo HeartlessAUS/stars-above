@@ -1,0 +1,20 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- preset-at-tick-0   (no window, prints PASS/FAIL)
+//
+// Fix run 14 (E-0077): loading ANY preset (even `defaults`, the numbers the world already uses) before fall-lab's
+// first tick broke 13 slabs off the lab's walls; the same preset loaded after 2 s of play broke nothing. Measured
+// before the fix: `BrokenOff` 13 here. A preset that changes nothing must break nothing.
+#![enable(implicit_some)]
+(
+    title: "Loading a preset before the first tick breaks nothing (E-0077)",
+    description: "fall-lab, the `defaults` preset loaded before the first tick (the numbers are the ones the world already uses). Before fix run 14 this broke 13 slabs off the lab's walls; now nothing breaks off and nothing is lost.",
+    scenario: "fall-lab",
+    steps: [
+        Mark("start"),
+        Preset("defaults"),             // before the first tick: the case E-0077 found
+        Wait(120),
+        Check(BrokenOff(min: 0, max: 0)),
+        Check(PixelsConserved),
+        Check(WaterTotal),
+    ],
+)

@@ -1,6 +1,6 @@
 [package]
 name = "mq_client"
-description = "Stars Above: the front end (macroquad): draws the world, reads input, hosts the physics lab."
+description = "Stars Above: the front end (macroquad): draws the world and reads input."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -19,7 +19,6 @@ sa_client.workspace = true
 sa_net.workspace = true
 sa_server.workspace = true
 sa_harness.workspace = true
-physbench.workspace = true
 # M6: the F5 World tab shows the save file's size and age.
 sa_save.workspace = true
 image.workspace = true # fix run 5: the report's smaller screenshot (report_shot.rs)

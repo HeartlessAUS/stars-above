@@ -1,0 +1,38 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. `clients: 2` = this session hosts and client 1 joins it over renet's in-memory link (M7).
+// Run it:  cargo run -p sa_harness -- net-cargo-late-join            (no window, prints PASS/FAIL)
+//
+// Room cargo slice 4 (plan G-0056): a friend joins a game that is already running. In the cargo lab the boat settles,
+// 400 px of sand go into its cabin and 300 px of water into its bow hold, and the sand comes to rest; only THEN does
+// the guest join. From the moment it is in, it must draw the host's grains and the host's room water picture (at
+// most 4 ticks late), although nothing in the boat moves any more (so no news "because something changed" is sent).
+// Found by the two-window check (23 Dec): a guest that joined late drew the boat's rooms see-through, with no room
+// water, for ever. Its welcome brought every room map and the water BEFORE the boat's piece, and the guest "forgot
+// rooms of ships it has no piece for" on room water news, so the maps were gone and were never sent again (a map is
+// sent only when it changes). Since slice 4 a guest forgets a ship's rooms only when its piece goes.
+// Fail-first: with slice 4's cargo news but before that fix, `SeesRoomWaterPixels` failed on 596 of 600 ticks (the
+// guest had no room map to lay the water on; the two windows' pictures showed its rooms see-through); checked 23 Dec.
+#![enable(implicit_some)]
+(
+    title: "A guest who joins a running cargo lab sees the sand and the water already in the boat",
+    description: "Room cargo slice 4 (plan G-0056): the boat in the cargo lab settles with 400 px of sand in its cabin and 300 px of water in its bow hold; then a guest joins. Within a few ticks of arriving, and on every tick after, the guest draws the host's grains and the host's room water exactly (at most 4 ticks late), although nothing in the boat moves any more. Nothing made or lost.",
+    scenario: "cargo-lab",
+    clients: 2,
+    steps: [
+        Debug(GuestSpawn(ScenarioStart)),                     // the guest will appear where the host starts: the quay
+        Wait(600),                                            // the boat drops into the basin and settles (10 s)
+        Debug(Floating(FillCargo(ship: 0, room: 1, grain: Sand, px: 400))),
+        Debug(Floating(FillRoom(ship: 0, room: 2, px: 300))),
+        Wait(300),                                            // the sand and the water come to rest
+        Join(1),                                              // only now does the friend join
+        Wait(120),                                            // its welcome arrives (the pieces come in its budget)
+        Mark("joined"),
+        Wait(600),                                            // nothing in the boat moves: no news "on change"
+        Check(SeesCargo(client: 1, max_ticks: 4)),            // the grains it draws are the host's
+        Check(SeesRoomWaterPixels(client: 1, max_ticks: 4)), // and so is the water round them
+        Check(BodyCargo(body: Ship, room: 1, min: 400, max: 400)),
+        Check(GuestsBehind(max_ticks: 10)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

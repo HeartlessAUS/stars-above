@@ -1,0 +1,42 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- ram-still-water
+//
+// Idea I-0161 row 3a (Hearty's N-0052: "fly into … stationary water … doesnt slow ship unless enough water is
+// stationary"). Scenario ship-ram-water: once the falling column has landed in the pool (4 s), the tiny ship is thrown
+// right at 500 px/s about 115 px over the floor (air drag off, as in ram-falling-water) and comes down into the still
+// pool, 48 px deep and 312 px long: a lot of still water. Hearty's rule: enough still water slows it, hard, and the
+// water is thrown away from it.
+//
+// Measured 23 Dec (run 1): 551 px/s just before it touches the water (the ring planet adds sideways speed as it falls,
+// see ram-falling-water), 410 px/s 8 ticks after, 113 px/s 18 ticks after, stopped within half a second; 1,177 splash
+// drops; the tiny ship (heavier than the water it pushes aside) sinks to the bottom. Hearty's rule holds, so this
+// guards it. I-0161 run 2 S3 (24 Dec) pinned down HOW MUCH: above the meet speed it pays for the mass of the water it
+// meets (3,782 px here; 1,099 of them fly, all upwards). It is stopped as before: 533 px/s before, 27 at the check.
+#![enable(implicit_some)]
+(
+    title: "A fast ship diving into a still pool is slowed hard and splashes",
+    description: "I-0161 row 3a, still water: the tiny ship thrown sideways at 500 px/s (air drag off) comes down into a long still pool: within about 0.3 s of touching the water it has lost at least half its speed, it throws at least 200 splash drops, no water ends up inside its hull and nothing is made or lost.",
+    scenario: "ship-ram-water",
+    steps: [
+        Debug(Space(AirDrag(0.0))),
+        Wait(240),                                            // the falling column has landed in the pool
+        Debug(Space(PlaceShip(80.0, 500.0, 0.0))),
+        Wait(1),
+        Mark("thrown"),
+        Wait(20),
+        Check(BodySpeedX(body: Ship, min: 500, max: 600)),    // still in the air (551 measured)
+        Check(Submerged(body: Ship, min_pct: 0, max_pct: 0)),
+        Wait(25),                                             // about 18 ticks after it touches the water
+        Check(Submerged(body: Ship, min_pct: 30, max_pct: 100)),
+        Check(BodySpeedX(body: Ship, min: -50, max: 275)),    // at most half its speed left (113 measured)
+        Check(Splashed(min: 200, max: 100000)),
+        Check(WorldInBody(body: Ship, what: Material("water"), min: 0, max: 0)),
+        Wait(30),
+        Check(BodySpeedX(body: Ship, min: -30, max: 30)),     // stopped
+        Check(RoomWaterPeak(room: 0, min: 0, max: 0)),        // sealed: no water got in
+        Check(MomentumLedger(max_err: 1e-6)),                 // I-0161 run 2 S3: paid for by the mass met
+        Check(WaterTotal),
+        Check(MaterialTotal),
+        Screenshot("stopped in the pool"),
+    ],
+)

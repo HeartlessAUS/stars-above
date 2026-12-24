@@ -47,6 +47,35 @@ const SAMPLE_NEAR: usize = 8;
 /// How far (px) up or down from the body's bottom row a sample looks for the water's top.
 const SAMPLE_REACH_PX: i64 = 256;
 
+/// Fix run 16 (E-0089): the water above the sea round floating bodies and players, read two ways (px; 0 = none).
+/// `reach`: how high the water reaches, its top wherever it is (fix runs 9 and 10a: the flight log and the harness's
+/// `WaterAboveSea…` checks). `standing`: only water that stands on the sea, wet all the way down (detector #12's
+/// tower warning). WHY two: a drop or a pour falling beside a raft reaches high but isn't a tower; the warning must
+/// not fire on it (Hearty's E-0089), while every check that read `reach` keeps reading exactly what it did.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AboveSea {
+    pub reach: u64,
+    pub standing: u64,
+}
+
+impl AboveSea {
+    /// The same number both ways: a pillar is standing water by its definition (`PillarLook::pillar`).
+    fn both(px: u64) -> Self {
+        AboveSea {
+            reach: px,
+            standing: px,
+        }
+    }
+
+    /// The larger of each.
+    fn max(self, other: Self) -> Self {
+        AboveSea {
+            reach: self.reach.max(other.reach),
+            standing: self.standing.max(other.standing),
+        }
+    }
+}
+
 impl Server {
     /// Fix run 9: each floating body's ceiling for its pushed-aside water (see the file header). Empty when the
     /// setting is below 0 or the water goes the old way.
@@ -75,7 +104,7 @@ impl Server {
     /// any floating body and round any player (`PillarLook`). Fix run 9's look only read the columns at a body's
     /// sides, so Hearty's pillars (over a sunk ship, right above a swimmer) never showed: the flight log said 13 px
     /// while a 64 px pillar stood in the picture.
-    pub(crate) fn water_above_sea_px(&self) -> u64 {
+    pub(crate) fn water_above_sea_px(&self) -> AboveSea {
         let lut = sa_sim::water::liquid_lut(&self.materials);
         let mask = self.crumble.mask();
         let pieces = self.crumble.pieces();
@@ -85,7 +114,7 @@ impl Server {
             mask: &mask,
             falling: self.sim.falling(),
         };
-        let mut most = 0;
+        let mut most = AboveSea::default();
         for id in self.floating.bodies.keys() {
             let Some((x0, y0, x1, y1)) = pieces.get(id).map(|p| p.bounds()) else {
                 continue;
@@ -95,13 +124,15 @@ impl Server {
             };
             let beside = (1..=BESIDE_PX).flat_map(|d| [x0 - d, x1 - 1 + d]);
             for x in beside {
-                if let Some(top) = column_top_open(&self.world, &lut, &mask, x, y1 - 1) {
-                    most = most.max((sea - top).max(0) as u64);
-                }
+                most = most.max(look.beside(x, y1 - 1, sea));
             }
-            most = most.max(look.tallest(x0 - PILLAR_SCAN_PX, x1 + PILLAR_SCAN_PX, sea));
+            most = most.max(AboveSea::both(look.tallest(
+                x0 - PILLAR_SCAN_PX,
+                x1 + PILLAR_SCAN_PX,
+                sea,
+            )));
         }
-        most.max(self.pillars_round_players(&look))
+        most.max(AboveSea::both(self.pillars_round_players(&look)))
     }
 
     /// Fix run 10a: the tallest pillar of still water standing on the sea within [`PILLAR_SCAN_PX`] of any player's
@@ -160,6 +191,28 @@ impl PillarLook<'_> {
     /// The tallest pillar (px above the sea row `sea`) in columns `x0..x1`; 0 = none.
     fn tallest(&self, x0: i64, x1: i64, sea: i64) -> u64 {
         (x0..x1).map(|x| self.pillar(x, sea)).max().unwrap_or(0)
+    }
+
+    /// Fix run 9's read beside a floating body: how far above the sea row `sea` the water in column `x` reaches (px;
+    /// 0 = none), its top found from the sky down to `from` (the body's bottom row) and below (`column_top_open`).
+    ///
+    /// Fix run 16 (E-0089): also whether that water STANDS on the sea: unbroken from its top down to the sea's row.
+    /// The first water pixel met counts wherever it is in `reach`, so a drop in the air beside a raft (water Hearty
+    /// poured on its deck spilling off the edge, 30 px up) reads 29 px there; `standing` reads 0 for it, and detector
+    /// #12 (a tower warning) reads `standing`. Fix run 9's towers and plateaus stand on the sea: both read them in full.
+    fn beside(&self, x: i64, from: i64, sea: i64) -> AboveSea {
+        let Some(top) = column_top_open(self.world, self.lut, self.mask, x, from) else {
+            return AboveSea::default();
+        };
+        if top >= sea {
+            return AboveSea::default(); // at or under the sea's surface
+        }
+        let reach = (sea - top) as u64;
+        let stands = (top..=sea).all(|y| self.wet(x, y)); // false: a drop or a spill with air under it
+        AboveSea {
+            reach,
+            standing: if stands { reach } else { 0 },
+        }
     }
 
     /// How far above the sea the water in column `x` stands as a pillar (px; 0 = it doesn't). Down the column from
@@ -302,6 +355,37 @@ fn column_top_near(
     x: i64,
     from: i64,
 ) -> Option<i64> {
+    // M3 close-out (P1 speed): read through [`ColumnRead`] (the column's chunk found once per 64 rows): the same
+    // rows in the same order as the pixel-by-pixel read (`column_top_near_old`, compared in the test below).
+    let mut col = ColumnRead::new(world, mask, x);
+    let mut y = from;
+    if col.wet(lut, y) {
+        while col.wet(lut, y - 1) && from - y < SAMPLE_REACH_PX {
+            y -= 1;
+        }
+        return Some(y);
+    }
+    for _ in 0..SAMPLE_REACH_PX {
+        y += 1;
+        if col.wet(lut, y) {
+            return Some(y);
+        }
+        if !col.air(y) {
+            return None; // ground or a piece before any water
+        }
+    }
+    None
+}
+
+/// Fix run 9's pixel-by-pixel `column_top_near`, kept for the test that the chunk read gives the same answers.
+#[cfg(test)]
+fn column_top_near_old(
+    world: &World,
+    lut: &LiquidLut,
+    mask: &PixelMask,
+    x: i64,
+    from: i64,
+) -> Option<i64> {
     let wet = |y: i64| lut[world.get_cell(x, y) as usize] && !mask.contains(x, y);
     let mut y = from;
     if wet(y) {
@@ -349,6 +433,14 @@ fn column_top_open(
             y -= 1;
         }
         return col.air(y - 1).then_some(y);
+    }
+    // M3 close-out (P1 speed): the rows of air are skipped a chunk at a time (`first_not_air`); the first thing met
+    // is the answer if it's water, as in the row-by-row loop below (kept as `column_top_open_old` for the test).
+    // WHY this is the same: air is never water (`lut[0]` is false: checked), so the old loop's "water? then not
+    // air?" at each row only stops at the first row that isn't air, and answers "water there?".
+    if !lut[0] {
+        let first = col.first_not_air(y, from + SAMPLE_REACH_PX)?;
+        return col.wet(lut, first).then_some(first);
     }
     while y < from + SAMPLE_REACH_PX {
         if col.wet(lut, y) {
@@ -456,6 +548,40 @@ mod tests {
             Some(150),
             "the open sea's surface, not the hull's underside at row 170"
         );
+    }
+
+    /// Fix run 16 (E-0089): beside a floating body, a drop in the air (a deck's water spilling off, 30 px up) REACHES
+    /// 30 px above the sea but doesn't STAND there (standing 0: detector #12 ignores it); a tower 40 px tall standing
+    /// on the sea reads 40 both ways; the open sea reads 0. Fail-first: with fix run 9's single read the drop was 30.
+    #[test]
+    fn beside_a_body_a_drop_in_the_air_is_not_water_above_the_sea() {
+        let mut w = flat_world();
+        for y in 150..200 {
+            for x in 0..500 {
+                w.set(x, y, Material::Water);
+            }
+        }
+        w.set(250, 120, Material::Water); // a drop in the air beside the body, 30 px over the sea
+        for y in 110..150 {
+            w.set(260, y, Material::Water); // a tower 40 px tall standing on the sea
+        }
+        let lut = sa_sim::water::liquid_lut(&MaterialTable::builtin());
+        let mask = PixelMask::new(w.size());
+        let falling = sa_sim::water::Falling::new(w.size());
+        let look = PillarLook {
+            world: &w,
+            lut: &lut,
+            mask: &mask,
+            falling: &falling,
+        };
+        let read = |reach, standing| AboveSea { reach, standing };
+        assert_eq!(
+            look.beside(250, 159, 150),
+            read(30, 0),
+            "the drop reaches 30 px but isn't standing water"
+        );
+        assert_eq!(look.beside(260, 159, 150), read(40, 40), "the tower is");
+        assert_eq!(look.beside(270, 159, 150), read(0, 0), "the open sea");
     }
 
     /// Fix run 10a (E-0051/E-0065): the pillar look reads a thin column of still water standing on the sea; a wide
@@ -604,7 +730,7 @@ mod tests {
             w.set(550, y, Material::Water); // water inside the hull's mask
         }
         let ceiling = w.top_px();
-        let mut found = 0;
+        let (mut found, mut found_near) = (0, 0);
         for from in [
             -200,
             0,
@@ -626,8 +752,19 @@ mod tests {
                 );
                 assert_eq!(new, old, "column {x}, from row {from}");
                 found += new.is_some() as u32;
+                // M3 close-out: the near read (from the body's bottom row) through the column reader too.
+                let (near, near_old) = (
+                    column_top_near(&w, &lut, &mask, x, from),
+                    column_top_near_old(&w, &lut, &mask, x, from),
+                );
+                assert_eq!(near, near_old, "near: column {x}, from row {from}");
+                found_near += near.is_some() as u32;
             }
         }
         assert!(found > 3000, "the world has sea tops to find ({found})");
+        assert!(
+            found_near > 3000,
+            "the near read finds them too ({found_near})"
+        );
     }
 }

@@ -1,0 +1,33 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- wet-settle-with-cargo         (no window, PASS/FAIL)
+//
+// Fix run 21 (one of the two scripts the room cargo plan promised): a sunk raft with sand and water in its room turns
+// back into blocks on the bottom, and all of its sand is there afterwards. A settling body slides up to 4 px onto the
+// block grid (and turns the last few degrees level), so its sand has to go along. Fail-first: before the fix the sand
+// was put back where the raft lay BEFORE it slid, so some of it fell inside the settled hull or water: 21 of these
+// 500 grains found no free cell and were taken out of the world. That goes on the ledger, so `MaterialTotal` can't see
+// it; `CargoReleased`'s "lost" count does. (14 of 16 runs with other holes and amounts of sand lost 3 to 23 grains.)
+#![enable(implicit_some)]
+(
+    title: "A sunk raft settles into blocks with its sand and its water, and no grain is lost",
+    description: "Fix run 21: raft-lab's stone-keel raft (not a ship) gets 500 px of sand in its room and a hole in its side; it floods, sinks and turns back into blocks on the bottom of its pool. All 500 grains are in the world afterwards: none lost (the loss would be on the ledger, so MaterialTotal alone can't see it). Nothing made or lost on any tick.",
+    scenario: "raft-lab",
+    steps: [
+        Wait(300),                                            // the rafts drop in and settle (5 s)
+        Mark("load"),
+        Debug(Floating(FillCargo(ship: 101, room: 1, grain: Sand, px: 500))),
+        Wait(60),
+        Debug(Floating(OpenHole(ship: 101, bx: 0, by: 2))),   // its left side, below the water
+        Wait(2400),                                           // 40 s: flooded, sunk, at rest
+        Screenshot("the raft settled with its sand"),
+        Check(BodyIsPiece(body: Piece(1), piece: false)),     // blocks again
+        Check(WetSettled(min: 1, max: 1)),                    // with water in it
+        Check(CargoReleased(min: 500, max: 500, max_lost: 0)),
+        Check(FlightLogged("500 grains into the world")),     // the gameplay log says so
+        Check(Suspicious(max: 0)),                            // detector #24 (cargo lost) stays quiet
+        Check(CargoTotal(min: 0, max: 0)),
+        Check(RoomWaterFits),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

@@ -1,0 +1,41 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- ram-falling-water-splash-way
+//
+// I-0161 run 2 slice S3 (plan G-0058, pass criterion 8; Hearty's N-0052: "water splashes other direction"). The tiny
+// ship coasts through a falling column of water, as in ram-falling-water but WITH air drag, as in real play. The water
+// it hits leaves at the top and bottom edge of the bow at the ship's own speed, then the air holds it back, so it
+// streams back past the hull.
+//
+// What the other ways to do it gave (24 Dec): with the old splash (`particles.splash_way` back fan) the drops fly
+// backwards in the world, are met again and again (2,136 pixels paid for instead of about 550) and the ship loses almost
+// half its speed; with S1's fling for grains alone, 179 of 193 drops stayed ahead of the bow.
+#![enable(implicit_some)]
+(
+    title: "Water a ship flies through streams back past its hull",
+    description: "I-0161 run 2 S3: the tiny ship coasts through a thin column of falling water. The drops start the way the ship goes, no faster than it, and within a second the ship has left them behind: none flies ahead of it. The ship pays for each drop once; the momentum ledger balances and no water is made or lost on any tick. Fails with particles.splash_way = back fan.",
+    scenario: "ship-ram-water",
+    steps: [
+        Wait(1),
+        Debug(Space(PlaceShip(260.0, 500.0, -60.0))),         // high enough to be clear of the pool for a second
+        Wait(1),
+        Mark("thrown"),
+        Wait(15),
+        Check(WaterMet(min: 0, max: 0)),                      // not at the column yet
+        Check(BodySpeedX(body: Ship, min: 370, max: 420)),    // the air slows it (417 measured)
+        Wait(12),
+        Screenshot("in the column"),
+        Check(WaterMet(min: 50, max: 700)),                   // each drop once (back fan: over 2,000)
+        // The ship's way, and no faster than it came (377 px/s the tick before it touched the column; 328 measured).
+        Check(SplashMeanX(from: Air, min: 100.0, max: 377.0)),
+        Wait(8),
+        Screenshot("the spray streams back"),
+        Wait(18),
+        Check(SprayBehind(body: Ship, min_pct: 80, max_pct: 100)),
+        Check(BodySpeedX(body: Ship, min: 150, max: 400)),
+        Check(MomentumLedger(max_err: 1e-6)),
+        Check(Suspicious(max: 0)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+        Screenshot("left behind"),
+    ],
+)

@@ -13,7 +13,8 @@
 //!   Particles::add ── each starts in a free cell (one starting inside rock moves to the nearest free cell)
 //!        │           ── the burst is noted in `news` (what M7 will send instead of positions)
 //!        ▼
-//!   every tick: gravity × the planet's g; through water with drag; moved ONE CELL AT A TIME along its path
+//!   every tick: gravity × the planet's g; through water with drag; in moving air, along with the wind
+//!        │      (`wind/drops.rs`); moved ONE CELL AT A TIME along its path
 //!        │
 //!        ├─ next cell is free (air; or water, for a heavy particle) ──► keep flying
 //!        └─ next cell is rock, sand, a piece, a player, the world's floor ──► LAND in the last free cell
@@ -38,6 +39,7 @@
 //! are collected in one place, [`Particles::news`], for M7 to send instead of [`ServerMsg::ParticleFrame`].
 
 use crate::player::{PLAYER_H, PLAYER_W};
+use crate::wind::drops::{DropAir, DropWind};
 use crate::{Server, TICK_DT};
 use sa_net::{ParticleDot, ServerMsg};
 use sa_sim::{PixelMask, Sim};
@@ -52,6 +54,9 @@ pub const TOP_SPEED_PX_S: f64 = 1200.0;
 /// How many cells the search for a free cell may look at when a particle starts (or finds itself) inside something
 /// solid: a clash pixel inside rock, a splash drop inside a player's box. 64 × 64.
 const NEAR_SEARCH_CELLS: usize = 4096;
+/// I-0161 run 2 S1: how far up a heavy particle landing in water looks for the water's surface to push its water to
+/// (rows; the harbour is about 200 px deep).
+const WATER_COLUMN_ROWS: i64 = 512;
 
 /// The last-resort search when a particle MUST land (over the cap, or the whole list for a save) and nothing is free
 /// nearby: a whole planet's worth of cells, so a free cell is always found (there is always air somewhere).
@@ -70,6 +75,10 @@ pub struct Particle {
     /// A mining crumb ("crumbs fly as particles"): it may still fade once it lands (the M3 rule only fades crumbs
     /// that mining made).
     pub mining_crumb: bool,
+    /// I-0161 run 2 S3 (`meet.rs`): the air takes this share of this drop's sideways and upward speed a second (0 = it
+    /// feels no air, as every other particle), once `glide` more ticks have passed.
+    pub air_drag: f64,
+    pub glide: u8,
 }
 
 impl Particle {
@@ -82,6 +91,8 @@ impl Particle {
             vx,
             vy,
             mining_crumb: false,
+            air_drag: 0.0,
+            glide: 0,
         }
     }
 
@@ -102,6 +113,9 @@ pub enum BurstKind {
     Splash = 2,
     /// Mining crumbs, with "crumbs fly as particles" on.
     Crumb = 3,
+    /// I-0161 run 2 S1: loose grains (sand, gravel, crumbs) a fast body ploughed into and flung like an impact
+    /// (`crumble/plough.rs`). Appended: never reorder (the numbers index `ParticleStats::made`).
+    Plough = 4,
 }
 
 /// One source event's particles, summed up (the "particle news" of a tick; what M7 will send instead of every
@@ -129,8 +143,8 @@ pub struct ParticleStats {
     /// Flying now, and the most at once since the start.
     pub flying: usize,
     pub peak: usize,
-    /// Made since the start, by [`BurstKind`] (clash, chip, splash, crumb).
-    pub made: [u64; 4],
+    /// Made since the start, by [`BurstKind`] (clash, chip, splash, crumb, plough).
+    pub made: [u64; 5],
     /// Landed since the start; of those, how many landed early because the cap was reached.
     pub landed: u64,
     pub landed_at_cap: u64,
@@ -162,6 +176,9 @@ pub struct Ground<'a> {
     pub dirty: &'a mut BTreeSet<(i64, i64)>,
     /// Pixels that changed (held generated sand near them lets go, Q-0019).
     pub changes: &'a mut Vec<(i64, i64)>,
+    /// I-0161 run 2 S1: a heavy particle that stops in water lands there, swapping with the water
+    /// (`particles.heavy_sink_in_water`; see [`Ground::land`]).
+    pub heavy_sink: bool,
 }
 
 impl Ground<'_> {
@@ -239,6 +256,29 @@ impl Ground<'_> {
         None
     }
 
+    /// Where a new particle made at (x, y) starts: the nearest free cell, searching through anything (it may be made
+    /// inside rock). Exactly the old two-step search (`nearest_free` near, then far), but with `Sim.shortcuts` on and
+    /// room round the row it walks a ready-made order and skips what `memory` (this batch's earlier answers) proves
+    /// can't be free (fix run 16, E-0080: `particle_search.rs`).
+    pub(crate) fn start_cell(
+        &self,
+        x: i64,
+        y: i64,
+        memory: &mut crate::particle_search::NearestMemory,
+    ) -> Option<(i64, i64)> {
+        use crate::particle_search::{first_free, order_fits};
+        let width = self.world.size().width_px();
+        if self.sim.shortcuts && order_fits(|r| self.world.holds_row(r), width, y) {
+            let from = memory.nothing_nearer_than((x, y));
+            if let Some((cell, dist)) = first_free(|fx, fy| self.free(fx, fy), (x, y), from) {
+                memory.note((x, y), dist);
+                return Some(cell);
+            }
+        }
+        self.nearest_free(x, y, NEAR_SEARCH_CELLS, true)
+            .or_else(|| self.nearest_free(x, y, FAR_SEARCH_CELLS, true))
+    }
+
     /// Write particle `p` into the world at (x, y), or at the nearest free cell if (x, y) isn't free. Returns false
     /// (it keeps flying) only if no free cell exists anywhere the search looked.
     ///
@@ -248,12 +288,62 @@ impl Ground<'_> {
     /// lost. Since bridge run 3 (L3) one flying past the lost-above line lands there (`Particles::land_past_line`).
     fn land(&mut self, p: &Particle, (x, y): (i64, i64)) -> bool {
         let y = y.max(self.world.top_px());
+        if self.sinks_here(p.cell, (x, y)) && self.land_in_water(p, (x, y)) {
+            return true;
+        }
         let spot = self
             .nearest_free(x, y, NEAR_SEARCH_CELLS, false)
             .or_else(|| self.nearest_free(x, y, FAR_SEARCH_CELLS, true));
         let Some((tx, ty)) = spot else {
             return false;
         };
+        self.put(p, (tx, ty));
+        true
+    }
+
+    /// I-0161 run 2 S1: does a particle of `cell` stopping at (x, y) sink there? Only with the setting on, in water,
+    /// and only if it is denser than that water (sand, gravel, crumbs, stone chips; planks float).
+    fn sinks_here(&self, cell: u8, (x, y): (i64, i64)) -> bool {
+        if !self.heavy_sink || self.table.kind(cell) == Behaviour::Liquid || !self.wet(x, y) {
+            return false;
+        }
+        self.table.density(cell) > self.table.density(self.world.get_cell(x, y))
+    }
+
+    /// I-0161 run 2 S1 (main's decision on `pillar-by-sinking-ship`): land `p` IN the water at (x, y): the water
+    /// pixel there moves to the nearest free cell (exactly one pixel moved, nothing made or lost; up first, as a
+    /// sinking grain pushes water up) and the grain takes its place. WHY: before, the grain itself was put on the
+    /// nearest free cell above, the water's surface, so flung sand piled up on the sea for a while and read as water
+    /// towers. False (nothing written) if no free cell is near: then the old rule runs.
+    fn land_in_water(&mut self, p: &Particle, (x, y): (i64, i64)) -> bool {
+        let Some(spot) = self
+            .top_of_water_above(x, y)
+            .or_else(|| self.nearest_free(x, y, NEAR_SEARCH_CELLS, false))
+        else {
+            return false;
+        };
+        let water = self.world.get_cell(x, y);
+        self.world.set_cell(spot.0, spot.1, water);
+        self.sim.wake_around(spot.0, spot.1);
+        self.dirty.insert(self.world.chunk_of(spot.0, spot.1));
+        self.changes.push(spot);
+        self.put(p, (x, y));
+        true
+    }
+
+    /// The free cell just above the water column standing over (x, y), if the column ends in a free cell (not a
+    /// piece, a player, rock or the sky's ceiling): where a grain sinking to (x, y) has pushed its water. At most
+    /// `WATER_COLUMN_ROWS` rows up (deeper: the nearest free cell instead).
+    fn top_of_water_above(&self, x: i64, y: i64) -> Option<(i64, i64)> {
+        let mut ty = y - 1;
+        while y - ty < WATER_COLUMN_ROWS && self.world.holds_row(ty) && self.wet(x, ty) {
+            ty -= 1;
+        }
+        self.free(x, ty).then_some((x, ty))
+    }
+
+    /// Write particle `p`'s byte at (x, y) (free, or water it swaps with), wake the sand there and note the change.
+    fn put(&mut self, p: &Particle, (tx, ty): (i64, i64)) {
         self.world.set_cell(tx, ty, p.cell);
         self.sim.wake_around(tx, ty);
         self.dirty.insert(self.world.chunk_of(tx, ty));
@@ -264,7 +354,6 @@ impl Ground<'_> {
                 self.sim.set_may_fade(tx, ty, true);
             }
         }
-        true
     }
 }
 
@@ -329,11 +418,10 @@ impl Particles {
             return;
         }
         let (mut sx, mut sy, mut svx, mut svy) = (0.0, 0.0, 0.0, 0.0);
+        let mut memory = crate::particle_search::NearestMemory::default(); // fix run 16 (E-0080)
         for mut p in spawn.particles {
             let (x, y) = p.cell_pos();
-            let start = ground
-                .nearest_free(x, y, NEAR_SEARCH_CELLS, true)
-                .or_else(|| ground.nearest_free(x, y, FAR_SEARCH_CELLS, true));
+            let start = ground.start_cell(x, y, &mut memory);
             if let Some((fx, fy)) = start
                 && (fx, fy) != (x, y)
             {
@@ -377,14 +465,22 @@ impl Particles {
     }
 
     /// One tick for every particle: gravity (`gravity_at(y)` px/s² at the particle's height, already × the planet's
-    /// g), water drag, and the cell-by-cell move; those that hit something land (see the file header).
-    pub fn step(&mut self, gravity_at: &dyn Fn(f64) -> f64, water_drag: f64, ground: &mut Ground) {
+    /// g), water drag, the wind (`wind`: None in calm, `wind/drops.rs`), and the cell-by-cell move; those that hit
+    /// something land (see the file header).
+    pub fn step(
+        &mut self,
+        gravity_at: &dyn Fn(f64) -> f64,
+        water_drag: f64,
+        mut wind: Option<&mut DropWind>,
+        ground: &mut Ground,
+    ) {
         let started = Instant::now();
         let width = ground.world.size().width_px() as f64;
         let mut still = Vec::with_capacity(self.list.len());
         for mut p in std::mem::take(&mut self.list) {
             let gravity_px = gravity_at(p.y);
-            match fly(&mut p, gravity_px, water_drag, ground) {
+            let air = wind.as_mut().and_then(|w| w.at(p.x, p.y));
+            match fly(&mut p, gravity_px, water_drag, air, ground) {
                 Some(at) if ground.land(&p, at) => self.stats.landed += 1,
                 _ => {
                     p.x = p.x.rem_euclid(width);
@@ -469,8 +565,15 @@ impl Particles {
 }
 
 /// Move one particle for one tick (see the file header). Some(cell) = it hit something and lands in that cell (the
-/// last free one on its path); None = still flying (its position and speed are updated).
-fn fly(p: &mut Particle, gravity_px: f64, water_drag: f64, ground: &Ground) -> Option<(i64, i64)> {
+/// last free one on its path); None = still flying (its position and speed are updated). `air`: the moving air it is in
+/// (Spike 1 M4 slice 2; None in calm).
+fn fly(
+    p: &mut Particle,
+    gravity_px: f64,
+    water_drag: f64,
+    air: Option<DropAir>,
+    ground: &Ground,
+) -> Option<(i64, i64)> {
     let liquid = ground.table.kind(p.cell) == Behaviour::Liquid;
     let (mut x, mut y) = p.cell_pos();
     if !ground.passable(x, y, liquid) {
@@ -485,6 +588,23 @@ fn fly(p: &mut Particle, gravity_px: f64, water_drag: f64, ground: &Ground) -> O
     } else {
         1.0
     };
+    // I-0161 run 2 S3: the air holds spray hit out of the air back, so it falls behind the hull that hit it. WHY never
+    // its fall: held back too, it would drift down at 45 px/s like mist, not fall like water.
+    if p.glide > 0 {
+        p.glide -= 1;
+    } else if p.air_drag > 0.0 {
+        let keep = (1.0 - p.air_drag * TICK_DT).max(0.0);
+        p.vx *= keep;
+        p.vy = if p.vy < 0.0 { p.vy * keep } else { p.vy };
+        // In wind the same drag pulls it toward the moving air, not toward a standstill (and `wind.particles` leaves
+        // it alone, so it never feels two drags); a side wind still never touches its fall.
+        if let Some(a) = air {
+            p.vx += a.v.0 * (1.0 - keep);
+            p.vy += a.v.1 * (1.0 - keep);
+        }
+    } else if let Some(a) = air.filter(|_| !in_water) {
+        (p.vx, p.vy) = a.carry((p.vx, p.vy));
+    }
     p.vx *= keep;
     p.vy = p.vy * keep + gravity_px * TICK_DT * keep;
     let speed = p.vx.hypot(p.vy);
@@ -580,6 +700,7 @@ impl Server {
             sim: &mut self.sim,
             dirty: &mut self.dirty,
             changes: &mut self.held_changes,
+            heavy_sink: self.tuning.particles.heavy_sink_in_water,
         };
         let n = self.particles.land_all(&mut ground);
         self.let_go_held_near_changes();
@@ -666,6 +787,7 @@ impl Server {
             sim: &mut self.sim,
             dirty: &mut self.dirty,
             changes: &mut self.held_changes,
+            heavy_sink: self.tuning.particles.heavy_sink_in_water,
         };
         for s in spawns {
             self.particles.add(s, &mut ground);
@@ -681,6 +803,7 @@ impl Server {
             self.particles.stats.step_us = 0;
             return;
         }
+        let time = self.world_time(); // the wind's clock (Spike 1 M4 slice 2)
         let mask = self.crumble.mask();
         let places = self.crumble.places();
         let boxes: Vec<(i64, i64)> = self.players.iter().map(|p| p.world_box(places)).collect();
@@ -692,16 +815,21 @@ impl Server {
             sim: &mut self.sim,
             dirty: &mut self.dirty,
             changes: &mut self.held_changes,
+            heavy_sink: self.tuning.particles.heavy_sink_in_water,
         };
         let tuning = self.tuning;
+        let mut wind = (self.wind).for_drops(&tuning, ground.world, time, self.particles.len());
         // Each particle feels the pull where it is: the one gravity function (Spike 1 M0).
         self.particles.step(
             &|y| tuning.gravity_px_at(y),
             tuning.particles.water_drag,
+            wind.as_mut(),
             &mut ground,
         );
+        let looks = wind.map_or(0, |w| w.looks);
         // Spike 1 bridge L3: nothing flies past the lost-above line (it lands there).
         (self.particles).land_past_line(tuning.lost_above_y(), &mut ground);
+        self.wind.looked(looks);
     }
 }
 
@@ -736,6 +864,8 @@ mod tests {
         dirty: BTreeSet<(i64, i64)>,
         changes: Vec<(i64, i64)>,
         table: MaterialTable,
+        /// `particles.heavy_sink_in_water` (default on, as the game).
+        heavy_sink: bool,
     }
 
     impl Bench {
@@ -749,6 +879,7 @@ mod tests {
                 dirty: BTreeSet::new(),
                 changes: Vec::new(),
                 table: MaterialTable::builtin(),
+                heavy_sink: true,
             }
         }
 
@@ -761,6 +892,7 @@ mod tests {
                 sim: &mut self.sim,
                 dirty: &mut self.dirty,
                 changes: &mut self.changes,
+                heavy_sink: self.heavy_sink,
             }
         }
     }
@@ -986,7 +1118,7 @@ mod tests {
                     &mut ground,
                 );
                 for _ in 0..5 {
-                    parts.step(&|_| 0.0, 0.0, &mut ground);
+                    parts.step(&|_| 0.0, 0.0, None, &mut ground);
                 }
                 assert!(parts.is_empty(), "{dirx},{diry}: it landed");
                 let landed: Vec<(i64, i64)> = (100..160)
@@ -1018,7 +1150,7 @@ mod tests {
         assert_eq!(parts.news().len(), 1);
         assert_eq!(parts.news()[0].count, 1);
         for _ in 0..120 {
-            parts.step(&|_| 900.0, 0.15, &mut ground);
+            parts.step(&|_| 900.0, 0.15, None, &mut ground);
         }
         assert!(parts.is_empty());
         let row: Vec<i64> = (90..140)
@@ -1055,6 +1187,8 @@ mod tests {
     #[test]
     fn water_particles_land_on_water_and_heavy_ones_go_through_it() {
         let mut b = Bench::new();
+        // The old rule, kept with `particles.heavy_sink_in_water` off (I-0161 run 2 S1).
+        b.heavy_sink = false;
         // A pool: water from row 180 to the ground (200), x 100..160.
         for y in 180..200 {
             for x in 100..160 {
@@ -1082,7 +1216,7 @@ mod tests {
         };
         let waters = before(ground.world, water);
         for _ in 0..90 {
-            parts.step(&|_| 900.0, 0.15, &mut ground);
+            parts.step(&|_| 900.0, 0.15, None, &mut ground);
         }
         assert!(parts.is_empty());
         assert_eq!(
@@ -1094,6 +1228,73 @@ mod tests {
         // The heavy one went into the water, stopped on the bottom, and was put on the nearest free cell above it:
         // the water's surface, from where it sinks like any loose pixel.
         assert_eq!(ground.world.get_cell(140, 179), stone_dust());
+    }
+
+    /// I-0161 run 2 S1 (main's decision on `pillar-by-sinking-ship`), fail-first against the old rule above: with
+    /// `particles.heavy_sink_in_water` on, sand and stone dust that stop on the bottom of a pool land THERE, swapping
+    /// with the water pixel (which goes up to the surface: same water count, nothing on top of the pool but water);
+    /// a planks chip (lighter than water) keeps the old rule.
+    #[test]
+    fn heavy_particles_stopping_in_water_land_there_and_light_ones_float() {
+        let mut b = Bench::new();
+        for y in 180..200 {
+            for x in 100..160 {
+                b.world.set(x, y, Material::Water);
+            }
+        }
+        let mut parts = Particles::new();
+        let mut ground = b.ground(&[]);
+        let (water, sand, planks) = (
+            Material::Water as u8,
+            Material::Sand as u8,
+            Material::Crate as u8,
+        );
+        let count = |w: &World, cell: u8| {
+            (0..260)
+                .flat_map(|y| (0..300).map(move |x| (x, y)))
+                .filter(|&(x, y)| w.get_cell(x, y) == cell)
+                .count()
+        };
+        let waters = count(ground.world, water);
+        parts.add(
+            Spawn {
+                kind: BurstKind::Plough,
+                particles: vec![
+                    Particle::new(sand, 110.5, 150.5, 0.0, 0.0),
+                    Particle::new(stone_dust(), 130.5, 150.5, 0.0, 0.0),
+                    Particle::new(planks, 150.5, 150.5, 0.0, 0.0),
+                ],
+            },
+            &mut ground,
+        );
+        for _ in 0..90 {
+            parts.step(&|_| 900.0, 0.15, None, &mut ground);
+        }
+        assert!(parts.is_empty());
+        assert_eq!(
+            ground.world.get_cell(110, 199),
+            sand,
+            "sand landed on the pool's bottom"
+        );
+        assert_eq!(
+            ground.world.get_cell(130, 199),
+            stone_dust(),
+            "so did the stone dust"
+        );
+        assert_eq!(
+            ground.world.get_cell(110, 179),
+            water,
+            "its water went up to the surface"
+        );
+        assert_eq!(ground.world.get_cell(130, 179), water);
+        let found: Vec<(i64, i64)> = (0..260)
+            .flat_map(|y| (0..300).map(move |x| (x, y)))
+            .filter(|&(x, y)| ground.world.get_cell(x, y) == planks)
+            .collect();
+        // Planks keep the old rule: the nearest free cell (here the dry bank at the pool's edge, x 160), never a
+        // swap with water.
+        assert_eq!(found, vec![(160, 199)], "planks: the old rule");
+        assert_eq!(count(ground.world, water), waters, "no water made or lost");
     }
 
     #[test]
@@ -1144,7 +1345,7 @@ mod tests {
             &mut ground,
         );
         for _ in 0..60 {
-            parts.step(&|_| 900.0, 0.0, &mut ground);
+            parts.step(&|_| 900.0, 0.0, None, &mut ground);
         }
         assert!(parts.is_empty());
         assert_eq!(
@@ -1183,7 +1384,7 @@ mod tests {
         // The real encoded size (merged with M7's codec): message 1 + tick 1 + count 1 + the dot (x 1, y 2, byte 1).
         assert_eq!(parts.stats.last_frame_bytes, 7);
         for _ in 0..30 {
-            parts.step(&|_| 900.0, 0.0, &mut ground);
+            parts.step(&|_| 900.0, 0.0, None, &mut ground);
         }
         assert!(
             matches!(parts.frame(3), Some(ServerMsg::ParticleFrame { dots, .. }) if dots.is_empty())

@@ -260,13 +260,43 @@ impl WorldView {
     }
 }
 
-/// Our player: a placeholder pixel character (boots, suit, helmet with a visor on the facing side).
-pub fn draw_player(screen: &Screen, session: &Session) {
+/// Our player: a placeholder pixel character (boots, suit, helmet with a visor on the facing side). Fix run 15
+/// (E-0085/E-0086, `look.swim_gap`): under water, the air box the body has made in the newest tick is first drawn as
+/// the water round it, so a figure drawn blended a tick behind never shows an air gap at its feet or front.
+pub fn draw_player(screen: &Screen, session: &Session, swim_gap: bool) {
     if crate::ship_view::draw_rider(screen, session) {
         return; // M5: riding, drawn in the seat and tilted with the ship (`ship_view.rs`)
     }
+    if swim_gap {
+        let me = session.me();
+        draw_swim_gap(screen, session, (me.x.floor() as i64, me.y.floor() as i64));
+    }
     let (x, y) = session.player_draw_pos();
     draw_figure(screen, (x, y), session.me().facing, SUIT);
+}
+
+/// Fix run 15 (E-0085/E-0086): paint the air pixels of the body box with its top-left world pixel at `corner` that
+/// have water both sides of their row as that water (`sa_client` `look/swim_gap.rs`; drawing only).
+fn draw_swim_gap(screen: &Screen, session: &Session, corner: (i64, i64)) {
+    let gap =
+        sa_client::look::swim_gap::swim_gap(&session.world, &session.materials, corner, |x, y| {
+            world_colour(session, x, y)
+        });
+    let px = screen.len(1.0).max(1.0);
+    for (x, y, [r, g, b]) in gap {
+        let (sx, sy) = screen.place(x as f64, y as f64, Kind::Water); // on the world's own pixel grid
+        draw_rectangle(sx, sy, px, px, Color::from_rgba(r, g, b, 255));
+    }
+}
+
+/// Fix run 22 (`look.sand_gap`): the grains fast bodies cleared this tick, painted until the bodies are drawn over them
+/// (`sa_client` `session/swept.rs`). Drawn before the bodies.
+pub fn draw_swept_grains(screen: &Screen, session: &Session) {
+    let px = screen.len(1.0).max(1.0);
+    for ((x, y), [r, g, b]) in session.swept_grains() {
+        let (sx, sy) = screen.at(x as f64, y as f64); // on the world's own pixel grid
+        draw_rectangle(sx, sy, px, px, Color::from_rgba(r, g, b, 255));
+    }
 }
 
 /// Our suit's colour, and everyone else's (M7: other players are a different colour, with their `P1` tag).
@@ -275,11 +305,22 @@ const OTHER_SUIT: Color = Color::new(196.0 / 255.0, 120.0 / 255.0, 64.0 / 255.0,
 
 /// Every other player (M7 step C): the same figure in another colour, blended between the positions the server
 /// sent (`Session::others_draw`), with its tag (`P1`) above its head. One riding a ship (M5, `PlayerState::riding`)
-/// is drawn in the seat, tilted with the ship (`ship_view.rs`), not as an upright box (the M5 + M7 merge).
-pub fn draw_others(screen: &Screen, session: &Session) {
+/// is drawn in the seat, tilted with the ship (`ship_view.rs`), not as an upright box (the M5 + M7 merge). Fix run 15
+/// (`look.swim_gap`): a swimmer's air box drawn as water first, as for our player.
+pub fn draw_others(screen: &Screen, session: &Session, swim_gap: bool) {
     let riding: std::collections::HashMap<u32, Option<u32>> = (session.all_players().iter())
         .map(|p| (p.id, p.riding))
         .collect();
+    if swim_gap {
+        let me = session.me().id;
+        for p in session
+            .all_players()
+            .iter()
+            .filter(|p| p.id != me && p.riding.is_none())
+        {
+            draw_swim_gap(screen, session, (p.x.floor() as i64, p.y.floor() as i64));
+        }
+    }
     for (id, x, y, facing) in session.others_draw() {
         let ship = riding.get(&id).copied().flatten();
         if !crate::ship_view::draw_other_rider(screen, session, ship, (x, y), facing, OTHER_SUIT) {
@@ -857,6 +898,24 @@ fn piece_bytes(p: &ClientPiece, session: &Session, filled: bool, water: bool) ->
             .filter(|(i, w)| **w && p.cells[*i] == 0)
         {
             bytes[i * 4..i * 4 + 4].copy_from_slice(&colour);
+        }
+    }
+    // Room cargo (plan G-0056 slice 1; the host's window, guests in slice 4): grains lying in the rooms, in their own
+    // material's colours (drawn the way the hull's pixels are, so a crumb looks like the ground it came from), on top
+    // of the room's dark. Water never lies on a grain (`room_space.rs`), so the order doesn't matter.
+    let cargo = water
+        .then(|| session.body_cargo(p.id))
+        .flatten()
+        .filter(|c| (c.w, c.h) == (p.w, p.h));
+    if let Some(c) = cargo {
+        let grains = piece_rgba(&c.cells, c.w, c.h, p.origin, &session.materials);
+        for (i, _) in c
+            .cells
+            .iter()
+            .enumerate()
+            .filter(|(i, g)| **g != 0 && p.cells[*i] == 0)
+        {
+            bytes[i * 4..i * 4 + 4].copy_from_slice(&grains[i * 4..i * 4 + 4]);
         }
     }
     bytes

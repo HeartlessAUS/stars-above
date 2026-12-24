@@ -37,6 +37,7 @@ mod legacy;
 mod lenient;
 // The rows, one file per F5 tab.
 mod bodies; // plan G-0045 (one kind of body): rows at the end of the Floating tab
+mod cargo; // plan G-0056 (room cargo): rows after the bodies rows, on the Floating tab
 mod crumble;
 mod crumbs;
 mod floating; // Spike 1 M3: the F5 Floating tab (its own tab since M3 run 6a, F1; on the Water tab before)
@@ -51,13 +52,14 @@ mod ship;
 mod space;
 mod tools;
 mod water;
+mod wind; // Spike 1 M4: the F5 Wind tab
 
 pub use legacy::from_legacy;
 pub use lenient::split_struct;
 
 /// The F5 panel's tabs, in order (the panel draws its tab bar from this list; every row names one of them).
-/// Append only: a tab's place is its number in the panel. M3 run 6a (F1) appended **Floating**; M4's Wind goes next.
-pub const F5_TABS: [&str; 15] = [
+/// Append only: a tab's place is its number in the panel. M3 run 6a (F1) appended **Floating**, M4 slice 1 **Wind**.
+pub const F5_TABS: [&str; 16] = [
     "Movement",
     "Mining",
     "Sand & water",
@@ -73,6 +75,7 @@ pub const F5_TABS: [&str; 15] = [
     "Water",
     "Space",
     "Floating",
+    "Wind",
 ];
 
 /// What a setting holds and which values are allowed.
@@ -425,7 +428,7 @@ type RowMaker = fn() -> Vec<TuningRow>;
 fn table() -> &'static Table {
     static TABLE: OnceLock<Table> = OnceLock::new();
     TABLE.get_or_init(|| {
-        let tabs: [(&'static str, RowMaker); 15] = [
+        let tabs: [(&'static str, RowMaker); 17] = [
             ("Movement", movement::rows),
             ("Mining", mining::rows),
             ("Sand & water", sand_water::rows),
@@ -441,6 +444,8 @@ fn table() -> &'static Table {
             ("Space", space::rows),
             ("Floating", floating::rows), // M3 run 6a (F1): moved off the Water tab
             ("Floating", bodies::rows),   // plan G-0045: after the floating rows, on the same tab
+            ("Floating", cargo::rows),    // plan G-0056: room cargo, after the bodies rows
+            ("Wind", wind::rows),         // Spike 1 M4 slice 1
         ];
         let mut rows = Vec::new();
         for (tab, make) in tabs {
@@ -499,7 +504,8 @@ impl Tuning {
     /// [`Tuning::sanitized`]. Returns the tuning, the keys that couldn't be read (they keep their defaults), and every
     /// warning (dropped fields and clamped values).
     pub fn read_lenient(text: &str) -> (Tuning, Vec<String>, Vec<String>) {
-        let (t, dropped, mut warnings) = lenient::read(text);
+        let (mut t, dropped, mut warnings) = lenient::read(text);
+        t.weather.bring_up_to_date(text); // Spike 1 M4 slice 4b: an untouched storm of 200 px/s is 160 now
         let (t, clamped) = t.sanitized();
         warnings.extend(clamped);
         (t, dropped, warnings)

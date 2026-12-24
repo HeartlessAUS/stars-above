@@ -161,7 +161,7 @@ fn small(n: u64) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sa_net::{Channel, DebugCmd};
+    use sa_net::DebugCmd;
     use sa_world::{Material, World, WorldSize};
 
     fn server_with_a_guest() -> Server {
@@ -178,7 +178,7 @@ mod tests {
     /// Every message guest `id` gets this tick (the link always has room).
     fn sent(s: &mut Server, id: PlayerId) -> Vec<ServerMsg> {
         s.tick();
-        s.messages_for(id, &mut |_: Channel, _| true)
+        s.messages_for(id, sa_net::Room::plenty())
     }
 
     /// Spike 1 bridge T3 (outside review GP-07; fail-first: before the bridge `tuning_sent == Some(tuning)` was never

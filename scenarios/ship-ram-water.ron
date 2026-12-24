@@ -1,0 +1,41 @@
+// A dev scenario: how a test session starts. Edit freely; every field is optional (see ship-pad.ron for the fields).
+// Start it with:  run.cmd --scenario ship-ram-water
+//
+// SHIP RAM WATER (idea I-0161 row 3a, Hearty's N-0052: "fly into falling and stationary water … water splashes other
+// direction and based on speed doesnt slow ship unless enough water is stationary"): a thick stone floor with a pool
+// sunk into it (40 blocks wide, 8 deep, 48 px of water in it), the tiny ship (no crate) parked on the floor at its LEFT
+// end, and a column of water (1 block wide, 50 tall) hanging high over the pool's middle that falls at the start.
+// Scripts throw the ship right with the F5 Space tab's `PlaceShip(height, vx, vy)` (it keeps its x): level at about
+// 150 px up, through the falling column (falling water), or diving into the pool (still water). You start on the
+// floor right of the pool, out of the way.
+//
+//                         | <- the water column: px -240..-232 across, from 560 to 160 px up, falling at the start
+//   ship ->               |
+//   HHHHHHH               |
+//   H..H..H               v
+//   HS.H..H
+//   HHHTHHH  ~~~~~~~~~~~~~~~~~~~~~~~~ pool (px -360..-48, 64 px deep) ~~~~~~~   @ you
+//   ========================================================================================  stone floor (12 thick)
+//   ship: blocks -60..-53 (px -480..-424)
+// Scripts: ram-falling-water, ram-still-water.
+#![enable(implicit_some)]
+(
+    title: "Ship ram water (fly the tiny ship through a falling column or into a pool)",
+    category: "Ships and floating",
+    tags: ["I-0161", "ships"],
+    description: "Idea I-0161 row 3a: the tiny ship on a stone floor at the left end of a long sunk pool, and a column of water that falls from high over the pool at the start. Fly the ship right through the falling water (F5 Space: 'place ship' with a sideways speed) or dive it into the still pool. A fast ship should barely notice a thin falling column, and be slowed by a lot of still water.",
+    seed: 1,
+    start_block_x: 512,
+    zoom: 2,
+    structures: [
+        (material: "air", x: -70, y: -80, w: 80, h: 80),     // clear the sky
+        (material: "stone", x: -70, y: 0, w: 80, h: 12),     // a thick stone floor
+        (material: "air", x: -45, y: 0, w: 39, h: 8),        // the pool's pit (px -360..-48, 64 px deep)
+        (material: "water", x: -45, y: 2, w: 39, h: 6),      // ... 48 px deep: 14,976 px of still water, and 16 px
+                                                              // of freeboard so the column (+10 px) never spills
+        (material: "water", x: -30, y: -70, w: 1, h: 50),    // the falling column: 3,200 px, 160..560 px up
+    ],
+    ships: [
+        (x: -60, y: -5, with_crate: false),                   // the tiny ship, parked left of the pool
+    ],
+)

@@ -1,0 +1,40 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- sand-pile-on-roof-lifts
+//
+// I-0161 run 2 slice S1 (plan G-0058 pass criterion 2, "never pinned"; run 1's finding in cargo-ship-open-top-flies:
+// a pile of crumbs on the roof pinned the ship, 0.2 px under full thrust). Scenario ship-flood-fly: the tiny ship's
+// roof SEALED (no holes); you walk up beside it and pour about 250 px of sand onto its roof, get in and thrust straight
+// up. Hearty's rule: grains never hold a body down: it climbs at least 60 px in 1.5 s, and the sand slides off.
+//
+// Before run 2 (measured 23 Dec with `--loose-rules today`): the pile is part of the planet's terrain colliders, so
+// the hull is pinned under it as under a rock ceiling. With S1's pin rule (`physics/plough.rs`: soft blocks in the
+// band on top of an awake body are off for physics, at any speed) the ship lifts off; the sand rests on the hull in
+// pixel space and is pushed aside as it rises.
+#![enable(implicit_some)]
+(
+    title: "A ship under a pile of sand on its roof lifts off",
+    description: "I-0161 run 2 S1, never pinned: about 250 px of sand poured onto the sealed roof of the tiny ship; it then climbs at least 60 px in 1.5 s under full thrust, no sand inside its hull, nothing made or lost, and the momentum ledger balances every tick.",
+    scenario: "ship-flood-fly",
+    steps: [
+        Wait(30),
+        Hold(Right), Wait(60), Release(Right),               // walk up to the hull (beside the seat)
+        Select("sand"), PlaceTool(Pour), Debug(PourRate(600.0)),
+        AimStart(88, -64),                                   // over the hold's roof (pulled in to your reach)
+        // WHY 60 ticks and aim 64 px up: the pour stops once the pile reaches the aim point (30 ticks at 48 px up
+        // left only 123 px); this gives 271 px (measured 23 Dec), the plan's "250 px pile".
+        Hold(Place), Wait(60), Release(Place),
+        Wait(180),
+        Check(CountAround(what: Material("sand"), dx: 88, dy: -48, rx: 48, ry: 12, min: 230, max: 9999, from: Start)),  // the pile is on the roof
+        Hold(Interact), Wait(1), Release(Interact), Wait(1),
+        Check(RidingShip(true)),
+        ShipControls(Mouse), Aim(0, -300),
+        Mark("lift"),
+        Hold(Thrust), Wait(90),
+        Check(ShipMovedY(min: -9999, max: -60)),             // today: pinned
+        Release(Thrust),
+        Check(WorldInBody(body: Ship, what: Material("sand"), min: 0, max: 0)),
+        Check(MomentumLedger(max_err: 1e-6)),
+        Check(MaterialTotal),
+        Screenshot("lifted out from under its sand"),
+    ],
+)

@@ -84,6 +84,29 @@ pub fn trigger_name(kind: &SuspicionKind) -> &'static str {
         SuspicionKind::FloatSpin { .. } => "float_spin",       // fix run 10a
         SuspicionKind::RumbleStray { .. } => "rumble_stray",   // I-0162
         SuspicionKind::FloatDepth { .. } => "float_depth",     // gravity everywhere S1 (#15)
+        SuspicionKind::LiftedAboard { .. } => "lifted_aboard", // fix run 15 (#16)
+        SuspicionKind::RumbleFar { .. } => "rumble_far",       // fix run 15 (#17)
+        SuspicionKind::WaterHeld { .. } => "water_held",       // fix run 15 (#18)
+        SuspicionKind::CargoWaiting { .. } => "cargo_waiting", // plan G-0056 (#19)
+        SuspicionKind::GuestCargoBroken { .. } => "guest_cargo_broken", // room cargo slice 4 (#20)
+        SuspicionKind::StoppedByGrains { .. } => "stopped_by_grains", // I-0161 run 2 S1 (#21)
+        SuspicionKind::PinnedUnderGrains { .. } => "pinned_under_grains", // I-0161 run 2 S1 (#22)
+        SuspicionKind::StoppedByDebris { .. } => "stopped_by_debris", // I-0161 run 2 S2 (#33)
+        SuspicionKind::BodiesRattle { .. } => "bodies_rattle", // I-0161 run 2 S2 (#34)
+        SuspicionKind::WindJump { .. } => "wind_jump",         // Spike 1 M4 (#23)
+        SuspicionKind::BlownPast { .. } => "blown_past",       // Spike 1 M4 slice 2 (#36)
+        SuspicionKind::CargoLost { .. } => "cargo_lost",       // fix run 21 (#24)
+        SuspicionKind::RoomOverFull { .. } => "room_over_full", // fix run 21 (#25)
+        SuspicionKind::GrassBroke { .. } => "grass_broke",     // Spike 1 M4 slice 4 (#26)
+        SuspicionKind::RoomSwings { .. } => "room_swings",     // ship tests S4 (#27)
+        SuspicionKind::BouncedOffWater { .. } => "bounced_off_water", // I-0161 run 2 S3 (#30)
+        SuspicionKind::MomentumLost { .. } => "momentum_lost", // I-0161 run 2 S3 (#31)
+        SuspicionKind::WeatherSwing { .. } => "weather_swing", // Spike 1 M4 slice 4b (#35)
+        SuspicionKind::RainInside { .. } => "rain_inside",     // Spike 1 M4 slice 4c (#37)
+        SuspicionKind::WindSlide { .. } => "wind_slide",       // Spike 1 M4 slice 2b (#38)
+        SuspicionKind::RaftSettled { .. } => "raft_settled",   // Spike 1 M4 slice 2b (#39)
+        SuspicionKind::AuthorLost { .. } => "author_lost",     // HS-0 (#40)
+        SuspicionKind::PlayerQuiet { .. } => "player_quiet",   // HS-0 (#41)
     }
 }
 
@@ -108,6 +131,29 @@ pub fn reason_words(kind: &SuspicionKind) -> &'static str {
         SuspicionKind::FloatSpin { .. } => "a floating block spinning round",
         SuspicionKind::RumbleStray { .. } => "crumbs rumbled with nobody mining",
         SuspicionKind::FloatDepth { .. } => "a floating body at the wrong depth",
+        SuspicionKind::LiftedAboard { .. } => "lifted up through crumbs on a ship",
+        SuspicionKind::RumbleFar { .. } => "crumbs rumbled far from the mining",
+        SuspicionKind::WaterHeld { .. } => "held back water like a wall",
+        SuspicionKind::CargoWaiting { .. } => "crumbs stuck on a room's opening",
+        SuspicionKind::GuestCargoBroken { .. } => "the host's cargo news didn't add up",
+        SuspicionKind::StoppedByGrains { .. } => "stopped dead by loose sand",
+        SuspicionKind::PinnedUnderGrains { .. } => "pinned under sand on its roof",
+        SuspicionKind::StoppedByDebris { .. } => "stopped dead by a small loose block",
+        SuspicionKind::BodiesRattle { .. } => "loose pieces that won't come to rest",
+        SuspicionKind::WindJump { .. } => "the wind changed in one jump",
+        SuspicionKind::BlownPast { .. } => "something blown faster than the wind",
+        SuspicionKind::CargoLost { .. } => "sand or crumbs lost with their boat",
+        SuspicionKind::RoomOverFull { .. } => "a room holds more water than fits",
+        SuspicionKind::GrassBroke { .. } => "a grass shoot's sums went wrong",
+        SuspicionKind::RoomSwings { .. } => "a ship and its water shaking each other",
+        SuspicionKind::BouncedOffWater { .. } => "bounced off water like a wall",
+        SuspicionKind::MomentumLost { .. } => "a crash's push went missing",
+        SuspicionKind::WeatherSwing { .. } => "the weather swung from one end to the other",
+        SuspicionKind::RainInside { .. } => "rain drawn inside a ship or piece",
+        SuspicionKind::WindSlide { .. } => "the wind slid someone standing still",
+        SuspicionKind::RaftSettled { .. } => "a raft with a room turned into blocks",
+        SuspicionKind::AuthorLost { .. } => "a body forgot who made it",
+        SuspicionKind::PlayerQuiet { .. } => "another player went quiet",
     }
 }
 
@@ -124,6 +170,24 @@ pub fn area_guess(kind: &SuspicionKind, swimming: bool) -> &'static str {
         SuspicionKind::FloatSpin { .. } => "water",  // fix run 10a: the windmill (E-0058's area)
         SuspicionKind::RumbleStray { .. } => "sand", // I-0162: the crumbs rumble (crumbs fall like sand)
         SuspicionKind::FloatDepth { .. } => "ships", // gravity everywhere S1: buoyancy (boats, planks)
+        SuspicionKind::LiftedAboard { .. } => "ships", // fix run 15 (#16): crumbs on a deck
+        SuspicionKind::RumbleFar { .. } => "sand",   // fix run 15 (#17): the crumbs rumble
+        SuspicionKind::WaterHeld { .. } => "water",  // fix run 15 (#18): water against a player
+        SuspicionKind::CargoWaiting { .. } => "floating", // plan G-0056 (#19): room cargo (E-0081's area)
+        SuspicionKind::GuestCargoBroken { .. } => "network", // room cargo slice 4 (#20): the host's news to a guest
+        SuspicionKind::StoppedByGrains { .. } | SuspicionKind::PinnedUnderGrains { .. } => "ships", // I-0161 run 2 S1
+        SuspicionKind::StoppedByDebris { .. } | SuspicionKind::BodiesRattle { .. } => "ships", // I-0161 run 2 S2
+        SuspicionKind::WindJump { .. } | SuspicionKind::WeatherSwing { .. } => "wind", // Spike 1 M4 (#23, #35)
+        SuspicionKind::BlownPast { .. } => "wind", // Spike 1 M4 slice 2 (#36)
+        SuspicionKind::WindSlide { .. } => "wind", // Spike 1 M4 slice 2b (#38)
+        SuspicionKind::RaftSettled { .. } => "floating", // Spike 1 M4 slice 2b (#39)
+        SuspicionKind::CargoLost { .. } => "floating", // fix run 21 (#24): room cargo
+        SuspicionKind::RoomOverFull { .. } => "floating", // fix run 21 (#25): room cargo and room water
+        SuspicionKind::GrassBroke { .. } | SuspicionKind::RainInside { .. } => "wind", // Spike 1 M4 slice 4 (#26, #37)
+        SuspicionKind::RoomSwings { .. } => "floating", // ship tests S4 (#27): the same two
+        SuspicionKind::BouncedOffWater { .. } | SuspicionKind::MomentumLost { .. } => "ships", // I-0161 run 2 S3
+        SuspicionKind::AuthorLost { .. } => "pieces", // HS-0 (#40)
+        SuspicionKind::PlayerQuiet { .. } => "network", // HS-0 (#41)
         SuspicionKind::FellThroughDeck { .. }
         | SuspicionKind::HandoverJump { .. }
         | SuspicionKind::ExitJump { .. }

@@ -52,6 +52,15 @@ impl InputMerge {
     pub fn forget(&mut self, player: PlayerId) {
         self.applied.remove(&player);
     }
+
+    /// The same guests under other numbers (another world was loaded, HS-0): what each has applied goes with them, so a
+    /// click that was in the last message isn't done twice.
+    pub fn renumber(&mut self, old_and_new: &[(PlayerId, PlayerId)]) {
+        let was = std::mem::take(&mut self.applied);
+        self.applied = (old_and_new.iter())
+            .filter_map(|(old, new)| Some((*new, *was.get(old)?)))
+            .collect();
+    }
 }
 
 #[cfg(test)]

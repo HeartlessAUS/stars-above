@@ -256,7 +256,21 @@ pub struct Tuning {
     // ---- Plan G-0045 "one kind of body" slice 1 (appended LAST before the unsaved `planet`) ----
     /// Which bodies get rooms, walking aboard and digging (`bodies_tuning.rs`; read only by `crumble/caps.rs`). In
     /// slice 1 every choice gives the old answers. A save from before G-0045 loads with the defaults.
+    /// On the wire, S2's settings are left out while untouched (`bodies_tuning/on_the_wire.rs`).
+    #[serde(with = "crate::bodies_tuning::on_the_wire")]
     pub bodies: crate::bodies_tuning::BodiesTuning,
+    // ---- Room cargo (plan G-0056, slice 1; appended LAST before the unsaved `planet`) ----
+    /// Loose grains that reach a room's opening fall in and lie on its floor (`cargo_tuning.rs`,
+    /// `floating/room_cargo.rs`). A save from before room cargo loads with the defaults.
+    pub cargo: crate::cargo_tuning::CargoTuning,
+    // ---- Spike 1 M4 slice 1: wind and weather (appended LAST before the unsaved `planet`) ----
+    /// The wind's shape and the weather (`wind/tuning.rs`; the formula is `sa_sim::wind`). A save from before M4 loads
+    /// with the defaults: wind on, weather from the seed. To guests, untouched ones go as 3 bytes
+    /// (`wind/on_the_wire.rs`).
+    #[serde(with = "crate::wind::on_the_wire")]
+    pub wind: crate::wind::WindTuning,
+    #[serde(with = "crate::wind::on_the_wire")]
+    pub weather: crate::wind::WeatherTuning,
     /// The planet's shape (average ground, ring radius), from the world's size. NOT saved or sent (`serde(skip)`):
     /// the server sets it for every new or loaded world and a guest after decoding this struct
     /// ([`Tuning::set_planet`]). WHY here: so [`Tuning::gravity_px_at`] stays a function of the height alone.
@@ -277,6 +291,12 @@ pub struct ZoneTuning {
     pub radius_tiles: u32,
     /// How often chunks outside every zone step (default every 4th tick).
     pub far: FarChunks,
+    /// Fix run 18 (E-0100): a body taking in (or letting out) water through its openings counts as a zone centre,
+    /// like a player, for this many ticks after its last flow, whenever it lies outside every player's zone (0 = off,
+    /// as before). WHY: flooding only flows through an opening with world water against it, and as the hull moves the
+    /// hole's world pixels must be refilled by the simulation; far chunks refill every 4th tick, so a holed boat far
+    /// from everyone flooded at about half speed (383 px vs 627 px in the bow hold 10 s after the dig).
+    pub flooding_near_ticks: u32,
 }
 
 impl Default for ZoneTuning {
@@ -284,6 +304,7 @@ impl Default for ZoneTuning {
         ZoneTuning {
             radius_tiles: 4,
             far: FarChunks::Every4th,
+            flooding_near_ticks: 60,
         }
     }
 }
@@ -333,6 +354,18 @@ pub struct NetTuning {
     /// How often each guest is sent the host's numbers (`ServerMsg::Stats`, for its F3), in ticks (default 60 =
     /// once a second; 10 to 600). ⚠ Low = more bytes for numbers nobody reads that fast. (M7 step C.)
     pub stats_every: u32,
+    // ---- HS-0 (positions by interest, `clients/player_news.rs`). Appended. ----
+    /// Send every guest everyone's position every tick, as before HS-0 (default off). ⚠ On = at 20 players on one
+    /// planet, over 45 KB/s to each of them for positions alone.
+    pub all_players_every_tick: bool,
+    /// How many of the people close by (within `near_radius` chunks) a guest hears about every tick, the nearest ones
+    /// (default 8; 0 to 100). ⚠ Low = people beside you move with a small delay.
+    pub players_near_most: u32,
+    /// The rest of the people close by: a position every this many ticks (default 3 = 20 a second; 1 to 60).
+    pub players_crowd_every: u32,
+    /// People further away: a position every this many ticks (default 15 = 4 a second; 1 to 60). They are drawn gliding
+    /// from one to the next, so that much behind. ⚠ High = far people trail behind when you zoom out.
+    pub players_far_every: u32,
 }
 
 impl Default for NetTuning {
@@ -350,6 +383,10 @@ impl Default for NetTuning {
             guest_spawn: GuestSpawn::NextToHost,
             max_players: 4,
             stats_every: 60,
+            all_players_every_tick: false,
+            players_near_most: 8,
+            players_crowd_every: 3,
+            players_far_every: 15,
         }
     }
 }
@@ -458,6 +495,9 @@ impl Default for Tuning {
             mining: crate::collect::MiningTuning::default(), // part B: mining crumbs
             crumbs: crate::collect::CrumbsTuning::default(), // part B: collecting them
             bodies: crate::bodies_tuning::BodiesTuning::default(), // plan G-0045 slice 1
+            cargo: crate::cargo_tuning::CargoTuning::default(), // plan G-0056 slice 1
+            wind: crate::wind::WindTuning::default(), // Spike 1 M4 slice 1
+            weather: crate::wind::WeatherTuning::default(),
             planet: PlanetShape::default(),
         }
     }

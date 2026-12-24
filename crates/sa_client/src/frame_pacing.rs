@@ -263,9 +263,30 @@ impl UnevenRule {
 /// whole second so far. WHY: with V-sync a second that keeps up starts its frames exactly one refresh apart, so its
 /// p50 IS the refresh (6.94 ms at 144 Hz), while a slow second's p50 is longer; macroquad can't tell us the
 /// monitor's rate. Never below [`MIN_REFRESH_MS`] (a 360 Hz screen), so an uncapped window can't make it tiny.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+///
+/// Fix run 15 (E-0083): only a STEADY second teaches it: one whose average frame is within `steady_pct` (3%,
+/// `dev.refresh_guess_steady_pct`) of its p50. WHY: after a hitch (a 250 ms frame) the driver's queued frames run
+/// back-to-back, so a broken second (74 fps in Hearty's E-0083) had a p50 of 6.7 ms. The guess took it, and from then
+/// on every steady 144 fps second "missed" 5 refreshes (1000 / 6.7 = 149 slots for 144 frames): a stutter
+/// auto-report on frames that never took longer than 7.7 ms. A steady second's average IS its p50.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RefreshGuess {
     best_ms: Option<f64>,
+    /// How far (percent) a second's average frame may be from its p50 for it to count (0 = every second counts:
+    /// before fix run 15).
+    steady_pct: f64,
+}
+
+/// Fix run 15 (E-0083): `dev.refresh_guess_steady_pct`'s default (see [`RefreshGuess`]).
+pub const REFRESH_GUESS_STEADY_PCT: f64 = 3.0;
+
+impl Default for RefreshGuess {
+    fn default() -> Self {
+        RefreshGuess {
+            best_ms: None,
+            steady_pct: REFRESH_GUESS_STEADY_PCT,
+        }
+    }
 }
 
 /// The shortest refresh [`RefreshGuess`] believes in (ms): a 360 Hz screen.
@@ -274,13 +295,23 @@ pub const MIN_REFRESH_MS: f64 = 1000.0 / 360.0;
 pub const MIN_GUESS_FRAMES: usize = 30;
 
 impl RefreshGuess {
-    /// Take one whole second's numbers into the guess.
+    /// Take one whole second's numbers into the guess (only a steady one: see [`RefreshGuess`]).
     pub fn observe(&mut self, s: &FrameSummary) {
-        if s.frames < MIN_GUESS_FRAMES {
+        if s.frames < MIN_GUESS_FRAMES || !self.is_steady(s) {
             return;
         }
         let p50 = s.p50_ms.max(MIN_REFRESH_MS);
         self.best_ms = Some(self.best_ms.map_or(p50, |b| b.min(p50)));
+    }
+
+    /// Fix run 15 (E-0083): is this second's average frame within `steady_pct` of its p50 (or the check off)?
+    fn is_steady(&self, s: &FrameSummary) -> bool {
+        self.steady_pct <= 0.0 || (s.avg_ms - s.p50_ms).abs() <= s.p50_ms * self.steady_pct / 100.0
+    }
+
+    /// Fix run 15: set `dev.refresh_guess_steady_pct` (0 = every second teaches the guess, as before).
+    pub fn set_steady_pct(&mut self, pct: f64) {
+        self.steady_pct = pct.max(0.0);
     }
 
     /// The refresh time so far (ms), or 0 before the first full second.
@@ -498,6 +529,12 @@ impl UnevenWatch {
     /// Fix run 10b: the screen's refresh time as guessed so far (ms; 0 before the first whole second).
     pub fn refresh_ms(&self) -> f64 {
         self.refresh.ms()
+    }
+
+    /// Fix run 15 (E-0083): which seconds may teach the refresh guess (`dev.refresh_guess_steady_pct`; see
+    /// [`RefreshGuess`]).
+    pub fn set_steady_pct(&mut self, pct: f64) {
+        self.refresh.set_steady_pct(pct);
     }
 
     /// The numbers of the second just checked, once (None until the next check: once a second, and never while

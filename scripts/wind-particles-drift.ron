@@ -1,0 +1,25 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- wind-particles-drift      (no window, PASS/FAIL)
+//
+// Spike 1 M4 slice 2: the splash of two blocks falling into a pool drifts downwind. In calm its drops go 6 px/s right on
+// average, all the way; in a storm they are pulled left, faster the longer they fly.
+#![enable(implicit_some)]
+(
+    title: "A splash blows away in a storm",
+    description: "Spike 1 M4 slice 2: water-drop-blocks in a storm of 160 px/s blowing left: 12 ticks after the blocks hit the pool the 180 drops go left at 40 to 100 px/s on average (6 px/s right in calm). They share their looks at the wind: under 100 for 180 drops.",
+    scenario: "water-drop-blocks",
+    steps: [
+        Debug(Set(key: "weather.change_s", value: Float(0.0))),
+        Debug(Set(key: "weather.storm", value: Float(160.0))),
+        Debug(Set(key: "weather.force", value: Choice("Storm"))),
+        Mark("drop"),
+        WaitUntil(Splashed(min: 20, max: 9999), 240),
+        Wait(12),
+        Check(FlyingSpeedX(min: -100, max: -40)),
+        Check(WindLooks(min: 10, max: 110)),
+        Wait(240),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+        Check(Suspicious(max: 0)),
+    ],
+)

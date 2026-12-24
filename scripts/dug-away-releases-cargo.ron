@@ -1,0 +1,50 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- dug-away-releases-cargo       (no window, PASS/FAIL)
+//
+// Fix run 21 (one of the two scripts the room cargo plan promised): a raft with both its rooms packed full of sand is
+// tipped 30 degrees and taken apart block by block in one tick (the OpenHole test tool, as a player's dig does) until
+// nothing is left of it. All its sand must be in the world afterwards. Fail-first: on a tilted raft two grains can
+// belong in the same world cell; in a full room there was no free cell within 2 px for the second, and it was taken
+// out of the world (5 of these 1,024 grains). That goes on the ledger, so `MaterialTotal` can't see it;
+// `CargoReleased`'s "lost" count does. (Half-full or level rafts lost none, or 1.)
+#![enable(implicit_some)]
+(
+    title: "A tipped raft packed with sand is dug away: every grain stays in the world",
+    description: "Fix run 21: raft-lab's hollow raft (not a ship) has both rooms packed with sand (512 px each) and is tipped 30 degrees; then all 32 of its blocks are cut away in one go. Every grain that was in it is back in the world: none lost (the loss would be on the ledger, so MaterialTotal alone can't see it). Nothing made or lost on any tick.",
+    scenario: "raft-lab",
+    steps: [
+        Wait(300),                                            // the rafts drop in and settle (5 s)
+        Mark("load"),
+        Debug(Floating(FillCargo(ship: 100, room: 1, grain: Sand, px: 512))),
+        Debug(Floating(FillCargo(ship: 100, room: 2, grain: Sand, px: 512))),
+        Wait(120),
+        Debug(Floating(Tip(ship: 100, deg: 30.0))),
+        Wait(3),
+        Check(BodyCargo(body: Piece(0), min: 1024, max: 1024)),
+        // The bulkhead, the top deck, the bottom, then the two sides: 32 blocks, all in this one tick.
+        Debug(Floating(OpenHole(ship: 100, bx: 5, by: 1))), Debug(Floating(OpenHole(ship: 100, bx: 5, by: 2))),
+        Debug(Floating(OpenHole(ship: 100, bx: 6, by: 1))), Debug(Floating(OpenHole(ship: 100, bx: 6, by: 2))),
+        Debug(Floating(OpenHole(ship: 100, bx: 1, by: 0))), Debug(Floating(OpenHole(ship: 100, bx: 2, by: 0))),
+        Debug(Floating(OpenHole(ship: 100, bx: 3, by: 0))), Debug(Floating(OpenHole(ship: 100, bx: 4, by: 0))),
+        Debug(Floating(OpenHole(ship: 100, bx: 5, by: 0))), Debug(Floating(OpenHole(ship: 100, bx: 6, by: 0))),
+        Debug(Floating(OpenHole(ship: 100, bx: 7, by: 0))), Debug(Floating(OpenHole(ship: 100, bx: 8, by: 0))),
+        Debug(Floating(OpenHole(ship: 100, bx: 9, by: 0))), Debug(Floating(OpenHole(ship: 100, bx: 10, by: 0))),
+        Debug(Floating(OpenHole(ship: 100, bx: 1, by: 3))), Debug(Floating(OpenHole(ship: 100, bx: 2, by: 3))),
+        Debug(Floating(OpenHole(ship: 100, bx: 3, by: 3))), Debug(Floating(OpenHole(ship: 100, bx: 4, by: 3))),
+        Debug(Floating(OpenHole(ship: 100, bx: 5, by: 3))), Debug(Floating(OpenHole(ship: 100, bx: 6, by: 3))),
+        Debug(Floating(OpenHole(ship: 100, bx: 7, by: 3))), Debug(Floating(OpenHole(ship: 100, bx: 8, by: 3))),
+        Debug(Floating(OpenHole(ship: 100, bx: 9, by: 3))), Debug(Floating(OpenHole(ship: 100, bx: 10, by: 3))),
+        Debug(Floating(OpenHole(ship: 100, bx: 0, by: 0))), Debug(Floating(OpenHole(ship: 100, bx: 0, by: 1))),
+        Debug(Floating(OpenHole(ship: 100, bx: 0, by: 2))), Debug(Floating(OpenHole(ship: 100, bx: 0, by: 3))),
+        Debug(Floating(OpenHole(ship: 100, bx: 11, by: 0))), Debug(Floating(OpenHole(ship: 100, bx: 11, by: 1))),
+        Debug(Floating(OpenHole(ship: 100, bx: 11, by: 2))), Debug(Floating(OpenHole(ship: 100, bx: 11, by: 3))),
+        Wait(5),
+        Check(BodyIsPiece(body: Piece(0), piece: false)),     // nothing left of it
+        Check(CargoTotal(min: 0, max: 0)),
+        Check(CargoReleased(min: 1024, max: 1024, max_lost: 0)),
+        Wait(300),
+        Screenshot("the raft is gone, its sand on the sea floor"),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

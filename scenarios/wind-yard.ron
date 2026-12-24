@@ -1,0 +1,37 @@
+// A dev scenario: how a test session starts. Edit freely; every field is optional.
+// Start it with:  run.cmd --scenario wind-yard
+//
+// WIND YARD (Spike 1 M4 slice 2): a flat stone floor to see what the wind pushes. On this seed it blows to the left.
+//
+//                   #               [P]     [S]                 [W]#        P, W: one block of planks, S: one of stone
+//              you  #                                              #        they hang 64 px up and drop at the start
+//               o   #                                              #
+//   ____________________________________________________________________
+//                <-- the wind
+//
+// Stand against the first wall: no wind. Run left, 100 px or more: all of it. The planks on the left land well
+// downwind; the stone hardly moves; the planks behind the tall wall drop straight down.
+//
+// It starts calm. F5 > Wind > Weather picks the weather (a storm takes two minutes to blow in; "a change takes" 0 = at
+// once).
+#![enable(implicit_some)]
+(
+    title: "Wind yard (what the wind pushes)",
+    category: "Weather",
+    tags: ["spike-1", "M4"],
+    description: "Spike 1 M4: a flat stone floor with two tall walls. Two blocks of planks and one of stone drop from 64 px at the start, one of the planks close behind a wall. F5 > Wind picks the weather: jump in the open, then behind the wall.",
+    seed: 1,
+    start_block_x: 512,
+    zoom: 3,
+    structures: [
+        (material: "air", x: -60, y: -60, w: 120, h: 60),    // clear the sky above the yard
+        (material: "stone", x: -60, y: 0, w: 120, h: 4),     // a flat stone floor
+        (material: "stone", x: 3, y: -14, w: 2, h: 14),      // a wall to stand behind
+        (material: "stone", x: 40, y: -14, w: 2, h: 14),     // and one for the third block
+    ],
+    pieces: [
+        (material: "crate", x: 17, y: -9, w: 1, h: 1),       // planks (0.7)
+        (material: "stone", x: 23, y: -9, w: 1, h: 1),       // stone (2.6)
+        (material: "crate", x: 38, y: -9, w: 1, h: 1),       // planks, a block from the wall
+    ],
+)

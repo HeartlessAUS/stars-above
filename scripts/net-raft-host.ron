@@ -1,0 +1,34 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. The HOST half of the plan G-0045 slice 5 two-window check in the raft lab: run it in an agent
+// window that hosts over UDP, then start the guest half in a second agent window a few seconds later (ports 7790-7799
+// are the usual agent ports; any free port works, 7777 is the game's):
+//   cargo run --profile play --target-dir target/agent -p mq_client -- --agent --host 7792 --script net-raft-host
+//   cargo run --profile play --target-dir target/agent -p mq_client -- --agent --join 127.0.0.1:7792
+//       --settings target/agent/settings-guest.ron --script net-raft-guest
+// Pictures: target/agent/shots/net-raft-host/ and net-raft-guest/. Without a window (cargo run -p sa_harness --
+// net-raft-host) it just plays alone and passes. The headless two-client version with the checks is net-raft.
+#![enable(implicit_some)]
+(
+    title: "Two windows in the raft lab: the host's half (stand on the raft, it floods)",
+    description: "Plan G-0045 slice 5, host side. The guest appears on the quay where the host starts. While the rafts settle the guest window joins; the host then jumps onto the hollow raft (it isn't a ship), stands there while a hole is cut in its left side and its left room floods and it lists, taking pictures; then waits for the guest's last pictures before closing. Nothing is made or lost.",
+    scenario: "raft-lab",
+    steps: [
+        Debug(GuestSpawn(ScenarioStart)),
+        Wait(1800),                                           // the rafts settle; the guest window joins (net-harbour-host:
+                                                              // ~20 s after this window starts), so wait 30 s
+        Screenshot("host, on the quay with the guest"),
+        Hold(Left), Wait(100),                                // along the quay to the raft's side (walk-raft-in-waves)
+        Hold(Jump), Wait(10), Release(Jump),                  // up onto its deck
+        Wait(30), Release(Left),
+        Wait(60),
+        Screenshot("host, on the raft's deck"),
+        Debug(Floating(OpenHole(ship: 100, bx: 0, by: 2))),   // the raft's left side, below the water (raft-floods)
+        Wait(300),
+        Screenshot("host, the left room flooding"),
+        Wait(900),
+        Screenshot("host, the raft listing toward the hole"),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+        Wait(900),                                            // the guest takes its last pictures
+    ],
+)

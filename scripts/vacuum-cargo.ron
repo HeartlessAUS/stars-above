@@ -1,0 +1,36 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- vacuum-cargo      (no window, PASS/FAIL)
+//
+// Room cargo slice 2 (plan G-0056): the Vacuum tool takes cargo too. You stand on 300 px of sand in cargo-lab's cabin
+// and vacuum beside your feet for 2 s: grains within the vacuum's radius go, up to its rate, through the ledger as a
+// tool (as the world's vacuum does), and the hull is untouched. Fail-first: before slice 2 the vacuum aimed into a
+// room took nothing (the room's pixels aren't world pixels).
+#![enable(implicit_some)]
+(
+    title: "The Vacuum tool sucks sand out of a cabin (room cargo)",
+    description: "Room cargo slice 2 (plan G-0056): you stand on 300 px of sand in cargo-lab's cabin and vacuum beside your feet for 2 s: some of it goes (through the ledger as a tool), the hull is untouched; nothing made or lost.",
+    scenario: "cargo-lab",
+    steps: [
+        Wait(600),
+        Debug(Floating(FillCargo(ship: 0, room: 1, grain: Sand, px: 300))),
+        Debug(Floating(PutOnDeck(ship: 0, u: -44.0))),
+        Wait(60),
+        Mark("walk"),
+        Hold(Right), WaitUntil(MovedX(min: 16, max: 9999), 60),   // up to the doorway
+        Hold(Jump), Wait(8), Release(Jump),                        // up onto the sand
+        WaitUntil(MovedX(min: 42, max: 9999), 60), Release(Right), // the cabin's middle
+        Wait(60),
+        Mark("vacuum"),
+        RemoveTool(Vacuum),
+        Aim(6, 14),                                           // the sand just right of your feet
+        Hold(Dig), Wait(120), Release(Dig),
+        Wait(30),
+        // Measured 23 Dec (slice 2): 209 vacuumed in 2 s, 91 left (you sink as the sand under you goes).
+        Check(CargoTaken(min: 150, max: 300)),
+        Check(BodyCargo(body: Ship, room: 1, min: 0, max: 150)),
+        Check(ShipDug(min: 0, max: 0)),
+        Check(CargoMisplaced(max: 0)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

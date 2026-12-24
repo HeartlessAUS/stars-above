@@ -1,0 +1,45 @@
+// Start it with:  run.cmd --scenario raft-ashore
+//
+// RAFT ASHORE (Spike 1 M4 slice 2b): what lies on the shore stays what it is, if it has a closed room inside.
+//
+//                                              a raft with a cabin
+//                                                    ____
+//        you  a flat raft      half a boat           |  |                 and another drifting in
+//         o     ______         _________          ___________
+//   ____________[####]_________|_______|______    |_________|~~~~~~~~~~~~~~~[_______]~~~~~|____
+//                                             |___ shallows _______                       |
+//                                    <-- the wind                  \______ deep __________|
+//
+// It is a heavy storm from the first moment. The flat raft (no room inside) turns into blocks a moment after it lies
+// still: the game can't tell yet that someone built it. The others stay.
+#![enable(implicit_some)]
+(
+    title: "Raft ashore (a raft stays a raft)",
+    category: "Weather",
+    tags: ["spike-1", "M4", "bodies"],
+    description: "Spike 1 M4: a heavy storm over a beach: a raft with a cabin aground in the shallows, half a boat and a flat raft on the beach, another raft drifting in. Those with a closed room stay what they are; the flat raft turns into blocks. Walk and jump into the wind and with it. F5 Floating > Rafts, chunks and other bodies > 'a raft ashore stays a raft' off brings the old way back.",
+    seed: 45,
+    start_block_x: 196,
+    zoom: 2,
+    weather: heavy_storm,
+    structures: [
+        (material: "air", x: 3, y: -40, w: 68, h: 42),       // the sky over the beach and the water
+        (material: "stone", x: 3, y: 2, w: 68, h: 16),       // the beach, and the water's bed and banks
+        (material: "air", x: 28, y: 2, w: 40, h: 1),         // the water lies a block below the beach's top
+        (material: "water", x: 28, y: 3, w: 40, h: 1),       // the shallows
+        (material: "water", x: 46, y: 4, w: 22, h: 11),      // and the deep
+    ],
+    pieces: [
+        (x: 31, y: -2, layout: [                             // hollow planks with a cabin on top: three closed rooms
+            "....WWWW....",
+            "....W..W....",
+            "....W..W....",
+            "WWWWWWWWWWWW",
+            "W....WW....W",
+            "WWWWWWWWWWWW",
+        ]),
+        (x: 16, y: -3, layout: ["HALF_BOAT_L"]),             // half a boat, one closed room
+        (x: 7, y: 0, layout: ["WWWWWW", "WWWWWW"]),          // a flat raft, no room
+        (x: 55, y: 0, layout: ["RAFT"]),                     // afloat: drifts in from the right
+    ],
+)

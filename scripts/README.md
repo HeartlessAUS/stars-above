@@ -14,6 +14,7 @@ In this folder (cargo's full path is `%USERPROFILE%\.cargo\bin\cargo.exe`):
 |---|---|---|
 | One script, no window | `cargo run -p sa_harness -- dig-hole` | no |
 | Every script, no window | `cargo run -p sa_harness -- --all` (side by side, see "Running many scripts") | no |
+| Real-time budgets (pass or fail) | `cargo run --profile play --target-dir target/agent -p sa_harness -- --perf` (see "Performance budgets") | no |
 | Every script can be read | `cargo test -p sa_harness` (also part of `cargo test`; it only READS the scripts and checks each one's scenario exists, it doesn't play them) | no |
 | One script in the agent window, with screenshots | `cargo run --profile play --target-dir target/agent -p mq_client -- --agent --script dig-hole` | yes: "Stars Above (agent)" |
 
@@ -35,11 +36,27 @@ gate run needs both. Rules that keep side-by-side runs honest:
 - **A script must not write to a fixed path outside its own saves folder** (the harness gives every run its own,
   `saves.rs`). A shared file would let two scripts running at once change each other's results.
 - **A check that measures real time** (reads the PC's clock, like `TickBudget`) **goes in `TIMING_CHECKS` in
-  `crates/sa_harness/src/lib.rs`.** `measures_real_time` in `main.rs` reads that list, and every script holding such a
-  check runs alone, before the others start, so its neighbours can't slow it.
-- **A script that fails in `--all` is rerun alone (`cargo run -p sa_harness -- <name>`) before anyone believes
-  it.** A failure from a real-time check alone also prints a `TIMING only: …` line under the script, as a reminder.
+  `crates/sa_harness/src/lib.rs`.** An ordinary run only measures it and prints a line
+  (`TIMING net-orbit: TickBudget ≤ 8 ms: slowest tick 1.39 ms, …`, ending `OVER BUDGET` if it is): it never fails a
+  script, because a busy PC can break it. `--perf` is where it passes or fails (next section). `measures_real_time` in
+  `main.rs` reads the same list, and every script holding such a check runs alone, before the others start, so the
+  printed numbers are its own.
+- **A script that fails in `--all` is a real failure**: nothing the gate judges depends on how busy the PC is. Rerun it
+  alone (`cargo run -p sa_harness -- <name>`) to read its log, not to see if it goes away.
   A script that crashes becomes one `ERROR <name>` line; the others still run and are reported.
+
+### Performance budgets: `--perf`
+`cargo run --profile play --target-dir target/agent -p sa_harness -- --perf` runs only the scripts with a real-time
+check (today `collapse-budget` and `net-orbit`), one at a time, and there a broken budget is a FAIL (exit code 1). Add a
+script's name to judge just that one; naming a script without a budget is an error, never a pass. The last line starts
+`PERF`.
+- **When:** before a milestone closes, after a change to the server's tick, or when a gate run prints `OVER BUDGET`.
+- **How:** nothing else working on the PC (no builds, no game). The `play` build is the speed the game is played at;
+  without `--profile play` it also works, on the slower dev build, and the `PERF` line says so.
+- **Say a cost as a count of work wherever you can** (`ChunkSteps`, `SupportVisits`, `ActiveChunks`): those repeat
+  exactly, so every ordinary run judges them. Both budget scripts hold such counts beside their `TickBudget`, at about
+  double what was measured, so a tick that suddenly does far more work still fails the gate the same day. (A tick that
+  gets slower doing the SAME work shows only in the `TIMING` line and in `--perf`.)
 
 ### Agent window options
 Add these after `--agent --script <name>` (or `--agent --replay <folder>`):
@@ -214,7 +231,8 @@ and, for saves (M6, G-0018):
 - `SaveChunks(min: 1, max: 4, near: Some((0, 0, 64)))`: the last `Save` held this many chunks (only chunks changed
   since the world was generated are saved). With `near`, every saved chunk must also overlap the square of radius
   r px round (dx, dy) from the player's centre ("one hole saves only the chunks it touched").
-- `SaveBytes(min: 1, max: 10240)`: the last `Save`'s file size in bytes (10240 = under 10 KB).
+- `SaveBytes(min: 1, max: 10240)`: the last `Save`'s file size in bytes (10240 = under 10 KB). A script's saves all
+  carry the same made-up time (fix run 20, `saves.rs` `SCRIPT_SAVE_TIME`), so the size is the same on every run.
   The PASS line ends with each save and load: bytes, chunks, pieces and milliseconds.
 
 and, for ships (M5, G-0019; they look at the scenario's FIRST ship and first crate; "since the last `Mark`" unless it
@@ -324,7 +342,8 @@ what arrived. Client n is player n (the host is 0). Scripts without `clients` ru
   budget, the particles nearest it first; merge of M4 slices 3–4 with M7) ·
   `PlayerBoxes(min: 1, max: 1)` player boxes in the physics world (a player who left leaves none) ·
   `TickBudget(max_ms: 16.7)` every host tick since the last `Mark` took at most that long (its server and outboxes;
-  a time, so it depends on the PC). A failed `NearChunksFresh` lists the longest wait at each distance.
+  a time, so it depends on the PC: measured and printed in an ordinary run, judged by `--perf`). A failed
+  `NearChunksFresh` lists the longest wait at each distance.
 - `BytesPerSecond` and friends work for client 0 too (the host's own player, on the in-process link with no budget: what
   the same messages would cost on the wire).
 - **Two windows over real UDP (M7 step C):** the agent window can host (`--host <port>`) and a second agent window can
@@ -1052,7 +1071,8 @@ Waves, splashes, wave kicks, lone drips and detector #12 now follow the planet's
 - Later the same day (scripts side by side): the debug test no longer plays the scripts at all (it became
   `every_script_loads`, see "Running many scripts"), so the `TIMING (not gated …)` line is gone. `--all` now runs
   `TickBudget` scripts alone first, and prints `TIMING only: …` under a script that failed only on timing checks
-  (still a FAIL: rerun it alone).
+  (still a FAIL: rerun it alone). *Fix run 20: not any more. `--all` prints `TIMING …` and never fails on it; `--perf`
+  judges it (see "Performance budgets").*
 
 ### One kind of body, slice 2: rooms by shape (plan G-0045; `body_checks.rs`)
 - Any closed body (not only things made as ships) gets rooms by its shape when it is made (`sa_server`
@@ -1077,6 +1097,26 @@ Waves, splashes, wave kicks, lone drips and detector #12 now follow the planet's
   stay a body), `boat-halves-keep-rooms` (a hole floods only one half), `flooded-cave-breaks-off` (256 px of world
   water become room water the tick the chunk breaks off), `rubble-no-rooms` (guard: a solid tower is pre-checked,
   never built).
+### One kind of body, slice 3: walk aboard any big body (plan G-0045; `aboard_checks.rs`)
+- Any body at least `bodies.min_size_blocks` each way (2 x 2 blocks), not frozen, gets a frame you walk aboard in,
+  moving or not (`crumble/caps.rs` `is_big_body`): a raft, a boat half, a chunk tipping off a ledge. Chosen by SIZE,
+  not movement, so the frame doesn't flicker as a body rocks to rest. Ships keep theirs at any size.
+- When such a body settles into blocks, its players are handed back to the planet in that same tick, where they stand
+  (`floating/aboard_bodies.rs`; flight log "the body you were aboard settled into blocks"). A body (not a ship) turned
+  past `bodies.aboard_max_tilt_deg` (⚠, default 90) throws you off, through fix run 11's recovery (flight log
+  "thrown off a tumbling body"). Boarding a body that isn't a ship is logged ("of those, aboard a body…"). Detectors
+  #3 and #8 watch every walk-aboard body, so they cover rafts and chunks too. Saves load back aboard a body.
+- New checks: `BodyFeetSlip(max_px_s)` (the feet along THE BODY UNDER THEM, aboard or not, in still seconds: so the
+  same check fails on the old game), `BodyHandBack(min, max, max_jump_px)`, `BoardedBodies(min, max)`.
+- `PutOnDeck(ship: 100, …)` reaches the scenario's loose piece 0 (as `OpenHole`/`Tip` do).
+- `--body-model today` now reaches report replays too: `Replay`/`ReplayInputs` swap in the recording's own session,
+  so the harness sets the script's `bodies.model` again on the replay's server (before slice 3 every replay quietly
+  ran by shape, whatever the flag).
+- Scenario `ledge-lab` (a 6 x 2 block slab held by one block on a plateau's edge, a gentle ramp below; you start on
+  it). Scripts (each FAILS with `--body-model today`, except the guard): `climb-falling-chunk` (dig the neck, ride the
+  slab as it tips: aboard ≥ 90%, slip ≤ 1 px/s), `aboard-chunk-settles` (handed back the tick it settles, jump ≤ 0.5
+  px), `walk-raft-in-waves` (jump from the quay onto the hollow raft, Tip 10°: aboard, slip ≤ 1 px/s, ≥ 95% on the
+  ground, then walk about), `crate-not-aboard` (guard: a body below the smallest size is stood on, never boarded).
 ### Gravity everywhere, slice S3: Dumby at a gravity, one F5 group, the `gravity-today` preset
 - **The game window takes `--gravity <g>`** (`apps/mq_client/src/gravity_flag.rs`): it sets the planet's gravity on
   EVERY new world (the first load, Dumby's resets, an F1 scenario, a loaded save), as the F5 Moon button would, so a
@@ -1093,3 +1133,635 @@ Waves, splashes, wave kicks, lone drips and detector #12 now follow the planet's
 - Script (1 new): `gravity-today-preset` (fall-lab, 2 s of play, the preset, then the Moon: the slab throws 0 drops, as
   before S2; the same script with the `defaults` preset throws 324). Found on the way (not fixed here): loading ANY
   preset before fall-lab's first tick breaks 13 slabs off its walls; after 2 s of play nothing breaks.
+### Fix run 14: held water, a preset at tick 0, the Moon boat's sleep
+- **`WaterAboveSeaPeak(max, held_ticks)`** now counts only water that stood above the sea `held_ticks` ticks in a row
+  (default 30: detector #12's window at 1 g), so a splash falling through for a tick or two isn't read as a tower. Its
+  line says both readings ("at most 8 px … for 30 ticks in a row (for one tick: 25 px)"). `held_ticks: 1` is the old
+  instant reading, with the old words: every script that used the check before keeps it (`floating-block-rests`,
+  `pillar-beside-tilted-deck`, `pillar-by-sinking-ship`, `pillar-push-ride-down`), so none was loosened.
+  `pillar-over-sunk-ship` is back to 23 (slice 3 had raised it to 25 for a two-tick splash), held: 8 px measured.
+  `WaterAboveSeaPeakAtLeast(min, held_ticks)` takes the same field (default 1, as before); the two pillar guards add
+  `held_ticks: 30` lines (56 and 45 px held), proving the held reading still catches a real pillar.
+- **A `Preset("…")` before the first tick keeps the script's "break off at load" choice** (`preset_start.rs`, issue
+  E-0077): a preset is a whole tuning, its `break_off_at_load` on, and loaded before the first tick it undid the
+  harness's start-of-script switch just as the world took its first look (fall-lab broke 13 slabs; the very world
+  `Debug(BreakOffAtLoad(true))` gives). New script `preset-at-tick-0` (fall-lab, the `defaults` preset first:
+  `BrokenOff 0..0`; failed with 13 before). `gravity-today-preset` no longer waits 2 s first. The five flight scripts
+  that load `spike1-defaults` first (`launch-to-orbit`, `net-orbit`, `net-guest-orbit`, `reentry-ride`,
+  `save-mid-orbit`) now start like every other script (fingerprints changed, all checks pass).
+- **New check `BobTurns(body: Ship, min: 3, max: 99)`**: how many times the body turned round since the last `Mark`
+  (counted as `BobPeriod` counts turns). `gravity-boat-moon` uses it: the Moon boat now bobs 3 times (it turned once
+  and fell asleep before: Rapier's sleep speed now follows √g, issue E-0076). Still XFAIL on `BobPeriod` (1.88 s).
+### One kind of body, slice 4: dig any body (plan G-0045; `dig_checks.rs`)
+- With `bodies.dig: every body` (default) a player can dig any body that isn't Lost: a ship, a raft, a crate, a chunk
+  falling off a cliff or floating in the sea (`crumble/caps.rs`; bodies are tried in piece-id order, the first under
+  the aim is dug, in its own block grid, `floating/dig.rs`). `--body-model today`: only ships, as before.
+- **What a dug pixel becomes** (⚠ `bodies.dig_crumbs`, F5 → Floating → Rafts, chunks and other bodies, "dug body
+  pixels become"; slice 5 moved it from More): a loose crumb where it
+  was cut, as the ground's (falls, packs, is collected; the crumbs near the dig rumble), only while
+  `mining.drops_crumbs` is on; a crumb whose cell is taken goes to the nearest free cell up to 2 px away, else it is
+  gone (counted). "gone (as before)" = the pixel leaves through the ledger. `OpenHole` (a test tool) never drops crumbs.
+  A crumb never lands in a room (rooms only hold water): digging a hull from inside drops them outside or nowhere.
+- **A body dug down to nothing** is removed cleanly in the same tick (`floating/body_dig.rs`): its room water is poured
+  into the world where it lay (`WaterTotal` exact; a drop with no free cell leaves as exported, counted), its rooms
+  and water records go, guests forget its rooms, anyone aboard is handed back to the planet at once.
+- **A body cut right through** stays ONE body (splitting is Spike 4's, open question 4); the cut is counted
+  (`ShipDigStats::split_cuts`, `parts_max`; parts = pixels touching at an edge or corner).
+- Flight log: "dug into a body that isn't a ship", "a body was dug down to nothing…", "a dig cut a body into separate
+  parts…", "… found no free cell for a crumb (gone)".
+- New checks: `BodyPixels(body, min, max)`, `BodyDugPx(min, max)`, `BodiesDugAway(min, max)`, `BodyParts(body, min,
+  max)`, `DigSplits(min, max)`, `BodyDigCrumbs(min, max)` (counts since the start).
+- Scripts: `dig-debris-body` (float-lab: a block's worth dug out of the floating planks chunk drops as crumbs, the
+  crumbs rumble, it stays afloat; 64-72 px because the chunk turns as its block goes, the exact 64 is the unit test
+  `a_player_digs_exactly_one_block_out_of_a_debris_slab`), `dig-body-away` (the chunk dug down to nothing: removed,
+  all 256 px dug out; mining crumbs off, see its header), both FAIL with `--body-model today`; `dig-body-parts`
+  (guard/report: raft-lab's raft cut right through: 2 parts, one body).
+- Older scripts pinned to the behaviour they were written for (fingerprints unchanged with and without
+  `--body-model today`): `collapse-tower`, `seam-collapse` (`bodies.dig: ShipsOnly`: the dig still held after the neck
+  goes would nibble the falling tower), `dig-ship-hull`, `sinking-tower-off` (`bodies.dig_crumbs: Gone`).
+### One kind of body, slice 5: settings, saves, the network, the soak, the report (plan G-0045)
+- **F5 → Floating → "Rafts, chunks and other bodies"**: every `bodies.*` row now has its own group on the Floating tab
+  (slices 1-4 left them under More): the rules (`bodies.model`, "rules: by shape or today"), which bodies get rooms, are
+  walked aboard and can be dug, wet resting and dug pixels, then the sizes and budgets. A test
+  (`every_bodies_row_is_in_the_floating_tabs_bodies_group`) keeps every new `bodies.*` row in the group.
+- **Saves:** fixed a slice 2 gap: after ANY load a dry raft (rooms by shape) came back with no rooms, because the room
+  pixels of a floating body lie over world water that the rooms' mask hides, and the load's matter-inside rule refused
+  every pocket "with water inside". At load such a pocket is a room again and its hidden water stays where it was
+  (`floating/body_rooms.rs`; unit test `a_dry_raft_over_hidden_water_keeps_its_rooms_after_a_load`).
+- **Harness:** `RoomWaterAsSaved` (after a `Load`: every body with rooms holds exactly the water it held at the `Save`,
+  room by room). A `Load` now hands the scenario's loose-piece list back (a save doesn't hold it), so `Piece(n)` names
+  the same body after a load (`Server::set_loose_pieces`; the game itself still forgets the list at a load). The guest
+  checks `GuestFeetOnDeck`, `SeesAboard`'s sample and `SeesRoomWaterWithin` watch the scenario's first loose piece when
+  it has no ship (`harbour_checks.rs` `watched_body`; every script with a ship watches exactly what it did before).
+- **The tick's split has a `rooms` part** (the room finder, `TickPart::Rooms`, appended): `--cost`, the flight log's
+  slow-tick line and F9 name it. It ran inside `float_before` before, so `float_before` is now a little smaller.
+- **F9/auto reports:** "Where and when" has a bodies line: the rules in force, bodies with rooms (ships / by shape),
+  room water in bodies that aren't ships, what you stand aboard ("body 7 (not a ship)"), the room finder's counts and
+  what digging bodies did (`session/bodies_view.rs`).
+- Scripts (5 new): `save-load-raft-flooding` (the holed raft with you aboard, saved 2 s into the flood and loaded:
+  `SameAsSaved`, `RoomWaterAsSaved`, still aboard, it carries on flooding), `net-raft` (2 clients: the guest draws the
+  host on its own copy of the raft's deck, 0.00 px, sees them aboard 100%, room water at most 3 ticks old, 10.8 KB/s
+  peak), `bodies-soak` (two minutes in raft-lab: aboard, a dig into the deck, both rafts holed, the keel raft sinks and
+  settles wet; counts gated), and the two-window pair `net-raft-host` / `net-raft-guest` (commands in the host's
+  header). The first three FAIL with `--body-model today`.
+### Fix run 15: crumbs on a deck, water round a player, the rumble's reach, a stutter false alarm (plan G-0054)
+- **`crumbs-on-deck-lift`** (E-0084, report replay, PRIVATE): crumbs are world grains, so a bobbing ship carried the
+  aboard box into crumbs resting on the head and the unstick lifted the player up through them (and, under the cabin
+  roof, into the roof and then up through it). Now crumbs above the feet are pushed out of the body
+  (`floating.aboard.push_crumbs`, `.crumbs_lift_px` 4, `.crumb_push_px` 32) and the lift stops at the hull
+  (`floating.aboard.unstick_not_into_hull`). New check `CrumbsPushedAboard(min, max, stuck)`; detector #16 "lifted
+  aboard" (`dev.aboard_lift_px` 8). Fail-first: the four switches off kept the exact replay and #16 fired 8 times.
+  Every harbour script that starts aboard changes from tick 312 on (a crumb on the head used to throw the player onto
+  the cabin roof there).
+- **`crumbs-rumble-reach`** (E-0082, report replay, PRIVATE): `crumbs.rumble_radius_px` 48 → 16 (two blocks round the
+  mining point; 48 reached 6 blocks). New `CrumbsRumbled(far: true)` (the furthest a moved crumb was from the mining
+  point; 48 → 16) and detector #17 "crumbs rumble too far". `crumbs-rumble-opens-cut` still opens 91 of 105 px.
+- **`water-past-aboard-player`** (E-0090, report replay, PRIVATE): a player's box is solid to water, so water stood
+  against a player like a wall. `sim.water_past_players` (on): water stopped by a box flows through it to the free
+  pixel past it on its row when it would flow there anyway. Detector #18 "holding back water" (`dev.water_held_rows`
+  8, 30 ticks; resting water one side, open space outside every floating body's bounds the other; none under falling
+  water; the flight log's `water_held_rows`). Fail-first: switch off, #18 fired 3 times (18, 14, 17 rows).
+- `save-load-particles` pins `crumbs.rumble_radius_px` 48 (its "drops flying 12 ticks after the break" is timed to
+  the dig; with 16 the slab hit the water later: 8 drops flying, not 10+). Fingerprint unchanged.
+- Window-only (no script): E-0085/E-0086's air gap round a swimmer is the figure drawn blended a tick behind the box
+  the body has already pushed dry (`look.swim_gap` paints that air as the water round it; `look/swim_gap.rs` tests);
+  E-0083's stutter false alarm was the refresh guess learning 6.7 ms from a hitch second (only steady seconds teach
+  it now, `dev.refresh_guess_steady_pct` 3; `detectors/frames.rs` test, 0 = the old false alarm).
+- **`water-climbs-gravel`** (E-0091 + E-0087, report replay, PRIVATE): a grain falling onto water swapped with it,
+  so the water went on top of the grain and the next grain lifted it again: water rode up a gravel cone poured into
+  a pool. `sim.powder_moves_water_aside` (on): a grain coming from the air pushes the water pixel beside it or
+  diagonally below (two swaps, exact); under water it still swaps. `SimStats::water_aside` counts them. Check
+  `CountAround(Material("water"), …)` over the cone: 30 px with the switch off (fail-first), 0 on. Unit test
+  `a_drop_under_poured_blocks_of_sand_is_pushed_aside_not_up` (rise 7 → 3). A grain at a swimmer's dry box still
+  swaps (the "air" there is the body holding water back). That change moved E-0037's `crumbs-under-water` replay: the
+  sunk boat carried the player sideways into a 20 px sand column and the unstick climbed it 3 px a tick (#16 fired,
+  9-11 px); `floating.aboard.push_sand` (on) now pushes sand and gravel out of an aboard body like crumbs.
+- **Scripts moved by fix run 15's defaults** (main agent's decisions): `floating-block-rests` reads `PiecesAwake`
+  after `Wait(6600)` (the 16 px rumble leaves crumbs in the dug hole, so the boat floods until about tick 11,400:
+  same check, read once the flooding is over) and adds `RoomWaterPeak(room: 0, min: 3000)` (it filled: 3,026).
+  `raft-deck-water-isnt-a-tower` is now `ReplayInputs` (water flows past the player, so the world differs from
+  tick 425 and the spill reaches 12 px) and keeps only the detector #12 guard; its `WaterAboveSeaPeakAtLeast(24)`
+  proof moved to the new **`raft-pour-beside-isnt-a-tower`** (raft-lab, built: a pour falling just past the raft's
+  edge reaches 57 px for 30+ ticks on the reach read while detector #12 stays quiet; fail-first: feeding #12 the
+  reach read fires it at tick 410, "water standing 59 px above the sea").
+- **`pillar-over-sunk-ship`** (E-0065's inputs) with the sim zone on aboard players' world position: at tick 535
+  a swimmer under the sunk ship came aboard with a crumb heap on their head. Under water there was no air to push
+  it into (10-46 crumbs `stuck`), so the unstick lifted them 3 px a tick through it (detector #16: 9.5 px).
+  `floating.aboard.push_crumbs_into_water` (on): a pushed crumb may swap with water (the box's water push empties
+  it; exact). Off: the script fails as before; unit test `under_water_crumbs_swap_with_the_water`.
+
+**Fix run 16** (plan G-0055, 23 Dec; then Hearty's raft-lab reports E-0088 and E-0089):
+- **A, harbour seabed swim-up:** `harbour-seabed-swim-up` (harbour: off the boat's far end into the deep water,
+  sink to the seabed 152 px under the start, hold jump: 60 ticks lift the player 119 px, keep holding and they're out
+  of the water; let go and they sink back). It passes on the code as it was: swimming up works. Dumby's "stuck on the
+  seabed" reports were 30–60-tick holds let go short of the surface, and swims up under the moored boat's hull; its
+  view now says so (`dumby/view.rs`, `bench/dumby/menu.py`).
+- **B, E-0079 the save keeps the loose-piece list:** a new optional save section `loose` (version 1, written last and
+  only when the scenario dropped loose pieces, so other saves are byte-identical; an older build skips it and loses
+  only the names). The harness's `Load` no longer hands the list back (`set_loose_pieces` is gone) and `SameAsSaved`
+  compares it. Fail-first: without the section, `save-load-raft-flooding` failed 3 checks (`SameAsSaved`: "the
+  scenario's loose pieces [] (saved [1, 2])", and both `BodyRoomWater` checks).
+- **C, E-0080 the 33–37 ms wet-settle tick:** the time was not the settle but its leftover pixels becoming flying
+  particles: each one searched outward for its nearest free cell through solid rock (`Particles::add`). The search now
+  walks a ready-made nearest-first order and remembers how far the last answer was (`particle_search.rs`, behind
+  `sim.shortcuts`; a proptest proves the same cell in the same order, and every particle start is the same with the
+  shortcut on and off). The tick's split has a `settle_drops` part (`TickPart::SettleDrops`, appended).
+  `bodies-soak --cost`: worst tick 32.0 ms → 7.8 ms, settle part 30.9 ms → 1.6 ms.
+- **D, E-0088 a dug raft "exploded into stable sand":** crate crumbs dug out of the raft float on the sea under it;
+  one under one column made "does it rest on solid ground?" say yes in deep water, so the raft settled into blocks
+  there and they fell apart into grains (not the water Hearty poured). Loose powder now holds a body up only if it
+  rests on rock, the ground or another piece within `floating.powder_ground_px` (32; ⚠ 0 = the old rule).
+  `raft-floating-crumbs-hold-nothing-up` (Hearty's recording, `ReplayInputs`; first differs at tick 7,197): settled
+  14 → 13 and rubble 3,558 → 2,160 px (the 13 are raft-lab's own start), MaterialTotal exact.
+  `dig-debris-body-stays-afloat` (float-lab, the same dig as `dig-debris-body`, then 15 s): the chunk is still a body
+  (with the setting at 0 it settles: 2 settled, `BodyIsPiece` FAILS). That's also why `dig-debris-body`'s fingerprint
+  moved (3b1a0006752a666f → bffeb33513e4d646; with the setting at 0 it is 3b1a… again).
+- **E, E-0089 water spilling off a raft's deck read as a tower:** the read beside a floating body now also says
+  whether the water STANDS on the sea (wet from its top down to the sea's row), and detector #12 reads only standing
+  water (`FloatingStats::water_standing_above_sea_px`); the harness's `WaterAboveSea…` checks and the flight log keep
+  the old reach read. `raft-deck-water-isnt-a-tower` (Hearty's recording, exact replay: watching only): detector #12
+  fired at tick 897 before, not now, while the reach read still sees the spill at 29 px. The `pillar-*` scripts and
+  `gravity-moon-no-false-alarm` pass unchanged.
+### Ship test scenarios, run 1 (idea I-0161: ships against water, grains and bodies; `ship_test_checks.rs`)
+Scenarios and fail-first scripts for Hearty's ship tests. No game behaviour changed: every older fingerprint is
+identical. A script whose rule is missing or broken today is `expect_fail` with the gap in its header.
+- New checks (`body` = `Ship` or `Piece(n)`; mass = the body's pixel densities added up, 64 px at density 1 = 1 kg):
+  `BodySpeedX(body, min, max)` sideways speed now (px/s, right +) · `BodyMovedX(body, min, max)` since the last `Mark` ·
+  `MomentumKeptX(min_pct, max_pct)` every piece's sideways momentum now as a percent of the same at the `Mark` ·
+  `MomentumShareX(body, min_pct, max_pct)` one body's share of the `Mark`'s momentum · `WorldInBody(body, what, min,
+  max)` world pixels of `what` under the body's hull pixels now (sand or water inside a hull) · `BodyInShip(body,
+  inside)` the body's middle is in a hollow of the first ship (a chunk in the hold).
+- How a script throws a ship: the F5 Space tab's `Debug(Space(PlaceShip(height, vx, vy)))` (height above the average
+  ground; the ship keeps its x; on ship-pad's floor a parked tiny ship's middle is at -13.8). The ram scripts switch
+  air drag off (`Debug(Space(AirDrag(0.0)))`): at 400-500 px/s the air alone takes 15% of the speed in a sixth of a
+  second. On the ring planet a body falling while it moves sideways gains sideways speed (measured: 500 → 551 px/s
+  over a ~95 px fall with air drag off; most likely the orbit maths keeping its angular momentum, not checked in the
+  code), so momentum checks allow 85-115%.
+- Scenarios: `ship-drops` (the tiny ship parked over a trench, a 224 px tower beside it to pour from: rows 1 and 4),
+  `ship-flood-fly` (ship-pad with an empty hold under a tall sky: row 2), `ship-hold-bodies` (the same with the crate
+  and a stone chunk in the hold: row 2's bodies), `ship-ram-water` (a long sunk pool, a water column that falls at the
+  start: row 3a), `ship-ram-grains` (a short tower to pour a heap or a stream from: rows 3b and 4), `ship-ram-debris`
+  (a small planks block and a big stone block dropping at the start: row 3c).
+- Scripts (PASS = Hearty's rule holds today; XFAIL = the gap named): `ship-drop-water-flat-deck` (PASS: runs off) ·
+  `ship-drop-water-deck-hole`, `ship-drop-water-through` (XFAIL, M3: world water landing on a room's opening only leaks
+  in at the underwater leak speed: 6 px of 250) · `ship-drop-sand-deck-hole`, `ship-drop-crumbs-deck-hole`,
+  `ship-drop-sand-through` (XFAIL, room cargo G-0056) · `flooded-ship-sealed-flies` (PASS: 300 of 300 px kept through a
+  tumble) · `flooded-ship-open-top-flies`, `-open-bottom-flies`, `-open-both-flies` (XFAIL, M3: room water leaves at
+  the leak speed: 259 px left upside down, 157 px left 1.5 s after lift-off) · `hold-bodies-sealed-flies` (PASS) ·
+  `hold-bodies-open-bottom-flies` (XFAIL, M3: the crate safety net puts a crate falling out of a holed floor back) ·
+  `hold-water-and-bodies` (XFAIL, M3: room water overlaps the bodies in its room and floats none) ·
+  `cargo-ship-open-top-flies`, `cargo-ship-open-both-flies` (XFAIL, room cargo G-0056; the first also pinned to the
+  pad by the crumbs on its roof, rule 3b) · `ram-falling-water` (XFAIL, M3: a falling column takes 62% of the ship's
+  speed) · `ram-still-water` (PASS) · `ram-sand-heap`, `ram-crumbs-heap` (since S1 two scripts, `ram-loose-crumbs` and
+  `ram-packed-crumbs-heap`), `ram-sand-stream-through-holes` (XFAIL, rule
+  3b: grains, falling ones too, are a wall to a body) · `ram-debris-small-falling`, `ram-debris-big-falling` (PASS) ·
+  `ram-debris-resting` (XFAIL, rule 3c: a resting small block has settled into ground and stops the ship dead; passes
+  since run 2's slice S2, below).
+- Harness quirk found on the way: an `OpenHole` before the script's first tick is written in the ledger before the
+  starting totals are taken, so `MaterialTotal` counts it twice (other ledger tools likely the same, not measured): put
+  a `Wait` first.
+- Dumby: `bench/dumby/focus/ships-vs-loose.md` (the ship-hold-bodies pad; its header names the other layouts).
+
+## Fix run 17: rooms meet the world (G-0057, E-0093..E-0097)
+
+Seven of run 1's XFAIL ship scripts now PASS (`expect_fail` removed; each script's comment gives the numbers and the
+setting that gives the XFAIL back):
+- `ship-drop-water-deck-hole`, `ship-drop-water-through` (E-0093) and `flooded-ship-open-bottom-flies`,
+  `-open-both-flies` (E-0094): water POURS through an opening that faces up (in) or down with air under it (out) at
+  `floating.pour_rate` px a tick per opening pixel (`floating/pour.rs`); ⚠ 0 = the leak alone, as before.
+- `hold-bodies-open-bottom-flies` (E-0095): the crate safety net puts a crate back only if it left through HULL;
+  through an opening it is let go (`floating.crate_net_hull_only`).
+- `hold-water-and-bodies` (E-0096): room water fills only the room pixels no loose body covers and floats the bodies
+  in it (`floating.room_water_fits_bodies`, `floating.room_water_floats_bodies`; `floating/room_space.rs`).
+- `ram-falling-water` (E-0097): falling water beside a body holds nothing up and drags nothing
+  (`floating.falling_water_lifts` off).
+- New: `flooded-ship-open-top-tipped-spills`: an upside-down open-topped room under full gravity empties within 1 s.
+  `flooded-ship-open-top-flies` stays XFAIL: its ship is in free fall when upside down, so its water rightly stays in
+  (see the script's comment for the numbers and a proposal).
+
+Fix run 17, round 2 (the main agent's decisions):
+- `flooded-ship-open-top-flies` PASSES: it keeps its thrust on while turning over (not in free fall); ⚠ its comment
+  says why that only spills because room water ignores the ship's acceleration. New guard
+  `flooded-ship-open-top-falls-keeps`: in free fall the water stays in (≥ 270 of 300 px, upside down).
+- `raft-floating-crumbs-hold-nothing-up` is re-aimed at the raft (still a body, ≥ 1,000 px, afloat; `SettledBig` ≤ 6,
+  raft-lab's own start). Its old exact `Settled`/`Rubble` lines moved unchanged to the guard
+  `raft-floating-crumbs-hold-nothing-up-old-water`, which replays with fix run 17's two water rules switched back.
+- Harness: a `Debug(Set(..))` made before a `Replay`/`ReplayInputs` step now reaches the replay's own server (as
+  `bodies.model` did), so a guard can replay a report with a rule switched off; `--first` setting sweeps reach replays
+  too. New check `SettledBig { min, max }`: pieces of 1,000 px or more that settled since the mark.
+- Flight log: "a crate fell out of its ship through an opening (let go)" and "falling water beside a body read as dry
+  (columns)" are counted (`FlightLogged` checks in `hold-bodies-open-bottom-flies` and `ram-falling-water`).
+
+### Fix run 18: loose blocks against you on a tilted deck, a holed boat far from everyone (E-0098, E-0100)
+- `aboard-tilted-deck-loose-pieces` (E-0098, PRIVATE: starts from the auto-report's end save, in `publish.json`'s
+  exclude): aboard a ship tilted ~14° with small loose dirt blocks piled against your side. Detector #2 said you were
+  inside a piece; you never were. Aboard, your box is turned with the deck, and the detector measured an upright box
+  whose corners stick ~2.7 px out of it at 14°. It now measures the turned box (`dev.aboard_box_turned`, on; off = the
+  old upright box, proven by the `sa_harness` test `the_old_upright_box_reads_a_pile_on_a_tilted_deck_as_inside_you`:
+  2 events and depth 3 off, none and depth 1 on). `PieceDepthPeak` reads the same measure.
+- `far-dug-boat-floods` (E-0100): zone 1 tile; dig the harbour boat below the waterline, walk ~860 px away. A body
+  moving water to or from the world, outside every player's zone, now becomes a zone centre for
+  `zone.flooding_near_ticks` (60; ⚠ 0 = off, as before) so its sea refills the hole every tick (F5 Groundwork). This
+  run: 882 px in the bow hold at 20 s and gone down (awash) after 852 ticks; before: 570 px and not gone down in
+  2,400 (near you: 912 px, 801 ticks). New check `FloodKeptNear { min, max }`: ticks since the start the zone kept a
+  far flooding body at full speed. Flight log: "far flooding: the sea round N flooding body(ies) far from every player
+  steps every tick" and "… no flooding body far away any more (kept at full speed for N s)".
+- `sinking-tower-off` puts `zone.flooding_near_ticks` 0 back (its towers need the far boat stepping every 4th tick;
+  with the new default it raises none even with the ceiling off). Its fingerprint is as before.
+- Harness: the detectors now read the runner's detector settings (`flight_log::facts_for`), so `set_watch_settings`
+  reaches `PieceDepthPeak` and the facts as well as the thresholds.
+
+## Room cargo, slice 1: crumbs fall into the cabin and lie on its floor (plan G-0056, E-0081; `cargo_checks.rs`)
+
+Loose grains (mining crumbs, sand, gravel) whose world cell is straight above a room's opening to the outside move into
+the room as room cargo (`sa_sim` `cargo.rs`, `sa_server` `floating/room_cargo.rs`): they pile by the ground's sand rules
+in the ship's frame, and room water lies only on the free pixels round them. `--cargo-model today` (setting
+`cargo.model`) runs every script with grains bouncing off openings, as before: every older script prints main's exact
+fingerprint with it.
+- New checks: `BodyCargo(body, room?, min, max)` grains in a body's rooms now (`room` left out = every room) ·
+  `CargoTotal(min, max)` · `CargoMisplaced(max)` most grains on a non-room pixel on any tick since the mark (always 0) ·
+  `CargoSteps(max, per_tick_max)` grid steps since the mark · `CargoEntryReads(max)` opening pixels read in one tick ·
+  `RoomWaterFits` every body's room water laid out on free pixels, none on a grain, every tick · `CargoWaiting(max_ticks)`
+  the longest a grain waited on an open opening (detector #19's number) · `DigCrumbsLost(max)` dug pixels whose crumb
+  found no free cell (since the start).
+- New debug step: `Debug(Floating(FillCargo(ship: 0, room: 2, grain: Sand, px: 200)))` (grains `Sand`, `Gravel`,
+  `DirtCrumbs`, `StoneCrumbs`) puts grains in the room's deepest free pixels; room water that no longer fits is taken
+  out through the ledger, counted. Refused with `cargo.model: today`.
+- New scripts (each fails with `--cargo-model today` except the guard): `crumbs-into-cabin` (E-0081's report,
+  `ReplayInputs`; excluded from `publish.json`), `dig-cabin-roof-crumbs-fall-in`, `dig-inside-room-keeps-crumbs`,
+  `cargo-and-room-water-share`, guard `no-cargo-no-change`.
+- `cargo-ship-open-top-flies` (I-0161) PASSES now (`expect_fail` removed: the crumbs fall into the hold, so none pin
+  the roof). `ship-drop-sand-deck-hole` and `ship-drop-crumbs-deck-hole` stay XFAIL: they pour 504 px into a 384 px
+  hold, which fills; the 120 px left on the hole is the overflow. `ship-drop-sand-through` needs slice 3 (grains out of
+  a lower opening).
+- Saves (the save part of slice 2, brought forward): the critical `!cargo` section holds every body's grains, written
+  only when some body holds one (`sa_save` `cargo.rs`, frozen fixture; `floating/cargo_snapshot.rs`). Older saves
+  load with no cargo. `save-load-harbour` passes `SameAsSaved` with cargo on.
+- Aboard (walk-on-tipped-keel, detector #16): inside a cabin a crumb pressed against the player's body had no AIR
+  within reach (hull and rooms all round), so it stayed and the unstick lifted the player 8.1 px. Fix run 15's crumb
+  push now, with cargo on and only when no air is on its path, puts such a crumb into a free room pixel of the ship
+  as cargo (`floating/aboard_cargo.rs`; counted `CargoStats::pushed_in`, F9 line and flight log).
+
+### Room cargo slices 2 and 3 (plan G-0056): weight, standing on it, taking it, pouring out
+Slice 2: every grain in a ship's rooms weighs it down like room water (`floating/room_cargo/weight.rs`: its material's
+density, joined to the room water's load at their weighted middle); aboard you stand on cargo (it is ground in
+`ShipTerrain`, lifted out of a pile only by the gentle unstick) and your box is solid to grains (sand rests on your
+head); you collect cargo crumbs like ground crumbs, digging at a pile scoops it, and the Vacuum takes it, all through
+the ground's existing haul and ledger paths (`room_cargo/take.rs`). Slice 3 (`room_cargo/pour.rs`, `release.rs`): a
+grain whose straight fall lands on an opening (a hole under it) leaves into the world there (into air, or swapping
+places with water below the waterline, the water joining the room: exact); doorways hold a pile like a sill while
+upright and let it slide out once the ship is tipped past `cargo.tip_deg` or capsized; a heap resting diagonally above
+a side opening slumps in; grains cross between rooms that touch; a body dug away, settled or gone, or a room that
+dissolves, puts its cargo back into the world where it lay (driftmail exports it). Settings `cargo.weight`,
+`cargo.stand`, `cargo.collect`, `cargo.pours_out`. Scenario `cargo-lab` (float-lab's basin, a boat with a tall cabin
+and a hole in its roof).
+- New checks: `CargoKg(body, min, max)` a body's cargo weight now · `CargoPoured(min, max)` grains out through
+  openings since the mark · `CargoReleased(min, max, max_lost)` grains bodies or rooms that went put back · `CargoTaken
+  (min, max)` collected + dug + vacuumed since the mark · `LiftPeak(max_px)` player 0's biggest one-tick rise aboard ·
+  `OnCargo(bool)` a grain of cargo under player 0's feet now.
+- New scripts (each fails with `--cargo-model today` or its setting off): `cargo-weighs-boat-down` (576 px of dirt:
+  6.4 px deeper in the water), guard `cargo-weight-off`, `cargo-sinks-boat` (2,000 px of sand), `stand-on-cargo`,
+  `collect-cargo`, `dig-cargo`, `vacuum-cargo`, `capsized-boat-pours-out` (500 px, 150°: 93% out in 5 s),
+  `tilt-keeps-cargo` (20°: 0 out), `sand-slumps-into-cabin`.
+- `ship-drop-sand-through` and `cargo-ship-open-both-flies` (I-0161) PASS now (`expect_fail` removed: grains fall in
+  through the roof hole and out of the floor hole). With `--cargo-model today` they fail again, as the other cargo
+  scripts do.
+
+### Room cargo slice 4 (plan G-0056): every window sees the cargo
+The host tells guests each body's cargo grid (`ServerMsg::RoomCargo`, appended; the grid as (byte, count) runs row by
+row, `sa_net` `cargo_news.rs`) on the room water's rhythm (every 4th tick), in the same batch just before the room
+water news, only for bodies whose grains changed, only while guests are here; a joining guest gets every body's
+cargo whole (`sa_server` `floating/cargo_news.rs`). A guest stores it (`session/room_view.rs` `GuestCargo`), draws it
+like the host (its `body_cargo` and the picture's redraw key read it) and lays its room water round it from the
+water news's covered runs: the same pixels as the host (unit test
+`a_guests_cargo_and_the_water_round_it_are_the_hosts_pixel_for_pixel`). F9's cargo line on a guest says what it was
+told; the flight log notes cargo news once a second and any message ignored as broken (detector #20).
+- New checks (`net_cargo_checks.rs`): `SeesCargo(client, max_ticks)` the guest's grains = the host's from at most
+  `max_ticks` before, every tick since the mark · `SeesRoomWaterPixels(client, max_ticks)` the same for the room water
+  PICTURE (pixel for pixel, not only counts) · `CargoNewsBytes(max)` the most cargo news bytes one body cost one guest
+  in any 60 ticks · `CargoAsleep(body)` its cargo isn't being worked out now (or it holds none).
+- New scripts: `net-cargo` (2 clients: 400 px of sand into the cabin, then capsized; the guest's grains and water
+  pixels ≤ 4 ticks late, cargo news ≤ 20 KB/s a body, link ≤ 90 KB/s; fails with the cargo news call taken out),
+  `net-cargo-late-join` (the guest joins after the sand has settled), `net-dug-room-water-pixels` (net-harbour's dig,
+  checked pixel for pixel), `cargo-soak` (2 clients, 2.6 min: dig into the bow hold, both pour sand, the boat sinks and
+  rolls over, then two minutes at rest; water and materials exact every tick, 0 misplaced, cargo steps counted, at
+  rest ≤ 300 steps in two minutes),
+  and the two-window pair `net-cargo-host` / `net-cargo-guest` (commands in the host's header; ports 7820+).
+- Found and fixed on the way (each has its script):
+  - a resting wreck's cargo was worked out EVERY tick when some grains lay against an opening the world refused
+    (each look again every 30 ticks woke it for 30 ticks): now a look is one step (`CargoGrid::look_again`;
+    `cargo-soak`'s at-rest gate; harbour-soak's chunk steps 126,469 → 65,497). Moves 8 default fingerprints
+    (capsized-boat-pours-out, cargo-ship-open-both-flies, crate-no-water-tower, far-dug-boat-floods,
+    floating-block-rests, harbour-soak, net-harbour-host, sinking-no-tower), all still passing their checks;
+    `--cargo-model today` is main's exactly. Cost A/B (harbour-soak, release, alternating, 23 Dec): with cargo on,
+    tick avg 2.913 → 1.627 ms (sim 1.149 → 0.558 ms; 6 rounds each); with no cargo (`--cargo-model today`)
+    1.200 → 1.182 ms (sim 0.327 → 0.327 ms; 8 rounds each): slice 4 costs nothing measurable without guests.
+  - while a dig grew a room, its new map reached guests before its water: up to 3 ticks of water laid over the wrong
+    map; now a ship whose map goes out gets its water news on the same tick (`net-dug-room-water-pixels`).
+  - a guest joining a running game got every room map BEFORE the ships' pieces and dropped them on the first room
+    water news ("no piece for it"): its rooms stayed see-through, dry and empty for ever. Now a guest forgets a ship's
+    rooms only when its piece goes, and all of them on a new Welcome (`net-cargo-late-join`).
+### Fix run 19: walking on a ship lying on its side or upside down isn't falling through its keel (E-0101, E-0102)
+Both auto-reports said "fell through a deck: the feet are below its keel" while Hearty stood ON the tiny ship (56 × 40
+px). Probed on a copy of the reports' own build (954d092, exact replays): the ship lay on its side (-90°, E-0101) or
+nearly upside down (-153°, E-0102), and detector #3 measured "below the keel" along the SHIP's down, which there is
+sideways or up in the world. Now, for a player who isn't aboard, the keel test (`detectors::keel_gap`) and "standing
+on it" look along the world's down (`dev.keel_world_down`, on; ⚠ off = the old measure). Upright ships give exactly
+the old test (unit test `keel_gap_upright_is_the_old_test_and_turns_with_the_tilt`); a real drop through a tipped
+ship still fires (`a_real_fall_through_a_tipped_ship_still_fires`). With the fix in the reports' own build both exact
+replays stay tick-for-tick equal and raise no event (before: 1 each).
+- `tipped-ship-keel-walk` (E-0101) and `upturned-ship-keel-walk` (E-0102), PRIVATE (start from the reports' end
+  saves, in `publish.json`'s exclude): step back onto the ship and walk across its keel line again. Before the fix:
+  1 event each ("below its keel"); after: none. The `sa_harness` test
+  `the_old_keel_test_reads_walking_on_a_tipped_ship_as_falling_through_it` proves the off-switch (1 event each off).
+- `tipped-ship-keel-replay` (E-0101) and `upturned-ship-keel-replay` (E-0102), PRIVATE: the reports' recordings as
+  `ReplayInputs`, quiet guards. Main's physics moved after the reports' build (room cargo slices 2+3), so the exact
+  replays differ from server tick 681 / 394 and no longer reach the keel; the walk scripts are the fail-first proof.
+## I-0161 run 2 S1: grains give way (plan G-0058)
+
+A body faster than the plough speed (`bodies.plough_speed`, 300 px/s × √g) dents loose sand, gravel and crumbs and
+flings them as `Plough` particles, paying for every grain out of its own momentum, paid the next tick and noted as
+expected so it never chips the hull. Each grain is a perfectly inelastic meet with the body as it is at that moment,
+so a light chip can never pay more than it has. A flung grain is carried along at carry × the body's speed and slides
+off sideways, so the body never catches the same grain again. A body that was fast keeps ploughing below the plough
+speed (down to `plough_keep_share`) only for `plough_keep_ticks` (20) ticks after it was last fast, or later while the
+grains are still slowing it (`plough_keep_slowing`), and only while it hasn't turned more than `plough_keep_turn_deg`
+(45°) since the last tick. So a ram goes through a heap, but a body sinking steadily or bouncing rests on the sand.
+Main's review found that without this, debris that fell onto a harbour replay's seabed at load burrowed in for 47
+ticks: one boat ended 110 px deeper. Grains never hold a body down: soft blocks on top of an
+awake body are off for physics (the pin rule). Packed crumbs stay firm (open question 3). A heavy particle (sand,
+gravel, crumbs, stone chips) that stops in water lands right there, and its water moves up to the surface
+(`particles.heavy_sink_in_water`); light chips (planks) keep the old rule. Code: `sa_server` `physics/plough.rs` (soft
+blocks, the ploughed set, look-ahead, pin band, debts), `crumble/plough.rs` (the meet rule, the fling, the ledger) and
+`particles.rs` (`Ground::land_in_water`).
+- **`--loose-rules today`** puts every run 2 rule back (`bodies.grains: today`, `particles.heavy_sink_in_water: off`,
+  `bodies.fast_step_apart: off`, `floating.aboard.lift_headroom: off`; later slices add theirs): every old script then
+  prints main's fingerprint exactly (checked line for line against the untouched baseline). Not in a script that starts
+  with `Preset(..)` (five orbit scripts): the preset puts the settings back to their defaults after the flag has set
+  them, so set the switch again after the preset there.
+- **Far things never touch near things** (`bodies.fast_step_apart`, on; `sa_server` `physics/apart.rs`): Rapier steps
+  its whole world at once, and the number of substeps came from the fastest piece that could hit something anywhere on
+  the planet. Debris falling under the sea floor made the harbour boat take 3 substeps instead of 2 at tick 43
+  (0.0004 px of height), and by the end four harbour and raft recordings passed or failed by it. Now pieces that can
+  touch each other this tick are a group, and a group that needs substeps takes them in a small world of its own.
+  Proof: `crates/sa_harness/tests/far_debris.rs` (the harbour with blocks falling 3,000 px away is bit for bit the
+  harbour alone; with the switch off it differs from tick 55). What is left is Rapier's own: it solves contacts in the
+  order of its body numbers, so a stack that appears after far pieces came and went can differ in its last bits.
+- **A grain underfoot lifts by its own height** (`floating.aboard.lift_headroom`, on; `floating/aboard_crumbs.rs`):
+  aboard, with a heap on your head, one grain landing at your feet lifted you 3 px, up into the heap
+  (`crumbs-under-water`: four times, 9.1 px in detector #16). The same height is now cleared over your head first.
+  `floating-block-rests` moved with it: at the end of its recording the boat is now still sinking, so its 10 s look at
+  the sea starts 10 s later, once the boat has landed (same 4 px limit; with E-0058's bug back it still fails, 18 px).
+- Fixed on the way: a panic ("attempt to add with overflow", `floating/flooding.rs`) when a ship pumped water out
+  beside a body of water that was all roofed over (`upturned-ship-keel-replay`); detector #22 no longer calls a ship
+  pinned when it lies upside down and its engine pushes it into the ground.
+- Proofs: `ram-sand-heap` and `ram-sand-stream-through-holes` PASS. The stream script was re-aimed: the old check read
+  the stone tower, and with the old rules the ship crossed the stream untouched. It now reads just after the stream,
+  and the masses give about 95%. `pillar-by-sinking-ship` reads 21-22 px against its 23 line. Crumbs are two scripts
+  (they replace the expected failure `ram-crumbs-heap`, which mixed both): **`ram-loose-crumbs`** (the heap hasn't
+  packed yet: the ship ploughs on through it; today's rules: stopped dead) and **`ram-packed-crumbs-heap`** (the same
+  heap packed into firm dirt stops the ship: a guard for Hearty's choice that packed crumbs stay firm).
+  (`cargo-ship-open-top-flies` passes on room cargo alone; S1's pin rule alone also lifted it, -190.7 px.)
+- New: `sand-pile-on-roof-lifts` (271 px of sand on a sealed roof; it climbs ≥ 60 px), `block-drop-dents-sand`
+  (scenario `ship-ram-sand-bed`: a stone block at ~520 px/s ploughs through 24 px of sand to the rock),
+  guards `block-rests-on-sand`, `slow-ship-lands-on-heap` (slow bodies rest ON sand), and the cost soak
+  `plough-soak` (three passes through a heap; counts only).
+- Checks: `MomentumLedger(max_err)` (every tick since the mark: taken from bodies = flung + world, and last tick's debt
+  paid or dropped), `PloughBlocks(max, per_tick_max)`, `GrainsMet(min, max)`, `BodyBottomY(body, min, max)` (a body's
+  lowest pixel row below the start corner), and `ParticlesMade` gained `kind: Plough` (or Clash, Chip, Splash, Crumb).
+- Bug reporting: flight-log event "body B ploughed N px of sand/crumbs (flung F) at V px/s, lost dV px/s"; the F3 and
+  F5 Particles line "plough: met N, flung F, ploughed blocks K, ledger error E"; detectors #21 "stopped by grains" and
+  #22 "pinned under grains" (#19 and #20 are room cargo's), their lines all `dev.*` settings (`dev.grains_stop_*`,
+  `dev.pinned_*`).
+
+
+### I-0161 run 2 S2: knock it loose
+- **A fast body knocks small settled debris loose again** (`sa_server` `crumble/knock.rs`). A loose piece that comes to
+  rest turns into ground; one that settled whole, with no cargo or room water in it, is now remembered (up to
+  `bodies.knock_max_blocks` 16 blocks, `bodies.knock_memory` 256 pieces). A body faster than `bodies.knock_speed` (120
+  px/s, x the square root of g) about to touch it breaks it off, and the two share the hit by their weight. Never the
+  landscape, and nothing built: one that was dug, built on or packed over is forgotten. Coming down on it steeper than
+  45 degrees leaves it as ground (`bodies.knock_from_above` switches that on). The memory isn't saved.
+- **Bodies meeting fast bounce off each other** (`physics/bounce.rs`): `bodies.bounce` 0.5, only above
+  `bodies.bounce_speed` (120 px/s), so nothing at rest rattles; the ground never bounces. Before there was no bounce at
+  all: two blocks meeting head-on went on together (0 is that world, bit for bit).
+- `--loose-rules today` puts both back too (`bodies.knock_loose` off, `bodies.bounce` 0): every script then gives the
+  fingerprint it gave before, but one that loads a preset after the flag (`reentry-ride`).
+- Untouched, the seven settings cost a joining guest 3 bytes (`bodies_tuning/on_the_wire.rs`, as the wind's do).
+- Proofs: `ram-debris-resting` PASSES (400 px/s: 316 right after the hit; the same throw with no block there 330, so the
+  block costs 4% and the floor the rest). New: `debris-resting-big-stops-ship` (93 kg, size limit raised: it comes loose
+  and the ship goes from 800 to 45 px/s), `debris-resting-slow-nudge-stays`, `debris-memory-dug-forgets`,
+  `bounce-calm-harbour` (20 s of moored boats and resting pieces: not one bounce).
+- Checks: `KnockedLoose(min, max)` settled pieces knocked loose since the mark, `FastMeetings(max)` how often two bodies
+  met fast enough to bounce since the mark (counted every physics substep).
+- Bug reporting: flight-log event "body B knocked loose a settled crate block (64 px, 0.7 kg) at V px/s"; the F3 and F5
+  Particles line "knock: N loosened, M remembered, ..."; detectors #33 "stopped by settled debris"
+  (`dev.settled_stop_keep_pct`) and #34 "bodies keep rattling" (`dev.rattle_ticks`).
+## I-0161 run 2 S3: water slows by the mass met (plan G-0058)
+
+A body faster than the meet speed (`floating.meet_speed`, 120 px/s × √g) pays for every water pixel it newly covers, by
+that pixel's mass, out of its own momentum: S1's meeting and ledger (`crumble/plough.rs`), with its own set of bodies
+(`wading`), so it works with `bodies.grains: today` too. So a stone block ploughs on through water that stops a planks
+block of the same size. The plain water drag stops growing at the meet speed, and what it did take counts towards the
+bill: water is paid for once, by the bigger of the two (`meet.rs` `left_to_pay`). Below the meet speed nothing changes,
+to the last bit. Loaded bodies hit the water as if empty (their cargo's weight doesn't push yet).
+- **Where the water goes** (`particles.splash_way: free side`): hit in the air, it leaves at the edge of the face that hit
+  it at the body's own speed, then the air holds it back (`particles.spray_air_drag`), so it streams back past the hull.
+  In a pool it leaves at the waterline beside the hull, up and outwards: a crown. It never jumps through a floor or into
+  another body. Players keep the splash they had. ⚠ `back fan` = the old splash, `floating.water_meet: today` = the old
+  drag; `--loose-rules today` sets both.
+- New: `ram-water-dense-block-ploughs` (scenario `water-drop-blocks`: the stone 23 times as fast as the planks ten ticks
+  in; old rule 2 times), `ram-falling-water-splash-way` (the spray ends up behind the ship, no faster than it),
+  `ship-drops-into-sea-crown` (586 drops, all up; the dive goes on under water, no bounce, no dead stop).
+- Pinned to the rule they were recorded or measured with, each with its reason in the script: `crate-not-aboard`,
+  `crumbs-into-cabin`, `dig-body-away`, `floating-block-rests`, `ship-exit-on-water` (`water_meet: today`) and
+  `gravity-splash-crush` (`splash_way: back fan`), `gravity-today-preset` (both). `save-load-particles` saves 3 ticks sooner, at the splash's height.
+- Checks (`meet_checks.rs`): `WaterMet(min, max)`, `BodySpeedY(body, min, max)`, `FasterThan(body, than, min, max)`,
+  `SplashMeanX/Y(from: Air | Pool, min, max)`, `SprayBehind(body, min_pct, max_pct)`.
+- Bug reporting: flight-log event "body B hit water at V px/s: N px met, M thrown, lost dV px/s to it (T ticks)"; the F3
+  and F5 Particles line "water met"; detectors #30 "bounced off water" (`dev.water_bounce_*`) and #31 "momentum lost".
+
+
+### Fix run 20: a holed boat is afloat, repeatable saves, budgets out of the gate
+- **A ship no longer takes its own rooms for ground.** A hole through the floor joins the hold, so in those columns the
+  lowest hull pixel is the deck, with a pixel of the boat's own hold under it: the game said "resting" all the way down
+  (rafts were fixed when they got rooms; ships were left). Now every body's own rooms count as part of it
+  (`sa_server` `floating/buoyancy.rs`), so the wrong-depth watch, the F5 afloat count and the piece limit see a holed
+  boat as afloat. Ships never settle into blocks, so nothing moves differently: every older fingerprint is identical.
+- New checks (`harbour_checks.rs`, the first ship): `ShipAfloat(bool)` the game's own word now ·
+  `ShipRestsOnNothing(max_ticks: 0)` the ticks since the mark on which the game said it rests while nothing solid
+  (ground or another piece) lay within 2 px under the hull.
+- New script `holed-boat-afloat-until-seabed` (harbour: a hole through the keel under each hold; afloat on every tick
+  until the seabed, where it rests, still, about 25 s later). Before the fix: 1,222 of 1,499 ticks "resting" on nothing.
+- Script saves are the same file every run: the time in a save is packed with the rest, and now and then a different
+  time packs a byte longer (`saves.rs` tests: 6,161 bytes, and 6,162 at 6 of 3,000 times). The game itself still
+  writes the real time.
+- `TickBudget` is judged only by `--perf` (`perf.rs`; test `tests/perf_flag.rs` runs the real program with a budget
+  nobody can meet: `--all` passes and prints it, `--perf` fails).
+## Spike 1 M4, slice 1: the wind field (slice 2 below pushes things; `wind_checks.rs`, `calm_start.rs`, `wind_flag.rs`)
+The wind is a formula of the planet's seed, the tick and the settings (`sa_sim` `wind.rs`), so a guest's window works
+it out without a message. Roofs, hills and walls shelter, sky builds included, but only what is within
+`wind.roof_reach` (256 px) above you.
+- **Every script starts calm**, whatever its scenario, save or preset says. (The game gives a new `default` world and
+  older saves the seed's own weather.) A script that wants wind asks:
+  `Debug(Set(key: "weather.force", value: Choice("Storm")))`. It eases in, longer the bigger the change is (from calm
+  two minutes; `weather.change_s` 0 = at once).
+- `--wind off` runs scripts with no wind at all. Every script that doesn't ask for wind prints the same fingerprint with
+  and without it; the two below fail with it.
+- New steps: `Debug(Wind(AddSource(x0, y0, x1, y1, vx, vy)))` a box of blowing air (world pixels; not stopped by roofs)
+  · `Debug(Wind(ClearSources))`.
+- New checks: `WindAt(min, max, dx, dy)` how fast the air moves (px/s) that far from the middle of the player ·
+  `Weather(Storm)` it has fully blown in.
+- New scripts: `wind-field` (calm, a storm easing in, none under the ground, a local wind there, calm again; nothing
+  moves), `wind-under-sky-platform` (guard: a platform in the sky shelters what is just under it, not the ground).
+- Untouched wind settings cost a joining guest 3 bytes (`sa_server` `wind/on_the_wire.rs`). WHY: sent whole they were
+  over 140, which made the guest's world complete a tick or more later in five scripts and moved their fingerprints.
+- What it costs: `cargo test --release -p sa_server --lib what_the_wind_costs -- --ignored --nocapture`.
+- Wind and weather take the time from `world_time()` only (`Server` and `Session`; today it is the tick), so a sleeping
+  planet's weather can carry on later. `wind/moon.rs` tests the wind on a moon 2,048 px round, its seam included.
+
+### Fix run 21: sand and water share rooms exactly, no cargo lost, wrecks let the sea rest
+- **Sand falling from room to room swaps with the lower room's water** (`room_cargo/pour.rs`): before, a grain crossing
+  into a full room took a pixel and the water stayed too, drawn nowhere, weighing nothing, and gone uncounted when the
+  body was dug away. New script `cargo-falls-into-flooded-hold`.
+- **A body that settles takes its cargo along** as it slides onto the block grid, and a grain with no air near it swaps
+  with water or goes to the nearest free cell instead of being lost (`room_cargo/release.rs`). `MaterialTotal` can't see
+  such a loss (it's on the ledger): use `CargoReleased(max_lost: 0)`. New scripts `wet-settle-with-cargo` (before: 21 of
+  500 grains lost) and `dug-away-releases-cargo` (before: 5 of 1,024).
+- **A full wreck no longer counts as flooding** (`flooding.rs`): `far-dug-boat-floods` now waits 10 s past the sinking and
+  checks the zone let it go. What it cost: `cargo test -p sa_server --lib wreck_cost -- --ignored --nocapture`.
+- Detectors #24 (cargo lost) and #25 (a room holds more water than fits beside its grains); the flight log notes every
+  release ("cargo released: …") and room water that stops fitting ("room water over-full: …").
+
+## Spike 1 M4, slice 4: grass and the weather's looks (each window's own picture; `grass_checks.rs`)
+Grass shoots, rain, streaks and the dark storm sky are drawn by each window from the planet's seed and its own copy of
+the world. Nothing of them is in the world, a save or a message, so no script's fingerprint can depend on them. In a
+script with one of these checks, the harness keeps the same grass a game window would, for every client (1280 × 720 at
+the scenario's zoom, on their player); other scripts don't pay for it.
+- New checks: `GrassLean(client, min_deg, max_deg, share, near_px)` at least `share`% of the shoots in view lean that much
+  (with the wind while one blows; `near_px`: only those by the player) · `GrassRolls()` since the `Mark`, the pattern of
+  which grass leans most slid downwind (each stretch against its own average, so a wall's shelter doesn't count) ·
+  `GrassSteps(min, max)` points moved on the last tick · `GrassResets(max: 0)` shoots that broke (detector #26) ·
+  `WindAgrees(client: 1)` a guest's own wind is the server's for the same tick, bit for bit, shelter included.
+- New scenario `storm-hill` (category Weather): long grass, a wall and a shed, in a storm. New scripts: `grass-sways`,
+  `grass-gust-rolls`, `grass-knocked`, `grass-calm`, `net-grass`. The first three take pictures in an agent window.
+- What it costs: `cargo test --release -p sa_client --lib what_the_looks_cost -- --ignored --nocapture`; in a window, the
+  speed CSV's `wind_looks_us`, `grass_draw_us` and `weather_draw_us`.
+
+## Spike 1 M4, slice 4b: drizzle, heavy storms, and changes as long as they are big (`wind_checks.rs`)
+Six weathers now: `Calm`, `Breezy`, `Windy`, `Drizzle` (its wind is rolled each time, 10 to 150 px/s), `Storm` (160 px/s,
+was 200) and `HeavyStorm` (200 px/s, what a storm had, and a downpour).
+- **How long a change takes** goes by how far apart the two weathers are right then, in wind or in rain:
+  `weather.change_s` (45 s) is one step, 60 px/s or two storms' worth of rain; never under 20 s or over a slot. Storm to
+  calm 2 minutes, heavy storm to calm 2½. ⚠ A script that waits for a storm from calm needs `Wait(7200)`, or
+  `weather.change_s` 0.
+- **Automatic weather never goes straight between calm and a heavy storm**, also after one was held by hand and let go.
+- ⚠ Setting `weather.change_s` to 0, a weather, and `weather.change_s` back in one tick looks like a jump to detector
+  #23: put a `Wait(2)` before setting it back.
+- A script that needs the wind a storm had before this slice says `HeavyStorm`. (None of the older ones does.)
+- New checks: `RainFalls(min, max)` how hard it rains (a storm = 1) · `WeatherTakes(min, max)` how long (s) the change going
+  on now takes in all (0 = none is).
+- New scripts: `weather-changes`, `weather-never-swings` (detector #35: automatic weather swung from one end to the other),
+  `net-weather-changes` (a guest has the same weather in the middle of every change).
+### Ship tests S4: water and sand in a ship feel its thrust (`room_down_checks.rs`)
+- **Down inside a ship is the pull it feels**: gravity less the ship's own speeding up (`sa_server`
+  `floating/room_down.rs`). Thrust presses water and sand to the floor, upside down too; a hard brake throws them
+  forward. `floating.room_water_feels_thrust` (1; 0 = gravity and the hull's roll only, as before),
+  `floating.room_water_feel_min_g` (0.2 g × gravity: a bobbing boat's small pushes don't count).
+- **Water over an opening's edge runs out** whichever way the opening faces, once it stands a whole pixel over it
+  (`floating.spill_covered`, on). A level hold filled to the brim moves nothing. With the share 0 and this off, every
+  older script prints the fingerprint it had before.
+- New step: `Debug(Space(ShipAccel(gx, gy, ticks)))` pushes the first ship evenly, in multiples of the gravity where it is
+  (y down +), and turns nothing: `ShipAccel(0.0, -1.0, 60)` hovers, `ShipAccel(-3.0, -1.0, 20)` brakes at 3 g.
+  ⚠ The game holds a ship near 1,000 px/s; past that the push does nothing more and the pull inside changes.
+- New checks: `RoomLean(min_deg, max_deg)` how far the first ship's contents lie from flat on its floor ·
+  `RoomLeanPeak(min_deg, max_deg)` · `RoomSwings(max)` how often the pull swung to and fro within 5 s ·
+  `RoomWaterSpilled(min, max)` · `RoomWaterMoved(max)` in and out added up · `RoomWaterNewsSent(max)`.
+- New scripts: `flooded-ship-thrust-presses-water`, `cargo-ship-thrust-presses-sand` (upside down under thrust, nothing
+  leaves) · `flooded-ship-open-top-brakes-spills` (and `-moon`, `-heavy`), `cargo-ship-open-top-brakes-throws`,
+  `cargo-ship-climb-brakes-throws`, `hold-bodies-open-top-brakes-throws` (hard brakes) · guards:
+  `cargo-ship-open-top-falls-keeps`, `room-water-brim-full-stays`, `room-water-bob-unchanged`,
+  `heavy-hold-does-not-shake`, `heavy-ship-hovers-steady`.
+- Re-aimed: `flooded-ship-open-top-flies` (thrust now keeps the water in: ≥ 280 of 300 px),
+  `flooded-ship-open-top-falls-keeps` (no air, ≥ 295 px), `drains-out` (the hold reaches the hole's level).
+- Detector #27 (`dev.room_swings`): the pull inside a ship swings 10 times in 5 s. The flight log notes hard leans ("room
+  pull: …") and spills ("room water spilled over an opening's edge: …").
+
+## Spike 1 M4, slice 2: what the wind pushes (`wind_checks.rs`; `sa_server` `wind/bodies.rs`, `players.rs`, `drops.rs`)
+The wind pushes loose pieces, rafts, boats and ships, players in the air, and flying pixels. In calm it does nothing at
+all, not even look: every script that doesn't ask for wind keeps the fingerprint it had before, with `--wind off` too.
+- New checks: `WindLooks(min, max)` the most looks at the wind in any one tick so far (what pushing costs: about 0.2 µs
+  each) · `WindWoke(min, max)` sleeping bodies the wind woke so far · `FlyingSpeedX(min, max)` the flying pixels' average
+  sideways speed now (px/s, right +; fails with none flying). `BodyMovedX` and `MovedX` measure the rest.
+- Scenarios: `wind-yard` (a flat floor, two walls, three blocks that drop at the start) and `storm-camp` (storm-hill's
+  country with a raft on a pond and planks falling).
+- New scripts, bodies: `wind-drops-planks`, `wind-drops-stone`, `wind-moon-planks`, `wind-heavy-planks`,
+  `wind-raft-drifts`, `wind-boat-drifts` (water in its hold) · `wind-boat-at-quay` (pressed against the quay for 90 s: no
+  rattling, no sloshing, rarely woken) · `wind-pushes-nothing` (the settings that turn it off).
+- New scripts, players and pixels: `wind-jump-open`, `wind-jump-heavy-storm`, `wind-jump-sheltered`, `wind-standing`,
+  `wind-player-models` (drift and force; steer is the default) · `fan-box-pushes` (a script's own rising air, in calm
+  weather) · `wind-particles-drift` (a splash) · `wind-storm-camp` (all of it for 90 s, with agent-window pictures).
+- A script that wants a storm at once: `weather.change_s` 0, `weather.storm` its speed (px/s), then `weather.force` Storm.
+- `Load` and replays (`calm_start.rs`): a script that loads a save made with the seed's weather gets calm again, and a
+  recording that starts from a save older than this slice replays with nothing pushed, as it was recorded.
+- ⚠ A full ship is blown like an empty one: room water and cargo are weight, not yet mass.
+- Detector #36: the wind still pushes on a body that already outruns it. The flight log keeps what was pushed each tick
+  and notes "wind: woke … sleeping bodies".
+- What it costs: `cargo test --release -p sa_server --lib what_the_push_costs -- --ignored --nocapture`.
+
+## Spike 1 M4, slice 4c: rain on ships and pieces, a drizzle of drips, skipping a change (`grass_checks.rs`)
+- **Rain ends on boats, ships and loose pieces** where the window draws them, splashes there and rides along; it falls into
+  an open hold and never into a closed room, or under water. It is still only a picture: it wets and weighs nothing.
+- **A drizzle is a few drips** at random places and times, some seconds more, some nearly none (`sa_client`
+  `weather_looks/drizzle.rs`). From a storm up, rain in open sky is bit for bit what it was.
+- New step: `Debug(Wind(SkipChange))` the change of weather going on is over at once, for everybody (the button right
+  under F5 > Wind's weather picker). With nothing changing it does nothing. Handier than `weather.change_s` 0: that
+  setting stays as it is, and no `Wait(2)` is needed for detector #23.
+- New checks, of what a client's window shows (like grass: a script with none of them doesn't pay for it):
+  `RainInside(client, max: 0)` drops drawn in or under a body so far (detector #37 fires too) ·
+  `RainOnBodies(client, min, max)` drops landed on bodies in view since the `Mark` · `RainDrops(client, min, max)` drops
+  in view, on average since the `Mark`.
+- New scripts: `rain-harbour-boat` (level, tipped, an open hold), `rain-flying-ship`, `rain-drizzle` (all three with
+  agent-window pictures), `net-weather-skip` (by hand, on auto, and by a guest; nothing is flung).
+- ⚠ The harness looks once a tick. That rain also follows a ship on the frames between two ticks is a unit test:
+  `rain_lands_on_a_flying_ship_on_every_frame`.
+- The flight log says "weather: change skipped, …", and its line about the window's looks counts splashes on bodies.
+- What it costs: `cargo test --release -p sa_client --lib what_rain_on_bodies_costs -- --ignored --nocapture`.
+
+## Spike 1 M4, slice 2b: wind on foot, and a raft stays a raft (`sa_server` `wind/players.rs`, `floating/body_settle.rs`)
+- **An ordinary storm does nothing to a player**, on foot or in the air: nothing up to a steady 170 px/s
+  (`wind.player_from`), all of it from 200 on (`wind.player_full`), a straight line between. Steady means without gusts.
+  Local winds (`AddSource`) always count. ⚠ A script that wants the wind to move a player says `HeavyStorm`.
+- **In a heavy storm** a jump is carried as before; a walk into it is about 25% slower (`wind.walk_against`), with it 5%
+  faster (`wind.walk_with`); standing still nobody moves. The same on the ground, down a slope, on a loose piece and on a
+  deck (unit tests in `wind/players/tests.rs`); none under a roof or in a cabin, the ship's own walls included.
+- **A body with a closed room stays a body** (`bodies.rooms_stay_body`): a raft or half a boat ashore no longer turns into
+  blocks. Holed in every room, or its closed rooms full of water, it settles as before; so does a flat raft with no room.
+- New scenario `raft-ashore` (a beach in a heavy storm). New scripts: `wind-walk-heavy-storm` (walks and running jumps
+  both ways), `raft-ashore-stays-raft` (five minutes, with agent-window pictures), `raft-ashore-old-way` (switched off),
+  `wind-foot-storm-camp` (pictures of walks and jumps at the camp).
+- Re-aimed, because an ordinary storm no longer moves a player: `wind-jump-open` (now: a storm leaves you alone),
+  `wind-jump-sheltered` and `wind-player-models` (now in a heavy storm).
+- Detectors #38 (the wind slides a player who stands still) and #39 (a body with a closed room settled all the same). The
+  flight log says how many bodies a closed room keeps.
+- What it costs: `cargo test --release -p sa_server --lib what_wind_on_foot_costs -- --ignored --nocapture`.
+## Fix run 22: weightless in orbit, a false deck alarm, and three looks
+- **A ship's curved path is not a push.** What water, cargo and players aboard feel is the ship's change of speed less the
+  part that only bends its path round the planet: `Frame::felt_push` (`sa_server` `place.rs`), one number for all three;
+  the bend comes from `Physics::path_bend_dv` (`physics/ring.rs`). A bend under 1 px/s² is left out, so slow boats are
+  bit for bit as before. In a steady orbit everything aboard floats.
+- New check: `RoomsWeightless(min, max)` ships whose water and sand nothing pulls on now. New script:
+  `flooded-ship-steady-orbit-floats` (floats, a push presses the load down, floats again).
+- `flooded-ship-open-top-brakes-spills-moon` runs with orbit maths on again. `gravity-slosh-moon` sways at 200 px/s, not
+  300: that was 70% of its moon's orbit speed, where a hold rightly weighs half as much and its water hangs.
+- **Detector #3** ("fell through a deck") wants the feet to have passed through real hull pixels before "below the keel"
+  counts (`dev.keel_real_hull`, on; off = the corner of a tilted ship's picture counts as hull, as before).
+  `tipped-boat-side-drop` (PRIVATE, a report's recording) is its quiet guard; the proof is a unit test.
+- **No gap ahead of a ploughing hull** (`look.sand_gap`, on; `sa_client` `session/swept.rs`): a body is drawn up to a tick
+  behind the ground it has cleared, so the grains it cleared are drawn until it is drawn over them. New check:
+  `PloughGap(max, min_rows)` px of air drawn between the first ship, going sideways, and grains it touched the tick before.
+- **A wide ship's splash is filled out** (`look.ship_spray`, 1; F5 > Wind; `weather_looks/spray.rs`) with drops only this
+  window draws. A body up to 24 px wide gets none, nor does a wet floor. New check: `SplashPeak(client, min, min_wide,
+  max_extra)` the most drops of water in the air at once since the `Mark`, and how wide they spread.
+- **Wind streaks end at boats, ships and loose pieces** and never start in one, on every frame (unit tests
+  `no_wind_streak_…`).

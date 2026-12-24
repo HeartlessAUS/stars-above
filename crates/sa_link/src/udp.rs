@@ -37,6 +37,11 @@ pub const PROTOCOL_ID: u64 = 0x5354_4152_5341_0000 + PROTOCOL_VERSION as u64;
 /// reason the guest can show; this one only has to be at least as big (F5 allows 8 players, so 7 guests).
 pub const MOST_GUESTS: usize = 8;
 
+/// Random bytes for a new person's key (HS-0, `sa_net` `people.rs`). Never 0, which means "no key".
+pub fn new_person_key() -> sa_net::PersonKey {
+    u128::from_le_bytes(generate_random_bytes::<16>()).max(1)
+}
+
 /// The default port (setting `net.port`).
 pub const DEFAULT_PORT: u16 = 7777;
 

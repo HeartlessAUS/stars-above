@@ -1,0 +1,36 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- ship-drop-sand-deck-hole
+//
+// Idea I-0161 row 4 (Hearty's N-0052: "crumbs and sand through holes … falling and stationary"). Scenario ship-drops,
+// as ship-drop-water-deck-hole but pouring SAND: a 2-block hole in the parked tiny ship's roof over its hold, 1 s of
+// sand (about 500 px) poured from about 175 px up. Hearty's rule (room cargo, plan G-0056, his option A for E-0081):
+// grains that reach a room's opening fall in and lie on its floor, so the hole is left nearly clear.
+//
+// XFAIL (room cargo, not built yet: plan G-0056): a ship's rooms hold water only, and the room's pixels are solid to
+// world sand, so the sand piles up ON the hole. Measured 23 Dec: 263 px of sand standing on the hole 5 s later.
+// When G-0056 lands, add its cargo check (the plan names `CargoMisplaced` and per-room cargo counts) beside these.
+#![enable(implicit_some)]
+(
+    title: "Sand poured into a hole in a ship's roof falls into the hold (room cargo)",
+    description: "I-0161 row 4: a hole in the parked tiny ship's roof over its hold; a second of sand poured from about 175 px up should fall in and lie on the hold's floor, leaving at most 8 px in the hole. XFAIL until room cargo (plan G-0056): today the sand piles up on the hole.",
+    scenario: "ship-drops",
+    expect_fail: (until: "room cargo, plan G-0056 (grains fall into rooms)", checks: ["CountAround"]),
+    steps: [
+        Wait(30),
+        Check(OnGround(true)),
+        Debug(Floating(OpenHole(ship: 0, bx: 4, by: 0))),
+        Debug(Floating(OpenHole(ship: 0, bx: 5, by: 0))),
+        Select("sand"), PlaceTool(Pour), Debug(PourRate(600.0)),
+        AimStart(56, -215),
+        Mark("pour"),
+        Hold(Place), Wait(60), Release(Place),
+        Wait(300),
+        Check(ActiveChunks(min: 0, max: 0)),                  // it has all landed and settled
+        // The roof hole (px 48..64, rows -40..-33) and the 8 px above it: FAILS today (263 px).
+        Check(CountAround(what: Material("sand"), dx: 56, dy: -40, rx: 8, ry: 8, min: 0, max: 8, from: Start)),
+        Check(RoomWaterPeak(room: 0, min: 0, max: 0)),
+        Check(WorldInBody(body: Ship, what: Material("sand"), min: 0, max: 0)),
+        Check(MaterialTotal),
+        Screenshot("sand on the hole"),
+    ],
+)

@@ -33,17 +33,25 @@ impl Groundwork {
     pub fn f3_lines(&self, session: &Session, pictures: PictureStats) -> Vec<String> {
         let st = session.sim_stats();
         let z = session.tuning().zone;
-        vec![format!(
-            "Zone: {} tiles, far {} | moved {} chunks ({} far), {} far waiting | pictures: {} rebuilt, {} waiting (oldest {} frames)",
-            z.radius_tiles,
-            z.far.name(),
-            st.active_chunks,
-            st.far_chunks,
-            st.waiting_chunks,
-            pictures.rebuilt,
-            pictures.waiting,
-            pictures.oldest_wait
-        )]
+        vec![
+            format!(
+                "Zone: {} tiles, far {} | moved {} chunks ({} far), {} far waiting | pictures: {} rebuilt, {} waiting (oldest {} frames)",
+                z.radius_tiles,
+                z.far.name(),
+                st.active_chunks,
+                st.far_chunks,
+                st.waiting_chunks,
+                pictures.rebuilt,
+                pictures.waiting,
+                pictures.oldest_wait
+            ),
+            // I-0161 run 2 S1: what ploughing did (`sa_client` `flight_log/plough.rs`).
+            sa_client::flight_log::plough::plough_line(&session.crumble_stats()),
+            // I-0161 run 2 S2: settled debris knocked loose (`sa_client` `flight_log/knock.rs`).
+            sa_client::flight_log::knock::knock_line(&session.crumble_stats()),
+            // I-0161 run 2 S3: the water fast bodies met (`flight_log/water_meet.rs`).
+            sa_client::flight_log::water_meet::water_line(&session.crumble_stats()),
+        ]
     }
 
     /// With `debug.conservation_check` on: None if nothing was made or lost (and the running counts agree with the

@@ -36,7 +36,8 @@ pub fn base(settings: &Settings, normal: impl FnOnce() -> Option<PathBuf>) -> Op
     if !crate::dumby::on() {
         return normal();
     }
-    let date = crate::report_crash::local_now().date();
+    let date =
+        crate::dumby::night_from_args().unwrap_or_else(|| crate::report_crash::local_now().date());
     let folder = sandbox::night_folder(settings.choice("dev.dumby_reports"), &date)?;
     // The rule's own promise, checked: a Dumby report folder is always inside target/dumby/.
     sandbox::inside_sandbox(&folder).then_some(folder)

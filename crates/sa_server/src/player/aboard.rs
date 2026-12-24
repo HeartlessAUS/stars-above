@@ -237,6 +237,13 @@ pub(crate) struct ShipTerrain<'a> {
     /// Fix run 11 (E-0072): lift a box out of the WORLD's ground along the world's up (on, default) rather than the
     /// ship's own up (off: before fix run 11; see `unstick_step`).
     pub(crate) unstick_world_up: bool,
+    /// Fix run 15 (E-0084): the lift out of world ground stops short of the ship's own hull
+    /// (`floating.aboard.unstick_not_into_hull`, on). Off: before fix run 15.
+    pub(crate) unstick_not_into_hull: bool,
+    /// Room cargo slice 2 (plan G-0056, `cargo.stand`): the grains lying in the ship's rooms, as ground under the
+    /// feet (None: no cargo, or `walk through`). A box in a pile is lifted out of it gently (`unstick_px` a tick, along
+    /// the ship's own up: the pile lies in the ship's frame), never at once, as for the world's crumbs.
+    pub(crate) cargo: Option<&'a sa_sim::cargo::CargoGrid>,
 }
 
 impl ShipTerrain<'_> {
@@ -273,23 +280,46 @@ impl ShipTerrain<'_> {
         let (wx, wy) = self.world_corner(x, y);
         box_blocked(self.world, wx, wy)
     }
+
+    /// Room cargo slice 2: does the box at (x, y) cover a grain of the ship's cargo? (False with no cargo.)
+    fn cargo_in_box(&self, x: f64, y: f64) -> bool {
+        let Some(g) = self.cargo else {
+            return false;
+        };
+        let (bx, by) = box_cell(self.bitmap, x, y);
+        (by..by + PLAYER_H).any(|r| (bx..bx + PLAYER_W).any(|c| g.get(c, r) != 0))
+    }
 }
 
 impl Terrain for ShipTerrain<'_> {
     fn blocked(&self, x: f64, y: f64) -> bool {
-        hull_in_box(self.bitmap, x, y) || self.rock_in_box(x, y) || self.in_piece(x, y)
+        hull_in_box(self.bitmap, x, y)
+            || self.cargo_in_box(x, y)
+            || self.rock_in_box(x, y)
+            || self.in_piece(x, y)
     }
 
     fn ground_blocked(&self, x: f64, y: f64) -> bool {
-        hull_in_box(self.bitmap, x, y) || self.rock_in_box(x, y)
+        hull_in_box(self.bitmap, x, y) || self.cargo_in_box(x, y) || self.rock_in_box(x, y)
     }
 
     fn unstick_limit_px(&self, x: f64, y: f64) -> i64 {
         if hull_in_box(self.bitmap, x, y) {
-            crate::player::terrain::UNSTICK_MAX_PX
-        } else {
-            self.unstick_px
+            return crate::player::terrain::UNSTICK_MAX_PX;
         }
+        if !self.unstick_not_into_hull {
+            return self.unstick_px;
+        }
+        // Fix run 15 (E-0084): out of world crumbs, never up INTO the ship's own hull (a cabin roof over your head):
+        // the next tick would find the box in the hull and lift it out at once, up through the roof (29 px in
+        // Hearty's harbour recording). Stop at the last step that keeps the box clear of the hull.
+        let (sx, sy) = self.unstick_step(x, y);
+        (0..self.unstick_px.max(0))
+            .take_while(|&i| {
+                let n = (i + 1) as f64;
+                !hull_in_box(self.bitmap, x + sx * n, y + sy * n)
+            })
+            .count() as i64
     }
 
     /// Fix run 11 (E-0072): out of the ship's own hull, straight up in its frame (its deck is under you); out of the
@@ -298,6 +328,10 @@ impl Terrain for ShipTerrain<'_> {
     /// own up runs along inside the hill: the old unstick carried Hearty 3 px a tick through it, for ever.
     fn unstick_step(&self, x: f64, y: f64) -> (f64, f64) {
         if !self.unstick_world_up || hull_in_box(self.bitmap, x, y) {
+            return (0.0, -1.0);
+        }
+        // Room cargo slice 2: a pile in a room lies in the ship's frame, so its surface is up the ship's way.
+        if self.cargo_in_box(x, y) && !self.rock_in_box(x, y) {
             return (0.0, -1.0);
         }
         into_ship(self.frame.pose.angle, (0.0, -1.0))
@@ -663,6 +697,8 @@ mod tests {
             room_water,
             unstick_px: 3,
             unstick_world_up: true,
+            unstick_not_into_hull: true, // fix run 15 (the default)
+            cargo: None,
         };
         // Local y = picture row − 32: a box from row 38 down to the floor (row 59) is wholly under water.
         let deep = terrain(Some(&cells));
@@ -744,6 +780,8 @@ mod tests {
                 room_water: None,
                 unstick_px,
                 unstick_world_up: true,
+                unstick_not_into_hull: true, // fix run 15 (the default)
+                cargo: None,
             };
             let mut p = Player::new(0, -5.0, -38.0);
             p.step_on(
@@ -763,6 +801,73 @@ mod tests {
         );
         let at_once = rise_in_one_tick(256);
         assert!(at_once >= 33.0, "before fix run 7: {at_once} px at once");
+    }
+
+    /// Fix run 15 (E-0084): standing in a cabin with 2 px of headroom, crumbs 3 px deep at the feet. The lift out of
+    /// them stops before the head goes into the roof (`unstick_not_into_hull`, on); off (before fix run 15) it rose
+    /// the full 3 px into the roof, and the next tick's lift out of the hull threw the player up through it.
+    #[test]
+    fn the_lift_out_of_crumbs_stops_at_a_cabin_roof() {
+        use crate::player::Player;
+        use crate::water_fall::{FallRule, Nearby as WaterNearby};
+        use sa_net::PlayerInput;
+        let b = ship(); // the room: local x −8..8, y −12..12; its roof's lowest row is local y −13
+        let mut world = World::new_filled(
+            sa_world::WorldSize {
+                chunks_x: 8,
+                chunks_y: 4,
+            },
+            0,
+            sa_world::Material::Air,
+        );
+        // Ship at (200, 100), level: a box standing on the room's floor (local (−5, −10)) is at world rows 90..112.
+        for y in 109..112 {
+            for x in 195..205 {
+                world.set_cell(x, y, sa_world::Material::Dirt as u8 | sa_world::LOOSE);
+            }
+        }
+        let t = Tuning::default();
+        let table = MaterialTable::builtin();
+        let frame = Frame {
+            pose: Pose {
+                x: 200.0,
+                y: 100.0,
+                angle: 0.0,
+            },
+            ..Frame::default()
+        };
+        let after_one_tick = |guard: bool| {
+            let mut terrain = ShipTerrain {
+                bitmap: &b,
+                frame,
+                world: &world,
+                others: Vec::new(),
+                down: 900.0,
+                water_near: WaterNearby {
+                    rule: FallRule::of(&t),
+                    ..WaterNearby::default()
+                },
+                room_water: None,
+                unstick_px: 3,
+                unstick_world_up: true,
+                unstick_not_into_hull: guard,
+                cargo: None,
+            };
+            let mut p = Player::new(0, -5.0, -10.0);
+            p.step_on(
+                &mut terrain,
+                &table,
+                &PlayerInput::default(),
+                &t,
+                1.0 / 60.0,
+                &[],
+            );
+            (p.y, hull_in_box(&b, p.x, p.y))
+        };
+        let (y, in_roof) = after_one_tick(true);
+        assert!(!in_roof && y >= -12.0, "stopped under the roof: top {y}");
+        let (y, in_roof) = after_one_tick(false);
+        assert!(in_roof, "before fix run 15: into the roof, top {y}");
     }
 
     /// Fix run 11 (E-0072): aboard a ship turned 57° (Hearty's sunk boat on the harbour slope), a box in the WORLD's
@@ -814,6 +919,8 @@ mod tests {
                 room_water: None,
                 unstick_px: 256,
                 unstick_world_up: world_up,
+                unstick_not_into_hull: true, // fix run 15 (the default)
+                cargo: None,
             };
             let mut p = Player::new(0, -5.0, -60.0);
             let input = PlayerInput::default();

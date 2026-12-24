@@ -1,0 +1,34 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- rain-drizzle      (no window, PASS/FAIL)
+//
+// Spike 1 M4 slice 4c: "make rain amount entirely random on low, so only a few drips come randomly". A drizzle was thin
+// rain in even lanes; now it is a few drips in view, some seconds more, some nearly none. How random they are is a unit
+// test's job (`a_drizzle_is_a_few_random_drips`); a storm keeps all of its rain. The checks look at the scenario's own
+// zoom, 3; the window's pictures are at 3, 2 and 1, four seconds apart.
+#![enable(implicit_some)]
+(
+    title: "A drizzle is a few drips, a storm is rain",
+    description: "Spike 1 M4 slice 4c: storm-hill at zoom 3: over 40 seconds of drizzle 0.3 to 8 drops in view on average; in a storm more than 50.",
+    scenario: "storm-hill",
+    steps: [
+        Debug(Set(key: "weather.change_s", value: Float(0.0))),
+        Debug(Set(key: "weather.force", value: Choice("Drizzle"))),
+        Wait(10),
+        Mark("drizzle"),
+        Wait(1200),
+        Screenshot("zoom 3, a"), Wait(240), Screenshot("zoom 3, b"), Wait(240), Screenshot("zoom 3, c"),
+        Zoom(-1), Wait(60),
+        Screenshot("zoom 2, a"), Wait(240), Screenshot("zoom 2, b"),
+        Zoom(-1), Wait(60),
+        Screenshot("zoom 1, a"), Wait(240), Screenshot("zoom 1, b"),
+        Wait(120),
+        Check(RainDrops(min: 0.3, max: 8)),
+        Check(RainFalls(min: 0.33, max: 0.33)),
+        Debug(Set(key: "weather.force", value: Choice("Storm"))),
+        Wait(10),
+        Mark("storm"),
+        Wait(120),
+        Check(RainDrops(min: 50, max: 2000)),
+        Check(Suspicious(max: 0)),
+    ],
+)

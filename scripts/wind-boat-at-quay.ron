@@ -1,0 +1,28 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- wind-boat-at-quay      (no window, PASS/FAIL)
+//
+// Spike 1 M4 slice 2: a boat pressed against its quay can't go anywhere, so it must come to rest and stay there: no
+// rattling (detector #34), no shaking its own water (#27), and the wind doesn't wake it over and over for nothing
+// (`wind/bodies.rs` leaves it longer each time). The wind here is a script's own steady box of air.
+#![enable(implicit_some)]
+(
+    title: "A boat blown against its quay lies still there",
+    description: "Spike 1 M4 slice 2: harbour with a box of air blowing right at 160 px/s over the boat for 90 s: from 30 s on the boat moves less than 3 px, bodies meet hard at most a few times, and the wind wakes it at most 12 times.",
+    scenario: "harbour",
+    steps: [
+        Wait(2),
+        Debug(Floating(FillRoom(ship: 0, room: 2, px: 300))),
+        Wait(600),
+        Debug(Wind(AddSource(x0: 4400, y0: 0, x1: 4850, y1: 2048, vx: 160, vy: 0))),
+        Wait(1800),
+        Mark("pressed"),
+        Wait(3600),
+        Check(BodyMovedX(body: Ship, min: -3, max: 3)),
+        Check(FastMeetings(max: 5)),
+        Check(RoomSwings(max: 2)),
+        Check(WindWoke(max: 12)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+        Check(Suspicious(max: 0)),
+    ],
+)

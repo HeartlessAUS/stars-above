@@ -1,0 +1,62 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- bodies-soak            (no window, prints PASS/FAIL)
+// Speed numbers for the report (release build, where the time went, with the room finder's own "rooms" row):
+//   cargo run --release -p sa_harness -- bodies-soak --cost
+//
+// Plan G-0045 slice 5 (pass criterion 9): two minutes of everything "one kind of body" does in the raft lab. The rafts
+// drop in and get rooms by their shape; you jump onto the hollow raft and stand on it while it rocks; you dig into its
+// deck under your feet (dig any body); a hole is cut in its side and its left room floods while you stand there; the
+// stone-keel raft is holed, floods, sinks to the bottom of its pool and settles back into blocks with its water (wet
+// settling); you jump about on the listing raft until two minutes are up.
+// Gated on what repeats exactly run to run: water and every material exact on every tick; the room finder never builds
+// more than one body's rooms in a tick and builds only a handful in all; the floating pass never looks at more bodies
+// than the lab holds; the keel raft settled wet; you were never inside anything. NOT gated on microseconds (they vary
+// with the PC): the PASS line's tick times, `FloatingBodies`' "floating work avg … µs", `RoomBuilds`' "slowest … µs"
+// and `--cost`'s "rooms" row are the report's speed numbers (plan: room work ≤ 0.2 ms a tick on average; server tick
+// ≤ 2 ms average, ≤ 8 ms worst in a release build).
+// Measured 23 Dec (by shape): see the ranges' comments.
+#![enable(implicit_some)]
+(
+    title: "Bodies soak: two minutes of rafts flooding, digging, sinking and settling with you aboard",
+    description: "Plan G-0045 slice 5: two minutes in the raft lab. The rafts drop in and get rooms by their shape. You jump onto the hollow raft (it isn't a ship) and stand on it while it rocks, dig into its deck under your feet, then a hole is cut in its side and its left room floods while you stand there. The stone-keel raft is holed, floods, sinks and settles back into blocks with its water. You jump about on the listing raft. Water and every material exact on every tick, the room finder never builds more than one body's rooms a tick, the floating work stays within the lab's size (counts, never microseconds), and you're never inside anything.",
+    scenario: "raft-lab",
+    steps: [
+        Mark("soak"),                                         // the counts below are for the whole soak
+        Wait(300),                                            // the rafts drop in and get their rooms (5 s)
+        Hold(Left), Wait(100),                                // along the quay to the raft's side (walk-raft-in-waves)
+        Hold(Jump), Wait(10), Release(Jump),                  // up onto its deck
+        Wait(30), Release(Left),
+        Wait(60),
+        Debug(Floating(Tip(ship: 100, deg: 10.0))),           // set it rocking, as a wave would
+        Wait(300),
+        Aim(-12, 14),                                         // the deck just left of your feet
+        Hold(Dig), Wait(60), Release(Dig),                    // dig into the raft you stand on (1 s)
+        Wait(120),
+        Debug(Floating(OpenHole(ship: 100, bx: 0, by: 2))),   // the hollow raft's left side, below the water
+        Debug(Floating(OpenHole(ship: 101, bx: 0, by: 2))),   // the keel raft's left side: it floods and sinks
+        Wait(600),
+        Screenshot("you on the listing raft, the keel raft going down"),
+        Hold(Jump), Wait(20), Release(Jump), Wait(100),       // jump about on the listing raft
+        Hold(Jump), Wait(20), Release(Jump), Wait(100),
+        Hold(Right), Wait(20), Release(Right), Wait(60),
+        Hold(Left), Wait(20), Release(Left), Wait(60),
+        Hold(Jump), Wait(20), Release(Jump), Wait(100),
+        WaitUntil(WetSettled(min: 1, max: 9), 3600),          // the keel raft sank and settled with its water
+        Wait(4600),                                           // the rest of the two minutes (7,200-odd ticks in all)
+        Check(WaterTotal),                                    // world + particles + room water, every tick
+        Check(MaterialTotal),
+        Check(BoardedBodies(min: 1, max: 3)),                 // aboard the raft (a jump may land you back aboard)
+        Check(BodyDugPx(min: 1, max: 512)),                   // the dig took pixels out of the raft
+        Check(WetSettled(min: 1, max: 1)),                    // only the keel raft settled wet
+        Check(BodyIsPiece(body: Piece(0), piece: true)),      // the hollow raft is still a body (its dry room)
+        // The lab has two rafts; the keel raft's planks can break off again after it settles (slice 2's Built notes),
+        // so a few more bodies may be in the water at once. More would mean bodies piling up.
+        Check(FloatingBodies(min: 1, max: 12)),
+        // Room finding: every body made is pre-checked once; the two rafts get their rooms in two builds, at most one a
+        // tick (the queue's promise); anything that breaks off later is rubble, pre-checked but rarely built.
+        Check(RoomBuilds(min: 2, max: 12, per_tick_max: 1)),
+        Check(RoomPrechecks(min: 2, max: 60)),
+        Check(NeverInsideSolid),
+        Check(Suspicious(max: 0)),
+    ],
+)

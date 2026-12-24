@@ -28,13 +28,13 @@
         Hold(Dig), Wait(60), Release(Dig),
         Mark("dug"),
         WaitUntil(ShipSunk(true), 3000),
-        Check(WaterAboveSeaPeak(max: 32)),
+        Check(WaterAboveSeaPeak(max: 32, held_ticks: 1)),  // fix run 14: the instant reading, as written (not loosened)
         Check(Suspicious(max: 0)),
         Mark("sunk"),
         Wait(1200),
         Hold(Right), Wait(40), Release(Right), Wait(200),
         Hold(Left), Wait(40), Release(Left), Wait(200),
-        Check(WaterAboveSeaPeak(max: 16)),
+        Check(WaterAboveSeaPeak(max: 16, held_ticks: 1)),  // fix run 14: the instant reading, as written (not loosened)
         Check(Suspicious(max: 0)),
         Check(WaterTotal),
         Check(MaterialTotal),

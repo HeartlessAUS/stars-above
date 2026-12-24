@@ -13,6 +13,9 @@
         // base is dug out; with mining crumbs on, the cut stays full of crumbs, which hold the tower up (a heap holds)
         // until they are collected.
         Debug(Set(key: "mining.drops_crumbs", value: Bool(false))),
+        // Plan G-0045 slice 4: digging stays the ground's here. Since slice 4 the dig still held after the neck goes
+        // would nibble the falling tower (any body can be dug), and this script counts the tower's own pixels.
+        Debug(Set(key: "bodies.dig", value: Choice("ShipsOnly"))),
         Debug(CrumbFadeS(0.0)),         // crumbs never fade, so every pixel can be counted
         Wait(120),                      // land; the room settles
         Check(OnGround(true)),

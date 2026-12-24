@@ -1,0 +1,56 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- far-dug-boat-floods       (no window, prints PASS/FAIL)
+//
+// Fix run 18 (E-0100): a holed boat far from every player floods (and goes down) as fast as one near you.
+// The zone is 1 tile (512 px; `zone.radius_tiles`) and the player walks ~860 px back up the beach after digging, so
+// the boat is outside every player's zone. Before the fix its sea stepped every 4th tick there; flooding only flows
+// through an opening with world water against it, and as the hull bobs the hole's world pixels must be refilled by
+// the simulation, so fewer openings flowed and the bow hold filled more slowly.
+// How much slower depends on the run: the dig's exact hole decides between a slow and a fast flood (the more water,
+// the more the bow dips, the deeper the hole). Over 9 runs with the settle wait 585-660 ticks, the bow hold 1,195
+// ticks after the dig held 960 px on average far before the fix, 1,043 px with the player standing near (on the
+// beach, ~250 px away, same zone) and 1,047 px far with the fix (a 10th run's number with the fix wasn't kept).
+// This script is the run (settle 630) where the gap was largest. Measured, bow hold at tick 1,195 / time to go down:
+//   near (walk 250 px, then stand):              912 px, -15.8°, awash after 801 ticks of waiting
+//   far, with the fix:                           882 px, -14.3°, awash after 852
+//   far, before the fix (flooding_near_ticks 0): 570 px, not awash within 2,400 ticks (still sliding, 100% under)
+// E-0100's own case (`sinking-tower-off` with the ceiling on) never counts as `ShipSunk` near OR far: with that
+// guard's settings the boat ends awash (99.5% under, rooms 63% flooded) wherever the player is; see the plan's Built.
+#![enable(implicit_some)]
+(
+    title: "A dug harbour boat far from every player floods as fast as one near you",
+    description: "Fix run 18 (E-0100): zone 1 tile; dig the harbour boat's bow below the waterline as in `sinks`, then walk ~860 px back up the beach (the boat is outside your zone). The bow hold fills, the boat lists and it goes down about as fast as with you standing near it (before the fix: 570 px instead of ~900 at 20 s, and not gone down after 50 s). Nothing made or lost; no detector fires.",
+    scenario: "harbour",
+    steps: [
+        // A small zone, so walking away leaves the boat far (as in `sinking-tower-off`).
+        Debug(Set(key: "zone.radius_tiles", value: Int(1))),
+        Wait(630),                                            // the boats settle (10.5 s; see the header)
+        Hold(Left),
+        WaitUntil(MovedX(min: -9999, max: -250), 400),        // quay, stern deck, cabin, out onto the bow deck
+        Release(Left),
+        Wait(30),
+        Mark("dig"),
+        AimStart(-276, 15),                                   // the bow's outer wall, under water
+        Hold(Dig), Wait(60), Release(Dig),                    // tick 60 since the dig
+        Check(RoomWater(room: 2, min: 1, max: 1344)),         // the sea is coming in
+        Hold(Right), Wait(540), Release(Right),               // tick 600: back up the beach
+        Check(MovedX(min: 700, max: 1100)),                   // measured ~860 px: well past the 1-tile zone
+        Wait(595),                                            // tick 1195: just under 20 s since the dig
+        // Near 912 px / -15.8°; far with the fix 882 / -14.3°; before it 570 (see the header).
+        Check(RoomWater(room: 2, min: 800, max: 2000)),
+        Check(ShipTilt(min: -90, max: -10)),
+        // Gone down: near after 801 ticks of this wait, far with the fix 852; before the fix not within 2,400.
+        WaitUntil(ShipAwash(min_under_pct: 99, min_flooded_pct: 50, still_ticks: 120), 1200),
+        Check(FloodKeptNear(min: 1, max: 99999)),             // the zone kept the far boat at full speed
+        Check(FlightLogged("far flooding")),                  // and the gameplay log says so
+        // Fix run 21: it's a full wreck now. The sea still presses on its hole, but nothing flows, so within
+        // `zone.flooding_near_ticks` of its last pixel the zone lets it go: 1,651 ticks kept in all, and it stays 1,651
+        // however long you wait. Before that fix it was 2,125 here and rose by one every tick for ever.
+        Wait(600),
+        Check(FloodKeptNear(min: 1, max: 1800)),
+        Check(FlightLogged("no flooding body far away any more")),
+        Check(Suspicious(max: 0)),
+        Check(WaterTotal),                                    // world + particles + room water, exact every tick
+        Check(MaterialTotal),
+    ],
+)

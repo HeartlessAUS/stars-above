@@ -1,0 +1,37 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- flooded-ship-steady-orbit-floats
+//
+// Fix run 22: on a steady orbit nothing pulls on what's aboard, so the water and sand in a ship float (they keep the shape
+// they had and turn with the hull). Before, the ship's path bending round the planet was read as a push that held it up, so
+// they lay on the floor as if the ship stood on the ground up there.
+// WHY so little of both: their weight still pulls the ship itself down out of its orbit (a full hold sinks 300 px in 6 s).
+// That is another fault, so this script keeps it small.
+// WHY no player aboard: how much of the pull THEY feel is a setting (half of it is always the ship's own floor's).
+#![enable(implicit_some)]
+(
+    title: "In a steady orbit, a ship's water and sand float",
+    description: "The tiny ship, with a little water in its hold and sand in its cockpit, on a round orbit 2,000 px up for 5 seconds: nothing pulls on them. Then a steady push up presses them to the floor at once; when it stops, they float again.",
+    scenario: "orbit-lab",
+    steps: [
+        Wait(30),
+        Debug(Floating(FillRoom(ship: 0, room: 2, px: 16))),
+        Debug(Floating(FillCargo(ship: 0, room: 1, grain: Sand, px: 8))),
+        Wait(60),
+        Check(RoomsWeightless(min: 0, max: 0)),               // on the pad they weigh what they weigh
+        Debug(Space(SetOrbit(2000.0, 2000.0))),
+        Wait(90),                                             // the jump up there is a push of its own: let it die away
+        Mark("in orbit"),
+        Check(RoomsWeightless(min: 1, max: 1)),
+        Wait(300),
+        Check(RoomsWeightless(min: 1, max: 1)),
+        Check(ShipHeight(min: 1900, max: 2050)),              // it really is going round
+        Debug(Space(ShipAccel(0.0, -1.0, 60))),               // a push up: a floor to lie on while it lasts
+        Wait(55),
+        Check(RoomsWeightless(min: 0, max: 0)),
+        Wait(95),
+        Check(RoomsWeightless(min: 1, max: 1)),
+        Check(RoomSwings(max: 2)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

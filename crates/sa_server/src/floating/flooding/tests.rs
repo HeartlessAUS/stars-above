@@ -40,7 +40,7 @@ fn flat(level: f64) -> Waterline {
     }
 }
 
-/// "Down" for a roll of `deg` (as `ShipWater::down`).
+/// "Down" for a roll of `deg` (as `room_down.rs` `down_of`).
 fn down_at(deg: f64) -> (i32, i32) {
     let (s, c) = deg.to_radians().sin_cos();
     ((s * 256.0).round() as i32, (c * 256.0).round() as i32)
@@ -102,6 +102,7 @@ fn a_sealed_room_never_changes() {
                 g: ONE_G_PX,
                 k: 0.05,
                 wet_outside: &|_, _, _| true,
+                surfaces: None,
             };
             assert!(opening_flows(&input).is_empty());
         }
@@ -129,6 +130,7 @@ fn leaks_are_symmetric_at_a_20_degree_roll_and_settle_at_the_outside_level() {
             g: ONE_G_PX,
             k: 0.05,
             wet_outside: &|_, _, _| true,
+            surfaces: None,
         })
     };
     for count in [0, 60, 200] {
@@ -189,6 +191,7 @@ fn water_comes_in_through_a_doorway_under_the_waterline() {
             g: ONE_G_PX,
             k: 0.05,
             wet_outside: &move |_, _, _| wet,
+            surfaces: None,
         })
     };
     let wet = flows(true);
@@ -198,4 +201,133 @@ fn water_comes_in_through_a_doorway_under_the_waterline() {
         "out through the doorway, left"
     );
     assert!(flows(false).is_empty(), "no water against the doorway");
+}
+
+/// Fix run 21 (fail-first): a wreck lying full of water on the bottom of a pool, far from the player. The sea presses on its
+/// hole for ever (the opening always has a flow RATE), but its full hold takes nothing in, so no water moves: it stops
+/// counting as flooding `zone.flooding_near_ticks` after its last pixel. Before, the rate alone renewed it every
+/// tick, and the sea round every sunk boat stepped at full speed for ever.
+#[test]
+fn a_full_sunken_wreck_far_away_stops_being_kept_near() {
+    let mut w = crate::tests::flat_world(); // ground from row 200
+    for x in 640..820 {
+        for y in 110..200 {
+            let wall = !(648..812).contains(&x);
+            w.set(
+                x,
+                y,
+                if wall {
+                    Material::Stone
+                } else {
+                    Material::Water
+                },
+            );
+        }
+    }
+    for x in 700..756 {
+        for y in 160..200 {
+            w.set(x, y, Material::Air); // the ship's place on the bottom
+        }
+    }
+    let mut s = Server::new(w);
+    s.tuning.floating.model = sa_net::FloatingModel::Spike1;
+    let plan = crate::ship::ShipPlan {
+        top_left: (700, 160),
+        with_crate: false,
+        layout: Vec::new(),
+    };
+    let (ship, _) = s.add_ship(&plan).unwrap();
+    s.add_player(0, 100.0, 170.0);
+    s.tuning.zone.radius_tiles = 0; // (see the test above)
+    s.tick();
+    s.open_hole(0, 6, 2); // the hold's outer wall, 20 px down
+    let mut kept = 0;
+    let mut flowing = 0;
+    for t in 0..900 {
+        s.tick();
+        let st = s.flood_stats();
+        if t >= 600 {
+            kept += st.kept_near;
+            flowing += st.openings_flowing;
+        }
+    }
+    let (water, sizes) = (s.room_water(ship), s.room_sizes(ship));
+    assert_eq!(water[1], sizes[1], "the hold is full");
+    assert!(flowing > 0, "the sea still presses on the hole");
+    assert_eq!(kept, 0, "but nothing moves, so nothing keeps its sea near");
+    assert!(
+        s.flood_stats().kept_near_ticks > 60,
+        "it was while it filled"
+    );
+}
+
+/// Fix run 18 (E-0100): a ship that moved water to or from the world within `zone.flooding_near_ticks`, outside
+/// every player's zone, becomes a zone centre (the sea round it steps every tick, so its hole refills as fast as near a
+/// player). Not when it's inside a player's zone already, not with the setting at 0, not once the hold has run out;
+/// and the tick's own zone counts it in `FloodStats::kept_near`.
+#[test]
+fn a_far_flooding_ship_joins_the_zone_until_its_hold_runs_out() {
+    let mut s = Server::new(crate::tests::flat_world());
+    s.tuning.floating.model = sa_net::FloatingModel::Spike1;
+    let plan = crate::ship::ShipPlan {
+        top_left: (700, 160),
+        with_crate: false,
+        layout: Vec::new(),
+    };
+    let (ship, _) = s.add_ship(&plan).unwrap();
+    s.add_player(0, 100.0, 100.0);
+    // WHY radius 0 (set directly, the F5 row's least is 1 tile): the test world is only 16 chunks round, so a 1-tile
+    // zone (8 chunks each way) would reach the ship from anywhere.
+    s.tuning.zone.radius_tiles = 0;
+    let centres = |s: &Server| s.sim_zone().expect("far chunks every 4th tick").centres;
+    assert_eq!(centres(&s).len(), 1, "not flooding: only the player");
+    s.floating.flood.flowed_at.insert(ship, s.tick);
+    let (x0, _, x1, _) = s.pieces()[&ship].bounds();
+    let with_ship = centres(&s);
+    assert_eq!(with_ship.len(), 2, "flooding far away: the ship too");
+    assert_eq!(
+        with_ship[1].0,
+        ((x0 + x1) / 2).div_euclid(64),
+        "at the ship"
+    );
+    assert!(s.sim_zone_noted().is_some());
+    assert_eq!(s.flood_stats().kept_near, 1, "counted");
+    s.tuning.zone.flooding_near_ticks = 0;
+    assert_eq!(centres(&s).len(), 1, "setting 0: as before");
+    s.tuning.zone.flooding_near_ticks = 60;
+    s.tick += 59;
+    assert_eq!(centres(&s).len(), 2, "59 ticks after its last flow: still");
+    s.tick += 1;
+    assert_eq!(centres(&s).len(), 1, "60 ticks after: no longer");
+    s.tick -= 60;
+    s.tuning.zone.radius_tiles = 8; // the player's zone now reaches round the whole world
+    assert_eq!(
+        centres(&s).len(),
+        1,
+        "inside the player's zone: adds nothing"
+    );
+}
+
+/// I-0161 run 2 S1 finish: a waterline side with no surface at all (`i64::MAX`: a body of water whose pixels are all
+/// roofed over has no highest surface) panicked with "attempt to add with overflow" when room water was put out or
+/// taken in beside the ship (`upturned-ship-keel-replay`). There is no water at that height: no spot, no pixel moved.
+#[test]
+fn a_side_without_a_surface_gives_no_water_and_no_panic() {
+    let mut s = Server::new(crate::tests::flat_world());
+    let wl = flat(i64::MAX as f64);
+    let lead = OpeningFlow {
+        room: 1,
+        to: Side::Outside,
+        rate: -1.0,
+        x: 0,
+        y: 0,
+        out: (0, 1),
+    };
+    let under_ground = Pose {
+        x: 300.0,
+        y: 5_000.0,
+        angle: 0.0,
+    };
+    assert!(!s.put_water_outside(1, under_ground, &lead, &wl), "put");
+    assert!(!s.take_water_beside(&wl, 100.0), "take");
 }

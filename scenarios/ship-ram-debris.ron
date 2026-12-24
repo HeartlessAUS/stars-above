@@ -1,0 +1,39 @@
+// A dev scenario: how a test session starts. Edit freely; every field is optional (see ship-pad.ron for the fields).
+// Start it with:  run.cmd --scenario ship-ram-debris
+//
+// SHIP RAM DEBRIS (idea I-0161 row 3c, Hearty's N-0052: "debris gains momentum in same direction, steals from ship
+// depending on size (bigger size can stop the ship moving, basically)"): ship-pad's stone floor, the tiny ship (no
+// crate, about 47 kg) parked at the left, and two loose pieces that fall from high up at the start:
+//   - loose piece 0: a SMALL planks block, 1 x 1 block (0.7 kg), over px -40..-32, its top 240 px up;
+//   - loose piece 1: a BIG stone block, 6 x 6 blocks (about 94 kg, twice the ship), over px 160..208, its top 880 px
+//     up (it falls past the ship's path later, and far to the right).
+// The scripts throw the ship right with the F5 Space tab's `PlaceShip(height, vx, vy)` (it keeps its x), about 100 px
+// up, timed so it meets one of them in mid-air; or, after both have landed, skimming the floor into the small one.
+//
+//    ship ->        [] <- small, falling          [##] <- big, falling (later)
+//   HHHHHHH
+//   ...                         @ you
+//   ===================================================  stone floor
+//   ship: blocks -18..-11 (px -144..-88)
+// Scripts: ram-debris-small-falling, ram-debris-big-falling, ram-debris-resting.
+#![enable(implicit_some)]
+(
+    title: "Ship ram debris (throw the tiny ship into falling and resting blocks)",
+    category: "Ships and floating",
+    tags: ["I-0161", "ships"],
+    description: "Idea I-0161 row 3c: the tiny ship parked on a flat stone floor, a small planks block and a big stone block dropping from high up at the start. Throw the ship sideways into them (F5 Space: 'place ship' with a sideways speed): a small block should be knocked along and take a little of the ship's speed; a block twice the ship's weight should all but stop it.",
+    seed: 1,
+    start_block_x: 512,
+    zoom: 2,
+    structures: [
+        (material: "air", x: -60, y: -120, w: 100, h: 120),  // clear the sky
+        (material: "stone", x: -60, y: 0, w: 100, h: 4),     // a flat stone floor
+    ],
+    ships: [
+        (x: -18, y: -5, with_crate: false),                   // the tiny ship, parked at the left
+    ],
+    pieces: [
+        (material: "crate", x: -5, y: -30, w: 1, h: 1),       // small: planks, 1 x 1 block, falls at the start
+        (material: "stone", x: 20, y: -110, w: 6, h: 6),      // big: stone, 6 x 6 blocks, falls at the start
+    ],
+)

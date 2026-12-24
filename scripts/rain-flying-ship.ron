@@ -1,0 +1,39 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- rain-flying-ship      (no window, PASS/FAIL)
+//
+// Spike 1 M4 slice 4c: a ship flying through a storm, sliding at 300 px/s and rolling 20 degrees either way, with the
+// player on its roof. The rain ends on the ship as it is drawn, wherever that is on the tick. (The frames between two
+// ticks are looked at by the unit test `rain_lands_on_a_flying_ship_on_every_frame`: this harness draws none.)
+#![enable(implicit_some)]
+(
+    title: "Rain lands on a ship that flies past",
+    description: "Spike 1 M4 slice 4c: aboard-pad's ship slides and rolls through a storm and a heavy storm for 8 seconds with the player on its roof: no drop inside it on any tick, splashes on it all the way.",
+    scenario: "aboard-pad",
+    steps: [
+        Debug(Set(key: "weather.change_s", value: Float(0.0))),
+        Debug(Set(key: "weather.force", value: Choice("Storm"))),
+        Zoom(2),                                               // (the window only: closer, for the pictures)
+        Debug(Floating(PutOnDeck(ship: 0, u: 0.0))),
+        Wait(20),
+        Debug(Floating(TestPath(SlideRoll(lift_px: 80.0, speed: 300.0, roll_deg: 20.0, period_s: 2.0)))),
+        Wait(10),
+        Mark("storm"),
+        Wait(200),
+        Screenshot("storm, flying level"),
+        Check(RainInside(max: 0)),
+        Check(RainOnBodies(min: 100)),
+        Debug(Set(key: "weather.force", value: Choice("HeavyStorm"))),
+        Wait(10),
+        Mark("heavy"),
+        Wait(110),
+        Screenshot("heavy storm, rolling one way"),            // rolling began 5 s after the path did
+        Wait(60),
+        Screenshot("heavy storm, rolling the other way"),
+        Wait(80),
+        Check(RainInside(max: 0)),
+        Check(RainOnBodies(min: 100)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+        Check(Suspicious(max: 0)),
+    ],
+)

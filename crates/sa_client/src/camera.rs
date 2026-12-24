@@ -96,8 +96,8 @@ impl ViewCamera {
 
     /// Zoom `steps` steps in (positive) or out (negative) and ARRIVE at once (no glide), never past `min_index`,
     /// keeping the world spot under the pointer still. `pointer` is the pointer's offset from the screen centre, in
-    /// screen pixels. The physics lab's camera uses this; the planet view uses [`ViewCamera::wheel`] and
-    /// [`ViewCamera::ease`] (`camera/zoom.rs`), which glide.
+    /// screen pixels. The planet view uses [`ViewCamera::wheel`] and [`ViewCamera::ease`] (`camera/zoom.rs`), which
+    /// glide; this is the two in one call (the tests use it).
     pub fn zoom_steps(&mut self, steps: i32, min_index: usize, pointer: Option<(f64, f64)>) {
         self.wheel(steps, min_index);
         self.ease(0.0, 0.0, pointer);

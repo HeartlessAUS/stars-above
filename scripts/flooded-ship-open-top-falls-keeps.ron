@@ -1,0 +1,51 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- flooded-ship-open-top-falls-keeps
+//
+// Fix run 17 (E-0094; main agent's decision): the guard beside `flooded-ship-open-top-flies`, "water stays in a
+// falling ship". Scenario ship-flood-fly: the tiny ship's hold holds 300 px of water and its roof is cut open. It
+// climbs, starts to turn over, and the thrust is let go while it is still nearly level: from then on it is in FREE
+// FALL, tumbling on over. With (almost) no felt pull (under `floating.room_water_min_g`, 0.1 g) the room water keeps
+// the "down" it had and turns with the hull, as water in a falling bucket does: it doesn't pour out of the opening
+// even once the ship is upside down. At least 90% stays (the mirror of the spill script's "at most 10% left").
+//
+// Measured 23 Dec (fix run 17): released at 13° tilt; 60 ticks later 112-125° tilt, 233 px up, 296 px still in.
+// (A few px leave on the way: the felt pull is smoothed, so it takes a moment to fall under 0.1 g.)
+// Ship tests S4 (24 Dec): NO AIR now, and a stricter limit (295 of 300 px, was 270). With room water feeling the ship's
+// own movement, the air slowing the falling ship counts: about 0.35 g toward its roof by the end, and with air on 269 px
+// were left at the old 270 limit (296 before S4). That isn't free fall, which is what this guards. Fail-first for S4's
+// own mistake (the load's weight left out, `own_share` = 1): see the unit test `a_loaded_ship_in_free_fall_is_weightless_inside`.
+// Before S4: no setting turned this guard red: even with `floating.room_water_min_g` 0 (the water always follows the hull's
+// roll) 286 px stay, because the 0.3 s slosh lag trails the tumble. It guards later rules (pouring, a felt-pull or
+// acceleration rule for room water) against emptying a falling ship.
+#![enable(implicit_some)]
+(
+    title: "Water stays in an open-topped ship's hold while the ship falls freely, even upside down",
+    description: "Fix run 17 guard (E-0094): the tiny ship's open-topped hold holds 300 px of water; let go of the thrust while turning over, it tumbles upside down in free fall and keeps at least 295 px (no air; in free fall there's no down for the water to pour toward).",
+    scenario: "ship-flood-fly",
+    steps: [
+        Debug(Space(AirDrag(0.0))),                           // free fall, nothing slowing it
+        Wait(30),
+        Debug(Floating(FillRoom(ship: 0, room: 2, px: 300))),
+        Debug(Floating(OpenHole(ship: 0, bx: 4, by: 0))),    // the roof over the hold
+        Debug(Floating(OpenHole(ship: 0, bx: 5, by: 0))),
+        Wait(30),
+        Check(RoomWater(room: 2, min: 300, max: 300)),
+        Hold(Right), Wait(60), Release(Right),
+        Hold(Interact), Wait(1), Release(Interact), Wait(1),
+        Check(RidingShip(true)),
+        ShipControls(Mouse), Aim(0, -300),
+        Hold(Thrust), Wait(150),
+        Aim(100, 300), Wait(20),                              // starting to turn over
+        Check(ShipTilt(min: 0, max: 45)),
+        Release(Thrust),                                       // free fall from here
+        Mark("falling"),
+        Wait(60),
+        Check(ShipTilt(min: 110, max: 180)),                  // upside down now
+        Check(ShipHeight(min: 100, max: 9999)),               // still falling, not landed
+        Check(RoomWater(room: 2, min: 295, max: 300)),
+        Check(RoomWaterPeak(room: 1, min: 0, max: 0)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+        Screenshot("upside down, falling, still full"),
+    ],
+)

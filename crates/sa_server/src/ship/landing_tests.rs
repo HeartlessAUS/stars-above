@@ -47,7 +47,8 @@ struct Outcome {
 
 /// The tiny ship with its crate, standing on the ground, settled for half a second (no rider).
 fn settled_ship() -> (Server, u32, u32) {
-    let mut s = Server::new(flat_world());
+    // Still air: the numbers below were measured in it.
+    let mut s = Server::new(flat_world()).in_calm();
     // Flight track (G-0027 C): these landings were measured in Spike 1's thinner air (its scale height 400 px); the
     // taller default atmosphere's thicker air near the ground changes the drop a little, so they pin Spike 1's.
     s.tuning.space = s.tuning.space.with_spike1_atmosphere();
@@ -130,7 +131,7 @@ fn land(l: Landing, carry: bool) -> Outcome {
 
 /// Five landings that jam the crate without the fix, all picked from the 360-landing grid below (`landing_grid`):
 /// run 4's crate-in-hold landing (280 px/s down, tilted −10°, drifting right), tilted the other way, nearly flat and
-/// spinning (the safety net fired), fast and sideways (the safety net fired), and a slow one (120 px/s).
+/// spinning (the safety net fired), fast and sideways, and a slow one (120 px/s).
 const HARD_LANDINGS: [Landing; 5] = [
     Landing {
         tilt: -10.0,
@@ -145,6 +146,37 @@ const HARD_LANDINGS: [Landing; 5] = [
         spin: 20.0,
     },
     Landing {
+        tilt: 0.0,
+        vx: -150.0,
+        vy: 360.0,
+        spin: 20.0,
+    },
+    Landing {
+        tilt: 0.0,
+        vx: 200.0,
+        vy: 300.0,
+        spin: -20.0,
+    },
+    Landing {
+        tilt: -3.0,
+        vx: 0.0,
+        vy: 120.0,
+        spin: 0.0,
+    },
+];
+
+/// The nearly flat, spinning landing, the fast sideways one and the slow one that stood last in [`HARD_LANDINGS`] until
+/// I-0161 run 2 S1's finish. With fast pieces stepping apart (`physics/apart.rs`) they no longer jam with the carry off
+/// (1.1, 2.6 and 1.1 px deep), so they can't show the bug any more and the grid's nearest jamming ones took their
+/// places; the crate must still stay in the hold in them.
+const NO_LONGER_JAM: [Landing; 3] = [
+    Landing {
+        tilt: -8.0,
+        vx: 60.0,
+        vy: 120.0,
+        spin: 0.0,
+    },
+    Landing {
         tilt: -3.0,
         vx: 0.0,
         vy: 240.0,
@@ -156,12 +188,6 @@ const HARD_LANDINGS: [Landing; 5] = [
         vy: 360.0,
         spin: -20.0,
     },
-    Landing {
-        tilt: -8.0,
-        vx: 60.0,
-        vy: 120.0,
-        spin: 0.0,
-    },
 ];
 
 /// fix-crate-jam: in every hard landing the crate's middle stays in the hold every tick, the safety net never fires,
@@ -170,7 +196,7 @@ const HARD_LANDINGS: [Landing; 5] = [
 /// `the_jam_comes_back_without_the_carry` checks.
 #[test]
 fn hard_tilted_landings_keep_the_crate_in_the_hold() {
-    for l in HARD_LANDINGS {
+    for l in HARD_LANDINGS.into_iter().chain(NO_LONGER_JAM) {
         let o = land(l, true);
         assert!(
             o.not_in_hold == 0 && o.put_back == 0 && o.deepest < 2.0,
@@ -218,7 +244,8 @@ fn the_carry_changes_nothing_in_open_sky() {
 /// Not a check: 360 landings (tilt −14…10°, falling 120–360 px/s, sideways −150…200 px/s, spin ±20°/s) with the carry
 /// on and off; prints the ones that jam or go deep, and the totals. Measured: off 102 of 360 jam or fire the safety
 /// net (deepest 13.2 px), on 0 (deepest 3.7 px: what's left is a crate floating just clear of the floor when the hull
-/// stops dead, see `physics/cargo.rs`). Run with
+/// stops dead, see `physics/cargo.rs`). With fast pieces stepping apart (24 Dec): off 87 (12.9 px), on 0 (3.8 px).
+/// Run with
 /// `cargo test -p sa_server -- --ignored --nocapture landing_grid`.
 #[test]
 #[ignore]

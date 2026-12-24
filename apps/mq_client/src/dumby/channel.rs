@@ -6,7 +6,7 @@
 //! frame (non-blocking sockets, polled once a frame).
 //!
 //! **Safety rules** (Hearty: "strict rules, sandboxed"): the window listens on 127.0.0.1 ONLY (nothing on the
-//! network can reach it), only on ports 7810-7819 (7777 is Hearty's game, 7790-7799 the two-window checks), one driver
+//! network can reach it), only on ports 7810-7829 (7777 is Hearty's game, 7790-7799 the two-window checks), one driver
 //! at a time, and a line longer than [`MAX_LINE`] is thrown away. Lines are only ever parsed into the action menu
 //! (`command.rs`): there is no other way in.
 //!
@@ -18,8 +18,9 @@
 use std::io::{ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, SocketAddrV4, TcpListener, TcpStream};
 
-/// The ports a Dumby window may use.
-pub const PORTS: std::ops::RangeInclusive<u16> = 7810..=7819;
+/// The ports a Dumby window may use. Stage 1b: 7810-7819 for nights, 7820-7829 for builders' checks beside a
+/// running night (so a check never meets the night's window).
+pub const PORTS: std::ops::RangeInclusive<u16> = 7810..=7829;
 
 /// The longest line (bytes) the window reads; anything longer is dropped with an error reply.
 pub const MAX_LINE: usize = 512;
@@ -33,7 +34,7 @@ pub struct Channel {
 }
 
 impl Channel {
-    /// Listen on 127.0.0.1:`port` (only 7810-7819).
+    /// Listen on 127.0.0.1:`port` (only 7810-7829).
     pub fn open(port: u16) -> Result<Channel, String> {
         if !PORTS.contains(&port) {
             return Err(format!(
@@ -170,15 +171,16 @@ mod tests {
     fn only_the_dumby_ports_open() {
         assert!(Channel::open(7777).is_err());
         assert!(Channel::open(7790).is_err());
+        assert!(Channel::open(7830).is_err());
     }
 
     #[test]
     fn a_driver_on_localhost_sends_a_line_and_gets_a_reply() {
-        // Port 7819, the last of the range, so a test doesn't meet a proof run on 7810.
-        let Ok(mut ch) = Channel::open(7819) else {
+        // Port 7829, the last of the range, so a test doesn't meet a night on 7810 or a builder's check on 7820.
+        let Ok(mut ch) = Channel::open(7829) else {
             return; // the port is busy on this PC (a Dumby window is running): nothing to test
         };
-        let mut driver = TcpStream::connect(("127.0.0.1", 7819)).unwrap();
+        let mut driver = TcpStream::connect(("127.0.0.1", 7829)).unwrap();
         driver.write_all(b"wait 30\n").unwrap();
         let mut got = Vec::new();
         for _ in 0..200 {

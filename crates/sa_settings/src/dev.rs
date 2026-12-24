@@ -115,7 +115,240 @@ pub(crate) fn dev_defs() -> Vec<SettingDef> {
     .chain(fix_run_11_defs())
     .chain(gravity_s2_defs())
     .chain(gravity_s1_defs())
+    .chain(fix_run_15_defs())
+    .chain(fix_run_18_defs())
+    .chain(room_cargo_defs())
+    .chain(fix_run_19_defs())
+    .chain(i0161_s1_defs())
+    .chain(i0161_s2_defs())
+    .chain(ship_tests_s4_defs())
+    .chain(i0161_s3_defs())
+    .chain(fix_run_22_defs())
     .collect()
+}
+
+/// Fix run 19 (E-0101/E-0102): detector #3 measures "below the keel" along the world's down for a player who isn't
+/// aboard. Appended last, so older settings files still load.
+fn fix_run_19_defs() -> Vec<SettingDef> {
+    vec![dev_bool(
+        "dev.keel_world_down",
+        "Detectors: keel test uses the world's down",
+        "Detector #3 (fell through a deck) also fires when your feet cross below a ship's keel. Standing on the planet (not aboard), you fall along the world's down, so it looks that way (on). Off: along the ship's own down, as before fix run 19: on a ship lying on its side or upside down that's sideways or up, so walking off its top or onto its upturned keel counts as falling through it.",
+        true,
+        Some(
+            "Off: walking on a ship lying on its side or upside down files false 'fell through a deck' reports.",
+        ),
+    )]
+}
+
+/// Fix run 22: detector #3's keel test wants real hull on the way. Appended last, so older settings files still
+/// load.
+fn fix_run_22_defs() -> Vec<SettingDef> {
+    vec![dev_bool(
+        "dev.keel_real_hull",
+        "Detectors: keel test wants real hull",
+        "Detector #3 (fell through a deck) warns when your feet end up below a ship's keel only if they passed through the hull's own pixels on the way (on). Off: whenever the corner of the ship's picture was over you, as before; beside a tilted ship that corner is just air, so jumping off it and falling past its side counted as falling through it.",
+        true,
+        Some("Off: jumping off a tilted ship files false 'fell through a deck' reports."),
+    )]
+}
+
+/// Fix run 18 (E-0098): detector #2 measures an aboard player's box the way the game has it, turned with the deck.
+/// Appended last, so older settings files still load.
+fn fix_run_18_defs() -> Vec<SettingDef> {
+    vec![dev_bool(
+        "dev.aboard_box_turned",
+        "Detectors: aboard, measure the box turned with the deck",
+        "Detector #2 (inside a piece) measures how deep a piece reaches into your body. Aboard a ship your body turns with the deck, so it's measured turned too (on). Off: an upright box as before fix run 18, which on a tilted deck pokes out of your real body at the corners, so a loose block resting against you counts as inside you.",
+        true,
+        Some(
+            "Off: standing beside loose blocks on a tilted deck files false 'inside a piece' reports.",
+        ),
+    )]
+}
+
+/// Ship tests S4: detector #27, a ship and the water or sand in it shaking each other. Appended last, so older settings
+/// files still load.
+fn ship_tests_s4_defs() -> Vec<SettingDef> {
+    vec![SettingDef {
+        key: "dev.room_swings",
+        category: "Developer",
+        label: "Detectors: pull inside a ship swinging",
+        help: "Detector #27 warns (and the game files an auto-report) when the pull that a ship's water and sand feel has swung to and fro this many times in 5 seconds. A pilot turning over makes one or two; many would mean the water's weight and the ship are shaking each other.",
+        default: Value::Int(10),
+        range: Some((2.0, 100.0)),
+        choices: &[],
+        risk: Some("Low values: a wild flight or a crash can warn (false alarms)."),
+    }]
+}
+
+/// Plan G-0056 (room cargo, slice 1): detector #19, crumbs or sand stuck on a room's open opening. Appended last, so
+/// older settings files still load.
+fn room_cargo_defs() -> Vec<SettingDef> {
+    vec![SettingDef {
+        key: "dev.cargo_stuck_s",
+        category: "Developer",
+        label: "Detectors: grains stuck at a room (s)",
+        help: "Detector #19 warns (and the game files an auto-report) when, with room cargo on (F5 Floating: grains into rooms), crumbs or sand have sat on top of a room's open opening this many seconds without falling in, while the pixel inside is free. That was issue E-0081.",
+        default: Value::Float(2.0),
+        range: Some((0.5, 30.0)),
+        choices: &[],
+        risk: Some(
+            "Low values: a big pour queueing at a small hole (more than 32 px a tick) can warn (false alarms).",
+        ),
+    }]
+}
+
+/// Fix run 15 (E-0084): detector #16, a player aboard lifted up through crumbs inside their body. Appended last, so
+/// older settings files still load.
+fn fix_run_15_defs() -> Vec<SettingDef> {
+    vec![
+        SettingDef {
+            key: "dev.aboard_lift_px",
+            category: "Developer",
+            label: "Detectors: lifted aboard (px)",
+            help: "Detector #16 warns (and the game files an auto-report) when, standing on a ship, you're lifted more than this many pixels up out of crumbs or sand that were inside your body (not just under your feet). Standing on a thin layer of crumbs lifts you 1-2 px.",
+            default: Value::Float(8.0),
+            range: Some((1.0, 64.0)),
+            choices: &[],
+            risk: Some(
+                "Low values: stepping onto a small heap of crumbs on a deck can warn (false alarms).",
+            ),
+        },
+        // Fix run 15 (E-0090): detector #18.
+        SettingDef {
+            key: "dev.water_held_rows",
+            category: "Developer",
+            label: "Detectors: water held back (rows)",
+            help: "Detector #18 warns (and the game files an auto-report) when this many rows of your body have had water against one side and open space against the other for half a second: you're holding water back like a wall, which water should never do (it flows through you).",
+            default: Value::Int(8),
+            range: Some((1.0, 22.0)),
+            choices: &[],
+            risk: Some(
+                "Low values: a wave lapping at one side while you stand at the shore can warn (false alarms).",
+            ),
+        },
+    ]
+}
+
+/// I-0161 run 2 S1 (plan G-0058): detectors #21 "stopped by grains" and #22 "pinned under grains"
+/// (#19 is room cargo's). Appended last, so older settings files still load.
+fn i0161_s1_defs() -> Vec<SettingDef> {
+    vec![
+        SettingDef {
+            key: "dev.grains_stop_ticks",
+            category: "Developer",
+            label: "Detectors: sand stop (ticks)",
+            help: "Detector #21 warns (and the game files an auto-report) when a body faster than the plough speed, with only loose sand, gravel or crumbs in its path, keeps no more than the share below of its speed over this many ticks: loose grains acting like rock, which they never should.",
+            default: Value::Int(3),
+            range: Some((1.0, 30.0)),
+            choices: &[],
+            risk: Some(
+                "Long windows: a ship that ploughs a big heap and then hits rock behind it can warn.",
+            ),
+        },
+        SettingDef {
+            key: "dev.grains_stop_keep_pct",
+            category: "Developer",
+            label: "Detectors: sand stop (% kept)",
+            help: "Detector #21's line: a body that keeps this share of its speed or less (10% = it lost 90% or more) over the window above counts as stopped by the grains.",
+            default: Value::Float(10.0),
+            range: Some((1.0, 90.0)),
+            choices: &[],
+            risk: Some(
+                "High values: an ordinary hard plough through a big heap can warn (false alarms).",
+            ),
+        },
+        SettingDef {
+            key: "dev.pinned_ticks",
+            category: "Developer",
+            label: "Detectors: sand pin (ticks)",
+            help: "Detector #22 warns (and the game files an auto-report) when the ship you ride, its engine burning, has loose grains on its roof and hasn't moved (see the next setting) for this many ticks: grains holding a ship down, which they never should.",
+            default: Value::Int(60),
+            range: Some((10.0, 600.0)),
+            choices: &[],
+            risk: Some(
+                "Short windows: a ship resting on the ground with sand on its roof while you rev it can warn.",
+            ),
+        },
+        SettingDef {
+            key: "dev.pinned_move_px",
+            category: "Developer",
+            label: "Detectors: sand pin (px)",
+            help: "Detector #22: moving less than this many pixels over its window counts as not moving.",
+            default: Value::Float(1.0),
+            range: Some((0.1, 32.0)),
+            choices: &[],
+            risk: Some("High values: a ship slowly lifting a heavy pile can warn."),
+        },
+        SettingDef {
+            key: "dev.pinned_grains_px",
+            category: "Developer",
+            label: "Detectors: sand pin (grains)",
+            help: "Detector #22: how many loose grains in the block row on the ship's roof count (fewer is dust).",
+            default: Value::Int(16),
+            range: Some((1.0, 512.0)),
+            choices: &[],
+            risk: Some("Low values: a ship parked in a sandstorm with its engine on can warn."),
+        },
+    ]
+}
+
+/// I-0161 run 2 S2 (plan G-0058): detectors #33 "stopped by settled debris" and #34 "bodies keep rattling". Appended
+/// last, so older settings files still load.
+fn i0161_s2_defs() -> Vec<SettingDef> {
+    vec![
+        SettingDef {
+            key: "dev.settled_stop_keep_pct",
+            category: "Developer",
+            label: "Detectors: debris stop (% kept)",
+            help: "Detector #33 warns (and the game files an auto-report) when a body faster than the knock speed runs into small settled debris and keeps this share of its speed or less (10% = it lost 90% or more): it should have knocked the debris loose.",
+            default: Value::Float(10.0),
+            range: Some((1.0, 90.0)),
+            choices: &[],
+            risk: Some(
+                "High values: a light block glancing off settled debris can warn (false alarms).",
+            ),
+        },
+        SettingDef {
+            key: "dev.rattle_ticks",
+            category: "Developer",
+            label: "Detectors: rattling (ticks)",
+            help: "Detector #34 warns (and the game files an auto-report) when loose pieces, ships or crates bounce off each other on every tick for this long (60 ticks = 1 second): something that should lie still keeps rattling.",
+            default: Value::Int(600),
+            range: Some((60.0, 6000.0)),
+            choices: &[],
+            risk: Some("Short windows: a long rockfall can warn."),
+        },
+    ]
+}
+
+/// I-0161 run 2 S3 (plan G-0058): detector #30 "bounced off water". Appended last, so older settings files still load.
+fn i0161_s3_defs() -> Vec<SettingDef> {
+    vec![
+        SettingDef {
+            key: "dev.water_bounce_ticks",
+            category: "Developer",
+            label: "Detectors: water bounce (ticks)",
+            help: "Detector #30 warns (and the game files an auto-report) when a body that hit water faster than the meet speed, with nothing but water near it, is going back the way it came this many ticks later: water throwing things back like a wall, which it never should.",
+            default: Value::Int(3),
+            range: Some((1.0, 30.0)),
+            choices: &[],
+            risk: Some(
+                "Long windows: a light, hollow boat pushed deep under really does come back up fast and can warn (false alarms).",
+            ),
+        },
+        SettingDef {
+            key: "dev.water_bounce_pct",
+            category: "Developer",
+            label: "Detectors: water bounce (% back)",
+            help: "Detector #30's line: going back at this share of the speed it hit the water with, or more, counts as bouncing off it.",
+            default: Value::Float(30.0),
+            range: Some((5.0, 100.0)),
+            choices: &[],
+            risk: Some("Low values: ordinary bobbing after a dive can warn (false alarms)."),
+        },
+    ]
 }
 
 /// Gravity everywhere S2 (G-0049): detector #12's window follows gravity. Appended last, so older settings files

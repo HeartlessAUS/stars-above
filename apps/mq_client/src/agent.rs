@@ -96,7 +96,8 @@ impl AgentRun {
         let scenarios = folder("scenarios", fallback_root);
         let session = match launch {
             crate::net_window::Launch::Join(addr) => {
-                Session::join_udp(scenarios, crate::net_window::build_name(), *addr)?
+                let me = crate::net_window::person_key();
+                Session::join_udp(scenarios, crate::net_window::build_name(), me, *addr)?
             }
             _ => sa_harness::start_session(&script, &scenarios)?,
         };

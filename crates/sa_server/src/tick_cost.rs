@@ -45,10 +45,17 @@ pub enum TickPart {
     Waves,
     /// News into every outbox (`clients.rs`).
     News,
+    /// Plan G-0045 slice 5: the room finder (rooms by shape for bodies that aren't ships, `floating/body_rooms.rs`).
+    /// Appended last; in the tick it runs between `Players` and `FloatBefore`.
+    Rooms,
+    /// Fix run 16 (E-0080): a settle's leftover pixels (clashes) joining the flying particles, each from the
+    /// nearest free cell (`particle_search.rs`). Appended last; in the tick it runs right after `Settle` (it was
+    /// part of it: the 30 ms wet-settle tick was this).
+    SettleDrops,
 }
 
 /// How many parts there are.
-pub const PARTS: usize = 12;
+pub const PARTS: usize = 14;
 
 impl TickPart {
     /// Every part, in tick order.
@@ -65,6 +72,8 @@ impl TickPart {
         TickPart::BreakOff,
         TickPart::Waves,
         TickPart::News,
+        TickPart::Rooms,
+        TickPart::SettleDrops,
     ];
 
     /// A short name for logs and the speed CSV (no spaces or commas).
@@ -82,6 +91,8 @@ impl TickPart {
             TickPart::BreakOff => "break_off",
             TickPart::Waves => "waves",
             TickPart::News => "news",
+            TickPart::Rooms => "rooms",
+            TickPart::SettleDrops => "settle_drops",
         }
     }
 }

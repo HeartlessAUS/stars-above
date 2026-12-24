@@ -1,7 +1,8 @@
 //! # The host's end of the link: who is connected, and their messages in and out (M7, G-0017)
 //!
 //! **What it's for.** The host's game window runs the real server. [`NetHost`] sits between that server and renet:
-//! - it turns each renet connection into a **player id** (the host is 0; guests get 1, 2…, the lowest free one);
+//! - it turns each renet connection into a **player id** (the host is 0; a guest gets the number that is theirs in
+//!   this world for good, HS-0: `sa_net` `people.rs`; the list is the world's, lent through [`NetHost::people`]);
 //! - it reads the first message, `Hello`, and **refuses a different build** with `Bye("a different build: …")`
 //!   (two different builds would decode each other's bytes wrongly), or a full game;
 //! - it **overwrites the player id** in every `Input` with the connection's own, so a guest can only ever move its
@@ -9,7 +10,8 @@
 //! - it turns messages into bytes and back (`sa_net::codec`) and hands the session plain [`HostEvent`]s.
 //!
 //! It never decides what to send: the session asks the server's outbox for each guest's messages (inside the byte
-//! budget, checking [`NetHost::can_send`] first) and passes them to [`NetHost::send`], then [`NetHost::flush`].
+//! budget, telling it the bytes the link can still take, [`NetHost::room`]) and passes them to [`NetHost::send`],
+//! then [`NetHost::flush`].
 //!
 //! **Transports.** renet itself only turns messages into packets. Packets move by memory (`memory.rs`: the
 //! harness's two clients in one process, exactly repeatable) or over UDP on 127.0.0.1 (`udp.rs`, renet_netcode,
@@ -19,7 +21,9 @@ use crate::config::{FAST, WORLD, channel_id, connection_config};
 use crate::inputs::InputMerge;
 use crate::udp::{self, HostUdp};
 use renet::{ClientId, RenetServer, ServerEvent};
-use sa_net::{Channel, ClientMsg, PROTOCOL_VERSION, PlayerId, ServerMsg, codec};
+use sa_net::{
+    Channel, ClientMsg, PROTOCOL_VERSION, People, PersonKey, PlayerId, Room, ServerMsg, codec,
+};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::net::{SocketAddr, UdpSocket};
 use std::time::Duration;
@@ -77,6 +81,12 @@ pub struct NetHost {
     fresh_inputs: BTreeMap<PlayerId, sa_net::PlayerInput>,
     /// The UDP socket (None = in memory).
     udp: Option<HostUdp>,
+    /// HS-0: whose player number is whose. The list belongs to the world: whoever holds both swaps the world's in before
+    /// [`NetHost::update`] and back after it, so there is only ever one.
+    pub people: People,
+    /// The key each accepted connection said, for giving everyone their number in another world
+    /// ([`NetHost::renumber`]).
+    keys: BTreeMap<ClientId, PersonKey>,
 }
 
 impl NetHost {
@@ -97,6 +107,8 @@ impl NetHost {
             inputs: InputMerge::default(),
             fresh_inputs: BTreeMap::new(),
             udp: None,
+            people: People::default(),
+            keys: BTreeMap::new(),
         }
     }
 
@@ -230,8 +242,16 @@ impl NetHost {
         v
     }
 
-    /// Can `player`'s link take a message of `bytes` on `channel` now? (The outbox asks before anything reaches renet:
-    /// a reliable channel over its limit disconnects the guest.)
+    /// How many bytes `player`'s link can still take on each lane (HS-0). Read once a tick and handed to the outbox, so
+    /// nothing goes over: a reliable channel over its limit disconnects the guest. A player who isn't here: none.
+    pub fn room(&self, player: PlayerId) -> Room {
+        self.client_of(player).map_or(Room::default(), |id| Room {
+            world: self.server.channel_available_memory(id, WORLD),
+            fast: self.server.channel_available_memory(id, FAST),
+        })
+    }
+
+    /// Can `player`'s link take a message of `bytes` on `channel` now?
     pub fn can_send(&self, player: PlayerId, channel: Channel, bytes: usize) -> bool {
         self.client_of(player)
             .is_some_and(|id| self.server.can_send_message(id, channel_id(channel), bytes))
@@ -295,8 +315,13 @@ impl NetHost {
             return;
         }
         let Some(&player) = self.players.get(&id) else {
-            if let ClientMsg::Hello { build, protocol } = m {
-                self.hello(id, build, protocol);
+            if let ClientMsg::Hello {
+                build,
+                protocol,
+                person,
+            } = m
+            {
+                self.hello(id, build, protocol, person);
             }
             return; // anything before Hello is ignored
         };
@@ -331,7 +356,7 @@ impl NetHost {
     }
 
     /// A guest's `Hello`: the same build and protocol and room for one more → it joins; otherwise `Bye(why)`.
-    fn hello(&mut self, id: ClientId, build: String, protocol: u32) {
+    fn hello(&mut self, id: ClientId, build: String, protocol: u32, person: PersonKey) {
         if protocol != PROTOCOL_VERSION || build != self.build {
             let why = format!(
                 "a different build: the host is {} (protocol {PROTOCOL_VERSION}), you are {build} (protocol {protocol})",
@@ -348,11 +373,41 @@ impl NetHost {
             return;
         }
         let used: BTreeSet<PlayerId> = self.players.values().copied().collect();
-        let player = (1..).find(|p| !used.contains(p)).unwrap_or(1);
+        // HS-0: their own number if they've been here before, else one nobody has ever had.
+        let Some(player) = self.people.number_for(person, &used) else {
+            self.refuse(id, "this world has no player numbers left".into());
+            return;
+        };
         self.pending.remove(&id);
         self.players.insert(id, player);
+        self.keys.insert(id, person);
         self.inputs.forget(player); // a new guest counts its ticks from the start
         self.events.push_back(HostEvent::Joined(player));
+    }
+
+    /// Another world was loaded, and these guests stay: give each connection the number that is theirs in THAT world
+    /// (its list must be in [`NetHost::people`]). In the order they have now, so runs repeat exactly.
+    pub fn renumber(&mut self) {
+        let mut was: Vec<(PlayerId, ClientId)> =
+            self.players.iter().map(|(&c, &p)| (p, c)).collect();
+        was.sort_unstable();
+        self.players.clear();
+        self.fresh_inputs.clear(); // typed in the old world
+        let mut moved = Vec::new();
+        let sent = std::mem::take(&mut self.sent);
+        for (old, id) in was {
+            let used: BTreeSet<PlayerId> = self.players.values().copied().collect();
+            let key = self.keys.get(&id).copied().unwrap_or(0);
+            match self.people.number_for(key, &used) {
+                Some(new) => {
+                    self.players.insert(id, new);
+                    self.sent.insert(new, sent.get(&old).copied().unwrap_or(0));
+                    moved.push((old, new));
+                }
+                None => self.refuse(id, "this world has no player numbers left".into()),
+            }
+        }
+        self.inputs.renumber(&moved);
     }
 
     /// Send `Bye(reason)` now and disconnect on a later update (so the goodbye goes out first). A player who had
@@ -387,6 +442,7 @@ impl NetHost {
     fn forget(&mut self, id: ClientId) {
         self.pending.remove(&id);
         self.closing.remove(&id);
+        self.keys.remove(&id);
         if let Some(p) = self.players.remove(&id) {
             self.inputs.forget(p);
             self.events.push_back(HostEvent::Left(p));

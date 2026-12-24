@@ -30,6 +30,9 @@
         Mark("sunk"),
         Wait(1200),
         Check(WaterAboveSeaPeakAtLeast(min: 50)),
+        // Fix run 14: the pillar is HELD, not a splash: 56 px stood for 30 ticks in a row (measured), so the held
+        // `WaterAboveSeaPeak(max: 23)` that report scripts now use still catches it.
+        Check(WaterAboveSeaPeakAtLeast(min: 40, held_ticks: 30)),
         Check(WaterTotal),
         Check(MaterialTotal),
     ],

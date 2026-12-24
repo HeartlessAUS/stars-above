@@ -20,6 +20,9 @@
 //! - A body whose regions may be stale (a chunk of it, or next to it, still waits for a rescan) waits too.
 //! - A body levels on a tick when either end of the move is in a chunk the simulation steps this tick (M0's zone: far
 //!   bodies level at the far-chunk rate).
+//! - E-0099: a far body that was due on its far tick but had to wait (stale numbers: on a far tick the whole sea moves
+//!   at once, more chunks than the rescan cap) levels on the first later tick its numbers are fresh (`Sim::level_owed`).
+//!   Before, both rules fell on the same ticks and a moving sea far from every player never levelled.
 //! - Both ends wake the pixel simulation and join the tick's changed chunks (so clients see the move).
 //! - Whole numbers only: the rate is an integer square root, the choice of pixels a hash of the tick, so runs repeat.
 //!
@@ -84,18 +87,37 @@ pub fn level(
         width,
     };
     let waiting = bodies.waiting_bodies();
+    // E-0099: a far chunk's debt is decided afresh whenever it steps (see `Sim::level_owed`).
+    let owed_before = std::mem::take(&mut sim.level_owed);
+    sim.level_owed = owed_before
+        .into_iter()
+        .filter(|&i| !sim.steps_now(i))
+        .collect();
     let mut left = rules.level_max_per_tick.max(0) as usize;
     for (id, info) in bodies.infos() {
         if left == 0 {
             break;
         }
-        if waiting.contains(id) || !info.total.open() {
+        if !info.total.open() {
             continue;
+        }
+        let ends = cx.end_chunks(sim, info);
+        let now = ends.iter().flatten().any(|&i| sim.steps_now(i));
+        if waiting.contains(id) {
+            if now {
+                // E-0099: due now but its numbers are stale: owe it a level on the first tick they're fresh.
+                sim.level_owed.extend(ends.iter().flatten());
+            }
+            continue;
+        }
+        let owed = ends.iter().flatten().any(|i| sim.level_owed.contains(i));
+        for i in ends.iter().flatten() {
+            sim.level_owed.remove(i); // fresh now: the debt (if any) is paid by this look
         }
         let Some(rate) = cx.rate(info.total.top_y, info.total.low_y) else {
             continue;
         };
-        if !cx.ends_step_now(sim, info) {
+        if !now && !owed {
             continue;
         }
         let rate = rate.min(left);
@@ -164,13 +186,12 @@ impl Ctx<'_> {
         Some(rate.clamp(1, self.rules.level_max_per_body.max(1)) as usize)
     }
 
-    /// Is either end of this body's move (its top region's chunk, its low spot's chunk) stepping this tick?
-    fn ends_step_now(&self, sim: &Sim, info: &super::Body) -> bool {
+    /// The chunks (keys, as [`Sim::steps_now`] takes them) of this body's two ends: its top region's surface spot and
+    /// its low region's open spot. None for an end outside the world.
+    fn end_chunks(&self, sim: &Sim, info: &super::Body) -> [Option<usize>; 2] {
         let low_at = self.bodies.region(info.total.low_key).summary.low_at;
         let top_at = self.bodies.region(info.total.top_key).summary.top_at;
-        [top_at, low_at]
-            .iter()
-            .any(|&(x, y)| sim.index_of_pixel(x, y).is_some_and(|i| sim.steps_now(i)))
+        [top_at, low_at].map(|(x, y)| sim.index_of_pixel(x, y))
     }
 
     /// Is row y on a player's own rows (their box's rows, `level_keep_away_px` above and below it), anywhere on the
@@ -410,6 +431,82 @@ mod tests {
     #[test]
     fn a_u_bend_across_the_seam_levels() {
         levels_u_bend(-100); // the left arm sits at x 196..206 of the 256-px strip, the tunnel crosses x = 0
+    }
+
+    /// E-0099 (fail-first): a U-bend FAR from the only player (zone centred 16 chunks away, far chunks every 4th tick)
+    /// whose chunk changes on every far tick by more than the rescan budget can take that tick (emulated: a stone pixel
+    /// in its chunk flips to dirt and back on each far tick, and that tick's rescan has no budget left, as when the
+    /// whole harbour sea moves at once: 24 rescanned, 7 still waiting). Its numbers are stale on exactly the ticks its
+    /// ends step, and fresh only on ticks they don't, so before the fix it never levelled (0 px in 600 ticks). Now it
+    /// levels a tick late, at the far rate. `near` is the control: the same U-bend with the player beside it.
+    fn far_u_bend_moved(near: bool) -> (usize, i64) {
+        let mut w = World::new_filled(
+            WorldSize {
+                chunks_x: 32,
+                chunks_y: 2,
+            },
+            0,
+            Material::Stone,
+        );
+        fill(&mut w, 40, 10, 50, 120, 0);
+        fill(&mut w, 150, 10, 160, 120, 0);
+        fill(&mut w, 50, 110, 150, 120, WATER);
+        fill(&mut w, 40, 30, 50, 120, WATER);
+        fill(&mut w, 150, 100, 160, 120, WATER);
+        let start = count(&w, 0, 0, 256, 128, |c| c == WATER);
+        let table = MaterialTable::builtin();
+        let rules = WaterRules::spike1();
+        let mut sim = Sim::new(w.size());
+        sim.wake_rect(0, 0, 256, 128);
+        let mut bodies = Bodies::water(&w, &table);
+        let centre = if near { (1, 1) } else { (16, 1) };
+        let mut moved = 0;
+        for tick in 1..=600u64 {
+            let far_due = tick.is_multiple_of(4);
+            sim.set_zone(Some(crate::Zone {
+                centres: vec![centre],
+                radius: 2,
+                far_due,
+            }));
+            sim.step(&mut w, &table, &SimTuning::default(), &[], tick);
+            if far_due {
+                let flip = if w.get_cell(60, 60) == STONE {
+                    Material::Dirt
+                } else {
+                    Material::Stone
+                };
+                w.set(60, 60, flip); // the far tick's change in the body's chunk (not water: the body is the same)
+            }
+            bodies.note_changes(&w, tick);
+            let cap = if far_due { 0 } else { rules.rescans_per_tick };
+            bodies.rescan(&w, cap, tick);
+            moved += level(&mut sim, &mut w, &bodies, &rules, 1024, &[], tick).moved;
+        }
+        assert_eq!(
+            count(&w, 0, 0, 256, 128, |c| c == WATER),
+            start,
+            "nothing made or lost"
+        );
+        let gap = water_in(&w, 150, 160).unwrap() - water_in(&w, 40, 50).unwrap();
+        (moved, gap)
+    }
+
+    #[test]
+    fn a_far_u_bend_whose_rescans_wait_on_far_ticks_still_levels() {
+        let (moved_near, gap_near) = far_u_bend_moved(true);
+        assert!(
+            moved_near > 0 && gap_near <= 2,
+            "near: {moved_near} px moved, arms {gap_near} px apart"
+        );
+        let (moved, gap) = far_u_bend_moved(false);
+        assert!(
+            moved > 0,
+            "far: the leveller moved {moved} px in 600 ticks (arms {gap} px apart)"
+        );
+        assert!(
+            gap <= 2,
+            "far: the arms end {gap} px apart ({moved} px moved)"
+        );
     }
 
     /// Three tanks of different widths joined at the bottom, only the first filled: all end within 2 px.

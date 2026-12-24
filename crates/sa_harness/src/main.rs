@@ -40,16 +40,33 @@
 //! `--body-model today` (plan G-0045, one kind of body) runs every script on the old "ships only" rules for rooms,
 //! walking aboard and digging (`body_model_flag.rs`).
 //!
+//! `--cargo-model today` (plan G-0056, room cargo) runs every script with grains bouncing off rooms' openings, as
+//! before room cargo (`cargo_model_flag.rs`): every older script must print main's exact fingerprint with it.
+//! `--loose-rules today` (I-0161 run 2, plan G-0058) runs every script with bodies meeting grains (and, as later slices
+//! land, debris and water) exactly as before run 2 (`loose_rules_flag.rs`).
+//!
+//! `--wind off` (Spike 1 M4) runs every script with no wind at all (`wind_flag.rs`): scripts start calm, and calm must be
+//! exactly the same game, so every script that doesn't ask for wind prints the same line with and without it.
+//!
 //! `--jobs <n|auto>` (speed-lab, 22 Dec 2026): how many scripts run at the same time when there is more than one
 //! (`side_by_side.rs`). Default `auto` = half the PC's processor threads, at most 16; `--jobs 1` is the old
 //! one-after-another run. The environment variable `SA_HARNESS_JOBS` sets it too (the flag wins). The printed
 //! results stay in name order and the fingerprints are the same either way. Scripts with a check that measures real
-//! time (`TIMING_CHECKS` in `lib.rs`: `TickBudget`) run alone before the others. `--cost` and `--record` always run
+//! time (`TIMING_CHECKS` in `lib.rs`: `TickBudget`) run alone before the others, so the `TIMING` lines they print are
+//! fair numbers. `--cost` and `--record` always run
 //! one after another: `--cost` prints real tick times, which neighbours would slow, and `--record` replays each
 //! script after it.
+//!
+//! `--perf` (fix run 20, `perf.rs`): the run where real-time budgets pass or fail. Everywhere else a `TickBudget` is
+//! measured and printed (`TIMING <script>: …`), never failed, because a busy PC can break it.
 
 mod body_model_flag;
+mod cargo_model_flag; // plan G-0056: `--cargo-model today`
 mod gravity_flags;
+// I-0161 run 2 (plan G-0058): `--loose-rules today` puts every run 2 rule back to today (`loose_rules_flag.rs`).
+mod loose_rules_flag;
+mod perf; // fix run 20: `--perf`, where real-time budgets pass or fail
+mod wind_flag; // Spike 1 M4: `--wind off`
 
 use sa_harness::{Report, Step, list, run_headless_with, run_replay};
 use sa_net::{DebugCmd, FloatingCmd, FloatingModel, WaterCmd, WaterModel};
@@ -108,6 +125,15 @@ fn main() -> ExitCode {
         first.push(gravity_flags::gravity_step(g));
     }
     let suffix = gravity.map(gravity_flags::line_suffix).unwrap_or_default();
+    // Fix run 20: `--perf` judges the real-time checks (alone, or in the scripts named) and nothing else.
+    if args.iter().any(|a| a == "--perf") {
+        let mut names = script_names(&args);
+        if names.is_empty() {
+            names = list(scripts);
+            names.retain(|name| measures_real_time(scripts, name));
+        }
+        return perf::perf_main(scripts, scenarios, &names, &first, &suffix);
+    }
     let names = if args.iter().any(|a| a == "--all") {
         list(scripts)
     } else {
@@ -115,7 +141,7 @@ fn main() -> ExitCode {
     };
     if names.is_empty() {
         eprintln!(
-            "Usage: cargo run -p sa_harness -- <script name> | --all  [--water-model spike0|spike1] [--floating-model spike0|spike1] [--first '<step>'] [--record [--verify-replay]] [--cost] [--gravity <g> | --gravity-sweep <g>,<g>…] [--jobs <n|auto>]  |  --replay <folder or .rec>   (run in the project folder)"
+            "Usage: cargo run -p sa_harness -- <script name> | --all  [--water-model spike0|spike1] [--floating-model spike0|spike1] [--first '<step>'] [--record [--verify-replay]] [--cost] [--gravity <g> | --gravity-sweep <g>,<g>…] [--jobs <n|auto>]  |  --perf [<script name>]  |  --replay <folder or .rec>   (run in the project folder)"
         );
         return ExitCode::from(2);
     }
@@ -191,13 +217,15 @@ fn report_text(name: &str, report: &Report, suffix: &str) -> (String, bool) {
     if !report.passed || !report.ok() {
         lines.extend(report.log.iter().map(|line| format!("    {line}")));
     }
-    // Fix run 13's timing rule: still a FAIL, but say plainly when only a real-time check failed, because a busy
-    // PC (other builds compiling) can cause it. The rule: rerun such a script alone before believing it.
-    if !report.ok() && report.ok_apart_from_timing() {
-        lines.push(format!(
-            "    TIMING only: {} (a check that reads the PC's clock; rerun it alone, `sa_harness -- {name}`, before believing it)",
-            report.timing_failures().join("; ")
-        ));
+    // Fix run 20: what the real-time checks measured. Only `--perf` judges them (there a broken budget is already a
+    // FAIL above); here a slow tick may be another build's doing, so it is said, not failed.
+    for t in &report.timing {
+        let over = if t.ok {
+            ""
+        } else {
+            " | OVER BUDGET: `sa_harness -- --perf` judges it, with nothing else running"
+        };
+        lines.push(format!("TIMING {name}: {}{over}", t.what));
     }
     lines.push(match report.save(Path::new("target/agent/reports"), name) {
         Ok(p) => format!("    report: {}", p.display()),
@@ -233,8 +261,8 @@ fn run_one(scripts: &Path, scenarios: &Path, name: &str, first: &[Step], suffix:
 }
 
 /// Does this script measure real time (a check in `TIMING_CHECKS`, today `TickBudget`)? Then it must not share the
-/// processor with other scripts: they would slow its ticks and fail it for no reason. A script that can't be read
-/// says no (its error shows up when it runs). The gravity sweep asks this too.
+/// processor with other scripts: they would slow its ticks and spoil its numbers. A script that can't be read
+/// says no (its error shows up when it runs). The gravity sweep and `--perf` ask this too.
 fn measures_real_time(scripts: &Path, name: &str) -> bool {
     sa_harness::load(scripts, name).is_ok_and(|script| {
         (script.steps.iter())
@@ -497,6 +525,9 @@ fn script_names(args: &[String]) -> Vec<String> {
             || a == "--gravity"
             || a == "--gravity-sweep"
             || a == body_model_flag::FLAG
+            || a == cargo_model_flag::FLAG
+            || a == loose_rules_flag::FLAG
+            || a == wind_flag::FLAG
             || a == "--jobs"
         {
             skip_next = true; // its value follows
@@ -524,6 +555,19 @@ fn first_steps(args: &[String]) -> Result<Vec<Step>, String> {
     }
     if let Some(step) = body_model_flag::body_model_step(args)? {
         steps.insert(0, step); // plan G-0045: the body model goes before any `--first` too
+    }
+    if let Some(step) = cargo_model_flag::cargo_model_step(args)? {
+        steps.insert(0, step); // plan G-0056: the cargo model goes before any `--first` too
+    }
+    // I-0161 run 2: the loose rules back to today, before any `--first` too (in the order the slices added them).
+    for (k, step) in loose_rules_flag::loose_rules_steps(args)?
+        .into_iter()
+        .enumerate()
+    {
+        steps.insert(k, step);
+    }
+    if let Some(step) = wind_flag::wind_step(args)? {
+        steps.insert(0, step); // Spike 1 M4: and so does the wind
     }
     if let Some(model) = floating_model(args)? {
         steps.insert(

@@ -1,0 +1,42 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- raft-ashore-stays-raft      (no window, PASS/FAIL)
+//
+// Spike 1 M4 slice 2b (Hearty: "a raft should stay a raft if it hits shore"). Fail-first: before, the raft aground and
+// the half boat turned into blocks as soon as they had lain still for a moment.
+#![enable(implicit_some)]
+(
+    title: "Five minutes ashore in a heavy storm, a raft is still a raft",
+    description: "Spike 1 M4 slice 2b: raft-ashore, 200 px/s blowing left: after five minutes the cabin raft aground in the shallows is the same body with the same 2,304 pixels and three rooms, lying still, and so is the half boat on the beach. The raft that drifted in is one too. The flat raft, which has no room, turns into blocks. Nothing made or lost, no detector fires.",
+    scenario: "raft-ashore",
+    steps: [
+        Debug(Set(key: "weather.change_s", value: Float(0.0))),
+        Debug(Set(key: "weather.heavy", value: Float(200.0))),
+        Debug(Set(key: "weather.force", value: Choice("HeavyStorm"))),
+        Mark("start"),
+        Wait(60),
+        Screenshot("one second"),
+        Check(BodyRooms(body: Piece(0), min: 3, max: 3)),
+        Check(BodyRooms(body: Piece(1), min: 1, max: 1)),
+        Wait(14340),
+        Check(BodyMovedX(body: Piece(3), min: -200, max: -20)),   // blown in from the deep
+        Mark("four minutes"),
+        Wait(3500),
+        Hold(Right),                                              // (for the picture: up to the half boat, into the wind)
+        Wait(100),
+        Release(Right),
+        Screenshot("five minutes"),
+        Check(BodyMovedX(body: Piece(0), min: -2, max: 2)),       // lying still
+        Check(BodyMovedX(body: Piece(1), min: -2, max: 2)),
+        Check(BodyIsPiece(body: Piece(0), piece: true)),
+        Check(BodyPixels(body: Piece(0), min: 2304, max: 2304)),
+        Check(BodyRooms(body: Piece(0), min: 3, max: 3)),
+        Check(BodyIsPiece(body: Piece(1), piece: true)),
+        Check(BodyPixels(body: Piece(1), min: 1536, max: 1536)),
+        Check(BodyIsPiece(body: Piece(2), piece: false)),         // no room: blocks, as before
+        Check(BodyIsPiece(body: Piece(3), piece: true)),
+        Check(FlightLogged("a closed room inside")),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+        Check(Suspicious(max: 0)),
+    ],
+)

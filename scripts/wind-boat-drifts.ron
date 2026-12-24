@@ -1,0 +1,33 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- wind-boat-drifts      (no window, PASS/FAIL)
+//
+// Spike 1 M4 slice 2: a storm sets the harbour boat adrift. In calm it lies still at the quay's end; blowing away from the
+// quay the storm pushes it out at a couple of px a second against the water's drag, and the water in its hold doesn't
+// start swinging to and fro (detector #27).
+#![enable(implicit_some)]
+(
+    title: "A storm blows the harbour boat away from its quay",
+    description: "Spike 1 M4 slice 2: harbour, 10 s of calm (the boat stays put), then 30 s of a storm of 160 px/s blowing left: the boat with 300 px of water in its hold drifts 8 to 80 px left, doesn't rattle or slosh about, and no water or material is made or lost.",
+    scenario: "harbour",
+    steps: [
+        Wait(2),
+        Debug(Floating(FillRoom(ship: 0, room: 2, px: 300))),
+        Wait(420),
+        Mark("calm"),
+        Wait(180),
+        Check(BodyMovedX(body: Ship, min: -1, max: 1)),
+        Check(WindLooks(max: 0)),                              // calm costs nothing
+        Debug(Set(key: "weather.change_s", value: Float(0.0))),
+        Debug(Set(key: "weather.storm", value: Float(160.0))),
+        Debug(Set(key: "weather.force", value: Choice("Storm"))),
+        Mark("storm"),
+        Wait(1800),
+        Check(BodyMovedX(body: Ship, min: -80, max: -8)),
+        Check(RoomSwings(max: 2)),
+        Check(RoomLeanPeak(min_deg: 0, max_deg: 20)),
+        Check(WindLooks(min: 1, max: 8)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+        Check(Suspicious(max: 0)),
+    ],
+)

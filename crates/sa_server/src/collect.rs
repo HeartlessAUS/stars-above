@@ -77,8 +77,9 @@ pub struct CrumbsTuning {
     pub rumble: bool,
     /// The furthest (px) one crumb moves sideways in one shake (2; 0 = none).
     pub rumble_px: u32,
-    /// How far (px) from the mining point crumbs are shaken (48, the default collect radius before the rumble:
-    /// about your mining reach).
+    /// How far (px) from the mining point crumbs are shaken (16: two blocks round the point, the block being mined and
+    /// the ones touching it). Fix run 15 (E-0082): 48 before (6 blocks), and Hearty saw crumbs on the grass 4 blocks
+    /// away shuffle; measured, 16 opens a cut just as well (crumbs-rumble-opens-cut: 91 of 105 px open either way).
     pub rumble_radius_px: f64,
     /// Ticks between shakes (4: 15 a second).
     pub rumble_every_ticks: u32,
@@ -94,7 +95,7 @@ impl Default for CrumbsTuning {
             collect_any: false,
             rumble: true,
             rumble_px: 2,
-            rumble_radius_px: 48.0,
+            rumble_radius_px: 16.0, // fix run 15 (E-0082): was 48
             rumble_every_ticks: 4,
         }
     }
@@ -137,6 +138,9 @@ pub struct CrumbStats {
     /// Mining points the rumble was handed for a player who wasn't mining on that tick (always 0; anything else is a
     /// bug that would keep crumbs jittering and chunks awake: detector #14 watches it). They are never shaken.
     pub rumble_strays: u64,
+    /// Fix run 15 (E-0082): the furthest (px, rounded up) a crumb the rumble moved was from the mining point, since
+    /// the start (F3, F9, the harness's `CrumbsRumbled(far: true)`): Hearty saw crumbs move 4 blocks away.
+    pub rumble_far_px: u64,
 }
 
 impl Default for CrumbStats {
@@ -156,6 +160,7 @@ impl Default for CrumbStats {
             rumble_looked: 0,
             rumble_moved: 0,
             rumble_strays: 0,
+            rumble_far_px: 0,
         }
     }
 }
@@ -281,6 +286,7 @@ impl Server {
             for (id, b) in boxes {
                 self.collect_round(id, b, &c);
             }
+            self.collect_cargo(); // room cargo slice 2: players aboard collect cargo crumbs too
         }
         self.crumbs.stats.pulling = self
             .crumbs
@@ -344,6 +350,20 @@ impl Server {
             self.dirty.insert(self.world.chunk_of(x, y));
             self.held_changes.push((x, y));
             crumbs.push((cell, x as f64 + 0.5, y as f64 + 0.5));
+        }
+        self.crumbs.hauls.push(Haul {
+            player: id,
+            start: self.tick,
+            crumbs,
+        });
+    }
+
+    /// Room cargo slice 2 (plan G-0056, `floating/room_cargo/take.rs`): start pulling `crumbs` (each its byte and
+    /// where it starts in the world), already taken out of a body's cargo, into player `id`, as one haul: from here
+    /// on they are exactly a ground haul (counted while they fly, banked in the tally and the `collected` line).
+    pub(crate) fn haul_into(&mut self, id: PlayerId, crumbs: Vec<(u8, f64, f64)>) {
+        if crumbs.is_empty() {
+            return;
         }
         self.crumbs.hauls.push(Haul {
             player: id,

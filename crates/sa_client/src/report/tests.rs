@@ -107,7 +107,12 @@ fn frontmatter_is_the_contract() {
 /// Two reports in the same second get different folders; the second gets `-2`.
 #[test]
 fn folders_never_collide() {
-    let base = temp("collide");
+    // A folder of its own per run (fix run 21, as `report/gather.rs` does): old runs' folders, or a second copy of the
+    // tests running in the same build folder, can't take its names.
+    let run = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let base = temp(&format!("collide-{}-{run}", std::process::id()));
     let time = ReportTime {
         year: 2001,
         month: 2,
@@ -126,6 +131,11 @@ fn folders_never_collide() {
             .ends_with("-auto-2")
             || a.file_name() != b.file_name()
     );
+    // Fix run 21: tidy up (both are empty). WHY: the time stamp above is the same on every run, so the folders used to
+    // pile up, and after about 50 runs in one build folder all 99 names were taken and the test failed.
+    std::fs::remove_dir(&a).unwrap();
+    std::fs::remove_dir(&b).unwrap();
+    let _ = std::fs::remove_dir(&base);
 }
 
 /// F9 within 10 s of an auto-report adds the words to it: under What happened and onto the summary.

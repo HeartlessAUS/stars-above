@@ -3,6 +3,7 @@
 //! walking aboard a ship; slice C: density and buoyancy; run 4: flooding; run 5a: digging and sinking.
 
 use super::{TuningRow, choice_row};
+use crate::meet::WaterMeet;
 use sa_net::{AboardFrame, DensityModel, FloatGravityModel, FloatingModel, JumpOff, SeatExit};
 
 /// The rows, in the order they appear.
@@ -15,7 +16,72 @@ pub(super) fn rows() -> Vec<TuningRow> {
     rows.extend(own_splash()); // run 6a (E-0026)
     rows.extend(back_walls()); // background walls part B (G-0039 step 12)
     rows.extend(gravity()); // gravity everywhere S1 (G-0049)
+    rows.extend(powder_ground()); // fix run 16 (E-0088)
+    rows.extend(rooms_meet_world()); // fix run 17 (E-0093..E-0097)
     rows
+}
+
+/// Fix run 17 (plan G-0057): water pouring through openings (`floating/pour.rs`), room water round loose bodies
+/// (`floating/room_space.rs`), the crate safety net (`ship/crates.rs`) and falling water beside bodies
+/// (`floating/waterline.rs`).
+fn rooms_meet_world() -> Vec<TuningRow> {
+    vec![
+        TuningRow::float("floating.pour_rate", 0.0, 1.0, |t| &mut t.floating.pour_rate)
+            .label("pour through openings (px/t) (!)")
+            .help("How fast water falls through a ship's opening, in pixels a tick for each pixel of the opening: into a room through an opening facing up (water poured onto a hatch falls in), and out of one facing down with air outside (an open floor in flight, an upside-down open hold). 1 = as fast as the water reaches it. A hatch under the sea still floods at the leak speed. 0 = water only leaks through openings, as before fix run 17.")
+            .risk("0: water poured onto an open hatch sits in it and only trickles in, nothing falls through a ship open top and bottom, and an upside-down open hold keeps its water for seconds"),
+        TuningRow::float("floating.pour_max_angle_deg", 0.0, 90.0, |t| &mut t.floating.pour_max_angle_deg)
+            .label("pour angle from down (deg) (!)")
+            .help("How far from straight down (or straight up) an opening may face, along the water's down, and still pour. 60 = a floor or a roof hole pours until the ship is tilted 60 degrees; a level ship's side doorway never pours (the leak levels it).")
+            .risk("near 90: a side doorway of a ship tilted only a little pours its room water out at full speed"),
+        TuningRow::switch("floating.room_water_fits_bodies", |t| &mut t.floating.room_water_fits_bodies)
+            .label("room water fits round bodies (!)")
+            .help("Water in a ship's room fills only the pixels no loose body (a crate, a stone chunk) covers, so a hold with a crate in it holds less and its water rises round the crate. Off: the water is laid out over the whole room and overlaps the bodies, as before fix run 17.")
+            .risk("off: a hold takes more water than fits beside the bodies in it, and the water is drawn over them"),
+        TuningRow::switch("floating.room_water_floats_bodies", |t| &mut t.floating.room_water_floats_bodies)
+            .label("bodies float in room water")
+            .help("A loose body in a ship's room water is held up by it like sea water (a planks crate floats, stone sinks) and slowed by it as it moves about the room; the ship carries the same push. Off: bodies feel no room water, as before fix run 17."),
+        TuningRow::switch("floating.crate_net_hull_only", |t| &mut t.floating.crate_net_hull_only)
+            .label("crate net: only through hull (!)")
+            .help("The crate safety net puts a crate back in its hold only when it was thrown out through the hull (a crash too fast for the physics to follow). A crate falling out through a hole or an open hatch is let go and stays a loose crate. Off: any crate whose middle leaves its ship is put back, as before fix run 17.")
+            .risk("off: a crate can never fall out of a holed ship: it is put back in the hold again and again"),
+        TuningRow::switch("floating.falling_water_lifts", |t| &mut t.floating.falling_water_lifts)
+            .label("falling water lifts bodies (!)")
+            .help("Does falling water beside a body (a stream, a column it flies through) hold it up and drag it like a pool? Off (default): only water that isn't falling does, so a ship crossing a thin falling column keeps its speed. On: as before fix run 17.")
+            .risk("on: a thin falling column reads as deep water beside a ship and takes over half its speed"),
+        // Ship tests S4: room water and cargo feel the ship's own acceleration (`floating/room_down.rs`).
+        TuningRow::float("floating.room_water_feels_thrust", 0.0, 1.0, |t| &mut t.floating.room_water_feels_thrust)
+            .label("room water feels thrust (x) (!)")
+            .help("How much of a ship's own speeding up and slowing down the water and the sand in its rooms feel: at 1 a ship flying upside down under thrust keeps them pressed to its floor, and braking hard throws them forward. 0 = they lie along the planet's pull and the ship's tilt only, as before.")
+            .risk("0: a ship thrusting upside down pours out water that should be pressed to its floor"),
+        TuningRow::float("floating.room_water_feel_min_g", 0.0, 2.0, |t| &mut t.floating.room_water_feel_min_g)
+            .label("room water ignores under (g) (!)")
+            .help("Pushes gentler than this (times the planet's gravity) don't move the water and sand in a ship's rooms, so they lie still in a boat bobbing at its mooring. Pushes count in full from twice this.")
+            .risk("near 0: every bob of a boat shifts its water, and guests are sent far more room-water news"),
+        TuningRow::switch("floating.spill_covered", |t| &mut t.floating.spill_covered)
+            .label("room water spills over edges (!)")
+            .help("When the water in a ship's room stands higher than the edge of an opening it runs out over that edge, whichever way the opening faces, if there's air outside. Off: only an opening facing down pours; the others leak slowly, as before.")
+            .risk("off: water thrown against an open hatch by a hard stop stays in"),
+        // I-0161 run 2 S3 (`meet.rs`): a fast body pays for the water it hits.
+        choice_row!("floating.water_meet", WaterMeet, floating.water_meet)
+            .label("fast bodies in water (!)")
+            .help("How water slows a body faster than the meet speed (a ship diving into the sea, a block dropped into a pool). Mass met: by the weight of the water it hits, so a heavy ship or stone block ploughs on through water that stops a light planks block. Today: by how much of it is under water only, the same for stone as for planks, as before. Slow things (floating, bobbing, drifting) are the same either way.")
+            .risk("today: a stone block stops as fast as a plank"),
+        TuningRow::float("floating.meet_speed", 0.0, 2_000.0, |t| &mut t.floating.meet_speed)
+            .label("meet speed (px/s) (!)")
+            .help("Faster than this, the plain water drag stops growing and a body pays for the weight of the water it hits instead. 120 is about a fall of one block. It follows gravity with the water drag (x the square root of g).")
+            .risk("under 60: a bobbing boat reaches it, and floating changes"),
+    ]
+}
+
+/// Fix run 16 (E-0088): what loose powder under a floating body counts as (`floating/buoyancy.rs` `holds_up`).
+fn powder_ground() -> Vec<TuningRow> {
+    vec![
+        TuningRow::int("floating.powder_ground_px", 0, 256, |t| &mut t.floating.powder_ground_px)
+            .label("powder holds up within (px) (!)")
+            .help("A floating body rests on loose sand or crumbs under it (and so may settle back into blocks) only if that powder itself rests on rock, the ground or another piece within this many pixels below it; a heap deeper than this counts as ground. Crumbs floating on the water under a raft you dug then hold nothing up. 0 = any powder holds it up, as before fix run 16.")
+            .risk("0: a dug raft resting on a crumb floating in the water settles into blocks in deep water and falls apart into loose grains"),
+    ]
 }
 
 /// How floating feels gravity (gravity everywhere S1, plan G-0049; `floating/tuning.rs` `push_factor`,
@@ -28,7 +94,7 @@ fn gravity() -> Vec<TuningRow> {
             .risk("arcade: heavy planets sink boats, and every plank above 1.43 g; on the Moon floating things ride high, almost out of the water"),
         TuningRow::switch("floating.drag_follows_gravity", |t| &mut t.floating.drag_follows_gravity)
             .label("water drag follows gravity")
-            .help("Water slows floating things in proportion to the square root of gravity, so a boat's bob dies away in the same number of bobs on every planet: lazy and long on the Moon, quick on a heavy world. Off: the drag tuned for Earth everywhere, so on the Moon a dropped boat sinks in and stops dead with no bob. Real model only (arcade's water acts as on Earth)."),
+            .help("Water slows floating things in proportion to the square root of gravity, so a boat's bob dies away in the same number of bobs on every planet: lazy and long on the Moon, quick on a heavy world. It also lets a floating thing fall asleep only once it is that much slower, so a Moon boat keeps bobbing instead of stopping after one bob. Off: the drag and the sleep speed tuned for Earth everywhere, so on the Moon a dropped boat sinks in and stops dead with no bob. Real model only (arcade's water acts as on Earth)."),
         TuningRow::switch("floating.slosh_follows_gravity", |t| &mut t.floating.slosh_follows_gravity)
             .label("slosh lag follows gravity")
             .help("Water inside a ship takes longer to run across a tilting room on a light planet and less long on a heavy one (the lag above times 1 over the square root of gravity: 0.75 s on the Moon, 0.19 s at 2.5 g). Off: the same lag on every planet."),
@@ -278,5 +344,45 @@ fn aboard() -> Vec<TuningRow> {
         })
         .label("put on deck: the side facing up")
         .help("The test bench's \"put on deck\" stands you on whichever side of the ship faces up in the world: the keel of a capsized boat, a side of one lying on it. Off (before fix run 11): always on the ship's own roof, which on a capsized boat is underneath it."),
+        // Fix run 15 (E-0084): crumbs a bobbing ship carries into your body are pushed out, not climbed (append only).
+        TuningRow::switch("floating.aboard.push_crumbs", |t| {
+            &mut t.floating.aboard.push_crumbs
+        })
+        .label("aboard: push crumbs off you")
+        .help("Crumbs lie in the world, not on the ship, so a bobbing ship carries your body into the crumbs resting on your head or against you. On: those crumbs are pushed out of your body (up their column, lifting a heap on your head, or beside you). Off (before fix run 15): you were lifted up through them, a whole body height, to stand on a thin column of crumbs.")
+        .risk("off: digging beside your head on a deck lifts you up on a column of crumbs"),
+        TuningRow::int("floating.aboard.crumbs_lift_px", 0, 22, |t| {
+            &mut t.floating.aboard.crumbs_lift_px
+        })
+        .label("aboard: crumb layer (px)")
+        .help("Crumbs this close above your feet stay put and lift you onto them, as a thin layer of crumbs on the ground does. Higher ones are pushed out of your body. 22 (your height) = every crumb lifts you, as before fix run 15.")
+        .risk("over 8: crumbs against your legs lift you up onto them"),
+        TuningRow::int("floating.aboard.crumb_push_px", 1, 128, |t| {
+            &mut t.floating.aboard.crumb_push_px
+        })
+        .label("aboard: crumb push reach (px)")
+        .help("How far a crumb may be pushed out of your body: up its own column past the crumbs above it, or beside you on its own row. If there's no room that close it stays, and you're lifted out of it as before."),
+        TuningRow::switch("floating.aboard.unstick_not_into_hull", |t| {
+            &mut t.floating.aboard.unstick_not_into_hull
+        })
+        .label("aboard: lift stops at roof")
+        .help("Standing on a ship, being lifted out of crumbs or sand stops before your head would go into the ship itself (a cabin roof over you). Off (before fix run 15): the lift pushed your head into the roof, and the next moment you were thrown up through it onto the roof.")
+        .risk("off: crumbs at your feet under a cabin roof can throw you up through the roof"),
+        TuningRow::switch("floating.aboard.push_sand", |t| &mut t.floating.aboard.push_sand)
+            .label("aboard: push sand off you too")
+            .help("With \"push crumbs off you\" on, the world's sand and gravel that a moving ship carries into your body are pushed out the same way (up their column or beside you). Off: only crumbs; sand and gravel lift you up through them, 3 px a moment, onto the heap.")
+            .risk("off: a ship drifting into a sand heap lifts you up onto it"),
+        TuningRow::switch("floating.aboard.push_crumbs_into_water", |t| {
+            &mut t.floating.aboard.push_crumbs_into_water
+        })
+        .label("aboard: crumbs into water")
+        .help("Under water there's no air beside you, so crumbs (and sand) pushed off you swap places with the water instead; your body then pushes that water back out. Off: crumbs are pushed only into air, so a heap on your head under water stays and you're lifted up through it.")
+        .risk("off: coming aboard a sunk ship under a crumb heap lifts you up through it"),
+        TuningRow::switch("floating.aboard.lift_headroom", |t| {
+            &mut t.floating.aboard.lift_headroom
+        })
+        .label("aboard: lift clears headroom")
+        .help("Standing on a ship under a heap of crumbs or sand, grains landing under your feet lift you by their own height, and the heap on your head is moved up by as much first. Off: your head hit the heap, so every grain underfoot lifted you 3 px, up into it.")
+        .risk("off: standing under a pouring heap carries you up through it"),
     ]
 }

@@ -19,7 +19,7 @@
 //!
 //! **The rules it keeps** (Hearty: "strict rules, no file editing, no code editing"):
 //! - off unless the game is started with `--dumby <port>` (every other window and every harness script is untouched);
-//! - listens on 127.0.0.1 only, ports 7810-7819 (`channel.rs`); lines are only ever parsed into the menu;
+//! - listens on 127.0.0.1 only, ports 7810-7829 (`channel.rs`); lines are only ever parsed into the menu;
 //! - reports go only into `target/dumby/reports/<date>/` (`sandbox.rs`, checked before every write), capped per night;
 //! - with `--agent` (as the driver starts it) the window never saves the world and has its own settings file.
 //!
@@ -31,6 +31,7 @@
 mod action;
 mod channel;
 pub mod command;
+mod hull;
 pub mod sandbox;
 mod stuck;
 mod view;
@@ -64,12 +65,38 @@ pub fn label() -> String {
 
 /// `--dumby <port>` or `--dumby=<port>`.
 fn port_from_args() -> Option<String> {
+    flag_value("--dumby")
+}
+
+/// Stage 1b: `--dumby-night YYYY-MM-DD`, the night this window's reports belong to (the driver passes the night's
+/// START date, so a night that runs over midnight keeps one folder: `target/dumby/reports/<night>/`). None without
+/// the flag, or with anything that isn't a plain date (then the window uses today's date, as before).
+pub fn night_from_args() -> Option<String> {
+    flag_value("--dumby-night").filter(|d| is_plain_date(d))
+}
+
+/// "2026-12-22": four digits, a dash, two digits, a dash, two digits (nothing else can reach a folder name).
+fn is_plain_date(d: &str) -> bool {
+    let b = d.as_bytes();
+    b.len() == 10
+        && b.iter().enumerate().all(|(i, c)| {
+            if i == 4 || i == 7 {
+                *c == b'-'
+            } else {
+                c.is_ascii_digit()
+            }
+        })
+}
+
+/// The value after `name` on the command line (`name value` or `name=value`).
+fn flag_value(name: &str) -> Option<String> {
     let args: Vec<String> = std::env::args().collect();
+    let eq = format!("{name}=");
     args.iter().enumerate().find_map(|(i, a)| {
-        if a == "--dumby" {
+        if a == name {
             args.get(i + 1).cloned()
         } else {
-            a.strip_prefix("--dumby=").map(str::to_string)
+            a.strip_prefix(eq.as_str()).map(str::to_string)
         }
     })
 }
@@ -102,7 +129,19 @@ struct Dumby {
     started_s: f64,
     stuck: stuck::Stuck,
     max_ticks: u32,
+    /// Stage 1b: the hull pixel a running `dig_hull` digs (the body's id and the pixel in the body's own frame), and
+    /// the ships' dug-pixel count when it started (the reply says how many pixels came out).
+    hull: Option<(hull::Target, u64)>,
+    /// Stage 1b: no new action starts before this tick (`RELEASE_TICKS` after the last one ended), so every key is
+    /// let go between two actions, as a person's fingers would.
+    idle_until: u64,
 }
+
+/// Stage 1b: ticks with every key up between two actions. WHY: the bot's night of 22-23 Dec filed 18 auto-reports
+/// from detector #11 ("the place key's tool changed while it was held"): a `mine_back_at` ended and a `drop_block`
+/// began on the SAME tick, so the place key never went up and its tool changed under it (tick 8912-8913 in
+/// 2026-12-22-234741-auto). A person can't do that; it was Dumby's instant key swap, not the game's bug.
+const RELEASE_TICKS: u64 = 2;
 
 impl Dumby {
     /// Open the channel (or quit with the reason: a Dumby window nobody can drive is useless) and shrink the window.
@@ -132,22 +171,35 @@ impl Dumby {
             started_s: get_time(),
             stuck: stuck::Stuck::default(),
             max_ticks: g.settings.int("dev.dumby_max_action_ticks").clamp(60, 3600) as u32,
+            hull: None,
+            idle_until: 0,
         }
     }
 
     /// One frame: new lines, the running action (finished? reply), the next line, the stuck detector; Dumby's keys.
     fn frame(&mut self, g: &mut Game) -> PlayerInput {
         self.queue.extend(self.channel.poll());
-        let here = here(g);
+        let mut here = here(g);
+        here.hull_aim = self.hull_aim(g, &here);
         self.watch_stuck(g, &here);
         self.finish_report(g);
         if let Some(note) = self.running.as_ref().and_then(|r| r.finished(&here)) {
             let r = self.running.take().expect("checked above");
             let verb = r.cmd.verb();
+            let note = match self.hull.take() {
+                Some((t, dug_from)) => hull_note(
+                    &note,
+                    body_word(g, t.id),
+                    &t,
+                    g.session.ship_dig_stats().px.saturating_sub(dug_from),
+                ),
+                None => note,
+            };
             (g.report).note(here.tick, format!("dumby {verb} done: {note}"));
             self.reply_ok(g, verb, &note);
+            self.idle_until = here.tick + RELEASE_TICKS;
         }
-        while self.running.is_none() && !self.reporting {
+        while self.running.is_none() && !self.reporting && self.may_start(here.tick) {
             let Some(line) = self.queue.pop_front() else {
                 break;
             };
@@ -157,6 +209,15 @@ impl Dumby {
             Some(r) => r.input(&here),
             None => idle(&here),
         }
+    }
+
+    /// Stage 1b: may a new action start at `tick` (every key has been up for `RELEASE_TICKS`)? A wait further off than
+    /// that is stale (the world was loaded again and its ticks started from 0), so it no longer counts.
+    fn may_start(&mut self, tick: u64) -> bool {
+        if self.idle_until.saturating_sub(tick) > RELEASE_TICKS {
+            self.idle_until = 0;
+        }
+        tick >= self.idle_until
     }
 
     /// Start one line: parse it strictly, log it, and either run it at once (reset, view, label, report, quit) or
@@ -197,8 +258,60 @@ impl Dumby {
                 g.session.leave_game();
                 std::process::exit(0);
             }
+            Command::DigHull { ticks } => self.begin_dig_hull(g, ticks, here),
             cmd => self.running = Some(Running::start(cmd, here, self.max_ticks)),
         }
+    }
+
+    /// Stage 1b: `dig_hull`. Find the nearest boat hull pixel under the water within reach (`hull.rs`) and dig it for
+    /// the line's ticks or the `dev.dumby_dig_hull_ticks` setting. Nothing in reach: answer at once with where the
+    /// nearest hull is ("walk_to …"), without holding any key.
+    fn begin_dig_hull(&mut self, g: &mut Game, ticks: Option<u32>, here: &Here) {
+        let setting = g
+            .settings
+            .int("dev.dumby_dig_hull_ticks")
+            .clamp(1, self.max_ticks as i64) as u32;
+        match find_hull(g, here) {
+            Ok(t) => {
+                self.hull = Some((t, g.session.ship_dig_stats().px));
+                let cmd = Command::DigHull {
+                    ticks: Some(ticks.unwrap_or(setting)),
+                };
+                self.running = Some(Running::start(cmd, here, self.max_ticks));
+            }
+            Err(nearest) => {
+                let note = match nearest {
+                    Some(t) => {
+                        let x = action::wrap_delta(here.centre.0 + t.dx - here.start.0, here.width);
+                        format!(
+                            "nothing dug: no hull under the water within reach; the nearest is {} {} at dx {:+.0} dy {:+.0} (walk_to {:.0} first)",
+                            body_word(g, t.id),
+                            t.id,
+                            t.dx,
+                            t.dy,
+                            x
+                        )
+                    }
+                    None => {
+                        "nothing dug: no floating boat or raft with a hull under the water nearby"
+                            .to_string()
+                    }
+                };
+                (g.report).note(here.tick, format!("dumby dig_hull done: {note}"));
+                self.reply_ok(g, "dig_hull", &note);
+            }
+        }
+    }
+
+    /// Where the running dig_hull's pixel is this frame (px from the player's middle): it moves with its boat.
+    fn hull_aim(&self, g: &Game, here: &Here) -> Option<(f64, f64)> {
+        let (t, _) = self.hull.as_ref()?;
+        let p = g.session.pieces.get(&t.id)?;
+        let (wx, wy) = hull::to_world((p.pose.x, p.pose.y, p.pose.angle), t.local);
+        Some((
+            action::wrap_delta(wx - here.centre.0, here.width),
+            wy - here.centre.1,
+        ))
     }
 
     /// The reset button: the focus scenario again, fresh (the recorder starts again from the load; the detectors
@@ -213,6 +326,7 @@ impl Dumby {
         crate::gravity_flag::frame(&mut g.session);
         self.resets += 1;
         self.stuck.forget();
+        self.hull = None;
     }
 
     /// A report press that has been written (or refused) since the last frame: reply.
@@ -294,7 +408,60 @@ fn here(g: &Game) -> Here {
         width: g.session.world.size().width_px() as f64,
         tick: g.session.tick_count(),
         riding: g.session.me().riding.is_some(),
+        hull_aim: None, // filled by `Dumby::hull_aim` while a dig_hull runs
     }
+}
+
+/// Stage 1b: every floating body (a boat, a raft: anything the water holds up, plus any body with rooms) as
+/// `hull.rs` needs it, and its answer for the player at `here`.
+fn find_hull(g: &Game, here: &Here) -> Result<hull::Target, Option<hull::Target>> {
+    let s = &g.session;
+    let wet: Vec<(u32, Option<Vec<bool>>, f64)> = (s.pieces.values())
+        .filter_map(|p| {
+            let info = s.float_info(p.id)?;
+            let rooms = (s.ship_room_pixels(p.id))
+                .filter(|(w, h, _)| (*w, *h) == (p.w, p.h))
+                .map(|r| r.2);
+            (info.afloat || rooms.is_some()).then_some((p.id, rooms, info.waterline))
+        })
+        .collect();
+    let bodies: Vec<hull::Body> = (wet.iter())
+        .filter_map(|(id, rooms, waterline)| {
+            let p = s.pieces.get(id)?;
+            Some(hull::Body {
+                id: *id,
+                w: p.w,
+                h: p.h,
+                cells: &p.cells,
+                rooms: rooms.as_deref(),
+                pose: (p.pose.x, p.pose.y, p.pose.angle),
+                waterline: *waterline,
+            })
+        })
+        .collect();
+    hull::find(here.centre, &bodies, |d| action::wrap_delta(d, here.width))
+}
+
+/// "ship" for a body with rooms, else "piece" (the words the view's `near:` line uses).
+fn body_word(g: &Game, id: u32) -> &'static str {
+    if g.session.bodies_with_rooms().contains(&id) {
+        "ship"
+    } else {
+        "piece"
+    }
+}
+
+/// dig_hull's reply: where it dug ("ship 1's hull") and how many pixels came out of ships (0 = the hull didn't
+/// give; a raft isn't a ship, so its pixels aren't counted here).
+fn hull_note(held: &str, word: &str, t: &hull::Target, dug_px: u64) -> String {
+    format!(
+        "{held} at {word} {}'s hull (dx {:+.0} dy {:+.0}, {:.0} px under the waterline, room behind: {}); {dug_px} px dug out of ships",
+        t.id,
+        t.dx,
+        t.dy,
+        t.below,
+        if t.room_behind { "yes" } else { "no" }
+    )
 }
 
 /// No action running: no keys, aim at the player (so the cursor sits on them).
@@ -323,6 +490,21 @@ pub fn pointer(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_plain_date_names_the_night_folder() {
+        assert!(is_plain_date("2026-12-22"));
+        for bad in [
+            "2026-12-2",
+            "2026/12/22",
+            "../../etc!!",
+            "2026-12-22x",
+            "abcd-ef-gh",
+            "",
+        ] {
+            assert!(!is_plain_date(bad), "{bad}");
+        }
+    }
 
     /// Fix run 12 (item C): the pointer is Dumby's aim, put on screen the way it's given.
     #[test]

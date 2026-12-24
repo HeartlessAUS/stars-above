@@ -1,0 +1,42 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- ship-drop-water-through
+//
+// Idea I-0161 row 1c (Hearty's N-0052: "1 with hole in both top and bottom (falls through)"). Scenario ship-drops:
+// holes cut in the tiny ship's roof over its hold AND in the hold's floor, over the trench in the stone floor. You pour
+// 0.5 s of water (about 250 px) from about 175 px up. Hearty's rule: it falls straight through into the trench
+// (384 px of room), and the hold stays nearly empty.
+//
+// XFAIL (an M3 bug, the same cause as ship-drop-water-deck-hole): the room is solid to world water, so nothing reaches
+// the floor hole. Measured 23 Dec: 0 px in the trench, the hold's peak 6 px, 16 px standing in the roof hole.
+#![enable(implicit_some)]
+(
+    title: "Water poured through holes in a ship's roof and floor falls straight through",
+    description: "I-0161 row 1c: holes in the parked tiny ship's roof and in its hold's floor, over a trench; half a second of water poured from about 175 px up should fall through into the trench (at least 150 of the ~250 px) and leave the hold nearly empty. XFAIL: the room is solid to world water, so it never gets through.",
+    scenario: "ship-drops",
+    // Fix run 17 (E-0093, `floating/pour.rs`): PASS: 245 px fall in through the roof hole and out of the floor hole
+    // into the trench (0 left in the hold). `floating.pour_rate` 0 gives back the XFAIL (0 px in the trench).
+    steps: [
+        Wait(30),
+        Check(OnGround(true)),
+        Debug(Floating(OpenHole(ship: 0, bx: 4, by: 0))),     // the roof over the hold
+        Debug(Floating(OpenHole(ship: 0, bx: 5, by: 0))),
+        Debug(Floating(OpenHole(ship: 0, bx: 4, by: 4))),     // the hold's floor, over the trench
+        Debug(Floating(OpenHole(ship: 0, bx: 5, by: 4))),
+        Wait(10),                                             // the rooms see the new openings a few ticks later
+        Check(Openings(min: 1, max: 9999)),
+        Select("water"), PlaceTool(Pour), Debug(PourRate(600.0)),
+        AimStart(56, -215),
+        Mark("pour"),
+        Hold(Place), Wait(30), Release(Place),
+        Wait(300),
+        // The trench under the hold (px 48..64, 24 px deep): FAILS today: 0 px.
+        Check(CountAround(what: Material("water"), dx: 56, dy: 12, rx: 8, ry: 12, min: 150, max: 384, from: Start)),
+        Check(RoomWater(room: 2, min: 0, max: 40)),           // through, not kept
+        Check(RoomWaterPeak(room: 1, min: 0, max: 0)),
+        Check(PixelsTotal(material: "water", min: 200, max: 300)),
+        Check(WorldInBody(body: Ship, what: Material("water"), min: 0, max: 0)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+        Screenshot("water held over the hole"),
+    ],
+)

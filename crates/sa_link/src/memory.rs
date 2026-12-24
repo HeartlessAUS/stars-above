@@ -11,7 +11,8 @@
 use crate::{NetHost, NetJoin};
 
 impl NetHost {
-    /// A new guest connected in memory (no socket). It says `Hello` with `build` on its first update.
+    /// A new guest connected in memory (no socket). It says `Hello` with `build` on its first update. A stranger every
+    /// time unless the caller says whose window it is ([`NetJoin::as_person`], HS-0).
     pub fn add_memory_guest(&mut self, build: &str) -> NetJoin {
         let id = self.next_memory_id;
         self.next_memory_id += 1;

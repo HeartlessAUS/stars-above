@@ -557,6 +557,19 @@ impl ShipRooms {
     pub fn surface(&self, room: u16, count: u32, down: (i32, i32)) -> Option<i64> {
         surface_of(self.cells(room), count, down)
     }
+
+    /// Room cargo slice 3 (plan G-0056): for every picture pixel (row by row), is it a doorway pixel whose doorway
+    /// opens onto the outside (a cabin's side door, a door in a roof)? A doorway joining only rooms (a bulkhead's) is
+    /// false: a grain in it would sit in a pocket of world inside the moving ship, so cargo treats it as wall.
+    pub fn doors_to_outside(&self) -> Vec<bool> {
+        let doors = self.doorways();
+        (0..doors.group.len())
+            .map(|i| {
+                let g = doors.group[i];
+                g != usize::MAX && doors.sides[g].contains(&Side::Outside)
+            })
+            .collect()
+    }
 }
 
 /// How deep picture pixel (x, y) lies along `down` (whole numbers: px × 256 for a unit-length `down`). Bigger is
@@ -567,7 +580,46 @@ pub fn depth(x: i64, y: i64, down: (i32, i32)) -> i64 {
 
 /// The shared integer fill (D3; run 4 shares it with every window, D6): of `cells` (a room's pixels, row by row),
 /// the `count` deepest along `down`, deepest first; ties lower along the perpendicular first, then by row and column.
+///
+/// M3 close-out (P1 speed, "same answers, less time"): the old version sorted the whole room every call (a few
+/// thousand pixels, re-working each pixel's key at every comparison), several times a tick per flooded ship. Now each
+/// pixel's key is worked out once, only the `count` deepest are picked out (`select_nth_unstable`, no full sort), and
+/// just those are sorted. WHY it gives exactly the old list: the key ends in the pixel's own row and column, so no two
+/// different pixels share a key; with every key different there is only one right order, whichever sort finds it.
+/// `the_fast_fill_matches_the_full_sort` compares it with the old version ([`fill_cells_by_full_sort`]).
 pub fn fill_cells(cells: &[(i64, i64)], count: u32, down: (i32, i32)) -> Vec<(i64, i64)> {
+    let mut keyed: Vec<(FillKey, (i64, i64))> = cells
+        .iter()
+        .map(|&(x, y)| (fill_key(x, y, down), (x, y)))
+        .collect();
+    let count = (count as usize).min(keyed.len());
+    if count < keyed.len() {
+        // Everything before index `count` is now one of the `count` smallest keys (the deepest pixels).
+        keyed.select_nth_unstable(count);
+        keyed.truncate(count);
+    }
+    keyed.sort_unstable();
+    keyed.into_iter().map(|(_, cell)| cell).collect()
+}
+
+/// The fill's sort key for picture pixel (x, y): deeper first (minus the depth), then lower along the perpendicular,
+/// then by row and column (so every pixel's key is different).
+type FillKey = (i64, i64, i64, i64);
+
+/// See [`FillKey`].
+fn fill_key(x: i64, y: i64, down: (i32, i32)) -> FillKey {
+    let (dx, dy) = (down.0 as i64, down.1 as i64);
+    (-depth(x, y, down), x * dy - y * dx, y, x)
+}
+
+/// The fill as it was first written (run 4): a full sort of the room. Kept so a test can show [`fill_cells`] gives
+/// the same pixels in the same order.
+#[cfg(test)]
+pub(crate) fn fill_cells_by_full_sort(
+    cells: &[(i64, i64)],
+    count: u32,
+    down: (i32, i32),
+) -> Vec<(i64, i64)> {
     let (dx, dy) = (down.0 as i64, down.1 as i64);
     let mut c = cells.to_vec();
     c.sort_by_key(|&(x, y)| (-depth(x, y, down), x * dy - y * dx, y, x));
@@ -576,12 +628,20 @@ pub fn fill_cells(cells: &[(i64, i64)], count: u32, down: (i32, i32)) -> Vec<(i6
 }
 
 /// The depth of the shallowest of `cells`' `count` filled pixels (see [`ShipRooms::surface`]).
+///
+/// M3 close-out (P1 speed): the old version built the whole fill (a sort of the room) only to read its last pixel's
+/// depth. That depth is just the `count`-th biggest depth in the room (ties don't matter: tied pixels have the same
+/// depth), so it is picked out of the depths directly (`select_nth_unstable`, no sort). Whole numbers, so exactly
+/// the old answer; `the_fast_surface_matches_the_fill` checks it against the fill.
 pub fn surface_of(cells: &[(i64, i64)], count: u32, down: (i32, i32)) -> Option<i64> {
     if count == 0 || cells.is_empty() {
         return None;
     }
-    let filled = fill_cells(cells, count, down);
-    filled.last().map(|&(x, y)| depth(x, y, down))
+    // Minus the depth, so the deepest pixel comes first (as in the fill's key).
+    let mut shallow: Vec<i64> = cells.iter().map(|&(x, y)| -depth(x, y, down)).collect();
+    let last = (count as usize).min(shallow.len()) - 1; // the fill's last pixel
+    let (_, nth, _) = shallow.select_nth_unstable(last);
+    Some(-*nth)
 }
 
 /// Run 4 (D6): a room map (one room id per pixel, row by row) as runs of (id, how many), so it travels in a few
@@ -639,6 +699,41 @@ impl Doorways {
         let g = self.group[(y * self.w + x) as usize];
         self.sides.get(g).cloned().unwrap_or_default()
     }
+}
+
+/// Fix run 17 (E-0096): the picture pixels a ship's loose bodies cover in its rooms, as (first index, how many) runs of
+/// `y * w + x` indices: what the host sends a guest beside the room water's counts (`RoomWaterNews::covered`), so the
+/// guest lays its water over exactly the host's free pixels. `covered` = one flag per picture pixel.
+pub fn covered_runs(covered: &[bool]) -> Vec<(u32, u16)> {
+    let mut runs: Vec<(u32, u16)> = Vec::new();
+    for (i, _) in covered.iter().enumerate().filter(|(_, c)| **c) {
+        match runs.last_mut() {
+            // WHY the u16 limit: a run longer than 65,535 px starts a new one (no ship picture row is that wide).
+            Some((start, n)) if *start as usize + *n as usize == i && *n < u16::MAX => *n += 1,
+            _ => runs.push((i as u32, 1)),
+        }
+    }
+    runs
+}
+
+/// Fix run 17: one room's FREE pixels: its `cells` (row by row, as the rooms keep them) without the ones the `runs`
+/// ([`covered_runs`]) cover, in the same order, so [`fill_cells`] on them gives the host's and a guest's water pixel
+/// for pixel. `w` = the picture's width.
+pub fn free_cells_of(cells: &[(i64, i64)], runs: &[(u32, u16)], w: i64) -> Vec<(i64, i64)> {
+    if runs.is_empty() {
+        return cells.to_vec();
+    }
+    let hit = |i: i64| -> bool {
+        // The last run starting at or before i covers it?
+        let k = runs.partition_point(|&(s, _)| s as i64 <= i);
+        k > 0 && {
+            let (s, n) = runs[k - 1];
+            i < s as i64 + n as i64
+        }
+    };
+    (cells.iter().copied())
+        .filter(|&(x, y)| !hit(y * w + x))
+        .collect()
 }
 
 #[cfg(test)]

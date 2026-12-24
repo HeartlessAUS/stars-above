@@ -1,0 +1,45 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- flooded-ship-open-top-brakes-spills-moon
+//
+// Ship tests S4: `flooded-ship-open-top-brakes-spills` on the Moon (0.16 g). The brake is 3 × the Moon's
+// gravity, and everything takes 1/√0.16 = 2.5 times as long there, the water's run across the hold included
+// (`gravity_here.rs`): 50 ticks of braking, not 20. `floating.room_water_feel_min_g` is × gravity too, or a push this
+// size (0.48 of Earth's) would hardly count.
+#![enable(implicit_some)]
+(
+    title: "On the Moon, braking hard throws a ship's water forward and out of its open top",
+    description: "Ship tests S4: the tiny ship's open-topped hold holds 330 px of water. It speeds up gently (nothing spills), then brakes at 3 g for 50 ticks (as long as 20 ticks at 1 g): the water leans forward and slops over the edge of the roof's hole.",
+    scenario: "ship-flood-fly",
+    steps: [
+        Debug(Gravity(0.16)),
+        // Orbit maths stays ON (fix run 22). After the brake the ship goes 270 px/s, fast enough on a moon for its path to
+        // curve with the planet; that curve used to be taken for a push, and the water lay 7° off flat at the last check.
+        Debug(Space(AirDrag(0.0))),                           // only the pushes below act on it
+        Wait(30),
+        Debug(Floating(FillRoom(ship: 0, room: 2, px: 330))),
+        Debug(Floating(OpenHole(ship: 0, bx: 4, by: 0))),    // the roof over the hold
+        Debug(Floating(OpenHole(ship: 0, bx: 5, by: 0))),
+        Wait(30),
+        Mark("speeding up"),
+        Debug(Space(ShipAccel(0.0, -1.3, 40))), Wait(40),     // up off the pad
+        Debug(Space(ShipAccel(0.25, -1.0, 150))),             // away to the right, 560 px/s in the end
+        Wait(150),
+        Debug(Space(ShipAccel(0.0, -1.0, 30))),               // steady
+        Wait(30),
+        Check(RoomWater(room: 2, min: 330, max: 330)),
+        Check(RoomLeanPeak(min_deg: 0, max_deg: 15)),
+        Mark("braking"),
+        Debug(Space(ShipAccel(-3.0, -1.0, 50))),              // the brake
+        Wait(50),
+        Check(RoomLean(min_deg: 20, max_deg: 72)),
+        Debug(Space(ShipAccel(0.0, -1.0, 220))),               // hovering again
+        Wait(220),
+        Check(RoomWater(room: 2, min: 100, max: 300)),
+        Check(RoomWaterSpilled(min: 30, max: 230)),
+        Check(RoomLean(min_deg: 0, max_deg: 5)),              // and what is left lies flat again
+        Check(RoomSwings(max: 2)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+        Screenshot("slopped over"),
+    ],
+)

@@ -26,6 +26,7 @@ pub(super) fn section(ui: &mut Ui, t: &Tuning, sim: SimStats, cmds: &mut Vec<Deb
     // The zone's size (render tiles of 8 chunks) and how often far chunks move.
     row(ui, t, "zone.radius_tiles", cmds);
     row(ui, t, "zone.far", cmds);
+    row(ui, t, "zone.flooding_near_ticks", cmds); // fix run 18: a flooding boat far away keeps full speed
     ui.separator();
     ui.label(
         None,

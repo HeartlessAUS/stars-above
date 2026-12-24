@@ -111,10 +111,12 @@ pub fn from_legacy(cmd: &DebugCmd) -> Option<(&'static str, TuneValue)> {
             | FloatingCmd::PutOnDeck { .. }
             | FloatingCmd::Tip { .. }
             | FloatingCmd::FillRoom { .. }
-            | FloatingCmd::OpenHole { .. },
+            | FloatingCmd::OpenHole { .. }
+            | FloatingCmd::FillCargo { .. },
         ) => {
             return None;
         }
+        DebugCmd::Wind(_) => return None, // Spike 1 M4: an action (`wind.rs`); wind's settings go by `Set`
         DebugCmd::SimStep | DebugCmd::SupportFullSweep | DebugCmd::Set { .. } => return None,
     })
 }
@@ -212,6 +214,9 @@ fn space(c: SpaceCmd) -> Option<(&'static str, TuneValue)> {
         SpaceCmd::ExitRule(r) => ("space.exit_rule", ch(r)),
         SpaceCmd::LostToSpace(l) => ("space.lost_to_space", ch(l)),
         SpaceCmd::SubstepsFrom(f) => ("space.substeps_from", ch(f)),
-        SpaceCmd::SetOrbit(..) | SpaceCmd::PlaceShip(..) | SpaceCmd::OrbitWreck(..) => return None,
+        SpaceCmd::SetOrbit(..)
+        | SpaceCmd::PlaceShip(..)
+        | SpaceCmd::OrbitWreck(..)
+        | SpaceCmd::ShipAccel(..) => return None,
     })
 }

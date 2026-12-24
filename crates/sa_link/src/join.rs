@@ -12,7 +12,7 @@ use crate::config::{FAST, WORLD, connection_config};
 use crate::udp::{self, JoinUdp};
 use renet::{ClientId, RenetClient};
 use sa_net::budget::ByteMeter;
-use sa_net::{ClientMsg, PROTOCOL_VERSION, ServerMsg, client_channel_of, codec};
+use sa_net::{ClientMsg, PROTOCOL_VERSION, PersonKey, ServerMsg, client_channel_of, codec};
 use std::net::SocketAddr;
 use std::time::Duration;
 
@@ -30,6 +30,8 @@ pub struct NetJoin {
     ticks: u64,
     /// The UDP socket (None = in memory).
     udp: Option<JoinUdp>,
+    /// HS-0: whose window this is ([`NetJoin::as_person`]).
+    person: PersonKey,
 }
 
 impl NetJoin {
@@ -43,7 +45,15 @@ impl NetJoin {
             received: ByteMeter::default(),
             ticks: 0,
             udp: None,
+            person: 0,
         }
+    }
+
+    /// Join as the person with this key (HS-0, `sa_net` `people.rs`): the host gives them the player number they had
+    /// here before. Say it before the first [`NetJoin::update`]. Without it the guest is a new stranger every time.
+    pub fn as_person(mut self, key: PersonKey) -> NetJoin {
+        self.person = key;
+        self
     }
 
     /// Join the game hosted at `server` (127.0.0.1 only) over UDP, as this build. `budget_bytes_per_s` must be the
@@ -77,6 +87,7 @@ impl NetJoin {
             self.send(&ClientMsg::Hello {
                 build: self.build.clone(),
                 protocol: PROTOCOL_VERSION,
+                person: self.person,
             });
         }
     }

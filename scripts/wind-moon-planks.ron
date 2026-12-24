@@ -1,0 +1,25 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- wind-moon-planks      (no window, PASS/FAIL)
+//
+// Spike 1 M4 slice 2: the wind pushes a block as hard on the Moon as on Earth, but it falls six times as slowly and
+// friction holds it six times less, so a storm carries it far and keeps it sliding. The push that wakes a resting body is
+// x the Moon's gravity too, or it would sleep through pushes that ought to move it.
+#![enable(implicit_some)]
+(
+    title: "On the Moon a storm sends a block of planks skidding away",
+    description: "Spike 1 M4 slice 2: wind-yard at 0.16 g in a storm of 160 px/s: 1 s after they drop the planks are 60 px or more downwind; the planks behind the wall drop straight.",
+    scenario: "wind-yard",
+    steps: [
+        Debug(Set(key: "planet_g", value: Float(0.16))),
+        Debug(Set(key: "weather.change_s", value: Float(0.0))),
+        Debug(Set(key: "weather.storm", value: Float(160.0))),
+        Debug(Set(key: "weather.force", value: Choice("Storm"))),
+        Mark("up"),
+        Wait(60),
+        Check(BodyMovedX(body: Piece(0), min: -200, max: -40)),
+        Check(BodyMovedX(body: Piece(2), min: -6, max: 0)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+        Check(Suspicious(max: 0)),
+    ],
+)

@@ -2,18 +2,40 @@
 // 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- sinking-tower-off       (no window, prints PASS/FAIL)
 //
 // Fix run 9's guard for `floating.beside_max_rise_px` (E-0047/E-0051): with the ceiling off (-1) the game is exactly
-// fix run 8, and `sinking-no-tower`'s sinking raises the towers again (785 water pixels 60-100 px above the quay when
-// the boat is sunk, measured). If this ever stops failing the old way, the switch no longer switches.
+// fix run 8, and a sinking boat raises towers of pushed-aside water again. If this ever stops failing the old way, the
+// switch no longer switches.
+//
+// E-0092 (rebuilt): this guard used to stay aboard the boat while it sank, and its towers (785 water pixels 60-100 px
+// above the quay) needed a bug: aboard, the simulation zone sat at the boat's own frame spot, so the whole harbour
+// stepped only every 4th tick. With that fixed, the same dig made no tower (0 px). Towers still come back with the
+// ceiling off whenever the sinking boat is FAR from every player, stepped every 4th tick as it should be: so now the
+// zone is 1 tile (512 px; `zone.radius_tiles`) and the player walks ~860 px back up the beach after digging.
+// Measured: 487 water pixels in the box, water held 195 px above the sea for 30 ticks, detector #12 fires; with the
+// ceiling on (the default 3 px), the same walk: 0 px in the box and at most 11 px above the sea.
 #![enable(implicit_some)]
 (
-    title: "Guard: with the beside ceiling off, a sinking boat raises towers of water again",
-    description: "Fix run 9: floating.beside_max_rise_px -1 (no ceiling, as fix run 8 left it); the harbour boat is dug below the waterline and sinks; by the time it's sunk, hundreds of water pixels stand 60-100 px above the quay (the towers E-0047/E-0051 saw). Nothing made or lost.",
+    title: "Guard: with the beside ceiling off, a boat sinking far away raises towers of water again",
+    description: "Fix run 9: floating.beside_max_rise_px -1 (no ceiling, as fix run 8 left it); the harbour boat is dug below the waterline, the player walks ~860 px away (the zone is 1 tile, so the boat is far and steps every 4th tick) and it sinks; by the time it's sunk, hundreds of water pixels stand 60-100 px above the quay (the towers E-0047/E-0051 saw). Nothing made or lost.",
     scenario: "harbour",
     steps: [
         Debug(Set(key: "floating.beside_max_rise_px", value: Int(-1))),
+        // Plan G-0045 slice 4: the hull's dug pixels are gone, as in fix run 8's game this guard recreates (since slice 4
+        // they drop crumbs by default, which change how this boat sinks and the towers it raises).
+        Debug(Set(key: "bodies.dig_crumbs", value: Choice("Gone"))),
         // Fix run 10a: the blocks' old rule, as in `sinks` (why: see there): with the new one the boat rests on the
         // harbour floor with its stern out and never counts as sunk.
         Debug(Set(key: "floating.slope_buoyancy_px", value: Int(0))),
+        // E-0092: a small zone, so walking away leaves the boat far (stepped every 4th tick).
+        Debug(Set(key: "zone.radius_tiles", value: Int(1))),
+        // Fix run 18 (E-0100): a flooding boat far from every player now keeps its own patch of the zone at full speed
+        // (`zone.flooding_near_ticks`, 60), and with it on this guard's towers don't form even with the ceiling off (0
+        // water px in the box; the boat hangs awash instead of counting as sunk: 2 checks fail). The towers needed the
+        // far boat's sea stepping every 4th tick, so the guard puts that back (0 = off) to keep testing what it is for:
+        // the ceiling's switch. (Same fingerprint as before fix run 18.)
+        Debug(Set(key: "zone.flooding_near_ticks", value: Int(0))),
+        // Ship tests S4: the same for room water that feels the ship's own movement. This dig (60 ticks) is on the knife
+        // edge net-harbour's comment describes, and with the new rule the boat hangs awash instead of going down.
+        Debug(Set(key: "floating.room_water_feels_thrust", value: Float(0.0))),
         Wait(600),
         Hold(Left),
         WaitUntil(MovedX(min: -9999, max: -250), 400),
@@ -21,6 +43,9 @@
         Wait(30),
         AimStart(-276, 15),
         Hold(Dig), Wait(60), Release(Dig),
+        Mark("dug"),
+        Hold(Right), Wait(540), Release(Right),
+        Check(MovedX(min: 700, max: 1100)), // measured 863 px: well past the 1-tile zone
         WaitUntil(ShipSunk(true), 3000),
         Check(CountAround(what: Material("water"), dx: -250, dy: -80, rx: 250, ry: 20, min: 300, max: 99999, from: Start)),
         Check(WaterTotal),

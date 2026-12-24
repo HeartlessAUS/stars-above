@@ -9,7 +9,8 @@
 //!   buoyancy  = the mass of the water those pixels push aside × the pull of gravity there, UP,
 //!               at the centre of those pixels (the centre of buoyancy: off the centre of mass it turns the body,
 //!               which is what rights a boat with a heavy keel)
-//!   water drag = − rate × (share under water) × mass × velocity        (slows it moving)
+//!   water drag = − rate × (share under water) × mass × velocity        (slows it moving; I-0161 run 2 S3: no more
+//!                                                                       than at the meet speed, `meet.rs`)
 //!                − rate × (share under water) × inertia × spin         (slows it turning)
 //! ```
 //!
@@ -47,14 +48,35 @@ pub struct FloatPlan {
     /// D3: the weight of the water in a ship's rooms, kg (0: none), pulling DOWN at `load_at` (world px, y down).
     pub load_kg: f64,
     pub load_at: (f64, f64),
-    /// Run 4 (design gap 8(4), for M4's wind on boats and I-0150's player-made wind): any other pushes on the piece
-    /// this tick, each a force at a point. Empty for now (nothing fills it yet): the hook is built so wind needs no
-    /// change here.
+    /// Run 4 (design gap 8(4)): any other pushes on the piece this tick, each a force at a point: a body in room water,
+    /// a script's push, and since Spike 1 M4 slice 2 the wind (`wind/bodies.rs`; thrusters later). Any number of them.
     pub extra: Vec<PointForce>,
     /// Fix run 10a (E-0058): the water surface's slope beside the piece (dy/dx, px per px, y DOWN; 0 = level, or
     /// `floating.slope_buoyancy_px` 0, or the body wider than that). The push then turns the piece as if square to
     /// that surface: see [`slope_point`].
     pub slope: f64,
+    /// Fix run 14 (E-0076): × the speed under which Rapier lets this piece fall asleep (its default, 0.05 m/s): √g
+    /// where the piece is with `floating.drag_follows_gravity` on and the real model, else 1 (0 or less, a plan built
+    /// without it, reads as 1). WHY: a bob's speeds shrink with √g, so on the Moon a boat bobbing the same few pixels
+    /// as on Earth moves 2.5 times slower, dipped under Rapier's fixed sleep speed after one bob and fell asleep; a
+    /// sleeping body wakes only when the waterline beside it moves a whole pixel, so the Moon boat "bobbed once and
+    /// stopped". Scaled the same way, it falls asleep after the same number of bobs on every planet.
+    pub sleep_scale: f64,
+    /// I-0161 run 2 S3 (`meet.rs`): the speed (px/s) at which the water drag stops growing, the meet speed: a faster
+    /// body feels the drag it would feel at this speed, and pays for the water it hits by its mass instead. 0 = never
+    /// (`floating.water_meet` today; room water, which nothing meets).
+    pub drag_top: f64,
+}
+
+impl FloatPlan {
+    /// [`FloatPlan::sleep_scale`], with 0 or less (unset) read as 1.
+    pub fn sleep_scale_or_one(&self) -> f64 {
+        if self.sleep_scale > 0.0 {
+            self.sleep_scale
+        } else {
+            1.0
+        }
+    }
 }
 
 /// Run 4 (design gap 8(4)): one push on a floating piece for a tick: `force_n` newtons (x right, y DOWN, as
@@ -91,6 +113,15 @@ impl Physics {
             if rb.is_sleeping() {
                 continue;
             }
+            // Fix run 14 (E-0076): the speed under which Rapier lets this body fall asleep, × the plan's scale (√g with
+            // `floating.drag_follows_gravity`; exactly 1 at 1 g). See `FloatPlan::sleep_scale`. WHY only when it
+            // differs: `activation_mut` marks the body changed for Rapier's islands, so at 1 g (scale 1, the default
+            // already set) it is never touched and the game runs exactly as before.
+            let sleep_at = RigidBodyActivation::default_normalized_linear_threshold()
+                * plan.sleep_scale_or_one() as f32;
+            if rb.activation().normalized_linear_threshold != sleep_at {
+                rb.activation_mut().normalized_linear_threshold = sleep_at;
+            }
             let m = rb.mass() as f64;
             if m <= 0.0 {
                 continue;
@@ -104,7 +135,7 @@ impl Physics {
             if load > 0.0 {
                 rb.add_force_at_point(Vector::new(0.0, -load as f32), load_at, false);
             }
-            // Run 4 (design gap 8(4)): other pushes (wind, later). Rapier's y is UP, the server's DOWN.
+            // Run 4 (design gap 8(4)): other pushes (wind). Rapier's y is UP, the server's DOWN.
             let mut extra_dv = (0.0, 0.0);
             for f in &plan.extra {
                 let p = self.to_rapier(f.at.0, f.at.1);
@@ -124,17 +155,32 @@ impl Physics {
             };
             let k = plan.drag_per_s * plan.share; // per s
             let v = rb.linvel();
-            rb.add_force(v * (-(k * m) as f32), false);
+            // I-0161 run 2 S3: above the meet speed the drag stops growing (`meet.rs`; the spin's drag is as it was). Up
+            // to it the share is exactly 1, so everything slow moves by the very same bits.
+            let speed = (v.x as f64 * PX_PER_M).hypot(v.y as f64 * PX_PER_M);
+            let kv = k * crate::meet::drag_share(speed, plan.drag_top);
+            if plan.drag_top > 0.0 && speed > plan.drag_top {
+                let j = -kv * m * dt * PX_PER_M;
+                let taken = (j * v.x as f64, -j * v.y as f64); // y DOWN
+                self.drag_taken.insert(*id, taken);
+            }
+            rb.add_force(v * (-(kv * m) as f32), false);
             let inertia = rb.mass_properties().local_mprops.principal_inertia() as f64;
             let spin = rb.angvel() as f64;
             rb.add_torque((-k * inertia * spin) as f32, false);
             // The change of speed this makes over the tick (px/s, y DOWN), for the landing check.
             let dv = (
-                -k * v.x as f64 * PX_PER_M * dt + extra_dv.0,
-                (((load - up) / m) * PX_PER_M + k * v.y as f64 * PX_PER_M) * dt + extra_dv.1,
+                -kv * v.x as f64 * PX_PER_M * dt + extra_dv.0,
+                (((load - up) / m) * PX_PER_M + kv * v.y as f64 * PX_PER_M) * dt + extra_dv.1,
             );
             self.ring.add_expected(*id, dv);
         }
+    }
+
+    /// I-0161 run 2 S3: what the water drag took from body `id` this tick while it was faster than the meet speed (an
+    /// impulse, kg·px/s, y DOWN; nothing for a slower body or a dry one).
+    pub(crate) fn drag_taken(&self, id: u32) -> (f64, f64) {
+        self.drag_taken.get(&id).copied().unwrap_or_default()
     }
 }
 

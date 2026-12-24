@@ -1,0 +1,30 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- slow-ship-lands-on-heap
+//
+// I-0161 run 2 slice S1 (plan G-0058 pass criterion 3, "sand still holds slow things"): a GUARD (it passes before and
+// after S1). Scenario ship-ram-sand-bed: the tiny ship (46 kg) parked on a 24 px bed of loose sand is lifted about
+// 20 px and let go: it lands at about 190 px/s, slower than the plough speed (300 px/s), so the sand holds it like
+// ground. It comes back to rest ON the sand (lowest row -25: the sand's top row is -24), meets no grains and flings
+// nothing, and no sand ends up inside its hull. Guards against bodies sinking into every beach they land on.
+#![enable(implicit_some)]
+(
+    title: "A ship landing slowly on sand rests on top of it",
+    description: "I-0161 run 2 S1 guard: the tiny ship dropped about 20 px onto a bed of sand (landing slower than the plough speed) rests on top of the sand: it sinks 0 px, meets no grains, flings nothing, no sand inside it; nothing made or lost.",
+    scenario: "ship-ram-sand-bed",
+    steps: [
+        Wait(60),                                             // WHY 60: the scenario's dropped block lands and ploughs about tick 38
+        Check(BodyBottomY(body: Ship, min: -25, max: -25)),   // parked on the sand
+        Debug(Space(PlaceShip(30.0, 0.0, 0.0))),             // lifted about 20 px and let go
+        Wait(1),
+        Mark("let go"),
+        Check(BodyBottomY(body: Ship, min: -60, max: -35)),   // it is up in the air
+        Wait(60),
+        Check(BodyBottomY(body: Ship, min: -25, max: -25)),   // back on top of the sand: sank 0 px
+        Check(GrainsMet(min: 0, max: 0)),
+        Check(ParticlesMade(kind: Plough, min: 0, max: 0)),
+        Check(WorldInBody(body: Ship, what: Material("sand"), min: 0, max: 0)),
+        Check(MomentumLedger(max_err: 1e-6)),
+        Check(MaterialTotal),
+        Screenshot("landed on the sand"),
+    ],
+)

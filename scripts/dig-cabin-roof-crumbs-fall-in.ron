@@ -1,0 +1,36 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- dig-cabin-roof-crumbs-fall-in      (no window, PASS/FAIL)
+// In the agent window (screenshots in target/agent/shots/dig-cabin-roof-crumbs-fall-in/):
+//   cargo run --profile play -p mq_client -- --agent --script dig-cabin-roof-crumbs-fall-in
+//
+// Room cargo slice 1 (plan G-0056; issue E-0081, Hearty: "crumbs cannot enter rooms"): the plan's try-it step 1.
+// Stand on the harbour boat's cabin roof, aim straight down and dig for 1.5 s: the crumbs drop through the hole and
+// lie on the cabin floor as room cargo; almost none is left lying in the hole. Fail-first: with `--cargo-model today`
+// the crumbs stay in the hole and the cabin holds no cargo.
+#![enable(implicit_some)]
+(
+    title: "Dig down through the cabin roof: the crumbs fall into the cabin (room cargo)",
+    description: "Room cargo slice 1 (plan G-0056, E-0081): stand on the harbour boat's cabin roof, aim straight down and dig for 1.5 s; 3 s later at least 40 px of crumbs lie in the cabin (room 1) as cargo, at most 8 px of loose crumbs are left in and round the hole, none waits on the opening over 2 s, no grain is ever on a hull pixel, the room water fits round them; no detector fires; nothing made or lost.",
+    scenario: "harbour",
+    steps: [
+        Wait(120),
+        Debug(Floating(PutOnDeck(ship: 0, u: 0.0))),          // you, on the cabin roof's middle
+        Wait(60),
+        Mark("dig"),
+        Aim(0, 16),                                           // the roof under your feet
+        Hold(Dig), Wait(90), Release(Dig),
+        Check(ShipDug(min: 16, max: 256)),
+        Wait(180),
+        Screenshot("the dug roof's crumbs lying on the cabin floor"),
+        // Measured 23 Dec (slice 1): 64 px dug, all 64 in the cabin, 0 left loose; today: 0 in the cabin, 61 loose.
+        Check(BodyCargo(body: Ship, room: 1, min: 40, max: 576)),
+        // The hole and round it (the roof, 16 px under the player's centre at the dig): at most 8 px of loose crumbs.
+        Check(CountAround(what: Loose, dx: 0, dy: 16, rx: 10, ry: 8, min: 0, max: 8)),
+        Check(CargoWaiting(max_ticks: 120)),
+        Check(CargoMisplaced(max: 0)),
+        Check(RoomWaterFits),
+        Check(Suspicious(max: 0)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+    ],
+)

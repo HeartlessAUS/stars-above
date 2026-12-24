@@ -33,6 +33,7 @@
 //! crater), or straight up if that's nearer; at most [`PUSH_REACH_PX`] away; never into another piece or a player.
 //! Every move is a swap. A pixel with nowhere to go stays (slice 4 turns these into splashes).
 
+use crate::meet::Thrown; // I-0161 run 2 S3
 use crate::particles::{Particle, Spawn};
 use crate::physics::{Physics, PhysicsStats, SeamBody};
 use crate::piece::{Bitmap, Pose, bounds, footprint};
@@ -72,6 +73,17 @@ pub use kind::BodyKind;
 // Plan G-0045 (one kind of body, slice 1): rooms, walking aboard and digging decided in one place.
 mod caps;
 pub use caps::BodyCaps;
+// I-0161 run 2 S1 (plan G-0058): what a fast body pays for the grains it meets, flung grains, the momentum ledger.
+#[cfg(test)]
+mod dive_tests; // I-0161 run 2 S3: bodies thrown into a pool, through the real tick (`meet.rs`)
+mod plough;
+pub use plough::{PloughCounts, PloughEvent, PloughLedger, ThrownSum};
+// I-0161 run 2 S2 (plan G-0058, "knock it loose"): small settled debris remembered, and broken off again by a fast body.
+mod knock;
+pub use knock::{KnockBlocked, KnockCounts, KnockEvent};
+// HS-0: who made each body and who touched it last.
+mod authors;
+pub use authors::{Authors, CameLoose, How, Touch};
 
 pub(crate) use settle::Motion;
 
@@ -119,6 +131,8 @@ pub struct Piece {
     pub(crate) kind: BodyKind,
     /// How it moved last tick and how long it has been slow (the rest check, chips, splashes; `crumble/settle.rs`).
     pub(crate) motion: Motion,
+    /// HS-0: which player made it and who touched it last (`crumble/authors.rs`). No rule reads it yet.
+    pub authors: Authors,
 }
 
 impl Piece {
@@ -143,6 +157,11 @@ impl Piece {
         }
     }
 }
+
+/// Fix run 17: a piece of at least this many pixels settling counts as a BIG settle (`CrumbleStats::big_settled`).
+/// WHY 1,000: a raft or a ship (raft-lab's dug raft is about 1,800-2,000 px) is well over it; chips, crumbs and the
+/// small chunks a dig cuts off (tens to a few hundred px) are well under it.
+pub const BIG_SETTLE_PX: u64 = 1000;
 
 /// Numbers from the pieces' work (F5 Crumble tab, harness reports, the slice 2 measurements).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -194,6 +213,10 @@ pub struct CrumbleStats {
     pub last_settle_deg: f64,
     pub last_settle_ticks: u64,
     pub max_settle_ticks: u64,
+    /// Fix run 17: pieces of at least [`BIG_SETTLE_PX`] pixels that settled back into the world since the start: a
+    /// raft or a ship turning into blocks shows here; chips, crumbs and small dug-off chunks don't (harness
+    /// `SettledBig`).
+    pub big_settled: u64,
     /// Pixels knocked off pieces by hard landings, and the hardest landing seen (kg·m/s, for tuning `chip_impulse`).
     pub chipped_px: u64,
     pub max_impulse: f64,
@@ -208,6 +231,13 @@ pub struct CrumbleStats {
     /// Spike 1 M3 run 5b (finding 3): pieces afloat or orbiting at the last break-off check, counted only when the
     /// piece limit was in reach (else 0; `crumble/budget.rs`).
     pub permanent: usize,
+    /// I-0161 run 2 S1: grains met, flung and pushed aside by fast bodies, this tick's momentum ledger and biggest
+    /// plough event (`crumble/plough.rs`).
+    pub plough: plough::PloughCounts,
+    /// I-0161 run 2 S2: settled debris remembered and knocked loose (`crumble/knock.rs`).
+    pub knock: knock::KnockCounts,
+    /// HS-0: the biggest body this tick that broke off and has an author (`crumble/authors.rs`), for the log.
+    pub came_loose: Option<CameLoose>,
 }
 
 /// Everything about falling pieces (see the file header).
@@ -290,6 +320,17 @@ pub struct Crumble {
     wet: BTreeMap<u32, Vec<(i64, i64)>>,
     wet_keep: BTreeSet<u32>,
     wet_settled: Vec<(u32, u64)>,
+    /// I-0161 run 2 S1: the bodies faster than the plough speed this tick (they meet the grains they cover;
+    /// `crumble/plough.rs`), and last tick's momentum owed (the ledger's `due`).
+    ploughing: plough::Ploughing,
+    plough_due: (f64, f64),
+    /// I-0161 run 2 S2: the small pieces that settled whole, so a fast body can knock them loose again
+    /// (`crumble/knock.rs`; not saved).
+    knock: knock::KnockMemory,
+    /// I-0161 run 2 S3: the bodies faster than the meet speed this tick (they pay for the water they cover; `meet.rs`).
+    wading: BTreeSet<u32>,
+    /// HS-0: the blocks players placed and the spots they touched in the last minute (`crumble/authors.rs`).
+    authors: authors::AuthorMemory,
     pub stats: CrumbleStats,
 }
 
@@ -331,6 +372,11 @@ impl Crumble {
             wet: BTreeMap::new(),
             wet_keep: BTreeSet::new(),
             wet_settled: Vec::new(),
+            ploughing: plough::Ploughing::new(),
+            plough_due: (0.0, 0.0),
+            knock: knock::KnockMemory::default(),
+            authors: authors::AuthorMemory::default(),
+            wading: BTreeSet::new(),
             stats: CrumbleStats::default(),
         };
         if t.support.on && t.break_off {
@@ -361,8 +407,13 @@ impl Crumble {
     /// server listed before the step (plan G-0045: `crumble/caps.rs`). Only reads the pieces; nothing moves.
     pub(crate) fn update_places(&mut self, dt: f64) {
         let aboard = &self.walk_aboard;
-        self.places
-            .update(&self.pieces, |p| aboard.contains(&p.id), dt);
+        let physics = self.physics.as_ref();
+        self.places.update(
+            &self.pieces,
+            |p| aboard.contains(&p.id),
+            |id| physics.map_or((0.0, 0.0), |p| p.path_bend_dv(id)),
+            dt,
+        );
     }
 
     /// The physics world (None until break-off has been on).
@@ -384,11 +435,13 @@ impl Crumble {
 
     /// One tick of falling pieces: players' boxes into Rapier, the seam window, the Rapier step, new footprints, sand and
     /// water pushed out of them, players moved out of them. Every changed pixel wakes the simulation and goes into
-    /// `dirty`.
+    /// `dirty`. `support` (None while F5 "crumble" is off) is what knocking settled debris loose breaks it off with.
+    #[allow(clippy::too_many_arguments)]
     pub fn step(
         &mut self,
         world: &mut World,
         table: &MaterialTable,
+        support: Option<&Support>,
         sim: &mut Sim,
         players: &mut [Player],
         t: &Tuning,
@@ -430,7 +483,16 @@ impl Crumble {
                 .map(|b| b.centre.0 - PLAYER_W as f64 / 2.0)
                 .collect()
         };
+        // I-0161 run 2 S2 (`crumble/knock.rs`): settled debris in a fast body's way breaks off again, at rest, before
+        // anything below looks at the pieces.
+        self.knock_pass(world, table, support, sim, t, dirty);
+        let Some(physics) = self.physics.as_mut() else {
+            return;
+        };
         if self.pieces.is_empty() {
+            physics.settle_debts(); // I-0161 run 2 S1: no body left to pay (the ledger's world column)
+            self.ploughing.clear();
+            self.close_plough(None);
             self.stats.step_us = 0;
             return;
         }
@@ -459,6 +521,12 @@ impl Crumble {
         // Spike 1 M1 run 2 (PH-04): only pieces that can hit something set the substeps (`physics/reach.rs`).
         physics
             .set_substeps_by_reach(t.space.substeps_from == sa_net::SubstepsFrom::CanHitSomething);
+        // I-0161 run 2 S1 finish: each group of fast pieces takes its own substeps (`physics/apart.rs`). Not with Spike
+        // 0's floating model, which is kept whole: it tells the player boxes their move another way.
+        physics.set_step_apart(
+            t.bodies.fast_step_apart && t.floating.model != sa_net::FloatingModel::Spike0,
+        );
+        physics.set_bounce(t.bounce_rule()); // I-0161 run 2 S2: bodies meeting fast bounce (`physics/bounce.rs`)
         // Spike 1 M1 (C2): air drag on every piece, or (space.drag_on = ships only, the default) on ships alone. Run 3:
         // a ship and the crates in its hold are slowed TOGETHER (the hull's drag spread over all their mass), so the
         // crate isn't pressed against the hull off-centre and the air never turns a level ship (`physics/ring.rs`
@@ -467,6 +535,12 @@ impl Crumble {
         let groups = crate::physics::DragGroups::new(self.drag_groups.clone());
         physics.set_air(t.air(), every_piece, groups);
         physics.set_flight(t.flight_rule()); // flight track (G-0027 A): m1a / m1b / m1c for ships in space
+        // I-0161 run 2 S1 (`crumble/plough.rs`, `physics/plough.rs`): soft blocks ahead of fast bodies and on top of
+        // awake ones switched off for this step; the bodies fast enough to meet grains noted.
+        self.plough_pass(world, t);
+        let Some(physics) = self.physics.as_mut() else {
+            return;
+        };
         physics.step_in(crate::TICK_DT, &|y| t.gravity_px_at(y)); // the one gravity function (Spike 1 M0)
 
         // New poses and footprints. WHY compare footprints, not poses: a piece settling can still creep by a
@@ -539,6 +613,7 @@ impl Crumble {
         // tick's footprints (what was already covered), taken before chips can change the mask.
         let old = self.mask.clone();
         let chipped = self.after_physics(table, t);
+        let mut meeting = self.meeting(t); // I-0161 run 2 S1: fast bodies pay for the grains they meet
         if covered_changed || chipped {
             self.rebuild_mask();
             // Gravity everywhere S2: the planet's gravity (one rule for every piece this tick; `splash.rs`).
@@ -554,11 +629,15 @@ impl Crumble {
                 &old,
                 t.push_search_cells as usize,
                 &splash,
+                meeting.as_mut(),
+                t,
             );
             for (x0, y0, x1, y1) in wake {
                 sim.wake_rect(x0, y0, x1, y1); // sand resting on a piece that moved may fall now
             }
         }
+        self.close_plough(meeting); // I-0161 run 2 S1: debts to the physics, the momentum ledger
+        self.note_blocked(world, table); // I-0161 run 2 S2: a fast body stopped by settled debris (detector #33)
         // Every tick, not only when a piece moved: a player can end up inside a resting piece too.
         self.free_players(world, table, sim, players, t.support.hold_px, dirty);
         sim.set_pieces(self.mask.clone());
@@ -624,7 +703,9 @@ impl Crumble {
     /// were first covered. Retrying every pixel of a big piece every tick it moved cost 6.4 ms and placed nothing more.
     ///
     /// Splashes (M4 slice 4, `splash.rs`): a piece moving faster than `splash_speed` throws its `splash` share of the
-    /// newly covered WATER out as particles instead of pushing it aside.
+    /// newly covered WATER out as particles instead of pushing it aside. I-0161 run 2 S3 (`meet.rs`): a piece faster than
+    /// the meet speed pays for each water pixel first, whether it then flies or is pushed aside; which way it flies is
+    /// worked out once the whole piece is done (its speed after paying).
     #[allow(clippy::too_many_arguments)]
     fn push_aside(
         &mut self,
@@ -636,6 +717,8 @@ impl Crumble {
         old: &PixelMask,
         search_cells: usize,
         splash: &SplashRule,
+        mut meeting: Option<&mut plough::Meeting>,
+        t: &Tuning,
     ) {
         let boxes: Vec<(i64, i64)> = players.iter().map(|p| p.world_box(&self.places)).collect();
         let physics = self.physics.as_ref();
@@ -645,12 +728,26 @@ impl Crumble {
         let mut stuck: Vec<(i64, i64, u8)> = Vec::new();
         let mut stuck_beside: BTreeMap<Option<i64>, Vec<(i64, i64, u8)>> = BTreeMap::new(); // fix run 8 / 9
         let mut drops: Vec<Particle> = Vec::new();
+        let mut ploughed: Vec<Particle> = Vec::new(); // I-0161 run 2 S1: grains flung by fast bodies
+        let free_side = t.water_flies_free(); // I-0161 run 2 S3 (`particles.splash_way`)
         for p in self.pieces.values().filter(|p| p.moved) {
             let v = (p.motion.vx, p.motion.vy);
             let floats = self.water_beside.contains(&p.id); // fix run 8: its water goes out beside it
             let ceiling = self.beside_ceiling.get(&p.id).copied(); // fix run 9: never above its sea
+            let ploughs = self.ploughing.contains_key(&p.id); // I-0161 run 2 S1 (`crumble/plough.rs`)
+            let wades = self.wading.contains(&p.id); // I-0161 run 2 S3 (`meet.rs`)
+            let mut thrown: Vec<Thrown> = Vec::new(); // S3: this piece's flying water, its speed set below
+            // I-0161 run 2 S1: its mass, so a light body can't pay more than it has (`Meeting::meet`).
+            let mass = (physics.filter(|_| ploughs || wades))
+                .and_then(|ph| ph.piece_motion(p.id))
+                .map_or(0.0, |m| m.mass);
             // Spike 1 M3 (D2): a ship's room pixels push water out too (`crumble/rooms_mask.rs`).
             let rooms = self.rooms.get(&p.id).map_or(&[][..], |r| r.footprint());
+            // The piece's centre on the same side of the wrap seam as the pixel at column x.
+            let centre_by = |x: i64| {
+                let off = (x as f64 + 0.5 - p.pose.x + width / 2.0).rem_euclid(width) - width / 2.0;
+                (x as f64 + 0.5 - off, p.pose.y)
+            };
             for &(x, y) in p.footprint.iter().chain(rooms) {
                 let mut cell = world.get_cell(x, y);
                 if cell == 0 {
@@ -658,21 +755,82 @@ impl Crumble {
                 }
                 let newly = !old.contains(x, y);
                 let in_body = |bx: i64, by: i64| self.mask.contains(bx, by) || old.contains(bx, by);
-                if newly
+                // I-0161 run 2 S3: a body faster than the meet speed pays for each water pixel it newly covers, before
+                // anything is decided about where the water goes. (Water lying on a footprint last tick rides with that
+                // body, as S1's grains do.) `air`: it was falling or hanging in the air, not held up by a pool.
+                let water = newly && table.kind(cell) == Behaviour::Liquid;
+                let mut fall = 0.0;
+                let mut paid = false;
+                let mut air = false;
+                if water && (wades || (free_side && splash.fast(v))) {
+                    let ticks = sim.falling().ticks_at(x, y, world.size().width_px());
+                    air = crate::meet::in_the_air(world, table, (x, y), ticks, in_body);
+                    if wades
+                        && !old.contains(x, y + 1)
+                        && let Some(m) = meeting.as_deref_mut()
+                    {
+                        fall = t.water_fall_speed(ticks);
+                        let body = plough::MeetBody {
+                            id: p.id,
+                            v,
+                            mass,
+                            centre: centre_by(x),
+                        };
+                        m.meet_water(table, &body, (x, y), cell, fall);
+                        paid = true;
+                    }
+                }
+                if (newly
                     && splash.throws(table, cell, v, x, y)
-                    && splash.near_surface(world, table, (x, y), in_body)
+                    && splash.near_surface(world, table, (x, y), in_body))
+                    || (paid && air)
                 {
                     world.set_cell(x, y, 0);
                     sim.wake_around(x, y);
                     dirty.insert(world.chunk_of(x, y));
                     self.disturbed.push((x, y));
-                    // The piece's centre on the same side of the wrap seam as this pixel.
-                    let off =
-                        (x as f64 + 0.5 - p.pose.x + width / 2.0).rem_euclid(width) - width / 2.0;
-                    let centre = (x as f64 + 0.5 - off, p.pose.y);
-                    let (vx, vy) = splash.velocity(v, centre, (x, y), drops.len());
-                    drops.push(Particle::new(cell, x as f64 + 0.5, y as f64 + 0.5, vx, vy));
+                    thrown.push(Thrown {
+                        cell,
+                        at: (x, y),
+                        fall,
+                        paid,
+                        air,
+                    });
                     continue;
+                }
+                // I-0161 run 2 S1: a fast body pays for each loose grain it newly covers; the grain flies like an
+                // impact, or (over the cap, or the fling share's dice) is pushed aside below as before. A grain that
+                // rested ON a footprint last tick (the cell under it was covered) rides with that body: it already
+                // moves at its speed, so meeting it again costs nothing and it is pushed aside as today. (A flung grain
+                // that LANDED on the ground ahead is at rest again: meeting it again is paid, like any grain.)
+                if newly
+                    && ploughs
+                    && !old.contains(x, y + 1)
+                    && let Some(m) = meeting.as_deref_mut()
+                    && crate::physics::is_loose_grain(table, cell)
+                {
+                    let body = plough::MeetBody {
+                        id: p.id,
+                        v,
+                        mass,
+                        centre: centre_by(x),
+                    };
+                    match m.meet(table, body, (x, y), cell) {
+                        plough::Met::Flung(particle) => {
+                            world.set_cell(x, y, 0);
+                            sim.wake_around(x, y);
+                            dirty.insert(world.chunk_of(x, y));
+                            self.disturbed.push((x, y));
+                            ploughed.push(particle);
+                            continue;
+                        }
+                        plough::Met::Pushed(now) => {
+                            if now != cell {
+                                world.set_cell(x, y, now); // held sand let go: pushed aside as plain sand
+                                cell = now;
+                            }
+                        }
+                    }
                 }
                 if !movable(table, cell) {
                     if is_held(cell) {
@@ -715,6 +873,66 @@ impl Crumble {
                     stuck.push((x, y, cell));
                 }
             }
+            // I-0161 run 2 S3: the water this piece threw, now its speed after paying is known (`meet.rs`).
+            let after = (meeting.as_deref().and_then(|m| m.speed_after(p.id))).unwrap_or(v);
+            let carry = t.bodies.meet_carry;
+            let (x0, y0, x1, y1) = p.bounds();
+            let half = ((x1 - x0) as f64 / 2.0, (y1 - y0) as f64 / 2.0);
+            let beside = if free_side && thrown.iter().any(|d| !d.air) {
+                let middle = ((x0 + x1) as f64 / 2.0, (y0 + y1) as f64 / 2.0);
+                crate::meet::surface_beside(world, table, middle, half)
+            } else {
+                [None; 2]
+            };
+            // Nothing solid but this tick's bodies from cell a to cell b (a straight line along x or y), and b is free: the
+            // water thrown out at a hull's edge never jumps through a floor or into another body.
+            let open = |a: (i64, i64), b: (i64, i64)| {
+                let n = (b.0 - a.0).abs().max((b.1 - a.1).abs());
+                let (dx, dy) = ((b.0 - a.0).signum(), (b.1 - a.1).signum());
+                let clear = (1..=n).all(|k| {
+                    let (x, y) = (a.0 + dx * k, a.1 + dy * k);
+                    let cell = world.get_cell(x, y);
+                    cell == 0 || table.kind(cell) == Behaviour::Liquid
+                });
+                clear && world.get_cell(b.0, b.1) == 0 && !self.mask.contains(b.0, b.1)
+            };
+            for d in thrown {
+                let ((x, y), i) = (d.at, drops.len());
+                let centre = centre_by(x);
+                let flight = if free_side {
+                    let hull = crate::meet::Hull {
+                        v,
+                        after,
+                        centre,
+                        half,
+                        carry,
+                        beside,
+                    };
+                    crate::meet::free_side(splash, &hull, (x, y), i, d.air, &open)
+                } else {
+                    crate::meet::Flight {
+                        u: splash.velocity(v, centre, (x, y), i),
+                        from: None,
+                        glide: None,
+                    }
+                };
+                let u = flight.u;
+                if d.paid
+                    && let Some(m) = meeting.as_deref_mut()
+                {
+                    let kg = table.density(d.cell) as f64 / 64.0;
+                    m.throw_water(p.id, &d, kg, u);
+                }
+                let (px, py) = (flight.from).unwrap_or((x as f64 + 0.5, y as f64 + 0.5));
+                let mut drop = Particle::new(d.cell, px.rem_euclid(width), py, u.0, u.1);
+                if let Some(glide) = flight.glide {
+                    // Carried along with the hull it glides clear first; then the air holds it back and the hull leaves it
+                    // behind.
+                    drop.air_drag = t.particles.spray_air_drag;
+                    drop.glide = glide;
+                }
+                drops.push(drop);
+            }
         }
         let lists = std::iter::once((&stuck, false, None))
             .chain(stuck_beside.iter().map(|(c, l)| (l, true, *c)));
@@ -742,6 +960,12 @@ impl Crumble {
             self.spawns.push(Spawn {
                 kind: crate::particles::BurstKind::Splash,
                 particles: drops,
+            });
+        }
+        if !ploughed.is_empty() {
+            self.spawns.push(Spawn {
+                kind: crate::particles::BurstKind::Plough,
+                particles: ploughed,
             });
         }
     }
@@ -1004,7 +1228,9 @@ impl Crumble {
                 born: self.ticks,
                 ..Motion::default()
             },
+            authors: self.authors_of_island(island), // HS-0: whoever built it, and whoever dug it free
         };
+        self.note_came_loose(id, piece.bitmap.count(), piece.authors);
         piece.set_footprint(footprint(&piece.bitmap, pose));
         self.outbox.push(ServerMsg::PieceAdded {
             id,
@@ -1050,6 +1276,7 @@ impl Crumble {
     pub fn begin_tick(&mut self) {
         self.stats.last_bytes = 0;
         self.ticks += 1;
+        self.authors_begin_tick(); // HS-0 (`crumble/authors.rs`)
     }
 
     /// The world pixels pieces changed since the last call (see the `disturbed` field).
@@ -1072,6 +1299,11 @@ impl Crumble {
     /// freezing). `ship.rs` sets it before every physics step.
     pub(crate) fn set_ridden(&mut self, ships: BTreeSet<u32>) {
         self.ridden = ships;
+    }
+
+    /// Spike 1 M4 slice 2: the ships with the crates in their holds, for the wind (the same groups the air slows).
+    pub(crate) fn drag_groups(&self) -> &BTreeMap<u32, Vec<u32>> {
+        &self.drag_groups
     }
 
     /// Spike 1 M1 run 2 (C2): every ship's piece with the crates in its hold (run 3), for air drag. `ship.rs` sets it

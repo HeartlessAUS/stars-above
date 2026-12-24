@@ -1,0 +1,34 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- ship-drop-water-flat-deck
+//
+// Idea I-0161 row 1a (Hearty's N-0052: "water falling onto a ship from distance, 1 with flat deck (to run off)").
+// Scenario ship-drops: you stand on the tower beside the parked tiny ship (no holes) and pour 0.5 s of water from about
+// 175 px above its flat roof. Hearty's rule: it runs off the sides. Measured 23 Dec (run 1): 251 px poured; 50 ticks
+// after the pour 106 px still on the roof, 5 s later 0; no room ever took a pixel; the trench under the ship stays dry.
+#![enable(implicit_some)]
+(
+    title: "Water poured onto a ship's flat roof runs off",
+    description: "I-0161 row 1a: half a second of water poured from about 175 px above the parked tiny ship's flat roof runs off its sides: the roof is dry 5 s later, no room takes a pixel, nothing goes under the ship, and not a pixel is made or lost.",
+    scenario: "ship-drops",
+    steps: [
+        Wait(30),                                             // the ship settles on the floor; you stand on the tower
+        Check(OnGround(true)),
+        Select("water"), PlaceTool(Pour), Debug(PourRate(600.0)),
+        AimStart(56, -215),                                   // over the hold's roof (px 48..64), ~175 px above it
+        Mark("pour"),
+        Hold(Place), Wait(30), Release(Place),
+        Wait(20),
+        // WHY a lower bound here: proves the stream really landed on the roof (106 px measured), so the dry roof below
+        // means it ran off, not that it missed.
+        Check(CountAround(what: Material("water"), dx: 44, dy: -46, rx: 28, ry: 6, min: 40, max: 9999, from: Start)),
+        Wait(280),
+        Check(CountAround(what: Material("water"), dx: 44, dy: -46, rx: 28, ry: 6, min: 0, max: 0, from: Start)),
+        Check(CountAround(what: Material("water"), dx: 56, dy: 12, rx: 8, ry: 12, min: 0, max: 0, from: Start)),
+        Check(RoomWaterPeak(room: 0, min: 0, max: 0)),
+        Check(PixelsTotal(material: "water", min: 200, max: 300)),
+        Check(WorldInBody(body: Ship, what: Material("water"), min: 0, max: 0)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+        Screenshot("roof dry"),
+    ],
+)

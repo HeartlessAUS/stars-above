@@ -13,6 +13,7 @@ pub(super) fn rows() -> Vec<TuningRow> {
     rows.extend(currents());
     rows.extend(player_and_water()); // fix run 2 (G-0032): E-0007, I-0135
     rows.extend(gravity_follows()); // gravity everywhere S2 (G-0049)
+    rows.extend(past_players()); // fix run 15 (E-0090)
     rows
 }
 
@@ -27,6 +28,20 @@ fn gravity_follows() -> Vec<TuningRow> {
         TuningRow::switch("water.splashes_follow_gravity", |t| &mut t.water.splashes_follow_gravity)
             .label("splashes follow gravity")
             .help("On (default): the splash speed, the wave-kick speed, the lone-drip cap and the floating bodies' own-splash speed × √g, and on heavy planets the splash depth window × √g, so the same drop splashes about the same on every planet (exactly as before at 1 g). Off: Earth's numbers, so nothing splashes on the Moon or Mars and fast bodies throw fewer drops on heavy planets."),
+    ]
+}
+
+/// Fix run 15 (E-0090): water flows through a player's body instead of standing against it. Set-only, appended.
+fn past_players() -> Vec<TuningRow> {
+    vec![
+        TuningRow::switch("sim.water_past_players", |t| &mut t.sim.water_past_players)
+            .label("water flows past players (!)")
+            .help("On (default): water stopped by your body flows through it to the open space on your other side when it would flow there anyway (falling on down, or levelling out), so you never hold water back like a wall (Hearty's raft: a column of water up to your head). Your body stays dry. Off: before fix run 15, water stood against you.")
+            .risk("off: standing beside water holds it back like a dam, up to your head"),
+        TuningRow::switch("sim.powder_moves_water_aside", |t| &mut t.sim.powder_moves_water_aside)
+            .label("grains push water aside (!)")
+            .help("On (default): sand, gravel or a crumb falling from the air into water pushes the water pixel beside it (or diagonally below), so pouring gravel into a pool never lifts water up the pile. Off: before fix run 15, the grain swapped places with the water, lifting it on top of itself, and the next grain lifted it again: water climbed a gravel cone to its peak.")
+            .risk("off: water rides up a pile of gravel or crumbs poured into it"),
     ]
 }
 

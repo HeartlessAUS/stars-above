@@ -6,7 +6,8 @@
 //! world stalls for good. Hearty's pick (Q-0032, 18 Dec): give them a budget of their own.
 //!
 //! ```text
-//!   pieces now ─┬─ "permanent": afloat (buoyancy's C4 test) or orbiting (`sky/wreck.rs`)
+//!   pieces now ─┬─ "permanent": afloat (buoyancy's C4 test), orbiting (`sky/wreck.rs`), or kept a body by a closed
+//!               │    room (a raft ashore, Spike 1 M4 slice 2b, `floating/body_settle.rs`)
 //!               └─ the rest
 //!   counted toward max_pieces = all pieces − min(permanent, max_permanent_pieces)
 //!   e.g. 200 limit, 150 floating planks, budget 100: 200 − 100 = 100 counted → 100 more can still break off
@@ -40,8 +41,8 @@ impl Crumble {
 }
 
 impl Server {
-    /// Before break-off: count the permanent pieces (afloat or orbiting), but only when the piece limit is in reach
-    /// (see the file header); otherwise 0, which changes nothing below the limit.
+    /// Before break-off: count the permanent pieces (afloat, orbiting, rafts ashore), but only when the piece limit is
+    /// in reach (see the file header); otherwise 0, which changes nothing below the limit.
     pub(crate) fn note_permanent(&mut self) {
         let near = self.crumble.pieces().len() >= self.tuning.max_pieces as usize;
         let n = if near && self.tuning.max_permanent_pieces > 0 {
@@ -52,11 +53,22 @@ impl Server {
         self.crumble.set_permanent(n);
     }
 
-    /// How many pieces are permanent now: afloat on water (buoyancy's C4 test) or orbiting (`sky/wreck.rs`).
+    /// HS-0: how many blocks of the ground players placed (F3, `crumble/authors.rs`).
+    pub fn placed_blocks(&self) -> usize {
+        self.crumble.placed_blocks()
+    }
+
+    /// How many pieces are permanent now: afloat on water (buoyancy's C4 test), orbiting (`sky/wreck.rs`), or kept by a
+    /// closed room (slice 2b).
     pub fn permanent_pieces(&self) -> usize {
         let orbiting = self.orbiting_ids();
+        let kept = self.kept_by_rooms();
         (self.crumble.pieces().keys())
-            .filter(|&&id| self.float_info(id).is_some_and(|f| f.afloat) || orbiting.contains(&id))
+            .filter(|&&id| {
+                self.float_info(id).is_some_and(|f| f.afloat)
+                    || orbiting.contains(&id)
+                    || kept.contains(&id)
+            })
             .count()
     }
 }

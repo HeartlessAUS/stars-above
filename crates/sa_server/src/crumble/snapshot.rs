@@ -290,6 +290,7 @@ impl Crumble {
             // (`ship/snapshot.rs`; `crumble/kind.rs` explains).
             kind: BodyKind::from_keep_body(ps.keep_body),
             motion,
+            authors: super::Authors::default(), // HS-0: named by the `authors` section, if there is one
         };
         piece.set_footprint(footprint(&piece.bitmap, pose));
         self.pieces.insert(ps.id, piece);

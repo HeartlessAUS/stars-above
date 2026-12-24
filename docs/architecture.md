@@ -82,7 +82,7 @@ harness always uses the plain mode.
 Rigid bodies (falling structures, debris, ships, crates) use **Rapier**, inside the engine-free server. Terrain is
 made of voxel colliders, one per block, grouped by chunk and rebuilt when dug. The choice was made by measuring:
 `bench/physbench` runs 13 game-shaped tests and stress tests on Rapier and Avian with identical scenes and checks
-(`bench.cmd`). The same scenes run live in both front ends' **physics lab** (press Tab).
+(`bench.cmd`).
 
 ## Saving
 Closing the game saves the world, and starting it again carries on where you left off (`saves/<world>.sav`, with a

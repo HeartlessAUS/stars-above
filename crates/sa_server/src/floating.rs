@@ -53,6 +53,10 @@ pub(crate) use aboard_tick::{
 };
 #[cfg(test)]
 mod aboard_tests;
+// Fix run 15 (E-0084): crumbs a bobbing ship carries into a player aboard are pushed out, not climbed.
+mod aboard_crumbs;
+// Room cargo (plan G-0056): crumbs pushed out of an aboard player may go into the ship's rooms as cargo.
+mod aboard_cargo;
 // Slice C (C0): loose pieces a scenario drops in at the start (`floating/loose.rs`).
 mod loose;
 // Slices C–D: the test bench's one-off actions, Tip (C5) and FillRoom (D3) (`floating/actions.rs`).
@@ -73,6 +77,9 @@ mod flooding;
 pub use flooding::{FloodStats, ONE_G_PX, RoomFlow};
 // Run 4 (D6): telling guests about ships' rooms and their water (`floating/room_news.rs`).
 mod room_news;
+// Room cargo slice 4 (plan G-0056): telling guests about the grains in rooms (`floating/cargo_news.rs`).
+mod cargo_news;
+pub use cargo_news::CargoNewsStats;
 // Spike 1 M3 run 5b (F2): ships' rooms and room water in saves (`!floating`, `floating/snapshot.rs`).
 mod snapshot;
 // Run 5a (E0): digging holes in ships' hulls (`floating/dig.rs`).
@@ -103,6 +110,26 @@ mod body_rooms;
 pub use body_rooms::RoomFinderStats;
 // Plan G-0045 slice 2: chips and crushing through the rooms' dig rule, and wet settling (`floating/body_settle.rs`).
 mod body_settle;
+// Plan G-0045 slice 3: walking aboard any big body; settling hands you back (`floating/aboard_bodies.rs`).
+mod aboard_bodies;
+// Plan G-0045 slice 4: digging any body: crumbs, a body dug to nothing, parts (`floating/body_dig.rs`).
+mod body_dig;
+pub use body_dig::bitmap_parts;
+// Fix run 17 (E-0093, E-0094): water pouring into a room through an opening that faces up, and out through one that
+// faces down (`floating/pour.rs`).
+mod pour;
+// Fix run 17 (E-0096): the room pixels loose bodies cover, and bodies floating in room water (`floating/room_space.rs`).
+mod room_space;
+pub use room_space::RoomSpaceStats;
+// Room cargo (plan G-0056 slice 1): loose grains that reach a room's opening fall in and lie on its floor
+// (`floating/room_cargo.rs`, the grid itself in `sa_sim::cargo`).
+mod room_cargo;
+pub use room_cargo::{BodyCargo, CargoStats};
+// Plan G-0056 (the save part of slice 2): room cargo in the save's `!cargo` section.
+mod cargo_snapshot;
+// Ship tests S4: the pull a body's room water and cargo lie along, thrust and braking included (`floating/room_down.rs`).
+mod room_down;
+pub use room_down::RoomDownStats;
 
 use crate::Server;
 use sa_net::FloatingCmd;
@@ -158,6 +185,21 @@ pub(crate) struct FloatingState {
     gravity_key: Option<gravity_change::GravityKey>,
     /// Plan G-0045 slice 2: the room finder's memory: bodies checked, and the queue (`floating/body_rooms.rs`).
     finder: body_rooms::RoomFinder,
+    /// Fix run 17 (E-0096): each ship's room pixels free of loose bodies this tick, for ships some body covers
+    /// (`floating/room_space.rs`), and its numbers.
+    space: BTreeMap<u32, room_space::RoomSpace>,
+    space_stats: room_space::RoomSpaceStats,
+    /// Fix run 17 (E-0097): water columns beside floating bodies read dry because their water was falling, since the
+    /// start (a `Cell` because the floating pass reads the water through `&self`; `FloatingStats::falling_dry_columns`).
+    falling_dry: std::cell::Cell<u64>,
+    /// Room cargo (plan G-0056 slice 1): each body's cargo grid (made when its first grain arrives), the grains
+    /// waiting at openings, and the numbers (`floating/room_cargo.rs`).
+    cargo: room_cargo::CargoState,
+    /// Ship tests S4 (`floating/room_down.rs`): which way each body's room water and cargo lie, the numbers for the
+    /// logs, and a script's steady push on a ship.
+    downs: BTreeMap<u32, room_down::RoomDown>,
+    down_stats: room_down::RoomDownStats,
+    test_push: Option<room_down::TestPush>,
 }
 
 impl Server {
@@ -170,6 +212,13 @@ impl Server {
             FloatingCmd::Tip { ship, deg } => self.floating.tip = Some((ship, deg)),
             FloatingCmd::FillRoom { ship, room, px } => self.fill_room(ship, room, px),
             FloatingCmd::OpenHole { ship, bx, by } => self.open_hole(ship, bx, by), // run 4 (D4)
+            // Room cargo (plan G-0056 slice 1): grains straight into a room (`floating/room_cargo.rs`).
+            FloatingCmd::FillCargo {
+                ship,
+                room,
+                grain,
+                px,
+            } => self.fill_cargo(ship, room, grain, px),
             FloatingCmd::Model(_) => {} // a setting, not an action (`Tuning::apply`, `floating/tuning.rs`)
         }
     }

@@ -1,0 +1,57 @@
+// A dev scenario: how a test session starts. Edit freely; every field is optional.
+// Start it with:  run.cmd --scenario cargo-lab
+//
+// CARGO LAB (room cargo slice 2, plan G-0056): float-lab's basin (48 blocks of still water, 16 deep, beside the quay
+// you stand on) with a harbour-style boat lying against the quay, dropping 16 px into the water at the start. Its
+// cabin roof has a doorway block in the middle (a hole that stays a hole: rooms are found when the boat is made, so
+// a hole dug later would still need digging): pour sand over it (E twice to pick sand, right-click with the pour tool)
+// and the sand falls into the cabin and piles up; the boat sits lower as it fills. Walk in through the cabin's
+// left doorway and stand on the pile; dig it (left-click on the sand) and it's collected. F5 → Floating → Tip turns
+// the boat past 45° and the sand pours out of the doorways and the roof hole into the water.
+//
+//      ......WWDWW......    cabin roof, a doorway (hole) in the middle   W planks (0.7)   K stone keel (2.6)
+//      ......D...D......    cabin: 3 blocks wide, 5 tall (24 × 40 px, 960 px: room to stand on a pile), a doorway
+//      ......D...D......    each side (full height; upright a doorway holds cargo like a sill)
+//      ......D...D......
+//      ......D...D......
+//      ......D...D......
+//      WWWWWWWWWWWWWWWWW    deck
+//      W.......W.......W    bow hold | bulkhead | stern hold
+//      W.......W.......W
+//      W.......D.......W    the bulkhead's bottom cell: a doorway between the holds
+//      KKKKKKKKKKKKKKKKK    stone ballast
+//
+// It is the harbour's BOAT with a taller cabin and the roof doorway. Rooms: the cabin is room 1 (960 px), the bow hold
+// room 2, the stern hold room 3 (1,344 px each). Scripts: cargo-weighs-boat-down, cargo-sinks-boat, cargo-weight-off,
+// stand-on-cargo, collect-cargo, dig-cargo, capsized-boat-pours-out, tilt-keeps-cargo.
+#![enable(implicit_some)]
+(
+    title: "Cargo lab (sand and crumbs inside a boat)",
+    category: "Ships and floating",
+    tags: ["spike-1", "M3", "cargo"],
+    description: "Room cargo (plan G-0056): float-lab's basin with a harbour boat against the quay whose cabin roof has a hole. Pour sand over the hole: it falls into the cabin and piles up, and the boat sits lower. Walk in and stand on the pile, dig it to collect it, or tip the boat (F5 Floating) and the sand pours out.",
+    seed: 1,
+    start_block_x: 512,
+    zoom: 2,
+    structures: [
+        (material: "air", x: -12, y: -40, w: 76, h: 40),     // clear the sky over the lab
+        (material: "stone", x: -12, y: 0, w: 76, h: 24),     // a thick stone slab: quay, basin walls and floor
+        (material: "air", x: 4, y: 0, w: 48, h: 2),          // the basin's freeboard (16 px of air over the water)
+        (material: "water", x: 4, y: 2, w: 48, h: 16),       // the water: 48 × 16 blocks, still
+    ],
+    ships: [
+        (x: 5, y: -11, with_crate: false, layout: [
+            "......WWDWW......",
+            "......D...D......",
+            "......D...D......",
+            "......D...D......",
+            "......D...D......",
+            "......D...D......",
+            "WWWWWWWWWWWWWWWWW",
+            "W.......W.......W",
+            "W.......W.......W",
+            "W.......D.......W",
+            "KKKKKKKKKKKKKKKKK",
+        ]),
+    ],
+)

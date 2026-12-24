@@ -21,8 +21,9 @@
 //! ```
 //!
 //! **After a load** ([`Server::find_rooms_after_load`]): every body is "made" again, so its rooms are found at once
-//! (no queue), from its picture, and a pocket that holds anything at all is left as no room (the world isn't touched
-//! while loading). The save's `!floating` section then puts back anything the picture can't say (dug holes, room
+//! (no queue), from its picture, and a pocket that holds sand, rock or another body is left as no room (the world isn't
+//! touched while loading; a pocket over world water stays a room with that water where it was, slice 5). The save's
+//! `!floating` section then puts back anything the picture can't say (dug holes, room
 //! water; `floating/snapshot.rs`).
 //!
 //! **`bodies.rooms: ships only`, or `bodies.model: today`**: nothing here runs, so only ships get rooms, exactly as
@@ -69,6 +70,10 @@ pub struct RoomFinderStats {
     /// This tick's room-finding time and the slowest so far (µs).
     pub us: u64,
     pub max_us: u64,
+    /// Spike 1 M4 slice 2b: bodies a closed room keeps from settling now (`bodies.rooms_stay_body`), and the last one
+    /// that settled all the same (detector #39; None is right).
+    pub kept: u32,
+    pub closed_settled: Option<u32>,
 }
 
 /// What the room finder keeps between ticks. Not saved: a load finds every body's rooms again at once.
@@ -239,8 +244,9 @@ impl Server {
         pockets(&p.bitmap).iter().any(|k| k.len() >= min)
     }
 
-    /// Find body `id`'s rooms now (see the file header). `at_load`: a pocket holding anything (water too) is left as
-    /// no room, and the world isn't touched. Returns true if it got at least one room.
+    /// Find body `id`'s rooms now (see the file header). `at_load`: the world isn't touched; a pocket holding sand,
+    /// rock or another body is left as no room, and a pocket over world water is a room with that water left where
+    /// it is (slice 5: the hidden water under a floating body's rooms). Returns true if it got at least one room.
     fn build_body_rooms(&mut self, id: u32, rules: &BodiesTuning, at_load: bool) -> bool {
         if !self.room_candidate(id, rules) {
             return false; // changed while it waited (chipped, settled, lost)
@@ -256,6 +262,14 @@ impl Server {
                 Inside::Water(px) if !at_load && px.len() <= pocket.len() => {
                     water.push((pocket[0], px));
                 }
+                // Plan G-0045 slice 5 (found by `save-load-raft-flooding`): after a load, a pocket over world water is
+                // still a room, and that water stays where it is. WHY: below the waterline a floating body's room
+                // pixels lie over world water that the pieces' mask hides (the rooms' mask keeps it from moving), and
+                // a save writes those world cells as they are. Refusing such a pocket at load (as before) took every
+                // dry raft's rooms away after a load (measured: raft-lab, 3 pockets refused, 0 bodies with rooms), so
+                // it floated lower and flooded differently. Keeping it gives back exactly the world as saved: the
+                // same rooms over the same hidden water, nothing taken in, WaterTotal unchanged.
+                Inside::Water(_) if at_load => {}
                 _ => {
                     for &(x, y) in &pocket {
                         kinds[(y * bitmap.w + x) as usize] = HULL;
@@ -315,10 +329,10 @@ impl Server {
         for &(x, y) in px {
             self.write_pixel(x, y, Material::Air);
         }
-        let w = self.floating.water.entry(id).or_default();
-        if w.counts.is_empty() {
-            w.lag_angle = angle;
+        if (self.floating.water.get(&id)).is_none_or(|w| w.counts.is_empty()) {
+            self.floating.first_water_roll(id, angle);
         }
+        let w = self.floating.water.entry(id).or_default();
         w.counts.resize(rooms.max(w.counts.len()), 0);
         w.counts[room as usize - 1] += px.len() as u32;
         w.changed = true;
@@ -428,13 +442,14 @@ mod tests {
     }
 
     /// A raft that isn't a ship gets its two rooms by its shape on its first tick, can be dug (slice 2's dig rule)
-    /// but isn't walked aboard (slice 3). With `bodies.model: today` it gets none: exactly the old game.
+    /// and, since slice 3, is walked aboard (it is bigger than 2 x 2 blocks). With `bodies.model: today` it gets none:
+    /// exactly the old game.
     #[test]
     fn a_raft_gets_rooms_by_its_shape_and_today_gives_none() {
         let (mut s, ids) = rafts(1);
         s.tick();
         let caps = s.body_caps(ids[0]);
-        assert!(caps.rooms && caps.dig && !caps.aboard, "{caps:?}");
+        assert!(caps.rooms && caps.dig && caps.aboard, "{caps:?}");
         assert_eq!(s.ship_rooms(ids[0]).unwrap().count(), 2);
         assert_eq!(s.bodies_with_rooms(), ids);
         let (mut today, ids) = rafts(1);
@@ -517,6 +532,46 @@ mod tests {
             loaded.ship_rooms(ids[0]).unwrap().room_map(),
             s.ship_rooms(ids[0]).unwrap().room_map()
         );
+        assert_eq!(loaded.material_totals(), s.material_totals());
+    }
+
+    /// Plan G-0045 slice 5 (found by `save-load-raft-flooding`): a DRY raft whose room pixels lie over world water
+    /// (as a floating raft's do below the waterline: the rooms' mask hides that water) keeps its rooms after a save
+    /// and load, and the hidden water stays world water where it was. Before the fix the load's matter-inside rule
+    /// refused every such pocket, so the raft came back with no rooms at all.
+    #[test]
+    fn a_dry_raft_over_hidden_water_keeps_its_rooms_after_a_load() {
+        let (mut s, ids) = rafts(1);
+        s.tick();
+        assert_eq!(s.ship_rooms(ids[0]).unwrap().count(), 2);
+        // World water under the left room (picture px 8..40 × 8..24, the raft at (64, 40)), as below a waterline.
+        for x in 72..80 {
+            s.write_pixel(x, 60, Material::Water);
+        }
+        let save = s.snapshot(false);
+        assert!(
+            save.floating.ships.is_empty(),
+            "dry and as its picture says: no !floating entry"
+        );
+        let bytes = save.to_bytes().unwrap();
+        let (back, _) = sa_save::SaveFile::from_bytes(&bytes).unwrap();
+        let (loaded, warnings) = Server::restore(
+            crate::tests::flat_world(),
+            sa_world::MaterialTable::builtin(),
+            &back,
+        )
+        .unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(loaded.bodies_with_rooms(), ids, "the raft still has rooms");
+        assert_eq!(
+            loaded.ship_rooms(ids[0]).unwrap().room_map(),
+            s.ship_rooms(ids[0]).unwrap().room_map()
+        );
+        assert!(
+            loaded.room_water(ids[0]).iter().all(|&n| n == 0),
+            "nothing taken in"
+        );
+        assert_eq!(loaded.room_finder_stats().refused, 0);
         assert_eq!(loaded.material_totals(), s.material_totals());
     }
 }

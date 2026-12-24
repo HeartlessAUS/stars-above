@@ -163,6 +163,10 @@ pub enum SpaceCmd {
     /// points are these heights, like `SetOrbit` does a ship: at its x, at the lowest point, moving right, level.
     /// For wreckage scripts (`wreck-keeps-orbiting`).
     OrbitWreck(f64, f64),
+    /// Ship tests S4: push that ship steadily at (gx, gy) × the gravity where it is (y DOWN +) for this many ticks,
+    /// as if the whole ship and what it carries were speeding up evenly (the push turns nothing). For scripts:
+    /// `ShipAccel(-3.0, -1.0, 20)` = a 3 g brake on a ship flying right, held up meanwhile.
+    ShipAccel(f64, f64, u32),
 }
 
 impl SpaceCmd {
@@ -170,7 +174,10 @@ impl SpaceCmd {
     pub fn is_action(&self) -> bool {
         matches!(
             self,
-            SpaceCmd::SetOrbit(..) | SpaceCmd::PlaceShip(..) | SpaceCmd::OrbitWreck(..)
+            SpaceCmd::SetOrbit(..)
+                | SpaceCmd::PlaceShip(..)
+                | SpaceCmd::OrbitWreck(..)
+                | SpaceCmd::ShipAccel(..)
         )
     }
 }

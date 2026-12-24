@@ -1,0 +1,34 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- ship-drop-crumbs-deck-hole
+//
+// Idea I-0161 row 4 (Hearty's N-0052: "crumbs and sand through holes"), the crumbs half: ship-drop-sand-deck-hole with
+// DIRT, which the Pour tool pours as loose crumbs (`sa_server` `edit.rs` `pour_cell`). Hearty's rule (room cargo, plan
+// G-0056; issue E-0081 "crumbs cannot enter rooms"): crumbs that reach the hole fall into the hold.
+//
+// XFAIL (room cargo, not built yet: plan G-0056): measured 23 Dec, 263 px of crumbs standing on the hole 5 s later,
+// none in the hold (E-0081's picture, on a parked ship). Crumbs left lying are collected or rumbled only near a
+// miner, so nothing clears them.
+#![enable(implicit_some)]
+(
+    title: "Crumbs poured into a hole in a ship's roof fall into the hold (room cargo)",
+    description: "I-0161 row 4: a hole in the parked tiny ship's roof over its hold; a second of dirt crumbs poured from about 175 px up should fall in and lie on the hold's floor, leaving at most 8 px in the hole. XFAIL until room cargo (plan G-0056): today they pile up on the hole, as in E-0081.",
+    scenario: "ship-drops",
+    expect_fail: (until: "room cargo, plan G-0056 (grains fall into rooms; E-0081)", checks: ["CountAround"]),
+    steps: [
+        Wait(30),
+        Check(OnGround(true)),
+        Debug(Floating(OpenHole(ship: 0, bx: 4, by: 0))),
+        Debug(Floating(OpenHole(ship: 0, bx: 5, by: 0))),
+        Select("dirt"), PlaceTool(Pour), Debug(PourRate(600.0)),  // dirt pours as loose crumbs
+        AimStart(56, -215),
+        Mark("pour"),
+        Hold(Place), Wait(60), Release(Place),
+        Wait(300),
+        // The roof hole and the 8 px above it: FAILS today (263 px).
+        Check(CountAround(what: Loose, dx: 56, dy: -40, rx: 8, ry: 8, min: 0, max: 8, from: Start)),
+        Check(RoomWaterPeak(room: 0, min: 0, max: 0)),
+        Check(WorldInBody(body: Ship, what: Loose, min: 0, max: 0)),
+        Check(MaterialTotal),
+        Screenshot("crumbs on the hole"),
+    ],
+)

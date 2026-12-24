@@ -43,6 +43,10 @@ pub enum Place {
     Ship(u32),
 }
 
+/// A ship's path bending round the planet by less than this (px/s², a thousandth of Earth's pull) counts as straight: a
+/// ship under about 36 px/s, so a boat bobbing in a harbour. See [`Frame::felt_push`].
+const BEND_MIN_PX_S2: f64 = 1.0;
+
 /// How one ship is moving this tick, everything a player aboard needs to be turned into world terms and back.
 /// Speeds in px/s, spins in radians/s (clockwise on screen, like the pose's angle), y DOWN as everywhere.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -53,20 +57,30 @@ pub struct Frame {
     pub velocity: (f64, f64),
     /// How fast it turns.
     pub spin: f64,
-    /// How fast `velocity` changed over the last tick (px/s²): what a player aboard feels as a push.
+    /// How fast `velocity` changed over the last tick (px/s²), whatever changed it.
     pub acceleration: (f64, f64),
+    /// THE push that everything aboard feels (px/s²): `acceleration` less the part that only bends the ship's path round
+    /// the planet (`Physics::path_bend_dv`), because what's aboard is bent along with it. What they feel in all is the
+    /// planet's pull less this: in a steady orbit nothing, so everything floats; standing on the ground, the whole pull.
+    /// Room water, cargo and players aboard all read this one number, never `acceleration`.
+    ///
+    /// WHY apart: a ship going fast round a planet is lifted by its speed and loses ground speed as it climbs. Counted as
+    /// pushes, those made the water in a ship at 270 px/s on a moon lie 7° off flat, and water in orbit lie on the floor.
+    pub felt_push: (f64, f64),
     /// How fast `spin` changed over the last tick (radians/s²).
     pub spin_acceleration: f64,
 }
 
 impl Frame {
     /// This tick's frame for a ship at `pose` moving at `velocity` and `spin`; its accelerations are the change since
-    /// `old` (last tick's frame) over `dt` s. No old frame (a ship new this tick) or no time: no acceleration.
+    /// `old` (last tick's frame) over `dt` s. No old frame (a ship new this tick) or no time: no acceleration. `bend`:
+    /// how much of that change only bent its path round the planet (px/s; [`Frame::felt_push`]).
     pub fn measured(
         pose: Pose,
         velocity: (f64, f64),
         spin: f64,
         old: Option<&Frame>,
+        bend: (f64, f64),
         dt: f64,
     ) -> Frame {
         let mut f = Frame {
@@ -80,6 +94,12 @@ impl Frame {
                 (velocity.0 - old.velocity.0) / dt,
                 (velocity.1 - old.velocity.1) / dt,
             );
+            // WHY the whole change below `BEND_MIN_PX_S2`: nothing slow should come out a digit different.
+            let bent = (bend.0 / dt, bend.1 / dt);
+            f.felt_push = f.acceleration;
+            if bent.0.hypot(bent.1) >= BEND_MIN_PX_S2 {
+                f.felt_push = (f.acceleration.0 - bent.0, f.acceleration.1 - bent.1);
+            }
             f.spin_acceleration = (spin - old.spin) / dt;
         }
         f
@@ -167,19 +187,23 @@ impl Places {
     }
 
     /// New frames after a physics step `dt` s long, for every piece `is_place` says can be stood aboard (ships).
-    /// Accelerations are the change since last tick's frame (zero for a ship new this tick). Ships that are gone lose
-    /// their frame.
+    /// Accelerations are the change since last tick's frame (zero for a ship new this tick); `bend` is each one's change
+    /// of speed that only bent its path ([`Frame::felt_push`]). Ships that are gone lose their frame.
     pub fn update(
         &mut self,
         pieces: &BTreeMap<u32, Piece>,
         is_place: impl Fn(&Piece) -> bool,
+        bend: impl Fn(u32) -> (f64, f64),
         dt: f64,
     ) {
         let mut next = BTreeMap::new();
         for (&id, p) in pieces.iter().filter(|(_, p)| is_place(p)) {
             let (vx, vy, spin) = p.velocity();
             let old = self.frames.get(&id);
-            next.insert(id, Frame::measured(p.pose, (vx, vy), spin, old, dt));
+            next.insert(
+                id,
+                Frame::measured(p.pose, (vx, vy), spin, old, bend(id), dt),
+            );
         }
         self.frames = next;
     }
@@ -447,10 +471,16 @@ mod tests {
         let old = ship_at(500.0, 0.0);
         let dt = 1.0 / 60.0;
         let v = (old.velocity.0 + 6.0, old.velocity.1);
-        let f = Frame::measured(old.pose, v, old.spin + 0.3, Some(&old), dt);
+        let none = (0.0, 0.0);
+        let f = Frame::measured(old.pose, v, old.spin + 0.3, Some(&old), none, dt);
         assert!((f.acceleration.0 - 360.0).abs() < 1e-9 && f.acceleration.1.abs() < 1e-9);
         assert!((f.spin_acceleration - 18.0).abs() < 1e-9);
-        let new = Frame::measured(old.pose, v, 1.0, None, dt);
-        assert_eq!((new.acceleration, new.spin_acceleration), ((0.0, 0.0), 0.0));
+        assert_eq!(f.felt_push, f.acceleration, "nothing bent its path");
+        let new = Frame::measured(old.pose, v, 1.0, None, (4.0, -2.0), dt);
+        assert_eq!((new.acceleration, new.spin_acceleration), (none, 0.0));
+        assert_eq!(new.felt_push, none, "a ship new this tick feels no push");
+        // Of a change of 6 px/s, 4 only bent its path: aboard, 2 are felt.
+        let f = Frame::measured(old.pose, v, old.spin, Some(&old), (4.0, 0.0), dt);
+        assert!((f.felt_push.0 - 120.0).abs() < 1e-9 && f.felt_push.1.abs() < 1e-9);
     }
 }

@@ -25,13 +25,14 @@ use sa_client::look::Kind;
 use sa_client::look::ground_first::{crest_px, trough_px};
 use sa_client::session::Session;
 use sa_client::view::sky;
+use sa_client::weather_looks::SkyTint;
 use sa_world::Material;
 
 /// The cave backdrop colour (`sa_client` `view.rs` draws air under the backdrop line this colour).
 const CAVE_RGB: [u8; 3] = [30, 24, 22];
 
-/// Draw every moving surface column's crest or trough (see the file header).
-pub fn draw_waves(screen: &Screen, session: &Session) {
+/// Draw every moving surface column's crest or trough (see the file header). `tint`: how dark a storm has the sky.
+pub fn draw_waves(screen: &Screen, session: &Session, tint: SkyTint) {
     if session.waves.springs.is_empty() {
         return;
     }
@@ -61,7 +62,7 @@ pub fn draw_waves(screen: &Screen, session: &Session) {
             let down = trough_px(-h, y, |row| session.world.get(x, row));
             let ground = session.surface.get(x as usize).copied().unwrap_or(i64::MAX);
             let [r, g, b] = if y < ground {
-                sky(y, height_px)
+                tint.of(sky(y, height_px))
             } else {
                 CAVE_RGB
             };

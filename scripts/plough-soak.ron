@@ -1,0 +1,41 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- plough-soak
+//
+// I-0161 run 2 slice S1 (plan G-0058, cost budget): a COST soak for ploughing, gated on counts, never on µs. Scenario
+// ship-ram-grains: pour a sand heap, let it settle, then throw the tiny ship through it three times (right, back left,
+// right again: each pass meets what the last one left). The plan's budgets: at most 60 soft blocks switched off for
+// physics in any one tick for the tiny ship (`PloughBlocks`), at most `plough_max_px` (512) grains flung per body per
+// tick and the global particle cap of 5,000 (`ParticlesMade(kind: Plough)`, `Particles`), and the momentum ledger
+// exact on every tick. The µs side (+≤ 0.03 ms a tick on harbour-soak with no grains near, ≤ 1 ms on the worst ram
+// tick) is measured with `--cost` release runs, alternating A/B rounds, and noted in scripts/README.md.
+#![enable(implicit_some)]
+(
+    title: "A ship ploughing through a sand heap three times stays within the cost budget",
+    description: "I-0161 run 2 S1 cost soak: the tiny ship thrown through a sand heap three times; at most 60 soft blocks switched off in a tick, at most 5,000 particles flying, Plough particles made within the budget, the momentum ledger exact every tick, nothing made or lost, no sand or rock inside the hull.",
+    scenario: "ship-ram-grains",
+    steps: [
+        Debug(Space(AirDrag(0.0))),
+        Wait(30),
+        Select("sand"), PlaceTool(Pour), Debug(PourRate(600.0)),
+        AimStart(-30, -20),
+        Hold(Place), Wait(90), Release(Place),
+        Wait(180),
+        Mark("soak"),
+        Debug(Space(PlaceShip(-8.0, 400.0, 0.0))),           // pass 1: right
+        Wait(60),
+        Debug(Space(PlaceShip(-8.0, -400.0, 0.0))),          // pass 2: back left through what's left
+        Wait(60),
+        Debug(Space(PlaceShip(-8.0, 400.0, 0.0))),           // pass 3: right again
+        Wait(60),
+        Check(GrainsMet(min: 1, max: 100000)),
+        Check(PloughBlocks(max: 100000, per_tick_max: 60)),
+        Check(ParticlesMade(kind: Plough, min: 1, max: 15360)),  // ≤ 512 a tick × 30 ploughing ticks
+        Check(Particles(min: 0, max: 5000)),
+        Check(MomentumLedger(max_err: 1e-6)),
+        Check(WorldInBody(body: Ship, what: Material("sand"), min: 0, max: 0)),
+        Check(WorldInBody(body: Ship, what: Material("stone"), min: 0, max: 0)),
+        Wait(120),
+        Check(MaterialTotal),
+        Screenshot("after three passes"),
+    ],
+)

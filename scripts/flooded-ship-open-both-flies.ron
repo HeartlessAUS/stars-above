@@ -1,0 +1,40 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- flooded-ship-open-both-flies
+//
+// Idea I-0161 row 2 (Hearty's N-0052: "fill a ship with water, test flying with it … both"): the hold's roof AND floor
+// cut open. Hearty's rule: it drains out of the bottom once in the air (the roof hole lets air in), and nothing is
+// made or lost. Measured 23 Dec (run 1): about 157 px still in the hold 1.5 s after lift-off.
+// XFAIL (the same M3 bug as flooded-ship-open-bottom-flies: room water leaves at the underwater leak speed).
+#![enable(implicit_some)]
+(
+    title: "A ship with its hold open top and bottom drains its water once it lifts off",
+    description: "I-0161 row 2, open both: the tiny ship's hold holds 300 px of water, its roof and floor cut open. On the pad it keeps it; 1.5 s into the climb it should have drained (at most 30 px left); nothing made or lost. XFAIL: it drains at the underwater leak speed.",
+    scenario: "ship-flood-fly",
+    // Fix run 17 (E-0094, `floating/pour.rs`): PASS: 0 px left 1.5 s after lift-off. `floating.pour_rate` 0 gives
+    // back the XFAIL (157 px).
+    steps: [
+        Wait(30),
+        Debug(Floating(FillRoom(ship: 0, room: 2, px: 300))),
+        Debug(Floating(OpenHole(ship: 0, bx: 4, by: 0))),    // the roof over the hold
+        Debug(Floating(OpenHole(ship: 0, bx: 5, by: 0))),
+        Debug(Floating(OpenHole(ship: 0, bx: 4, by: 4))),    // the hold's floor
+        Debug(Floating(OpenHole(ship: 0, bx: 5, by: 4))),
+        Wait(30),
+        Check(Openings(min: 1, max: 9999)),
+        Check(RoomWater(room: 2, min: 300, max: 300)),
+        Hold(Right), Wait(60), Release(Right),
+        Hold(Interact), Wait(1), Release(Interact), Wait(1),
+        Check(RidingShip(true)),
+        ShipControls(Mouse), Aim(0, -300),
+        Mark("lift"),
+        Hold(Thrust), Wait(90),
+        Check(ShipMovedY(min: -9999, max: -100)),
+        Check(RoomWater(room: 2, min: 0, max: 30)),           // FAILS today: about 157 px left
+        Release(Thrust),
+        Wait(120),
+        Check(RoomWaterPeak(room: 1, min: 0, max: 0)),
+        Check(WaterTotal),
+        Check(MaterialTotal),
+        Screenshot("draining slowly"),
+    ],
+)

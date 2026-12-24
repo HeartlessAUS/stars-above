@@ -72,7 +72,8 @@
         // Since mark 'lift off': the whole flight, pad to landing.
         Check(BytesPerSecond(client: 1, max: 90000)),
         Check(BytesAverage(client: 1, max: 15000)),
-        Check(TickBudget(max_ms: 8)),
+        Check(TickBudget(max_ms: 8)),       // real time: measured here, judged by `sa_harness -- --perf` (fix run 20)
+        Check(ChunkSteps(min: 1, max: 2700)),   // the same worry as a count of work, judged every run (measured 1,332)
         Check(PixelsConserved),
         Check(MaterialTotal),
     ],

@@ -1,0 +1,37 @@
+// A test script for the agent harness (sa_harness; how-to: scripts/README.md).
+// 60 ticks = 1 second. Run it:  cargo run -p sa_harness -- weather-never-swings      (no window, PASS/FAIL)
+//
+// Spike 1 M4 slice 4b: "ensure auto cant swap instantly between extreme values as well, such as heavy storm to calm and
+// vise versa". Automatic weather with as many heavy storms as there can be and a new weather every minute, and a heavy
+// storm (then a calm) held by hand and let go again and again. Detector #35 looks on every tick and must stay quiet.
+// (Many seeds and slots, on the host and as a guest works it out: `sa_server` `wind/changes.rs`.)
+#![enable(implicit_some)]
+(
+    title: "Weather: auto never goes straight between calm and a heavy storm",
+    description: "Spike 1 M4 slice 4b: 25 minutes of automatic weather, a new one every minute and every storm a heavy one; a heavy storm and a calm held by hand and let go at odd times. It never swings from one end to the other (detector #35), and never jumps (#23).",
+    scenario: "arena",
+    steps: [
+        Debug(Set(key: "weather.slot_s", value: Float(60.0))),
+        Debug(Set(key: "weather.storms", value: Choice("Often"))),
+        Debug(Set(key: "weather.heavy_share", value: Float(1.0))),
+        Debug(Set(key: "weather.force", value: Choice("Auto"))),
+        Wait(50000),
+        Debug(Set(key: "weather.force", value: Choice("HeavyStorm"))),
+        Wait(4000),
+        Check(Weather(HeavyStorm)),
+        Debug(Set(key: "weather.force", value: Choice("Auto"))),
+        Wait(8500),
+        Debug(Set(key: "weather.force", value: Choice("Calm"))),
+        Wait(4100),
+        Check(Weather(Calm)),
+        Debug(Set(key: "weather.force", value: Choice("Auto"))),
+        Wait(8300),
+        Debug(Set(key: "weather.force", value: Choice("HeavyStorm"))),
+        Wait(3700),
+        Check(Weather(HeavyStorm)),
+        Debug(Set(key: "weather.force", value: Choice("Auto"))),
+        Wait(9100),
+        Check(MaterialTotal),
+        Check(Suspicious(max: 0)),
+    ],
+)
